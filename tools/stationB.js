@@ -103,7 +103,83 @@ data.on('data', (chunk) => {
   rxTotal += chunk.length;
   out('DATA <', `${chunk.length} bytes (total ${rxTotal})`,
     JSON.stringify(chunk.toString('latin1').slice(0, 80)));
+  parseData(chunk);
 });
+
+// ------------------------------------------------- incoming data frames --
+//
+// Splits what Ortoo sends into "<length>#<deflate>" files and "<count> <text>"
+// messages (<count> in UTF-16 units, as Ortoo counts). Text starting with
+// \x01 is an in-session control message (\x01ACK / \x01NACK). Each received
+// file is decoded like Ortoo does and answered according to /ack.
+
+let ackMode = 'on'; // on: reply \x01ACK | off: no reply | nack: reply \x01NACK DECODE ERROR
+let rxBuf = Buffer.alloc(0);
+
+function utf8BytesForUnits(buf, start, units) {
+  let i = start;
+  for (let u = 0; u < units;) {
+    if (i >= buf.length) return -1;
+    const b = buf[i];
+    const len = b >= 0xf0 ? 4 : b >= 0xe0 ? 3 : b >= 0xc0 ? 2 : 1;
+    if (i + len > buf.length) return -1;
+    u += len === 4 ? 2 : 1;
+    i += len;
+  }
+  return i - start;
+}
+
+function sendControl(text) {
+  const t = `\x01${text}`;
+  if (!data.writable) return out('ACK  > not sent (data port not connected):', text);
+  data.write(`${t.length} ${t}`, 'utf8');
+  return out('ACK  >', text);
+}
+
+function onFileFrame(frame) {
+  let file;
+  try {
+    file = decodeLikeOrtoo(frame);
+  } catch (err) {
+    out(`FILE < ${frame.length} B frame, decode failed: ${err.message}`);
+    if (ackMode !== 'off') sendControl('NACK DECODE ERROR incoming file');
+    return;
+  }
+  const crc = zlib.crc32(file.content).toString(16).padStart(8, '0');
+  out(`FILE < ${file.name}: ${file.content.length} B (${fmtBytes(file.content.length)}), crc32 ${crc}, frame ${frame.length} B`);
+  if (ackMode === 'on') sendControl(`ACK ${crc} ${file.content.length} ${file.name}`);
+  else if (ackMode === 'nack') sendControl(`NACK DECODE ERROR ${file.name}`);
+  else out('ACK  > none (/ack off)');
+}
+
+function parseData(chunk) {
+  rxBuf = Buffer.concat([rxBuf, chunk]);
+  for (;;) {
+    const head = rxBuf.subarray(0, 12).toString('latin1');
+    const fm = /^(\d{1,9})#/.exec(head);
+    if (fm) {
+      const end = fm[0].length + Number(fm[1]);
+      if (rxBuf.length < end) return; // rest of the file still on its way
+      onFileFrame(rxBuf.subarray(0, end));
+      rxBuf = rxBuf.subarray(end);
+      continue;
+    }
+    const pm = /^(\d{1,6}) /.exec(head);
+    if (pm) {
+      const n = utf8BytesForUnits(rxBuf, pm[0].length, Number(pm[1]));
+      if (n === -1) return;
+      const text = rxBuf.subarray(pm[0].length, pm[0].length + n).toString('utf8');
+      rxBuf = rxBuf.subarray(pm[0].length + n);
+      if (text.startsWith('\x01')) out('ACK  <', text.slice(1));
+      else out('CHAT <', JSON.stringify(text));
+      continue;
+    }
+    if (/^\d{0,9}$/.test(head)) return; // empty, or count digits without the " "/"#" yet
+    out('DATA < unframed, dropped:', JSON.stringify(rxBuf.toString('latin1').slice(0, 80)));
+    rxBuf = Buffer.alloc(0);
+    return;
+  }
+}
 
 // --------------------------------------------------------------- commands --
 
@@ -113,6 +189,7 @@ const HELP = [
   '  /send <path> --disc   send a file, then DISCONNECT right away on the command port',
   `  /gen <kb> <name>      create a ~<kb> KB test JSON file in ${TEST_DIR}`,
   '  /disc                 send DISCONNECT',
+  '  /ack on|off|nack      reply to received files with \\x01ACK (default), nothing, or \\x01NACK DECODE ERROR',
   '  /help                 this list',
 ];
 
@@ -235,6 +312,12 @@ function runCommand(line) {
     case '/send': return sendFile(args);
     case '/gen': return genFile(args);
     case '/disc': return sendCmd('DISCONNECT');
+    case '/ack': {
+      const mode = (args[0] || '').toLowerCase();
+      if (!['on', 'off', 'nack'].includes(mode)) return out(`usage: /ack on|off|nack (now ${ackMode})`);
+      ackMode = mode;
+      return out(`file replies: ${mode === 'on' ? '\\x01ACK' : mode === 'nack' ? '\\x01NACK DECODE ERROR' : 'none'}`);
+    }
     case '/help': return HELP.forEach((h) => console.log(h));
     default: return out(`unknown command ${word}; type /help`);
   }
@@ -250,9 +333,10 @@ process.stdin.on('data', (chunk) => {
   while ((i = inBuf.search(/[\r\n]/)) !== -1) {
     const text = inBuf.slice(0, i);
     inBuf = inBuf.slice(i + 1);
-    if (!text) continue;
-    if (text.startsWith('/')) {
-      try { runCommand(text); } catch (err) { out(`ERR  ${err.message}`); }
+    const trimmed = text.trim(); // " /send x" is still a command; chat is sent as typed
+    if (!trimmed) continue;
+    if (trimmed.startsWith('/')) {
+      try { runCommand(trimmed); } catch (err) { out(`ERR  ${err.message}`); }
       continue;
     }
     const frame = `${Buffer.byteLength(text, 'utf8')} ${text}`;

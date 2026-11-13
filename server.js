@@ -53,10 +53,19 @@ const VARA_MODES = ['VARA HF', 'VARA FM', 'VARA SAT'];
 const MODEM_CHOICES = ['auto', 'VARA FM', 'VardeFM'];
 // What each modem's host interface supports. VardeFM has no KISS port, answers
 // WRONG to LISTEN CQ and CONNECT … VIA, and doesn't implement CQFRAME.
+// ackInSession: received files are confirmed over the ARQ link itself
+// (\x01ACK / \x01NACK, see "in-session file confirmation") instead of a KISS
+// broadcast. Only on VardeFM, where every peer runs this app.
 const MODEM_CAPS = {
-  'VARA FM': { kiss: true, listenCq: true, cqframe: true, via: true },
-  VardeFM: { kiss: false, listenCq: false, cqframe: false, via: false },
+  'VARA FM': { kiss: true, listenCq: true, cqframe: true, via: true, ackInSession: false },
+  VardeFM: { kiss: false, listenCq: false, cqframe: false, via: false, ackInSession: true },
 };
+// In-session confirmation (VardeFM): how long a sender waits for the
+// receiver's \x01ACK/\x01NACK after the file has left the modem buffer, and how
+// long a receiver with auto-disconnect on waits after its ACK before
+// disconnecting itself (normally the sender disconnects first).
+const CONFIRM_TIMEOUT_MS = 30000;
+const RX_AUTO_DISCONNECT_FALLBACK_MS = 15000;
 // Must match FONT_SIZES / THEMES in public/app.js.
 const FONT_SIZES = [10, 11, 12, 14, 16, 18, 20];
 const COLOR_THEMES = ['black', 'white', 'dark-green', 'dark-blue', 'solarized-dark', 'monokai', 'dracula', 'nord', 'gruvbox-dark', 'custom'];
@@ -809,6 +818,7 @@ function flushPartial() {
     debug(`framed message shorter than its count (${pm[1]}); showing what arrived`);
     text = text.slice(pm[0].length);
   }
+  if (text.startsWith('\x01')) { debug(`CTRL < incomplete control message dropped: ${JSON.stringify(text)}`); return; }
   if (text.trim()) addLog('rx', text.replace(/[\r\n]+$/, ''), { peer: state.peer });
 }
 
@@ -917,6 +927,7 @@ function onDataData(chunk) {
       if (n === -1) break; // rest of the message still on its way
       const text = dataBuf.subarray(start, start + n).toString('utf8');
       dataBuf = dataBuf.subarray(start + n);
+      if (text.startsWith('\x01')) { onControlMessage(text.slice(1)); continue; } // never shown as chat
       const shown = text.replace(/[\r\n]+$/, '');
       if (shown.trim()) addLog('rx', shown, { peer: state.peer });
       continue;
@@ -1026,22 +1037,43 @@ function finishRxFile() {
   } catch (err) {
     debug(`file decode failed: ${err.message}; first bytes: ${Buffer.concat(f.chunks).subarray(0, 32).toString('hex')}`);
     addLog('sys', `Received a file (${fmtBytes(f.size)}) but could not decode it: ${err.message}`);
-    if (state.peer) sendFileAck('NACK', state.peer, `(${fmtBytes(f.size)} compressed)`, 'DECODE ERROR');
+    if (inSessionAck()) sendControl(`NACK DECODE ERROR ${partialFileName(f)}`);
+    else if (state.peer) sendFileAck('NACK', state.peer, `(${fmtBytes(f.size)} compressed)`, 'DECODE ERROR');
     return;
   }
 
   const isJson = path.extname(name).toLowerCase() === '.json';
+  let dest;
   try {
     fs.mkdirSync(settings.downloadDir, { recursive: true });
-    const dest = uniquePath(settings.downloadDir, name);
+    dest = uniquePath(settings.downloadDir, name);
     fs.writeFileSync(dest, content);
-    addLog('sys', `Received file ${name} (${fmtBytes(content.length)}), saved to ${dest}`, { file: dest });
   } catch (err) {
     addLog('sys', `Received file ${name} but could not save it: ${err.message}`);
-    if (isJson && state.peer) sendFileAck('NACK', state.peer, name, 'SAVE FAILED');
+    if (inSessionAck()) sendControl(`NACK SAVE FAILED ${name}`);
+    else if (isJson && state.peer) sendFileAck('NACK', state.peer, name, 'SAVE FAILED');
     return;
   }
 
+  if (inSessionAck()) {
+    // The sender waits for this and drives the disconnect (see onControlMessage).
+    const sent = sendControl(`ACK ${crc32Hex(content)} ${content.length} ${name}`);
+    debug(`file "${name}" saved to ${dest}`);
+    addLog('sys', `Received file ${name} (${fmtBytes(content.length)}) from ${state.peer || 'peer'}, `
+      + `${sent ? 'confirmation sent' : 'confirmation NOT sent (link down)'}`, { file: dest });
+    if (sent && settings.autoDisconnectAfterFile) {
+      clearTimeout(rxAutoDisconnectTimer);
+      rxAutoDisconnectTimer = setTimeout(() => {
+        if (state.session !== 'connected') return;
+        addLog('sys', 'Disconnecting automatically after file transfer (the sender did not disconnect)');
+        varaSend('DISCONNECT');
+        setState({ session: 'disconnecting' });
+      }, RX_AUTO_DISCONNECT_FALLBACK_MS);
+    }
+    return;
+  }
+
+  addLog('sys', `Received file ${name} (${fmtBytes(content.length)}), saved to ${dest}`, { file: dest });
   if (isJson && state.peer) sendFileAck('ACK', state.peer, name, null);
 
   if (settings.autoDisconnectAfterFile && state.session === 'connected') {
@@ -1083,16 +1115,108 @@ function finishTxFile() {
   clearTimeout(f.fallback);
   txFile = null;
   setState({ transfer: null });
-  addLog('sys', `File ${f.name} sent (${fmtBytes(f.origSize ?? f.size)})`);
-
-  if (settings.autoDisconnectAfterFile && state.session === 'connected') {
-    addLog('sys', 'Disconnecting automatically after file transfer');
-    varaSend('DISCONNECT');
-    setState({ session: 'disconnecting' });
+  if (inSessionAck()) {
+    addLog('sys', `File ${f.name} sent (${fmtBytes(f.origSize ?? f.size)}), waiting for confirmation from ${state.peer || 'peer'}…`);
+    const e = { name: f.name, crc: f.crc, size: f.origSize, peer: state.peer || 'peer' };
+    e.timer = setTimeout(() => {
+      awaitingConfirm = awaitingConfirm.filter((x) => x !== e);
+      debug(`CTRL: no confirmation for "${e.name}" within ${CONFIRM_TIMEOUT_MS / 1000} s`);
+      addLog('sys', `? ${e.name}: no confirmation from ${e.peer}`);
+      autoDisconnectAfterSend();
+    }, CONFIRM_TIMEOUT_MS);
+    awaitingConfirm.push(e);
+    return;
   }
+  addLog('sys', `File ${f.name} sent (${fmtBytes(f.origSize ?? f.size)})`);
+  autoDisconnectAfterSend();
+}
+
+function autoDisconnectAfterSend() {
+  if (!settings.autoDisconnectAfterFile || state.session !== 'connected') return;
+  if (txFile || awaitingConfirm.length) return; // another file is still in flight
+  addLog('sys', 'Disconnecting automatically after file transfer');
+  varaSend('DISCONNECT');
+  setState({ session: 'disconnecting' });
+}
+
+// ------------------------------------------- in-session file confirmation --
+//
+// VardeFM only (MODEM_CAPS.ackInSession). The receiver of a file answers over
+// the same ARQ link, as an ordinary chat-framed message whose text starts with
+// \x01 (never shown as chat):
+//   \x01ACK <crc32hex> <size> <filename>     crc32/size of the ORIGINAL bytes
+//   \x01NACK <reason> <filename>             reason: DECODE ERROR | SAVE FAILED
+// The sender keeps each fully sent file in awaitingConfirm until its ACK/NACK
+// arrives, CONFIRM_TIMEOUT_MS passes, or the link ends (abortTransfers).
+
+let awaitingConfirm = []; // { name, crc, size, peer, timer }, oldest first
+let rxAutoDisconnectTimer = null;
+
+function inSessionAck() { return !!modemCaps().ackInSession; }
+
+function crc32Hex(buf) { return zlib.crc32(buf).toString(16).padStart(8, '0'); }
+
+function sendControl(text) {
+  if (!dataSock) { debug(`CTRL > not sent (no data link): ${text}`); return false; }
+  debug(`CTRL > ${text}`);
+  sendLine(`\x01${text}`);
+  return true;
+}
+
+// The awaiting entry for `name`. Our own BUFFER 0 can come after the
+// receiver's reply, so a reply for the file still marked as sending first
+// completes that send.
+function takeAwaiting(name, { oldestIfNoMatch = false } = {}) {
+  const find = () => {
+    const i = awaitingConfirm.findIndex((e) => e.name === name);
+    return i !== -1 || !oldestIfNoMatch ? i : (awaitingConfirm.length ? 0 : -1);
+  };
+  let i = find();
+  if (i === -1 && txFile && (txFile.name === name || oldestIfNoMatch)) { finishTxFile(); i = find(); }
+  if (i === -1) return null;
+  const [e] = awaitingConfirm.splice(i, 1);
+  clearTimeout(e.timer);
+  return e;
+}
+
+function onControlMessage(text) {
+  debug(`CTRL < ${text}`);
+  const hhmm = () => { const d = new Date(); return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`; };
+
+  let m = /^ACK ([0-9a-f]{1,8}) (\d+) (.+)$/i.exec(text);
+  if (m) {
+    const e = takeAwaiting(m[3]);
+    if (!e) return debug(`CTRL: ACK for "${m[3]}", which is not awaiting confirmation; ignored`);
+    if (parseInt(m[1], 16) === e.crc && Number(m[2]) === e.size) {
+      addLog('sys', `✓ Delivered: ${e.name}, confirmed by ${e.peer} at ${hhmm()}`);
+      autoDisconnectAfterSend();
+    } else {
+      debug(`CTRL: "${e.name}" sent crc ${e.crc.toString(16).padStart(8, '0')} size ${e.size}; peer has crc ${m[1]} size ${m[2]}`);
+      addLog('sys', `✗ ${e.name}: ${e.peer} received a different file (checksum mismatch)`);
+    }
+    return undefined;
+  }
+
+  m = /^NACK (DECODE ERROR|SAVE FAILED|\S+) (.+)$/.exec(text);
+  if (m) {
+    // A file that failed to decode may not have a readable name: ARQ delivers
+    // in order, so it is then the oldest file awaiting confirmation.
+    const e = takeAwaiting(m[2], { oldestIfNoMatch: true });
+    if (!e) return debug(`CTRL: NACK for "${m[2]}", which is not awaiting confirmation; ignored`);
+    addLog('sys', `✗ ${e.name} rejected by ${e.peer}: ${m[1]}`); // stays connected so it can be resent
+    return undefined;
+  }
+
+  return debug('CTRL: unknown control message; ignored');
 }
 
 function abortTransfers(reason, { sendNack = true } = {}) {
+  clearTimeout(rxAutoDisconnectTimer);
+  for (const e of awaitingConfirm) {
+    clearTimeout(e.timer);
+    addLog('sys', `? ${e.name}: no confirmation (link lost)`);
+  }
+  awaitingConfirm = [];
   if (txFile) {
     clearTimeout(txFile.fallback);
     addLog('sys', `File ${txFile.name} not completed: ${reason}`);
@@ -1637,7 +1761,7 @@ const routes = {
     dataSock.write(frame);
 
     // size = bytes on the wire (what VARA's BUFFER counts down); origSize for display.
-    txFile = { name: safeName, size: frame.length, origSize: data.length, sawBuffer: false };
+    txFile = { name: safeName, size: frame.length, origSize: data.length, crc: zlib.crc32(data), sawBuffer: false };
     // Should VARA never report its buffer filling (tiny file drained between
     // reports), don't leave the transfer hanging forever.
     txFile.fallback = setTimeout(() => { if (txFile && !txFile.sawBuffer && state.buffer === 0) finishTxFile(); }, 15000);
