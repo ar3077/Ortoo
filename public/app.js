@@ -1055,8 +1055,8 @@ function matchForm(registry, data, fileName) {
     && new RegExp(`(^|[_\\s.$-])${f.token.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}([_\\s.-]|$)`, 'i').test(fileName)) || null;
 }
 
-function addViewBanner(text, kind = 'warn') {
-  const b = Object.assign(document.createElement('div'), { className: `view-banner ${kind}`, textContent: text });
+function addViewBanner(text) {
+  const b = Object.assign(document.createElement('div'), { className: 'view-banner warn', textContent: text });
   $('view-banners').append(b);
 }
 
@@ -1141,7 +1141,8 @@ window.addEventListener('message', (e) => {
   } else if (m.type === 'imported') {
     viewFrame.el.dataset.imported = '1';
   } else if (m.type === 'alert') {
-    addViewBanner(`Form message: ${String(m.text).slice(0, 300)}`, 'info');
+    // Not shown: anyone on the air could put text here. Debug log only.
+    api('/api/forms/alert', { text: String(m.text).slice(0, 300), file: viewFrame.name }).catch(() => {});
   }
 });
 

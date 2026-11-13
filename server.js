@@ -2004,6 +2004,15 @@ const routes = {
   // Forms viewer registry (forms/forms.json): which form shows which JSON.
   'GET /api/forms': (req, res) => sendJson(res, 200, formsRegistry().map(({ form, name, file, version, token }) => ({ form, name, file, version, token }))),
 
+  // alert() from a form frame: debug log only. The text comes from the
+  // (untrusted) received file's page, so it is never shown in the UI.
+  'POST /api/forms/alert': async (req, res) => {
+    const { text, file } = await readBody(req);
+    const clean = (s, n) => String(s ?? '').replace(/[\x00-\x1f\x7f]+/g, ' ').slice(0, n);
+    debug(`form alert (${clean(file, 120)}): ${clean(text, 300)}`);
+    sendJson(res, 200, { ok: true });
+  },
+
   // Explorer with the received file selected. Only paths recorded in the
   // Deliveries list are opened; the path reaches PowerShell in an environment
   // variable, like the folder picker, so it can't inject code.

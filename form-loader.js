@@ -17,7 +17,8 @@
 
   const post = (msg) => window.parent.postMessage({ ortooForm: 1, ...msg }, '*');
 
-  // 4. Dialogs become a banner in Ortoo instead of popping up.
+  // 4. Dialogs don't pop up; alerts go to Ortoo, which only writes them to
+  //    the debug log (the text is the received file's, so it isn't shown).
   window.alert = (m) => post({ type: 'alert', text: String(m) });
   window.confirm = () => false;
   window.prompt = () => null;
