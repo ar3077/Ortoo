@@ -43,12 +43,8 @@
         <button type="button" class="dl-close" id="dl-close" title="Hide Deliveries" aria-label="Hide Deliveries">×</button>
       </header>
       <div class="dl-scroll">
-        <table class="dl-table">
-          <thead>
-            <tr><th>Time</th><th></th><th>Peer</th><th>File</th><th class="num">Size</th><th>Status</th><th></th></tr>
-          </thead>
-          <tbody id="dl-body"></tbody>
-        </table>
+        <!-- Two lines per file: time · direction · peer · status / file name · size · actions (app.js renderDelivery) -->
+        <ol class="dl-list" id="dl-body"></ol>
         <p class="dl-empty" id="dl-empty">No files sent or received today.</p>
       </div>
     </aside>

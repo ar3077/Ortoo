@@ -17,5 +17,5 @@
   "customBg": "#000000",
   "customText": "#ffffff",
   "showDeliveries": true,
-  "deliveriesWidth": 420
+  "deliveriesWidthPct": 35
 }

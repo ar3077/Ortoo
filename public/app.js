@@ -474,8 +474,9 @@ function connectEvents() {
     ui.screen.replaceChildren();
     data.log.forEach(appendLine);
     deliveries = new Map((data.deliveries || []).map((d) => [d.id, d]));
-    renderDeliveries();
+    migrateDeliveriesWidth();
     applyDeliveriesLayout();
+    renderDeliveries();
     renderState();
     ui.screen.scrollTop = ui.screen.scrollHeight;
     loadHeard(); // (re)sync after a reconnect: 'heard' events may have been missed
@@ -936,40 +937,79 @@ function fileLink(name, id) {
   return a;
 }
 
+// Our file names start with a timestamp ("$2026-10-31_$09_36_56_UTC_",
+// "20261031_1554_UTC_", "20261031 "); when a name doesn't fit, that is
+// what goes, so the distinctive part stays visible.
+const NAME_TIMESTAMP_RE = /^\$?\d{4}-?\d{2}-?\d{2}(?:[_\s]+\$?\d{2}[_:]?\d{2}(?:[_:]?\d{2})?)?(?:[_\s]*UTC)?[_\s-]+/i;
+function shortName(name) {
+  const rest = name.replace(NAME_TIMESTAMP_RE, '');
+  return rest && rest !== name && !/^\.[^.]*$/.test(rest) ? rest : name;
+}
+// Full name if it fits on its line, else without the timestamp (wrapping if
+// even that is too long). Re-checked when the panel is resized.
+function fitName(el) {
+  const full = el.dataset.full;
+  el.textContent = full;
+  el.classList.remove('wrap');
+  if (el.scrollWidth > el.clientWidth + 1) {
+    const short = shortName(full);
+    el.textContent = short;
+    if (el.scrollWidth > el.clientWidth + 1) {
+      // Wrap after _ - . or space (names have no other break points).
+      const parts = short.split(/(?<=[_\-.\s])/);
+      el.replaceChildren(...parts.flatMap((p, i) => (i ? [document.createElement('wbr'), p] : [p])));
+      el.classList.add('wrap');
+    }
+  }
+}
+
+const DL_TONES = new Set(['ok', 'fail', 'warn']);
+
 function renderDelivery(d) {
-  let tr = dlBody.querySelector(`tr[data-id="${CSS.escape(d.id)}"]`);
-  if (!tr) {
-    tr = document.createElement('tr');
-    tr.dataset.id = d.id;
+  let li = dlBody.querySelector(`li[data-id="${CSS.escape(d.id)}"]`);
+  if (!li) {
+    li = document.createElement('li');
+    li.className = 'dl-row';
+    li.dataset.id = d.id;
     // Newest first: insert before the first row that is older.
     const next = [...dlBody.children].find((r) => (deliveries.get(r.dataset.id) || {}).ts < d.ts);
-    dlBody.insertBefore(tr, next || null);
+    dlBody.insertBefore(li, next || null);
   }
-  const cell = (cls, content) => {
-    const td = document.createElement('td');
-    td.className = cls;
-    if (content instanceof Node) td.append(content); else td.textContent = content ?? '';
-    return td;
-  };
-  const file = cell('file', d.path ? fileLink(d.name, d.id) : d.name);
-  file.title = d.path ? `${d.name}\n${d.path}` : d.name;
-  const act = cell('act', '');
-  if (d.dir === 'rx' && d.path) {
+  const span = (cls, text) => Object.assign(document.createElement('span'), { className: cls, textContent: text ?? '' });
+
+  // Line 1: time · direction · peer · status (status always shown, coloured).
+  const l1 = Object.assign(document.createElement('div'), { className: 'dl-l1' });
+  l1.append(
+    span('time', fmtClock(d.ts)),
+    span('dir', d.dir === 'tx' ? '↑ Sent' : '↓ Received'),
+    span('peer', d.peer || ''),
+    span(`status tone-${DL_TONES.has(d.tone) ? d.tone : 'pending'}`, d.text),
+  );
+
+  // Line 2: file name · size · actions.
+  const l2 = Object.assign(document.createElement('div'), { className: 'dl-l2' });
+  const name = d.path ? fileLink(d.name, d.id) : span('file-plain', d.name);
+  name.classList.add('dl-name');
+  name.dataset.full = d.name;
+  name.title = d.path ? `${d.name}\n${d.path}\nClick to view`
+    : d.dir === 'tx' ? `${d.name}\nNo saved copy (sent before this version)` : d.name;
+  const act = span('act', '');
+  if (d.path) {
     const b = Object.assign(document.createElement('button'), { type: 'button', textContent: 'Open folder', title: d.path });
     b.addEventListener('click', () => openFolder(d.id));
     act.append(b);
   }
-  tr.replaceChildren(
-    cell('time', fmtClock(d.ts)),
-    cell(`dir ${d.dir}`, d.dir === 'tx' ? '↑ Sent' : '↓ Received'),
-    cell('peer', d.peer || ''),
-    file,
-    cell('num', d.size == null ? '' : fmtBytes(d.size)),
-    cell(`status tone-${d.tone || 'pending'}`, d.text),
-    act,
-  );
+  l2.append(name, span('size', d.size == null ? '' : fmtBytes(d.size)), act);
+
+  li.replaceChildren(l1, l2);
+  if (!dlPanel.hidden) fitName(name);
   renderDeliverySummary();
 }
+
+function fitAllNames() {
+  if (!dlPanel.hidden) dlBody.querySelectorAll('.dl-name').forEach(fitName);
+}
+new ResizeObserver(fitAllNames).observe(dlPanel);
 
 function renderDeliveries() {
   dlBody.replaceChildren();
@@ -986,14 +1026,27 @@ function renderDeliverySummary() {
   $('dl-empty').hidden = all.length > 0;
 }
 
-// Shown/hidden and width come from settings.json (showDeliveries, deliveriesWidth).
+// Shown/hidden and width come from settings.json (showDeliveries,
+// deliveriesWidthPct: % of the window, so it follows window resizes).
+const DL_DEFAULT_PCT = 35;
 function applyDeliveriesLayout() {
   const show = !!settings.showDeliveries;
   dlPanel.hidden = !show;
   dlSplitter.hidden = !show;
   $('m-deliveries').classList.toggle('active', show);
   $('m-deliveries').setAttribute('aria-pressed', String(show));
-  if (settings.deliveriesWidth && !dlSplitter.classList.contains('dragging')) dlPanel.style.width = `${settings.deliveriesWidth}px`;
+  if (!dlSplitter.classList.contains('dragging')) dlPanel.style.width = `${Number(settings.deliveriesWidthPct) || DL_DEFAULT_PCT}%`;
+  fitAllNames();
+}
+
+// Once: no percentage saved yet. Older versions saved a pixel width; keep it
+// if it is at least 30% of the window, else start at 35%.
+function migrateDeliveriesWidth() {
+  if (settings.deliveriesWidthPct != null) return;
+  const px = Number(settings.deliveriesWidth);
+  const pct = px && px / window.innerWidth >= 0.30 ? Math.round((px / window.innerWidth) * 1000) / 10 : DL_DEFAULT_PCT;
+  settings = { ...settings, deliveriesWidthPct: pct };
+  api('/api/settings', { deliveriesWidthPct: pct }).catch((err) => toast(`Could not save: ${err.message}`));
 }
 
 function setDeliveriesShown(show) {
@@ -1005,7 +1058,7 @@ function setDeliveriesShown(show) {
 $('m-deliveries').addEventListener('click', () => setDeliveriesShown(!settings.showDeliveries));
 $('dl-close').addEventListener('click', () => setDeliveriesShown(false));
 
-// Drag the splitter to resize; the width is saved when the drag ends.
+// Drag the splitter to resize; the width is saved (as % of the window) when the drag ends.
 dlSplitter.addEventListener('pointerdown', (e) => {
   e.preventDefault();
   dlSplitter.setPointerCapture(e.pointerId);
@@ -1016,9 +1069,10 @@ dlSplitter.addEventListener('pointerdown', (e) => {
   const up = () => {
     dlSplitter.removeEventListener('pointermove', move);
     dlSplitter.classList.remove('dragging');
-    const w = Math.round(dlPanel.getBoundingClientRect().width);
-    settings = { ...settings, deliveriesWidth: w };
-    api('/api/settings', { deliveriesWidth: w }).catch((err) => toast(`Could not save: ${err.message}`));
+    const pct = Math.round((dlPanel.getBoundingClientRect().width / window.innerWidth) * 1000) / 10;
+    settings = { ...settings, deliveriesWidthPct: pct };
+    applyDeliveriesLayout();
+    api('/api/settings', { deliveriesWidthPct: pct }).catch((err) => toast(`Could not save: ${err.message}`));
   };
   dlSplitter.addEventListener('pointermove', move);
   dlSplitter.addEventListener('pointerup', up, { once: true });
@@ -1212,7 +1266,7 @@ async function openView(id) {
   dlgView.classList.toggle('form-mode', !!form);
   $('view-print').hidden = !form;
   $('view-raw').hidden = data === null;
-  $('view-folder').hidden = !d || d.dir !== 'rx';
+  $('view-folder').hidden = !d || !d.path;
   $('view-folder').onclick = () => openFolder(id);
 
   if (form) showForm(form, v.text, v.name); else { viewFrame = null; $('view-form').replaceChildren(); }

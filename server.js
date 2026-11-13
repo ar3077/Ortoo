@@ -47,9 +47,11 @@ const DEFAULT_SETTINGS = {
   recentPaths: [],        // [{ target, vias: [] }]
   // Broadcast dialog → Via 1 / Via 2 (also the digipeater path for CQ)
   broadcastVias: [],      // up to 2 callsigns
-  // Deliveries panel (menu bar → Deliveries): shown or not, and its width in px
+  // Deliveries panel (menu bar → Deliveries): shown or not, and its width in %
+  // of the window. null = not set yet: the client sets 35 (or converts the
+  // pixel width deliveriesWidth that older versions saved, if 30% or more).
   showDeliveries: false,
-  deliveriesWidth: 420,
+  deliveriesWidthPct: null,
 };
 
 const VARA_MODES = ['VARA HF', 'VARA FM', 'VARA SAT'];
@@ -78,8 +80,8 @@ const DISPLAY_KEYS = ['fontSize', 'colorTheme', 'customBg', 'customText'];
 // Defined here (not with the HTTP routes) because loadSettings() uses it at startup.
 const CALLSIGN_RE =/^[A-Z0-9]{3,7}(-\d{1,2})?$/i;
 // Settings saved without touching the modem (no MYCALL/LISTEN resend, no "Settings saved" line).
-const QUIET_KEYS = [...DISPLAY_KEYS, 'broadcastVias', 'showDeliveries', 'deliveriesWidth'];
-const DELIVERIES_WIDTH = { min: 240, max: 1200 };
+const QUIET_KEYS = [...DISPLAY_KEYS, 'broadcastVias', 'showDeliveries', 'deliveriesWidthPct'];
+const DELIVERIES_WIDTH_PCT = { min: 15, max: 70 };
 const MAX_BROADCAST_VIAS = 2;
 
 // ------------------------------------------------------- data-link framing --
@@ -991,6 +993,23 @@ function uniquePath(dir, name) {
   return candidate;
 }
 
+// Copy of a file Ortoo sends, in <downloadDir>Sent. Returns its path, or null
+// (with a warning in the display) if it could not be saved.
+function saveSentCopy(name, data) {
+  const dir = path.join(String(settings.downloadDir), 'Sent');
+  try {
+    fs.mkdirSync(dir, { recursive: true });
+    const dest = uniquePath(dir, name);
+    fs.writeFileSync(dest, data, { flag: 'wx' });
+    debug(`sent copy: ${dest}`);
+    return dest;
+  } catch (err) {
+    debug(`sent copy: could not save ${name} in ${dir}: ${err.message}`);
+    addLog('sys', `Warning: could not save a copy of ${name} in ${dir} (${err.code || err.message}); the file is still being sent`);
+    return null;
+  }
+}
+
 function fmtBytes(n) {
   if (n < 1024) return `${n} B`;
   if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
@@ -1867,11 +1886,13 @@ const routes = {
     debugData('>', frame);
     dataSock.write(frame);
 
-    // Where the sent file lives, for the quick view (Electron only; a browser
-    // never reveals it). Kept only if that file really holds these bytes, so
-    // the view can't be pointed at some other file.
-    let localPath = null;
-    try {
+    // An exact copy of the sent bytes in <downloadDir>Sent (same duplicate
+    // naming as received files), for the quick view and Open folder. A copy
+    // that can't be saved doesn't stop the send.
+    let localPath = saveSentCopy(safeName, data);
+    // Fallback: the original's path as Electron reported it, kept only if that
+    // file really holds these bytes, so the view can't be pointed elsewhere.
+    if (!localPath) try {
       const claimed = decodeURIComponent(req.headers['x-filepath'] || '');
       if (claimed && path.isAbsolute(claimed) && fs.statSync(claimed).size === data.length
         && zlib.crc32(fs.readFileSync(claimed)) === zlib.crc32(data)) localPath = claimed;
@@ -1946,10 +1967,10 @@ const routes = {
     }
     if (body.broadcastVias !== undefined) next.broadcastVias = cleanVias(body.broadcastVias);
     if (body.showDeliveries !== undefined) next.showDeliveries = Boolean(body.showDeliveries);
-    if (body.deliveriesWidth !== undefined) {
-      const n = Math.round(Number(body.deliveriesWidth));
+    if (body.deliveriesWidthPct !== undefined) {
+      const n = Math.round(Number(body.deliveriesWidthPct) * 10) / 10;
       if (!Number.isFinite(n)) return sendJson(res, 400, { error: 'Invalid Deliveries width' });
-      next.deliveriesWidth = Math.min(DELIVERIES_WIDTH.max, Math.max(DELIVERIES_WIDTH.min, n));
+      next.deliveriesWidthPct = Math.min(DELIVERIES_WIDTH_PCT.max, Math.max(DELIVERIES_WIDTH_PCT.min, n));
     }
 
     // Font size / colour / Broadcast Vias don't affect the modem: save, but leave it alone.

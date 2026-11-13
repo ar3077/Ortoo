@@ -117,7 +117,7 @@ button, input { font: inherit; color: inherit; }
   --scr-muted: color-mix(in srgb, var(--scr-text) 55%, var(--scr-bg));
   --scr-faint: color-mix(in srgb, var(--scr-text) 22%, var(--scr-bg));
   flex: none;
-  width: 420px;
+  width: 35%;            /* app.js: settings.deliveriesWidthPct */
   min-width: 240px;
   max-width: 70%;
   display: flex;
@@ -142,26 +142,28 @@ button, input { font: inherit; color: inherit; }
 .dl-scroll::-webkit-scrollbar { width: 12px; height: 12px; }
 .dl-scroll::-webkit-scrollbar-track, .dl-scroll::-webkit-scrollbar-corner { background: var(--scr-bg); }
 .dl-scroll::-webkit-scrollbar-thumb { background: var(--scr-faint); border: 3px solid var(--scr-bg); border-radius: 6px; }
-.dl-table { width: 100%; border-collapse: collapse; }
-.dl-table th {
-  position: sticky; top: 0;
-  background: var(--scr-bg);
-  text-align: left; font-weight: 600; color: var(--scr-muted);
-  padding: 3px 6px; border-bottom: 1px solid var(--scr-faint);
-  font-family: "Segoe UI", system-ui, sans-serif;
-}
-.dl-table td { padding: 3px 6px; border-bottom: 1px solid color-mix(in srgb, var(--scr-text) 10%, var(--scr-bg)); white-space: nowrap; vertical-align: top; }
-.dl-table .num { text-align: right; }
-.dl-table td.time, .dl-table td.dir { color: var(--scr-muted); }
-.dl-table td.dir.tx { color: var(--scr-tx); }
-.dl-table td.dir.rx { color: var(--scr-rx); }
-.dl-table td.file { max-width: 16em; overflow: hidden; text-overflow: ellipsis; }
-.dl-table td.status { white-space: normal; min-width: 11em; }
-.dl-table td.status.tone-ok { color: var(--scr-ok); font-weight: 700; }
-.dl-table td.status.tone-fail { color: var(--scr-fail); font-weight: 700; }
-.dl-table td.status.tone-warn { color: var(--scr-warn); font-weight: 700; }
-.dl-table td.status.tone-pending { color: var(--scr-muted); }
-.dl-table td.act button {
+/* One file per row, two lines:
+     time · direction · peer · STATUS
+     file name · size · actions
+   Only the status is coloured (green ✓ / red ✗ / amber ? / grey in progress). */
+.dl-list { list-style: none; margin: 0; padding: 0; }
+.dl-row { padding: 4px 8px 5px 10px; border-bottom: 1px solid color-mix(in srgb, var(--scr-text) 10%, var(--scr-bg)); }
+.dl-l1, .dl-l2 { display: flex; align-items: baseline; gap: 10px; min-width: 0; }
+.dl-l1 .time, .dl-l1 .dir, .dl-l1 .peer { flex: none; white-space: nowrap; }
+.dl-l1 .time, .dl-l1 .dir { color: var(--scr-muted); }
+.dl-l1 .status { flex: 1; min-width: 6em; }
+.dl-l1 .status.tone-ok { color: var(--scr-ok); font-weight: 700; }
+.dl-l1 .status.tone-fail { color: var(--scr-fail); font-weight: 700; }
+.dl-l1 .status.tone-warn { color: var(--scr-warn); font-weight: 700; }
+.dl-l1 .status.tone-pending { color: var(--scr-muted); }
+.dl-l2 { margin-top: 1px; }
+/* app.js fitName: full name if it fits, else without its leading timestamp,
+   wrapping (.wrap) only if even that is too long. */
+.dl-l2 .dl-name { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; }
+.dl-l2 .dl-name.wrap { white-space: normal; overflow-wrap: break-word; }
+.dl-l2 .size { flex: none; color: var(--scr-muted); white-space: nowrap; }
+.dl-l2 .act { flex: none; }
+.dl-l2 .act button {
   background: none;
   border: 1px solid var(--scr-faint);
   border-radius: 3px;
@@ -170,7 +172,7 @@ button, input { font: inherit; color: inherit; }
   font: inherit;
   cursor: pointer;
 }
-.dl-table td.act button:hover { border-color: var(--scr-muted); }
+.dl-l2 .act button:hover { border-color: var(--scr-muted); }
 .dl-empty { margin: 10px; color: var(--scr-muted); font-family: "Segoe UI", system-ui, sans-serif; }
 
 /* ------------------------------------------------------- quick view -- */
