@@ -29,10 +29,30 @@
     <button role="menuitem" id="m-stop" title="Abort the current link or call">Stop</button>
     <button role="menuitem" id="m-clear" title="Clear the message display">Clear</button>
     <button role="menuitem" id="m-sendfile" title="Send a file to the connected station">Send File</button>
+    <button role="menuitem" id="m-deliveries" aria-pressed="false" title="Show or hide the list of files sent and received">Deliveries</button>
     <button role="menuitem" id="m-help">Help</button>
   </nav>
 
-  <main id="screen" class="screen" aria-live="polite"></main>
+  <div class="workarea">
+    <main id="screen" class="screen" aria-live="polite"></main>
+    <div class="splitter" id="dl-splitter" role="separator" aria-orientation="vertical" aria-label="Resize Deliveries" title="Drag to resize" hidden></div>
+    <aside class="deliveries" id="deliveries" aria-label="Deliveries" hidden>
+      <header class="dl-head">
+        <span class="dl-title">Deliveries</span>
+        <span class="dl-summary" id="dl-summary"></span>
+        <button type="button" class="dl-close" id="dl-close" title="Hide Deliveries" aria-label="Hide Deliveries">×</button>
+      </header>
+      <div class="dl-scroll">
+        <table class="dl-table">
+          <thead>
+            <tr><th>Time</th><th></th><th>Peer</th><th>File</th><th class="num">Size</th><th>Status</th><th></th></tr>
+          </thead>
+          <tbody id="dl-body"></tbody>
+        </table>
+        <p class="dl-empty" id="dl-empty">No files sent or received today.</p>
+      </div>
+    </aside>
+  </div>
 
   <form id="form-send" class="inputbar">
     <input id="message" autocomplete="off" spellcheck="false" placeholder="" disabled aria-label="Message">
@@ -245,6 +265,19 @@
       <p>Type in the bar at the bottom and press <kbd>Enter</kbd> to send while connected.</p>
       <p class="note">Status bar: left dot is <span class="c-tx">red</span> while transmitting and <span class="c-rx">green</span> while the channel is busy. Right dot is <span class="c-rx">green</span> when the modem is linked, <span class="c-warn">amber</span> while connecting and <span class="c-tx">red</span> when offline.</p>
       <div class="buttons"><button type="button" class="primary" data-close>Close</button></div>
+    </div>
+  </dialog>
+
+  <!-- File quick view (received files, and sent files whose path is known) -->
+  <dialog id="dlg-view" class="view">
+    <div class="view-wrap">
+      <h2 id="view-title">File</h2>
+      <p class="hint" id="view-meta"></p>
+      <pre class="view-body" id="view-body"></pre>
+      <div class="buttons">
+        <button type="button" id="view-folder">Open folder</button>
+        <button type="button" class="primary" data-close>Close</button>
+      </div>
     </div>
   </dialog>
 

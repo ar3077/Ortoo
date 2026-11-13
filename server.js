@@ -12,6 +12,7 @@ const fs = require('fs');
 const path = require('path');
 const { execFile } = require('child_process');
 const zlib = require('zlib');
+const { createDeliveries } = require('./deliveries');
 
 // ---------------------------------------------------------------- settings --
 
@@ -46,6 +47,9 @@ const DEFAULT_SETTINGS = {
   recentPaths: [],        // [{ target, vias: [] }]
   // Broadcast dialog → Via 1 / Via 2 (also the digipeater path for CQ)
   broadcastVias: [],      // up to 2 callsigns
+  // Deliveries panel (menu bar → Deliveries): shown or not, and its width in px
+  showDeliveries: false,
+  deliveriesWidth: 420,
 };
 
 const VARA_MODES = ['VARA HF', 'VARA FM', 'VARA SAT'];
@@ -74,7 +78,8 @@ const DISPLAY_KEYS = ['fontSize', 'colorTheme', 'customBg', 'customText'];
 // Defined here (not with the HTTP routes) because loadSettings() uses it at startup.
 const CALLSIGN_RE =/^[A-Z0-9]{3,7}(-\d{1,2})?$/i;
 // Settings saved without touching the modem (no MYCALL/LISTEN resend, no "Settings saved" line).
-const QUIET_KEYS = [...DISPLAY_KEYS, 'broadcastVias'];
+const QUIET_KEYS = [...DISPLAY_KEYS, 'broadcastVias', 'showDeliveries', 'deliveriesWidth'];
+const DELIVERIES_WIDTH = { min: 240, max: 1200 };
 const MAX_BROADCAST_VIAS = 2;
 
 // ------------------------------------------------------- data-link framing --
@@ -294,6 +299,16 @@ function debug(msg) {
   console.log(line);
   try { fs.appendFileSync(DEBUG_LOG, line + '\r\n'); } catch { /* not fatal */ }
 }
+
+// Deliveries panel: every file sent/received and its confirmation status,
+// in deliveries-YYYY-MM-DD.json next to the debug log. Changes go to the
+// browser as 'delivery' events.
+const deliveries = createDeliveries({
+  dir: path.dirname(DEBUG_LOG),
+  onChange: (e) => broadcast('delivery', e),
+  log: debug,
+});
+const hhmm = () => { const d = new Date(); return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`; };
 
 const CONNECT_TIMEOUT_MS = 5000;
 const REPLY_TIMEOUT_MS = 5000;
@@ -860,6 +875,7 @@ function finishDrain(why) {
     const f = rxFile;
     rxFile = null;
     addLog('sys', `File ${partialFileName(f)} incomplete: received ${f.got} of ${f.size} bytes, discarded`);
+    deliveries.update(f.deliveryId, { name: partialFileName(f), status: 'incomplete' });
     if (d.peer) sendFileAck('NACK', d.peer, `(${fmtBytes(f.got)} of ${fmtBytes(f.size)})`, 'INCOMPLETE');
   }
   clearTimeout(partialTimer);
@@ -990,11 +1006,11 @@ function sendFileAck(type, peer, name, reason) {
   const msg = `${type} ${peer} ${name}${reason ? ` ${reason}` : ''} ${ts}`;
   if (!modemCaps().kiss) {
     debug(`${type} for ${name} not sent: ${modemName()} has no KISS port`);
-    return;
+    return false;
   }
   if (!kissReady()) {
     addLog('sys', `${type} for ${name} not sent: VARA KISS port is not connected`);
-    return;
+    return false;
   }
   try {
     // Long filenames can exceed one UI frame's info field; split like broadcasts do.
@@ -1005,15 +1021,17 @@ function sendFileAck(type, peer, name, reason) {
     }
   } catch (err) {
     addLog('sys', `${type} for ${name} not sent: ${err.message}`);
-    return;
+    return false;
   }
   addLog('tx', msg, { peer, via: 'broadcast' });
+  return true;
 }
 
 // The filename is inside the compressed payload, so it isn't known until the
 // whole file has arrived. `size` here is the compressed length on the wire.
 function startRxFile(size) {
-  rxFile = { name: 'incoming file', size, got: 0, chunks: [] };
+  const dl = deliveries.add({ dir: 'rx', peer: state.peer || null, name: 'incoming file', size: null, status: 'receiving' });
+  rxFile = { name: 'incoming file', size, got: 0, chunks: [], deliveryId: dl.id };
   debug(`file transfer starting: ${size} compressed bytes`);
   addLog('sys', `Receiving a file (${fmtBytes(size)} compressed) from ${state.peer || 'peer'}…`);
   if (size === 0) finishRxFile();
@@ -1037,8 +1055,11 @@ function finishRxFile() {
   } catch (err) {
     debug(`file decode failed: ${err.message}; first bytes: ${Buffer.concat(f.chunks).subarray(0, 32).toString('hex')}`);
     addLog('sys', `Received a file (${fmtBytes(f.size)}) but could not decode it: ${err.message}`);
-    if (inSessionAck()) sendControl(`NACK DECODE ERROR ${partialFileName(f)}`);
-    else if (state.peer) sendFileAck('NACK', state.peer, `(${fmtBytes(f.size)} compressed)`, 'DECODE ERROR');
+    const shownName = partialFileName(f);
+    let nacked;
+    if (inSessionAck()) nacked = sendControl(`NACK DECODE ERROR ${shownName}`);
+    else nacked = !!state.peer && sendFileAck('NACK', state.peer, `(${fmtBytes(f.size)} compressed)`, 'DECODE ERROR');
+    deliveries.update(f.deliveryId, { name: shownName, status: nacked ? 'nacked' : 'failed', reason: 'DECODE ERROR' });
     return;
   }
 
@@ -1050,16 +1071,22 @@ function finishRxFile() {
     fs.writeFileSync(dest, content);
   } catch (err) {
     addLog('sys', `Received file ${name} but could not save it: ${err.message}`);
-    if (inSessionAck()) sendControl(`NACK SAVE FAILED ${name}`);
-    else if (isJson && state.peer) sendFileAck('NACK', state.peer, name, 'SAVE FAILED');
+    let nacked = false;
+    if (inSessionAck()) nacked = sendControl(`NACK SAVE FAILED ${name}`);
+    else if (isJson && state.peer) nacked = sendFileAck('NACK', state.peer, name, 'SAVE FAILED');
+    deliveries.update(f.deliveryId, { name, size: content.length, status: nacked ? 'nacked' : 'failed', reason: 'SAVE FAILED' });
     return;
   }
 
+  // The display line carries the delivery id, so a click on the file name
+  // opens the quick view without parsing the text.
+  const fileRef = { file: dest, delivery: f.deliveryId, fileName: name };
   if (inSessionAck()) {
     // The sender waits for this and drives the disconnect (see onControlMessage).
     const sent = sendControl(`ACK ${crc32Hex(content)} ${content.length} ${name}`);
+    deliveries.update(f.deliveryId, { name, size: content.length, path: dest, status: sent ? 'saved' : 'savedunconfirmed' });
     addLog('sys', `Received file ${name} (${fmtBytes(content.length)}) from ${state.peer || 'peer'}, saved to ${dest}, `
-      + `${sent ? 'confirmation sent' : 'confirmation NOT sent (link down)'}`, { file: dest });
+      + `${sent ? 'confirmation sent' : 'confirmation NOT sent (link down)'}`, fileRef);
     if (sent && settings.autoDisconnectAfterFile) {
       clearTimeout(rxAutoDisconnectTimer);
       rxAutoDisconnectTimer = setTimeout(() => {
@@ -1072,8 +1099,10 @@ function finishRxFile() {
     return;
   }
 
-  addLog('sys', `Received file ${name} (${fmtBytes(content.length)}), saved to ${dest}`, { file: dest });
-  if (isJson && state.peer) sendFileAck('ACK', state.peer, name, null);
+  addLog('sys', `Received file ${name} (${fmtBytes(content.length)}), saved to ${dest}`, fileRef);
+  let status = 'savedplain'; // VARA FM acknowledges .json files only
+  if (isJson) status = state.peer && sendFileAck('ACK', state.peer, name, null) ? 'savedbroadcast' : 'savednokiss';
+  deliveries.update(f.deliveryId, { name, size: content.length, path: dest, status });
 
   if (settings.autoDisconnectAfterFile && state.session === 'connected') {
     addLog('sys', 'Disconnecting automatically after file transfer');
@@ -1116,17 +1145,20 @@ function finishTxFile() {
   setState({ transfer: null });
   if (inSessionAck()) {
     addLog('sys', `File ${f.name} sent (${fmtBytes(f.origSize ?? f.size)}), waiting for confirmation from ${state.peer || 'peer'}…`);
-    const e = { name: f.name, crc: f.crc, size: f.origSize, peer: state.peer || 'peer' };
+    const e = { name: f.name, crc: f.crc, size: f.origSize, peer: state.peer || 'peer', deliveryId: f.deliveryId };
     e.timer = setTimeout(() => {
       awaitingConfirm = awaitingConfirm.filter((x) => x !== e);
       debug(`CTRL: no confirmation for "${e.name}" within ${CONFIRM_TIMEOUT_MS / 1000} s`);
       addLog('sys', `? ${e.name}: no confirmation from ${e.peer}`, { tone: 'warn' });
+      deliveries.update(e.deliveryId, { status: 'noconfirm' });
       autoDisconnectAfterSend();
     }, CONFIRM_TIMEOUT_MS);
     awaitingConfirm.push(e);
+    deliveries.update(f.deliveryId, { status: 'awaiting' });
     return;
   }
   addLog('sys', `File ${f.name} sent (${fmtBytes(f.origSize ?? f.size)})`);
+  deliveries.update(f.deliveryId, { status: 'sentvara' });
   autoDisconnectAfterSend();
 }
 
@@ -1180,18 +1212,20 @@ function takeAwaiting(name, { oldestIfNoMatch = false } = {}) {
 
 function onControlMessage(text) {
   debug(`CTRL < ${text}`);
-  const hhmm = () => { const d = new Date(); return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`; };
 
   let m = /^ACK ([0-9a-f]{1,8}) (\d+) (.+)$/i.exec(text);
   if (m) {
     const e = takeAwaiting(m[3]);
     if (!e) return debug(`CTRL: ACK for "${m[3]}", which is not awaiting confirmation; ignored`);
     if (parseInt(m[1], 16) === e.crc && Number(m[2]) === e.size) {
-      addLog('sys', `✓ Delivered: ${e.name}, confirmed by ${e.peer} at ${hhmm()}`, { tone: 'ok' });
+      const at = hhmm();
+      addLog('sys', `✓ Delivered: ${e.name}, confirmed by ${e.peer} at ${at}`, { tone: 'ok' });
+      deliveries.update(e.deliveryId, { status: 'delivered', at });
       autoDisconnectAfterSend();
     } else {
       debug(`CTRL: "${e.name}" sent crc ${e.crc.toString(16).padStart(8, '0')} size ${e.size}; peer has crc ${m[1]} size ${m[2]}`);
       addLog('sys', `✗ ${e.name}: ${e.peer} received a different file (checksum mismatch)`, { tone: 'fail' });
+      deliveries.update(e.deliveryId, { status: 'mismatch' });
     }
     return undefined;
   }
@@ -1203,6 +1237,7 @@ function onControlMessage(text) {
     const e = takeAwaiting(m[2], { oldestIfNoMatch: true });
     if (!e) return debug(`CTRL: NACK for "${m[2]}", which is not awaiting confirmation; ignored`);
     addLog('sys', `✗ ${e.name} rejected by ${e.peer}: ${m[1]}`, { tone: 'fail' }); // stays connected so it can be resent
+    deliveries.update(e.deliveryId, { status: 'rejected', reason: m[1] });
     return undefined;
   }
 
@@ -1214,15 +1249,18 @@ function abortTransfers(reason, { sendNack = true } = {}) {
   for (const e of awaitingConfirm) {
     clearTimeout(e.timer);
     addLog('sys', `? ${e.name}: no confirmation (link lost)`, { tone: 'warn' });
+    deliveries.update(e.deliveryId, { status: 'linklost' });
   }
   awaitingConfirm = [];
   if (txFile) {
     clearTimeout(txFile.fallback);
     addLog('sys', `File ${txFile.name} not completed: ${reason}`);
+    deliveries.update(txFile.deliveryId, { status: 'notcompleted', reason });
     txFile = null;
   }
   if (rxFile) {
     addLog('sys', `Incoming file ${rxFile.name} incomplete (${fmtBytes(rxFile.got)} of ${fmtBytes(rxFile.size)}): ${reason}. Discarded.`);
+    deliveries.update(rxFile.deliveryId, { name: partialFileName(rxFile), status: 'incomplete' });
     if (sendNack && state.peer) sendFileAck('NACK', state.peer, `(${fmtBytes(rxFile.got)} of ${fmtBytes(rxFile.size)})`, 'INCOMPLETE');
     rxFile = null;
   }
@@ -1564,7 +1602,7 @@ const routes = {
       'Cache-Control': 'no-cache',
       Connection: 'keep-alive',
     });
-    res.write(`event: init\ndata: ${JSON.stringify({ state, log, settings, appName: APP_NAME })}\n\n`);
+    res.write(`event: init\ndata: ${JSON.stringify({ state, log, settings, appName: APP_NAME, deliveries: deliveries.list() })}\n\n`);
     clients.add(res);
     const ping = setInterval(() => res.write(': ping\n\n'), 25000);
     req.on('close', () => { clearInterval(ping); clients.delete(res); });
@@ -1759,8 +1797,19 @@ const routes = {
     debugData('>', frame);
     dataSock.write(frame);
 
+    // Where the sent file lives, for the quick view (Electron only; a browser
+    // never reveals it). Kept only if that file really holds these bytes, so
+    // the view can't be pointed at some other file.
+    let localPath = null;
+    try {
+      const claimed = decodeURIComponent(req.headers['x-filepath'] || '');
+      if (claimed && path.isAbsolute(claimed) && fs.statSync(claimed).size === data.length
+        && zlib.crc32(fs.readFileSync(claimed)) === zlib.crc32(data)) localPath = claimed;
+    } catch { /* unknown */ }
+
+    const dl = deliveries.add({ dir: 'tx', peer: state.peer, name: safeName, size: data.length, path: localPath, status: 'sending' });
     // size = bytes on the wire (what VARA's BUFFER counts down); origSize for display.
-    txFile = { name: safeName, size: frame.length, origSize: data.length, crc: zlib.crc32(data), sawBuffer: false };
+    txFile = { name: safeName, size: frame.length, origSize: data.length, crc: zlib.crc32(data), sawBuffer: false, deliveryId: dl.id };
     // Should VARA never report its buffer filling (tiny file drained between
     // reports), don't leave the transfer hanging forever.
     txFile.fallback = setTimeout(() => { if (txFile && !txFile.sawBuffer && state.buffer === 0) finishTxFile(); }, 15000);
@@ -1826,6 +1875,12 @@ const routes = {
       }
     }
     if (body.broadcastVias !== undefined) next.broadcastVias = cleanVias(body.broadcastVias);
+    if (body.showDeliveries !== undefined) next.showDeliveries = Boolean(body.showDeliveries);
+    if (body.deliveriesWidth !== undefined) {
+      const n = Math.round(Number(body.deliveriesWidth));
+      if (!Number.isFinite(n)) return sendJson(res, 400, { error: 'Invalid Deliveries width' });
+      next.deliveriesWidth = Math.min(DELIVERIES_WIDTH.max, Math.max(DELIVERIES_WIDTH.min, n));
+    }
 
     // Font size / colour / Broadcast Vias don't affect the modem: save, but leave it alone.
     if (Object.keys(body).every((k) => QUIET_KEYS.includes(k))) {
@@ -1878,7 +1933,60 @@ const routes = {
     broadcast('clear', {});
     sendJson(res, 200, { ok: true });
   },
+
+  // ------------------------------------------------- Deliveries panel --
+
+  'GET /api/deliveries': (req, res) => sendJson(res, 200, deliveries.list()),
+
+  // Explorer with the received file selected. Only paths recorded in the
+  // Deliveries list are opened; the path reaches PowerShell in an environment
+  // variable, like the folder picker, so it can't inject code.
+  'POST /api/deliveries/open-folder': async (req, res) => {
+    const { id } = await readBody(req);
+    const e = deliveries.get(String(id || ''));
+    if (!e || !e.path) return sendJson(res, 404, { error: 'No saved file for this entry' });
+    if (!fs.existsSync(e.path)) return sendJson(res, 404, { error: `File not found: ${e.path}` });
+    debug(`deliveries: open folder for ${e.path}`);
+    execFile(
+      'powershell.exe',
+      ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', SELECT_IN_EXPLORER_PS],
+      { env: { ...process.env, ORTOO_SELECT: e.path }, windowsHide: true },
+      (err) => { if (err) debug(`deliveries: open folder failed: ${err.message}`); },
+    );
+    sendJson(res, 200, { ok: true });
+  },
+
+  // Quick view: the file's text (JSON pretty-printed by the page), read from
+  // the path recorded for this entry only.
+  'GET /api/deliveries/view': (req, res) => {
+    const e = deliveries.get(new URL(req.url, 'http://x').searchParams.get('id') || '');
+    if (!e || !e.path) return sendJson(res, 404, { error: 'The file\'s location is not known' });
+    let buf;
+    try {
+      const fd = fs.openSync(e.path, 'r');
+      try {
+        const size = fs.fstatSync(fd).size;
+        buf = Buffer.alloc(Math.min(size, VIEW_MAX_BYTES));
+        fs.readSync(fd, buf, 0, buf.length, 0);
+        buf.size = size;
+      } finally { fs.closeSync(fd); }
+    } catch (err) {
+      return sendJson(res, 404, { error: err.code === 'ENOENT' ? `File not found: ${e.path}` : err.message });
+    }
+    const binary = buf.subarray(0, 8192).includes(0);
+    sendJson(res, 200, {
+      name: e.name,
+      path: e.path,
+      size: buf.size,
+      truncated: buf.size > buf.length,
+      binary,
+      text: binary ? '' : buf.toString('utf8'),
+    });
+  },
 };
+
+const VIEW_MAX_BYTES = 2 * 1024 * 1024;
+const SELECT_IN_EXPLORER_PS = 'Start-Process -FilePath explorer.exe -ArgumentList (\'/select,"\' + $env:ORTOO_SELECT + \'"\')';
 
 function serveStatic(req, res) {
   let rel = decodeURIComponent(new URL(req.url, 'http://x').pathname);

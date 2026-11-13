@@ -25,6 +25,8 @@
     "files": [
       "main.js",
       "server.js",
+      "deliveries.js",
+      "preload.js",
       "package.json",
       "public/**/*",
       "settings.default.json",

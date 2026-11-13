@@ -190,7 +190,14 @@ function appendLine(entry) {
   p.appendChild(ts);
 
   if (entry.kind === 'sys') {
-    p.appendChild(document.createTextNode(`*** ${entry.text}`));
+    // A received file's line carries its delivery id and file name (server.js
+    // finishRxFile): the name becomes a link to the quick view.
+    const at = entry.delivery && entry.fileName ? entry.text.indexOf(entry.fileName) : -1;
+    if (at === -1) {
+      p.appendChild(document.createTextNode(`*** ${entry.text}`));
+    } else {
+      p.append(`*** ${entry.text.slice(0, at)}`, fileLink(entry.fileName, entry.delivery), entry.text.slice(at + entry.fileName.length));
+    }
   } else {
     const who = document.createElement('span');
     who.className = 'who';
@@ -287,6 +294,8 @@ function contrast(a, b) {
 function applyDisplay() {
   const { bg, text } = currentColours();
   paintScreen(ui.screen, bg, text, currentFontSize());
+  // Deliveries panel: same theme and status colours as the display, own (smaller) font size.
+  paintScreen($('deliveries'), bg, text, 12);
   buildFontMenu();
   buildColourMenu();
 }
@@ -454,6 +463,9 @@ function connectEvents() {
     applyDisplay();
     ui.screen.replaceChildren();
     data.log.forEach(appendLine);
+    deliveries = new Map((data.deliveries || []).map((d) => [d.id, d]));
+    renderDeliveries();
+    applyDeliveriesLayout();
     renderState();
     ui.screen.scrollTop = ui.screen.scrollHeight;
     loadHeard(); // (re)sync after a reconnect: 'heard' events may have been missed
@@ -471,8 +483,14 @@ function connectEvents() {
   es.addEventListener('settings', (e) => {
     settings = JSON.parse(e.data);
     applyDisplay();
+    applyDeliveriesLayout();
     renderState();
     if (ui.dlgConnect.open) buildRecentPaths();
+  });
+  es.addEventListener('delivery', (e) => {
+    const d = JSON.parse(e.data);
+    deliveries.set(d.id, d);
+    renderDelivery(d);
   });
   es.addEventListener('clear', () => ui.screen.replaceChildren());
   es.addEventListener('heard', (e) => { heard = JSON.parse(e.data); if (dlgHeard.open) renderHeard(); });
@@ -852,9 +870,16 @@ $('form-sendfile').addEventListener('submit', async (e) => {
   if (!file) return;
   $('sf-send').disabled = true;
   try {
+    // Under Electron the preload reveals the file's path, so the Deliveries
+    // panel can show the sent copy; in a browser it stays unknown.
+    const localPath = (window.ortooHost && window.ortooHost.pathForFile(file)) || '';
     const res = await fetch('/api/sendfile', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/octet-stream', 'X-Filename': encodeURIComponent(file.name) },
+      headers: {
+        'Content-Type': 'application/octet-stream',
+        'X-Filename': encodeURIComponent(file.name),
+        'X-Filepath': encodeURIComponent(localPath),
+      },
       body: file,
     });
     const data = await res.json().catch(() => ({}));
@@ -871,6 +896,176 @@ $('form-sendfile').addEventListener('submit', async (e) => {
 $('m-stop').addEventListener('click', () => api('/api/abort', {}).catch((err) => toast(err.message)));
 $('m-clear').addEventListener('click', () => api('/api/clear', {}).catch((err) => toast(err.message)));
 $('m-help').addEventListener('click', () => ui.dlgHelp.showModal());
+
+// --------------------------------------------------------- Deliveries --
+//
+// Every file sent and received today with its confirmation status
+// (server.js + deliveries.js). One row per entry, newest first; a 'delivery'
+// event updates its row in place. Status text and tone come from the server.
+
+let deliveries = new Map(); // id → entry
+const dlPanel = $('deliveries');
+const dlSplitter = $('dl-splitter');
+const dlBody = $('dl-body');
+
+function fmtClock(ts) {
+  const d = new Date(ts);
+  return [d.getHours(), d.getMinutes(), d.getSeconds()].map((n) => String(n).padStart(2, '0')).join(':');
+}
+
+// A file name that opens the quick view (display lines and panel rows).
+function fileLink(name, id) {
+  const a = document.createElement('span');
+  a.className = 'file-link';
+  a.textContent = name;
+  a.title = `${name}\nClick to view`;
+  a.tabIndex = 0;
+  a.setAttribute('role', 'link');
+  a.addEventListener('click', () => openView(id));
+  a.addEventListener('keydown', (e) => { if (e.key === 'Enter') openView(id); });
+  return a;
+}
+
+function renderDelivery(d) {
+  let tr = dlBody.querySelector(`tr[data-id="${CSS.escape(d.id)}"]`);
+  if (!tr) {
+    tr = document.createElement('tr');
+    tr.dataset.id = d.id;
+    // Newest first: insert before the first row that is older.
+    const next = [...dlBody.children].find((r) => (deliveries.get(r.dataset.id) || {}).ts < d.ts);
+    dlBody.insertBefore(tr, next || null);
+  }
+  const cell = (cls, content) => {
+    const td = document.createElement('td');
+    td.className = cls;
+    if (content instanceof Node) td.append(content); else td.textContent = content ?? '';
+    return td;
+  };
+  const file = cell('file', d.path ? fileLink(d.name, d.id) : d.name);
+  file.title = d.path ? `${d.name}\n${d.path}` : d.name;
+  const act = cell('act', '');
+  if (d.dir === 'rx' && d.path) {
+    const b = Object.assign(document.createElement('button'), { type: 'button', textContent: 'Open folder', title: d.path });
+    b.addEventListener('click', () => openFolder(d.id));
+    act.append(b);
+  }
+  tr.replaceChildren(
+    cell('time', fmtClock(d.ts)),
+    cell(`dir ${d.dir}`, d.dir === 'tx' ? '↑ Sent' : '↓ Received'),
+    cell('peer', d.peer || ''),
+    file,
+    cell('num', d.size == null ? '' : fmtBytes(d.size)),
+    cell(`status tone-${d.tone || 'pending'}`, d.text),
+    act,
+  );
+  renderDeliverySummary();
+}
+
+function renderDeliveries() {
+  dlBody.replaceChildren();
+  [...deliveries.values()].sort((a, b) => b.ts - a.ts).forEach(renderDelivery);
+  renderDeliverySummary();
+}
+
+// "Sent 5 · ✓ 4 · ✗ 0 · ? 1 · Received 3"
+function renderDeliverySummary() {
+  const all = [...deliveries.values()];
+  const sent = all.filter((d) => d.dir === 'tx');
+  const n = (tone) => sent.filter((d) => d.tone === tone).length;
+  $('dl-summary').textContent = `Sent ${sent.length} · ✓ ${n('ok')} · ✗ ${n('fail')} · ? ${n('warn')} · Received ${all.length - sent.length}`;
+  $('dl-empty').hidden = all.length > 0;
+}
+
+// Shown/hidden and width come from settings.json (showDeliveries, deliveriesWidth).
+function applyDeliveriesLayout() {
+  const show = !!settings.showDeliveries;
+  dlPanel.hidden = !show;
+  dlSplitter.hidden = !show;
+  $('m-deliveries').classList.toggle('active', show);
+  $('m-deliveries').setAttribute('aria-pressed', String(show));
+  if (settings.deliveriesWidth && !dlSplitter.classList.contains('dragging')) dlPanel.style.width = `${settings.deliveriesWidth}px`;
+}
+
+function setDeliveriesShown(show) {
+  settings = { ...settings, showDeliveries: show };
+  applyDeliveriesLayout();
+  api('/api/settings', { showDeliveries: show }).catch((err) => toast(`Could not save: ${err.message}`));
+}
+
+$('m-deliveries').addEventListener('click', () => setDeliveriesShown(!settings.showDeliveries));
+$('dl-close').addEventListener('click', () => setDeliveriesShown(false));
+
+// Drag the splitter to resize; the width is saved when the drag ends.
+dlSplitter.addEventListener('pointerdown', (e) => {
+  e.preventDefault();
+  dlSplitter.setPointerCapture(e.pointerId);
+  dlSplitter.classList.add('dragging');
+  const startX = e.clientX;
+  const startW = dlPanel.getBoundingClientRect().width;
+  const move = (ev) => { dlPanel.style.width = `${Math.max(240, startW + (startX - ev.clientX))}px`; };
+  const up = () => {
+    dlSplitter.removeEventListener('pointermove', move);
+    dlSplitter.classList.remove('dragging');
+    const w = Math.round(dlPanel.getBoundingClientRect().width);
+    settings = { ...settings, deliveriesWidth: w };
+    api('/api/settings', { deliveriesWidth: w }).catch((err) => toast(`Could not save: ${err.message}`));
+  };
+  dlSplitter.addEventListener('pointermove', move);
+  dlSplitter.addEventListener('pointerup', up, { once: true });
+});
+
+function openFolder(id) {
+  api('/api/deliveries/open-folder', { id }).catch((err) => toast(err.message));
+}
+
+// ------------------------------------------------------- quick view --
+
+// Pretty-printed JSON with keys, strings, numbers and true/false/null coloured.
+function renderJson(pre, value) {
+  const text = JSON.stringify(value, null, 2);
+  const re = /("(?:\\.|[^"\\])*")(\s*:)?|\b(true|false|null)\b|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?/g;
+  let last = 0;
+  const span = (cls, t) => Object.assign(document.createElement('span'), { className: cls, textContent: t });
+  for (let m; (m = re.exec(text));) {
+    pre.append(text.slice(last, m.index));
+    if (m[1]) {
+      pre.append(span(m[2] ? 'j-key' : 'j-str', m[1]));
+      if (m[2]) pre.append(m[2]);
+    } else {
+      pre.append(span(m[3] ? 'j-lit' : 'j-num', m[0]));
+    }
+    last = re.lastIndex;
+  }
+  pre.append(text.slice(last));
+}
+
+async function openView(id) {
+  let v;
+  try {
+    v = await api(`/api/deliveries/view?id=${encodeURIComponent(id)}`);
+  } catch (err) {
+    return toast(err.message);
+  }
+  const d = deliveries.get(id);
+  $('view-title').textContent = v.name;
+  $('view-meta').textContent = `${v.path} · ${fmtBytes(v.size)}${v.truncated ? ' · first 2 MB shown' : ''}`;
+  const pre = $('view-body');
+  pre.replaceChildren();
+  if (v.binary) {
+    pre.textContent = 'Binary file: no preview. Use Open folder to open it.';
+  } else if (/\.json$/i.test(v.name) && !v.truncated) {
+    try { renderJson(pre, JSON.parse(v.text)); } catch (err) {
+      pre.textContent = `(Not valid JSON: ${err.message})\n\n${v.text}`;
+    }
+  } else {
+    pre.textContent = v.text;
+  }
+  pre.scrollTop = 0;
+  const folder = $('view-folder');
+  folder.hidden = !d || d.dir !== 'rx';
+  folder.onclick = () => openFolder(id);
+  $('dlg-view').showModal();
+}
 
 // --------------------------------------------------------------- send --
 

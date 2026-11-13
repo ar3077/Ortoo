@@ -208,6 +208,7 @@ function createWindow() {
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
+      preload: path.join(__dirname, 'preload.js'), // path of a file picked in Send File
     },
   });
 
