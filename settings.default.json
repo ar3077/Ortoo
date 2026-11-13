@@ -1,0 +1,18 @@
+{
+  "callsign": "N0CALL",
+  "varaHost": "127.0.0.1",
+  "varaCmdPort": 8300,
+  "varaDataPort": 8301,
+  "httpPort": 3000,
+  "listen": true,
+  "varaMode": "VARA FM",
+  "kissHost": "127.0.0.1",
+  "kissPort": 8100,
+  "saveLog": true,
+  "autoDisconnectAfterFile": false,
+  "downloadDir": "C:\\VARA FM",
+  "fontSize": 14,
+  "colorTheme": "black",
+  "customBg": "#000000",
+  "customText": "#ffffff"
+}

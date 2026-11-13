@@ -1,0 +1,245 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Ortoo</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <nav class="menubar" role="menubar">
+    <div class="menu">
+      <button role="menuitem" id="m-settings" aria-haspopup="menu" aria-expanded="false">Settings</button>
+      <div class="dropdown" id="settings-menu" role="menu" aria-label="Settings" hidden>
+        <button role="menuitem" id="mi-chat-setup"><span class="check"></span><span class="label">Chat Setup...</span><span class="accel">Ctrl+S</span></button>
+        <div class="submenu-host">
+          <button role="menuitem" aria-haspopup="menu" aria-expanded="false"><span class="check"></span><span class="label">Font Size</span><span class="arrow">▸</span></button>
+          <div class="dropdown submenu" id="font-menu" role="menu" aria-label="Font Size" hidden></div>
+        </div>
+        <div class="submenu-host">
+          <button role="menuitem" aria-haspopup="menu" aria-expanded="false"><span class="check"></span><span class="label">Colour</span><span class="arrow">▸</span></button>
+          <div class="dropdown submenu" id="colour-menu" role="menu" aria-label="Colour" hidden></div>
+        </div>
+      </div>
+    </div>
+    <button role="menuitem" id="m-connect">Connect</button>
+    <button role="menuitem" id="m-heard" title="Stations heard recently">Heard</button>
+    <button role="menuitem" id="m-cq" title="Send CQ">CQ</button>
+    <button role="menuitem" id="m-broadcast" title="Send a long message, split into pages">Broadcast</button>
+    <button role="menuitem" id="m-stop" title="Abort the current link or call">Stop</button>
+    <button role="menuitem" id="m-clear" title="Clear the message display">Clear</button>
+    <button role="menuitem" id="m-sendfile" title="Send a file to the connected station">Send File</button>
+    <button role="menuitem" id="m-help">Help</button>
+  </nav>
+
+  <main id="screen" class="screen" aria-live="polite"></main>
+
+  <form id="form-send" class="inputbar">
+    <input id="message" autocomplete="off" spellcheck="false" placeholder="" disabled aria-label="Message">
+  </form>
+
+  <footer class="statusbar">
+    <span class="dot" id="dot-rxtx" title="RX/TX"></span>
+    <span class="label" id="lbl-rxtx">RX</span>
+    <span class="status" id="status">Starting…</span>
+    <span class="transfer" id="transfer" hidden>
+      <span id="transfer-label"></span>
+      <span class="bar"><span id="transfer-fill"></span></span>
+    </span>
+    <span class="buffer" id="buffer" title="Bytes waiting to transmit"></span>
+    <span class="label" id="lbl-tcp">TCP</span>
+    <span class="dot" id="dot-tcp" title="VARA modem TCP link"></span>
+  </footer>
+
+  <!-- Connect -->
+  <dialog id="dlg-connect">
+    <form id="form-connect">
+      <h2>Connect</h2>
+      <div id="connect-idle">
+        <label id="recent-row" hidden>Recent
+          <select id="recent-path"></select>
+        </label>
+        <label>Call station
+          <input id="target" autocomplete="off" spellcheck="false" maxlength="10" placeholder="e.g. K1ABC">
+        </label>
+        <div class="pair">
+          <label>Via 1
+            <input id="via1" autocomplete="off" spellcheck="false" maxlength="10" placeholder="e.g. W6XYZ">
+          </label>
+          <label>Via 2
+            <input id="via2" autocomplete="off" spellcheck="false" maxlength="10" placeholder="e.g. W6DEF">
+          </label>
+        </div>
+      </div>
+      <p id="connect-busy" class="note" hidden></p>
+      <p class="error" id="connect-error" hidden></p>
+      <div class="buttons">
+        <button type="button" data-close>Cancel</button>
+        <button type="button" id="btn-disconnect" hidden>Disconnect</button>
+        <button type="submit" id="btn-connect" class="primary">Connect</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Heard stations -->
+  <dialog id="dlg-heard" class="wide">
+    <div class="heard">
+      <h2>Heard</h2>
+      <div class="heard-scroll">
+        <table class="heard-table">
+          <thead>
+            <tr><th>Callsign</th><th>Last heard</th><th>Heard via</th><th class="num">Count</th></tr>
+          </thead>
+          <tbody id="heard-body"></tbody>
+        </table>
+      </div>
+      <p class="note" id="heard-empty">No stations heard yet.</p>
+      <p class="note" id="heard-hint" hidden>Click a station to fill in the Connect dialog.</p>
+      <div class="buttons"><button type="button" class="primary" data-close>Close</button></div>
+    </div>
+  </dialog>
+
+  <!-- Settings -->
+  <dialog id="dlg-settings">
+    <form id="form-settings">
+      <h2>Chat Setup</h2>
+
+      <fieldset>
+        <legend>Station</legend>
+        <div class="pair">
+          <label>My callsign <input name="callsign" required spellcheck="false"></label>
+          <label>VARA mode
+            <select name="varaMode">
+              <option>VARA HF</option>
+              <option selected>VARA FM</option>
+              <option>VARA SAT</option>
+            </select>
+          </label>
+        </div>
+        <label class="check"><input name="listen" type="checkbox"> Accept incoming connections</label>
+      </fieldset>
+
+      <fieldset>
+        <legend>VARA TCP</legend>
+        <label>VARA host <input name="varaHost" required spellcheck="false"></label>
+        <div class="pair">
+          <label>Command port <input name="varaCmdPort" type="number" min="1" max="65535" required></label>
+          <label>Data port <input name="varaDataPort" type="number" min="1" max="65535" required></label>
+        </div>
+      </fieldset>
+
+      <fieldset>
+        <legend>KISS TCP</legend>
+        <div class="pair">
+          <label>Host <input name="kissHost" required spellcheck="false"></label>
+          <label>Port <input name="kissPort" type="number" min="1" max="65535" required></label>
+        </div>
+      </fieldset>
+
+      <fieldset>
+        <legend>Files &amp; log</legend>
+        <label>Save received files to
+          <span class="with-button">
+            <input name="downloadDir" required spellcheck="false">
+            <button type="button" id="btn-pick-folder">Change…</button>
+          </span>
+        </label>
+        <label class="check"><input name="autoDisconnectAfterFile" type="checkbox"> Disconnect automatically after sending a file</label>
+        <label class="check"><input name="saveLog" type="checkbox"> Save log file</label>
+        <p class="hint log-path" id="log-path"></p>
+      </fieldset>
+
+      <p class="error" id="settings-error" hidden></p>
+      <div class="buttons">
+        <button type="button" data-close>Cancel</button>
+        <button type="submit" class="primary">Save</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Custom colour (Settings → Colour → Custom...) -->
+  <dialog id="dlg-colour">
+    <form id="form-colour">
+      <h2>Custom Colour</h2>
+      <div class="pair">
+        <label>Background <input type="color" id="cc-bg"></label>
+        <label>Text <input type="color" id="cc-text"></label>
+      </div>
+      <div class="colour-preview screen" id="cc-preview" aria-label="Preview">
+        <div class="line sys"><span class="ts">[12:00:00] </span>*** Connected to K1ABC</div>
+        <div class="line rx"><span class="ts">[12:00:05] </span><span class="who">K1ABC: </span>Good morning, how copy?</div>
+        <div class="line tx"><span class="ts">[12:00:12] </span><span class="who">ME: </span>Solid copy here, thanks.</div>
+      </div>
+      <div class="buttons">
+        <button type="button" data-close>Cancel</button>
+        <button type="submit" class="primary">Apply</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Broadcast -->
+  <dialog id="dlg-broadcast" class="wide">
+    <form id="form-broadcast">
+      <h2>Broadcast</h2>
+      <p class="note" id="bc-mode"></p>
+      <textarea id="bc-text" rows="10" spellcheck="true" placeholder="One page per line. Empty lines are ignored."></textarea>
+      <div class="pair" id="bc-via-row">
+        <label>Via 1
+          <input id="bc-via1" autocomplete="off" spellcheck="false" maxlength="10">
+        </label>
+        <label>Via 2
+          <input id="bc-via2" autocomplete="off" spellcheck="false" maxlength="10">
+        </label>
+      </div>
+      <p class="note" id="bc-count">0 characters · 0 pages</p>
+      <p class="error" id="bc-error" hidden></p>
+      <div class="buttons">
+        <button type="button" data-close>Cancel</button>
+        <button type="submit" class="primary" id="bc-send">Send</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Send File -->
+  <dialog id="dlg-sendfile">
+    <form id="form-sendfile">
+      <h2>Send File</h2>
+      <label>File (max 1 MB)
+        <input id="sf-file" type="file">
+      </label>
+      <p class="note" id="sf-info"></p>
+      <p class="error" id="sf-error" hidden></p>
+      <div class="buttons">
+        <button type="button" data-close>Cancel</button>
+        <button type="submit" class="primary" id="sf-send" disabled>Send</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Help -->
+  <dialog id="dlg-help">
+    <div class="help">
+      <h2 data-app-name>Ortoo</h2>
+      <p>VARA FM peer-to-peer chat. VARA FM must be running. <span data-app-name>Ortoo</span> talks to it over TCP (TCP dot, bottom right).</p>
+      <dl>
+        <dt>Settings</dt><dd><em>Chat Setup</em> (<kbd>Ctrl+S</kbd>): your callsign and the VARA modem's host and ports. <em>Font Size</em> and <em>Colour</em>: how the message display looks.</dd>
+        <dt>Connect</dt><dd>Call a station, or disconnect the current link.</dd>
+        <dt>Heard</dt><dd>Stations heard recently, newest first, with the digipeaters they came through. Click one to fill in the Connect dialog.</dd>
+        <dt>CQ</dt><dd>With no link: transmits an unconnected CQ frame carrying your callsign, which any listening station can decode. While connected: sends <code>CQ DE &lt;your call&gt; K</code> to that station.</dd>
+        <dt>Broadcast</dt><dd>Each line you type is sent as its own packet (empty lines are ignored). With no link: sent to ALL as unconnected packets through VARA's KISS port (up to 77 bytes each; a longer line is split between words; no delivery confirmation). While connected: sent to that station over the data link. Broadcasts from other stations show as <em>Broadcast from &lt;call&gt;</em>.</dd>
+        <dt>Stop</dt><dd>Abort the current call or link immediately.</dd>
+        <dt>Clear</dt><dd>Clear the message display.</dd>
+        <dt>Send File</dt><dd>Send a file (up to 1 MB). Received files are saved to the folder set in Settings.</dd>
+      </dl>
+      <p class="note">Send File needs a connected station.</p>
+      <p>Type in the bar at the bottom and press <kbd>Enter</kbd> to send while connected.</p>
+      <p class="note">Status bar: left dot is <span class="c-tx">red</span> while transmitting and <span class="c-rx">green</span> while the channel is busy. Right dot is <span class="c-rx">green</span> when the modem is linked, <span class="c-warn">amber</span> while connecting and <span class="c-tx">red</span> when offline.</p>
+      <div class="buttons"><button type="button" class="primary" data-close>Close</button></div>
+    </div>
+  </dialog>
+
+  <div class="toast" id="toast" hidden></div>
+
+  <script src="app.js"></script>
+</body>
+</html>
