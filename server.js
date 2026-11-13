@@ -1058,8 +1058,7 @@ function finishRxFile() {
   if (inSessionAck()) {
     // The sender waits for this and drives the disconnect (see onControlMessage).
     const sent = sendControl(`ACK ${crc32Hex(content)} ${content.length} ${name}`);
-    debug(`file "${name}" saved to ${dest}`);
-    addLog('sys', `Received file ${name} (${fmtBytes(content.length)}) from ${state.peer || 'peer'}, `
+    addLog('sys', `Received file ${name} (${fmtBytes(content.length)}) from ${state.peer || 'peer'}, saved to ${dest}, `
       + `${sent ? 'confirmation sent' : 'confirmation NOT sent (link down)'}`, { file: dest });
     if (sent && settings.autoDisconnectAfterFile) {
       clearTimeout(rxAutoDisconnectTimer);
