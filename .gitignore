@@ -5,3 +5,4 @@ dist/
 settings*.json
 !settings.default.json
 tools/test-files/
+deliveries-*.json
