@@ -4,3 +4,4 @@ dist/
 *.log.old
 settings*.json
 !settings.default.json
+tools/test-files/
