@@ -12,8 +12,10 @@
   "saveLog": true,
   "autoDisconnectAfterFile": false,
   "downloadDir": "C:\\VARA FM",
-  "fontSize": 14,
-  "colorTheme": "black",
+  "fontSize": 16,
+  "colorTheme": "dark-blue",
   "customBg": "#000000",
-  "customText": "#ffffff"
+  "customText": "#ffffff",
+  "showDeliveries": true,
+  "deliveriesWidth": 420
 }

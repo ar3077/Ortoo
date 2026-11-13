@@ -190,8 +190,8 @@ function appendLine(entry) {
   p.appendChild(ts);
 
   if (entry.kind === 'sys') {
-    // A received file's line carries its delivery id and file name (server.js
-    // finishRxFile): the name becomes a link to the quick view.
+    // A file line (received, sending/sent, delivery result) carries its delivery id and file name (server.js
+    // finishRxFile, sentRef): the name becomes a link to the quick view.
     const at = entry.delivery && entry.fileName ? entry.text.indexOf(entry.fileName) : -1;
     if (at === -1) {
       p.appendChild(document.createTextNode(`*** ${entry.text}`));
@@ -230,17 +230,23 @@ function appendLine(entry) {
 // FONT_SIZES and the theme ids must match the lists in server.js.
 
 const FONT_SIZES = [10, 11, 12, 14, 16, 18, 20];
+// link: [colour, hover] for file names, a blue/violet set apart in hue from
+// the theme's text (never green/red/amber: those are the delivery tones);
+// all at least 5.9:1 against the background.
 const THEMES = [
-  { id: 'black', name: 'Black', bg: '#000000', text: '#ffffff' },
-  { id: 'white', name: 'White', bg: '#ffffff', text: '#000000' },
-  { id: 'dark-green', name: 'Dark Green', bg: '#0d1a0d', text: '#00ff00' },
-  { id: 'dark-blue', name: 'Dark Blue', bg: '#0a0a2e', text: '#00cfff' },
-  { id: 'solarized-dark', name: 'Solarized Dark', bg: '#002b36', text: '#839496' },
-  { id: 'monokai', name: 'Monokai', bg: '#272822', text: '#f8f8f2' },
-  { id: 'dracula', name: 'Dracula', bg: '#282a36', text: '#f8f8f2' },
-  { id: 'nord', name: 'Nord', bg: '#2e3440', text: '#d8dee9' },
-  { id: 'gruvbox-dark', name: 'Gruvbox Dark', bg: '#282828', text: '#ebdbb2' },
+  { id: 'black', name: 'Black', bg: '#000000', text: '#ffffff', link: ['#a5b4fc', '#c7d2fe'] },
+  { id: 'white', name: 'White', bg: '#ffffff', text: '#000000', link: ['#4338ca', '#5b50e6'] },
+  { id: 'dark-green', name: 'Dark Green', bg: '#0d1a0d', text: '#00ff00', link: ['#a5b4fc', '#c7d2fe'] },
+  { id: 'dark-blue', name: 'Dark Blue', bg: '#0a0a2e', text: '#00cfff', link: ['#c4b5fd', '#ddd6fe'] },
+  { id: 'solarized-dark', name: 'Solarized Dark', bg: '#002b36', text: '#839496', link: ['#a5b4fc', '#c7d2fe'] },
+  { id: 'monokai', name: 'Monokai', bg: '#272822', text: '#f8f8f2', link: ['#b4a7ff', '#cfc6ff'] },
+  { id: 'dracula', name: 'Dracula', bg: '#282a36', text: '#f8f8f2', link: ['#bd93f9', '#d4b8ff'] },
+  { id: 'nord', name: 'Nord', bg: '#2e3440', text: '#d8dee9', link: ['#c4b5fd', '#ddd6fe'] },
+  { id: 'gruvbox-dark', name: 'Gruvbox Dark', bg: '#282828', text: '#ebdbb2', link: ['#a5b4fc', '#c7d2fe'] },
 ];
+// Custom colours: whichever of these contrasts more with the background.
+const LINK_ON_DARK = ['#a5b4fc', '#c7d2fe'];
+const LINK_ON_LIGHT = ['#4338ca', '#5b50e6'];
 
 function currentFontSize() {
   return FONT_SIZES.includes(Number(settings.fontSize)) ? Number(settings.fontSize) : 14;
@@ -265,8 +271,12 @@ function luminance(hex) {
 
 // Colours one message area (the real one, or the Custom Colour preview).
 // Callsign colours (red = sent, green = received) get darker on light backgrounds.
-function paintScreen(el, bg, text, size) {
+function paintScreen(el, bg, text, size, link) {
   const light = luminance(bg) > 0.45;
+  const [linkColour, linkHover] = link
+    || (contrast(LINK_ON_DARK[0], bg) >= contrast(LINK_ON_LIGHT[0], bg) ? LINK_ON_DARK : LINK_ON_LIGHT);
+  el.style.setProperty('--scr-link', linkColour);
+  el.style.setProperty('--scr-link-hover', linkHover);
   el.style.setProperty('--scr-bg', bg);
   el.style.setProperty('--scr-text', text);
   el.style.setProperty('--scr-tx', light ? '#c62828' : '#ff5c5c');
@@ -292,10 +302,10 @@ function contrast(a, b) {
 }
 
 function applyDisplay() {
-  const { bg, text } = currentColours();
-  paintScreen(ui.screen, bg, text, currentFontSize());
+  const { bg, text, link } = currentColours();
+  paintScreen(ui.screen, bg, text, currentFontSize(), link);
   // Deliveries panel: same theme and status colours as the display, own (smaller) font size.
-  paintScreen($('deliveries'), bg, text, 12);
+  paintScreen($('deliveries'), bg, text, 12, link);
   buildFontMenu();
   buildColourMenu();
 }

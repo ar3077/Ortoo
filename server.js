@@ -1138,18 +1138,25 @@ function onBuffer(n) {
   setState(patch);
 }
 
+// A sent file's name in a display line links to the quick view, when Ortoo
+// knows where the file is (Electron reports the path; see /api/sendfile).
+function sentRef(deliveryId, fileName) {
+  const e = deliveries.get(deliveryId);
+  return e && e.path ? { delivery: deliveryId, fileName } : {};
+}
+
 function finishTxFile() {
   const f = txFile;
   clearTimeout(f.fallback);
   txFile = null;
   setState({ transfer: null });
   if (inSessionAck()) {
-    addLog('sys', `File ${f.name} sent (${fmtBytes(f.origSize ?? f.size)}), waiting for confirmation from ${state.peer || 'peer'}…`);
+    addLog('sys', `File ${f.name} sent (${fmtBytes(f.origSize ?? f.size)}), waiting for confirmation from ${state.peer || 'peer'}…`, sentRef(f.deliveryId, f.name));
     const e = { name: f.name, crc: f.crc, size: f.origSize, peer: state.peer || 'peer', deliveryId: f.deliveryId };
     e.timer = setTimeout(() => {
       awaitingConfirm = awaitingConfirm.filter((x) => x !== e);
       debug(`CTRL: no confirmation for "${e.name}" within ${CONFIRM_TIMEOUT_MS / 1000} s`);
-      addLog('sys', `? ${e.name}: no confirmation from ${e.peer}`, { tone: 'warn' });
+      addLog('sys', `? ${e.name}: no confirmation from ${e.peer}`, { tone: 'warn', ...sentRef(e.deliveryId, e.name) });
       deliveries.update(e.deliveryId, { status: 'noconfirm' });
       autoDisconnectAfterSend();
     }, CONFIRM_TIMEOUT_MS);
@@ -1157,7 +1164,7 @@ function finishTxFile() {
     deliveries.update(f.deliveryId, { status: 'awaiting' });
     return;
   }
-  addLog('sys', `File ${f.name} sent (${fmtBytes(f.origSize ?? f.size)})`);
+  addLog('sys', `File ${f.name} sent (${fmtBytes(f.origSize ?? f.size)})`, sentRef(f.deliveryId, f.name));
   deliveries.update(f.deliveryId, { status: 'sentvara' });
   autoDisconnectAfterSend();
 }
@@ -1219,12 +1226,12 @@ function onControlMessage(text) {
     if (!e) return debug(`CTRL: ACK for "${m[3]}", which is not awaiting confirmation; ignored`);
     if (parseInt(m[1], 16) === e.crc && Number(m[2]) === e.size) {
       const at = hhmm();
-      addLog('sys', `✓ Delivered: ${e.name}, confirmed by ${e.peer} at ${at}`, { tone: 'ok' });
+      addLog('sys', `✓ Delivered: ${e.name}, confirmed by ${e.peer} at ${at}`, { tone: 'ok', ...sentRef(e.deliveryId, e.name) });
       deliveries.update(e.deliveryId, { status: 'delivered', at });
       autoDisconnectAfterSend();
     } else {
       debug(`CTRL: "${e.name}" sent crc ${e.crc.toString(16).padStart(8, '0')} size ${e.size}; peer has crc ${m[1]} size ${m[2]}`);
-      addLog('sys', `✗ ${e.name}: ${e.peer} received a different file (checksum mismatch)`, { tone: 'fail' });
+      addLog('sys', `✗ ${e.name}: ${e.peer} received a different file (checksum mismatch)`, { tone: 'fail', ...sentRef(e.deliveryId, e.name) });
       deliveries.update(e.deliveryId, { status: 'mismatch' });
     }
     return undefined;
@@ -1236,7 +1243,7 @@ function onControlMessage(text) {
     // in order, so it is then the oldest file awaiting confirmation.
     const e = takeAwaiting(m[2], { oldestIfNoMatch: true });
     if (!e) return debug(`CTRL: NACK for "${m[2]}", which is not awaiting confirmation; ignored`);
-    addLog('sys', `✗ ${e.name} rejected by ${e.peer}: ${m[1]}`, { tone: 'fail' }); // stays connected so it can be resent
+    addLog('sys', `✗ ${e.name} rejected by ${e.peer}: ${m[1]}`, { tone: 'fail', ...sentRef(e.deliveryId, e.name) }); // stays connected so it can be resent
     deliveries.update(e.deliveryId, { status: 'rejected', reason: m[1] });
     return undefined;
   }
@@ -1248,13 +1255,13 @@ function abortTransfers(reason, { sendNack = true } = {}) {
   clearTimeout(rxAutoDisconnectTimer);
   for (const e of awaitingConfirm) {
     clearTimeout(e.timer);
-    addLog('sys', `? ${e.name}: no confirmation (link lost)`, { tone: 'warn' });
+    addLog('sys', `? ${e.name}: no confirmation (link lost)`, { tone: 'warn', ...sentRef(e.deliveryId, e.name) });
     deliveries.update(e.deliveryId, { status: 'linklost' });
   }
   awaitingConfirm = [];
   if (txFile) {
     clearTimeout(txFile.fallback);
-    addLog('sys', `File ${txFile.name} not completed: ${reason}`);
+    addLog('sys', `File ${txFile.name} not completed: ${reason}`, sentRef(txFile.deliveryId, txFile.name));
     deliveries.update(txFile.deliveryId, { status: 'notcompleted', reason });
     txFile = null;
   }
@@ -1878,7 +1885,7 @@ const routes = {
     txFile.fallback = setTimeout(() => { if (txFile && !txFile.sawBuffer && state.buffer === 0) finishTxFile(); }, 15000);
 
     setState({ transfer: { direction: 'tx', name: safeName, size: frame.length, done: 0 } });
-    addLog('sys', `Sending file ${safeName} (${fmtBytes(data.length)}, ${fmtBytes(frame.length)} compressed) to ${state.peer}…`);
+    addLog('sys', `Sending file ${safeName} (${fmtBytes(data.length)}, ${fmtBytes(frame.length)} compressed) to ${state.peer}…`, sentRef(dl.id, safeName));
     sendJson(res, 200, { ok: true });
   },
 
