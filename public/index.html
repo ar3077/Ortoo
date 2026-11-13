@@ -271,13 +271,25 @@
   <!-- File quick view (received files, and sent files whose path is known) -->
   <dialog id="dlg-view" class="view">
     <div class="view-wrap">
-      <h2 id="view-title">File</h2>
-      <p class="hint" id="view-meta"></p>
-      <pre class="view-body" id="view-body"></pre>
-      <div class="buttons">
-        <button type="button" id="view-folder">Open folder</button>
-        <button type="button" class="primary" data-close>Close</button>
+      <div class="view-bar">
+        <div class="view-titles">
+          <h2 id="view-title">File</h2>
+          <p class="hint" id="view-meta"></p>
+        </div>
+        <div class="buttons view-actions">
+          <button type="button" id="view-print" hidden>Print</button>
+          <button type="button" id="view-raw" aria-pressed="false" hidden>Raw JSON</button>
+          <button type="button" id="view-folder">Open folder</button>
+          <button type="button" class="primary" data-close>Close</button>
+        </div>
       </div>
+      <div class="view-banners" id="view-banners"></div>
+      <!-- A known form: shown in the real form, in a sandboxed frame (app.js showForm) -->
+      <div class="view-form" id="view-form" hidden></div>
+      <!-- Unknown form: readable fields and tables -->
+      <div class="view-generic" id="view-generic" hidden></div>
+      <!-- Raw JSON (coloured) or plain text -->
+      <pre class="view-body" id="view-body" hidden></pre>
     </div>
   </dialog>
 

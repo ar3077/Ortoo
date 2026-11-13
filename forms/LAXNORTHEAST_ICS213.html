@@ -1,0 +1,927 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>ICS 213 General Message V08</title>
+    <style>
+        /* ═══════════════════════════════════════════
+           LAXNORTHEAST ARES DESIGN SYSTEM v08
+           ─────────────────────────────────────────── */
+        :root {
+            --navy:        #1B2A4A;
+            --navy-mid:    #2C4270;
+            --navy-light:  #E8EDF5;
+            --gold:        #B8860B;
+            --gold-light:  #FFF3CD;
+            --surface:     #F4F6F9;
+            --white:       #FFFFFF;
+            --border:      #BFC8D6;
+            --border-dark: #8596AB;
+            --text-primary:#1B2A4A;
+            --text-secondary:#4A5A72;
+            --text-muted:  #6E7F96;
+            --info:        #0B6090;
+            --info-bg:     #E0F0FA;
+            --warn:        #7A4F00;
+            --warn-bg:     #FFF0D0;
+            --ok:          #1A5C2A;
+            --ok-bg:       #D6F0DE;
+            --danger:      #8B1A1A;
+            --danger-bg:   #FAE0E0;
+            --radius:      8px;
+            --shadow:      0 2px 12px rgba(27,42,74,0.10);
+            --shadow-sm:   0 1px 4px rgba(27,42,74,0.08);
+        }
+
+        * { box-sizing: border-box; margin: 0; padding: 0; }
+
+        body {
+            font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
+            background: var(--surface);
+            color: var(--text-primary);
+            line-height: 1.55;
+            padding: 16px;
+            font-size: 16px;
+        }
+
+        .container { max-width: 900px; margin: 0 auto; }
+
+        /* ── Header ── */
+        header {
+            background: var(--navy);
+            color: var(--white);
+            border-radius: var(--radius) var(--radius) 0 0;
+            padding: 16px 24px 14px;
+            border-bottom: 4px solid var(--gold);
+            text-align: center;
+        }
+        .header-badge {
+            display: inline-block;
+            background: var(--gold);
+            color: var(--navy);
+            font-size: 0.7rem;
+            font-weight: 700;
+            letter-spacing: 0.08em;
+            text-transform: uppercase;
+            padding: 3px 10px;
+            border-radius: 20px;
+            margin-bottom: 8px;
+        }
+        header h1 { font-size: 1.5rem; font-weight: 700; margin-bottom: 3px; }
+        header .subtitle { font-size: 0.85rem; opacity: 0.85; }
+
+        /* Language toggle */
+        #language-toggle {
+            display: flex;
+            justify-content: center;
+            gap: 8px;
+            margin-top: 12px;
+        }
+        #language-toggle button {
+            padding: 5px 16px;
+            border: 2px solid rgba(255,255,255,0.5);
+            background: transparent;
+            color: white;
+            font-weight: 600;
+            font-size: 0.85rem;
+            border-radius: 20px;
+            cursor: pointer;
+            transition: all 0.15s;
+        }
+        #language-toggle button.active {
+            background: var(--gold);
+            border-color: var(--gold);
+            color: var(--navy);
+        }
+
+        /* ── Sections ── */
+        section {
+            background: var(--white);
+            border: 1px solid var(--border);
+            border-radius: var(--radius);
+            padding: 20px 24px;
+            margin-top: 16px;
+            box-shadow: var(--shadow-sm);
+        }
+        section:first-of-type { border-radius: 0 0 var(--radius) var(--radius); margin-top: 0; border-top: none; }
+
+        h2 {
+            font-size: 1rem;
+            font-weight: 700;
+            color: var(--navy);
+            text-transform: uppercase;
+            letter-spacing: 0.05em;
+            padding-bottom: 10px;
+            margin-bottom: 16px;
+            border-bottom: 2px solid var(--navy-light);
+            display: flex;
+            align-items: center;
+            gap: 8px;
+        }
+        h2::before {
+            content: '';
+            display: block;
+            width: 4px; height: 18px;
+            background: var(--gold);
+            border-radius: 2px;
+            flex-shrink: 0;
+        }
+        h3 {
+            font-size: 0.9rem;
+            font-weight: 700;
+            color: var(--navy-mid);
+            text-transform: uppercase;
+            letter-spacing: 0.04em;
+            margin-bottom: 12px;
+        }
+
+        /* ── Form elements ── */
+        .field-group { margin-bottom: 16px; }
+        label {
+            display: block;
+            font-weight: 600;
+            font-size: 0.875rem;
+            color: var(--text-secondary);
+            margin-bottom: 5px;
+        }
+        .required::after { content: " *"; color: var(--danger); }
+
+        input, select, textarea {
+            width: 100%;
+            padding: 10px 12px;
+            border: 2px solid var(--border);
+            border-radius: var(--radius);
+            font-size: 0.95rem;
+            font-family: inherit;
+            color: var(--text-primary);
+            background: var(--white);
+            transition: border-color 0.15s, box-shadow 0.15s;
+        }
+        input:focus, select:focus, textarea:focus {
+            outline: none;
+            border-color: var(--navy-mid);
+            box-shadow: 0 0 0 3px rgba(44,66,112,0.18);
+        }
+
+        .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+        .grid-3 { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 16px; }
+        .grid-2-narrow { display: grid; grid-template-columns: 2fr 1fr; gap: 16px; }
+        @media (max-width: 640px) {
+            .grid-2, .grid-3, .grid-2-narrow { grid-template-columns: 1fr; }
+        }
+
+        /* Highlighted sub-sections */
+        .sub-box {
+            background: var(--navy-light);
+            border-left: 4px solid var(--navy-mid);
+            border-radius: 0 var(--radius) var(--radius) 0;
+            padding: 14px 16px;
+            margin-top: 14px;
+        }
+        .sub-box.reply-box { background: var(--gold-light); border-color: var(--gold); }
+
+        /* ── Buttons ── */
+        .btn {
+            display: inline-flex; align-items: center; gap: 6px;
+            padding: 9px 18px; border: none; border-radius: var(--radius);
+            font-size: 0.9rem; font-weight: 600; cursor: pointer;
+            transition: all 0.15s; white-space: nowrap; font-family: inherit;
+        }
+        .btn:focus-visible { outline: 3px solid var(--gold); outline-offset: 2px; }
+        .btn-primary   { background: var(--navy); color: var(--white); }
+        .btn-primary:hover { background: var(--navy-mid); }
+        .btn-secondary { background: var(--text-muted); color: var(--white); }
+        .btn-secondary:hover { background: var(--text-secondary); }
+        .btn-gold      { background: var(--gold); color: var(--white); }
+        .btn-gold:hover { background: var(--warn); }
+        .btn-sm { padding: 6px 12px; font-size: 0.82rem; }
+        input.btn { width: auto; }
+
+        .btn-row { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+        .input-action { display: flex; gap: 8px; }
+        .input-action input { flex: 1; }
+
+        /* ── Operator / Export / Import ── */
+        .operator-section { border-top: 3px solid var(--navy); }
+        .export-section   { border-top: 3px solid var(--gold); }
+        .import-section   { background: var(--navy-light); border-top: 3px solid var(--text-muted); }
+
+        .header-toggle {
+            display: flex; align-items: center; gap: 8px; margin-bottom: 12px;
+        }
+        .header-toggle input[type="checkbox"] {
+            width: 18px; height: 18px; accent-color: var(--navy); margin: 0;
+        }
+        .header-toggle label {
+            margin: 0; font-size: 0.875rem; color: var(--text-secondary);
+            font-weight: 500; cursor: pointer;
+        }
+
+        textarea#csv-output {
+            font-family: 'Courier New', monospace; font-size: 0.8rem;
+            background: var(--navy); color: #7ECFFF;
+            border-color: var(--border-dark); resize: vertical;
+        }
+        textarea#csv-import-area {
+            font-family: 'Courier New', monospace; font-size: 0.8rem;
+            background: var(--white); color: var(--text-primary);
+            resize: vertical;
+        }
+
+        .helper-text { font-size: 0.78rem; color: var(--text-muted); font-style: italic; margin-top: 4px; }
+        .error-msg { color: var(--danger); font-size: 0.82rem; font-weight: 600; margin-top: 5px; display: none; }
+
+        #gps-error {
+            color: var(--danger); font-size: 0.85rem; margin-top: 6px; display: none;
+            background: var(--danger-bg); padding: 8px 12px; border-radius: var(--radius);
+            border: 1px solid var(--danger);
+        }
+
+        .form-note {
+            background: var(--info-bg); border-left: 4px solid var(--info);
+            border-radius: 0 var(--radius) var(--radius) 0;
+            padding: 10px 14px; font-size: 0.85rem; color: var(--info);
+            margin-bottom: 16px;
+        }
+
+        /* ══════════════════════════════
+           PRINT – fits one page
+           ══════════════════════════════ */
+        @media print {
+            @page { size: letter portrait; margin: 0.4in 0.45in; }
+
+            body { background: white; padding: 0; font-size: 10.5pt; color: #000; line-height: 1.4; }
+            .container { max-width: 100%; }
+
+            header {
+                background: #1B2A4A !important;
+                -webkit-print-color-adjust: exact; print-color-adjust: exact;
+                color: white !important; border-radius: 0; padding: 8px 14px;
+            }
+            .header-badge, #language-toggle { display: none; }
+            header h1 { font-size: 13pt; }
+            header .subtitle { font-size: 8.5pt; }
+
+            .export-section, .import-section, .operator-section,
+            .btn, .btn-row, .input-action .btn, .header-toggle,
+            .form-note, #gps-error { display: none !important; }
+
+            section {
+                box-shadow: none !important; border: 1px solid #888;
+                border-radius: 0; padding: 7px 10px; margin-top: 5px;
+            }
+            section:first-of-type { border-top: 1px solid #888; margin-top: 3px; }
+
+            h2 { font-size: 9.5pt; padding-bottom: 3px; margin-bottom: 7px; border-bottom-width: 1px; }
+            h2::before { display: none; }
+            h3 { font-size: 9pt; margin-bottom: 6px; }
+
+            label { font-size: 8pt; margin-bottom: 2px; }
+
+            input, select, textarea {
+                padding: 3px 5px; font-size: 11pt;
+                min-height: 20px; border: 1px solid #888; border-radius: 2px;
+            }
+            .field-group { margin-bottom: 6px; }
+            .grid-2, .grid-3, .grid-2-narrow { gap: 7px; }
+            textarea { overflow: hidden; resize: none; }
+
+            .sub-box {
+                background: #EEF2F8 !important; -webkit-print-color-adjust: exact;
+                padding: 6px 10px; margin-top: 8px; border-left-width: 3px;
+            }
+            .sub-box.reply-box { background: #FFFAEE !important; }
+        }
+    
+    /* ── Email Subject Bar ── */
+    .email-subject-bar {
+        display: flex; align-items: center; gap: 10px;
+        padding: 9px 14px; margin-bottom: 12px;
+        background: var(--navy-light); border: 1px solid var(--border);
+        border-radius: var(--radius); font-size: 0.85rem; flex-wrap: wrap;
+    }
+    .email-subject-label { font-weight: 700; color: var(--text-secondary); white-space: nowrap; }
+    .email-subject-text {
+        font-family: 'Courier New', monospace; font-size: 0.82rem;
+        color: var(--text-primary); flex: 1; min-width: 0; word-break: break-all;
+    }
+</style>
+</head>
+<body>
+<div class="container">
+    <header>
+        <div class="header-badge">Los Angeles County – ARES/RACES</div>
+        <h1 data-en="ICS 213 — General Message" data-de="ICS 213 — Allgemeine Nachricht">ICS 213 — General Message</h1>
+        <div class="subtitle" data-en="Incident Command System · For messages that cannot be transmitted orally" data-de="Einsatzführungssystem · Für Nachrichten, die nicht mündlich übermittelt werden können">
+            Incident Command System · For messages that cannot be transmitted orally
+        </div>
+        <div class="subtitle"><strong>Form Version:</strong> V08</div>
+        <div id="language-toggle">
+            <button data-lang="en" class="active">English</button>
+            <button data-lang="de">Deutsch</button>
+        </div>
+    </header>
+
+    <main>
+    <form id="laxnortheast-ics213-form"
+          method="post"
+          action="http://{FormServer}:{FormPort}"
+          enctype="multipart/form-data"
+          onsubmit="return prepareWinlinkSubmission();">
+        <!-- Winlink Express submission fields. These remain hidden in browser-only use. -->
+        <input type="hidden" name="attached_file" id="winlink-attached-file" value="ICS213.json">
+        <textarea name="attached_text" id="winlink-attached-text" hidden></textarea>
+        <textarea name="Msg" id="winlink-message-body" hidden></textarea>
+        <textarea name="parseme" id="parseme" hidden></textarea>
+        <input type="hidden" name="Subjectline" id="winlink-subject">
+        <!-- Purpose note -->
+        <section>
+            <div class="form-note" data-en="Used to record incoming messages that cannot be orally transmitted, and to relay resource orders, incident name changes, and coordination issues to the Incident Communications Center."
+                 data-de="Wird verwendet, um eingehende Nachrichten aufzuzeichnen, die nicht mündlich übermittelt werden können, sowie zur Weiterleitung von Ressourcenanfragen, Vorfallnamensänderungen und Koordinierungsfragen.">
+                Used to record incoming messages that cannot be orally transmitted, and to relay resource orders, incident name changes, and coordination issues to the Incident Communications Center.
+            </div>
+
+            <h2 data-en="Message Details" data-de="Nachrichtendetails">Message Details</h2>
+
+            <div class="grid-2">
+                <div class="field-group">
+                    <label for="incident-name" data-en="1. Incident Name" data-de="1. Vorfallname">1. Incident Name</label>
+                    <input type="text" id="incident-name" data-en-placeholder="e.g., Cascadia Exercise" data-de-placeholder="z.B. Übung Kaskade" placeholder="e.g., Cascadia Exercise">
+                </div>
+                <div class="field-group"></div><!-- spacer -->
+
+                <div class="field-group">
+                    <label for="to-name" class="required" data-en="2. To (Name and Position)" data-de="2. An (Name und Position)">2. To (Name and Position)</label>
+                    <input type="text" id="to-name" data-en-placeholder="e.g., Jane Doe, Incident Commander" data-de-placeholder="z.B. Müller, Einsatzleiter" placeholder="e.g., Jane Doe, Incident Commander">
+                    <div class="error-msg" id="to-error" data-en="Recipient is required" data-de="Empfänger ist erforderlich">Recipient is required</div>
+                </div>
+                <div class="field-group">
+                    <label for="from-name" class="required" data-en="3. From (Name and Position)" data-de="3. Von (Name und Position)">3. From (Name and Position)</label>
+                    <input type="text" id="from-name" data-en-placeholder="e.g., John Smith, Logistics Chief" data-de-placeholder="z.B. Schmidt, Logistikleiter" placeholder="e.g., John Smith, Logistics Chief">
+                    <div class="error-msg" id="from-error" data-en="Sender is required" data-de="Absender ist erforderlich">Sender is required</div>
+                </div>
+
+                <div class="field-group">
+                    <label for="subject" data-en="4. Subject" data-de="4. Betreff">4. Subject</label>
+                    <input type="text" id="subject" data-en-placeholder="e.g., Resource Order #45" data-de-placeholder="z.B. Ressourcenanfrage #45" placeholder="e.g., Resource Order #45">
+                </div>
+                <div class="field-group"></div><!-- spacer -->
+
+                <div class="field-group">
+                    <label for="message-date" data-en="5. Date" data-de="5. Datum">5. Date</label>
+                    <input type="date" id="message-date">
+                </div>
+                <div class="field-group">
+                    <label for="message-time" data-en="6. Time (24-hour)" data-de="6. Uhrzeit (24-Stunden)">6. Time (24-hour)</label>
+                    <input type="time" id="message-time" step="60">
+                </div>
+            </div>
+
+            <div class="field-group">
+                <label for="message-content" data-en="7. Message" data-de="7. Nachricht">7. Message</label>
+                <textarea id="message-content" rows="5"
+                    data-en-placeholder="Message content…"
+                    data-de-placeholder="Inhalt der Nachricht…"
+                    placeholder="Message content…"></textarea>
+            </div>
+
+            <!-- Approved by -->
+            <div class="sub-box">
+                <h3 data-en="8. Approved by" data-de="8. Genehmigt von">8. Approved by</h3>
+                <div class="grid-3">
+                    <div class="field-group">
+                        <label for="approved-name" data-en="Name" data-de="Name">Name</label>
+                        <input type="text" id="approved-name" placeholder="Full name">
+                    </div>
+                    <div class="field-group">
+                        <label for="approved-position" data-en="Position" data-de="Position">Position</label>
+                        <input type="text" id="approved-position" placeholder="Position">
+                    </div>
+                    <div class="field-group">
+                        <label for="approved-signature" data-en="Signature" data-de="Unterschrift">Signature</label>
+                        <input type="text" id="approved-signature" placeholder="Signature">
+                    </div>
+                </div>
+            </div>
+
+            <!-- Reply -->
+            <div class="sub-box reply-box">
+                <h3 data-en="9. Reply" data-de="9. Antwort">9. Reply</h3>
+                <div class="field-group">
+                    <textarea id="reply-content" rows="3"
+                        data-en-placeholder="Reply content…"
+                        data-de-placeholder="Antwortinhalt…"
+                        placeholder="Reply content…"></textarea>
+                </div>
+
+                <h3 data-en="10. Replied by" data-de="10. Beantwortet von">10. Replied by</h3>
+                <div class="grid-3">
+                    <div class="field-group">
+                        <label for="replied-name" data-en="Name" data-de="Name">Name</label>
+                        <input type="text" id="replied-name">
+                    </div>
+                    <div class="field-group">
+                        <label for="replied-position" data-en="Position" data-de="Position">Position</label>
+                        <input type="text" id="replied-position">
+                    </div>
+                    <div class="field-group">
+                        <label for="replied-signature" data-en="Signature" data-de="Unterschrift">Signature</label>
+                        <input type="text" id="replied-signature">
+                    </div>
+                    <div class="field-group">
+                        <label for="replied-date" data-en="Date" data-de="Datum">Date</label>
+                        <input type="date" id="replied-date">
+                    </div>
+                    <div class="field-group">
+                        <label for="replied-time" data-en="Time" data-de="Zeit">Time</label>
+                        <input type="time" id="replied-time">
+                    </div>
+                </div>
+            </div>
+        </section>
+
+        <!-- Radio Operator -->
+        <section class="operator-section">
+            <h2 data-en="Radio Operator Information" data-de="Funkbetreiber-Informationen">Radio Operator Information</h2>
+            <div class="grid-2">
+                <div class="field-group">
+                    <label for="callsign" class="required" data-en="Callsign" data-de="Rufzeichen">Callsign</label>
+                    <div class="input-action">
+                        <input type="text" id="callsign" placeholder="e.g., K6OLI" oninput="this.value=this.value.toUpperCase()" autocomplete="off">
+                        <button class="btn btn-secondary btn-sm" type="button" id="btn-hamdb" data-en="🔍 HamDB" data-de="🔍 HamDB" onclick="lookupHamDB()">🔍 HamDB</button>
+                    </div>
+                    <div class="error-msg" id="callsign-error" data-en="Callsign is required" data-de="Rufzeichen ist erforderlich">Callsign is required</div>
+                </div>
+                <div class="field-group">
+                    <label for="operator-name" data-en="Operator Name" data-de="Betreibername">Operator Name</label>
+                    <input type="text" id="operator-name">
+                </div>
+            </div>
+            <div class="field-group">
+                <label for="facility-quick-select" data-en="Quick Selection (Hospital Directory)" data-de="Schnellauswahl (Krankenhausverzeichnis)">Quick Selection</label>
+                <select id="facility-quick-select" onchange="selectFacility(this)">
+                    <option value="" data-en="-- Select Hospital / Facility --" data-de="-- Krankenhaus / Einrichtung auswählen --">-- Select Hospital / Facility --</option>
+                    <option value="ACH - Alhambra Hospital Medical Center" data-lat="34.0905" data-lon="-118.1441">ACH - Alhambra Hospital Medical Center</option>
+                    <option value="AHM - Catalina Island Medical Center" data-lat="33.3392" data-lon="-118.3308">AHM - Catalina Island Medical Center</option>
+                    <option value="AMH - USC Arcadia Hospital" data-lat="34.1340" data-lon="-118.0422">AMH - USC Arcadia Hospital</option>
+                    <option value="AVH - Antelope Valley Medical Center" data-lat="34.6892" data-lon="-118.1588">AVH - Antelope Valley Medical Center</option>
+                    <option value="BEV - Adventist Health White Memorial Montebello" data-lat="34.0150" data-lon="-118.1006">BEV - Adventist Health White Memorial Montebello</option>
+                    <option value="BMC - Southern California Hospital at Culver City" data-lat="34.0232" data-lon="-118.3969">BMC - Southern California Hospital at Culver City</option>
+                    <option value="CAL - Dignity Health-California Hospital Medical Center" data-lat="34.0372" data-lon="-118.2657">CAL - Dignity Health-California Hospital Medical Center</option>
+                    <option value="CHH - Children's Hospital Los Angeles" data-lat="34.0979" data-lon="-118.2906">CHH - Children's Hospital Los Angeles</option>
+                    <option value="CHP - Community Hospital of Huntington Park" data-lat="33.9895" data-lon="-118.2243">CHP - Community Hospital of Huntington Park</option>
+                    <option value="CNT - Centinela Hospital Medical Center" data-lat="33.9492" data-lon="-118.3483">CNT - Centinela Hospital Medical Center</option>
+                    <option value="CPM - Coast Plaza Hospital" data-lat="33.9126" data-lon="-118.0985">CPM - Coast Plaza Hospital</option>
+                    <option value="CSM - Cedars Sinai Medical Center" data-lat="34.0765" data-lon="-118.3800">CSM - Cedars Sinai Medical Center</option>
+                    <option value="DCH - PIH Health Downey Hospital" data-lat="33.9344" data-lon="-118.1312">DCH - PIH Health Downey Hospital</option>
+                    <option value="DFM - Cedars Sinai Marina Del Rey Hospital" data-lat="33.9820" data-lon="-118.4403">DFM - Cedars Sinai Marina Del Rey Hospital</option>
+                    <option value="DHL - UCI Health - Lakewood" data-lat="33.8598" data-lon="-118.1483">DHL - UCI Health - Lakewood</option>
+                    <option value="ELA - East Los Angeles Doctors Hospital" data-lat="34.0238" data-lon="-118.1842">ELA - East Los Angeles Doctors Hospital</option>
+                    <option value="ENH - Encino Hospital Medical Center" data-lat="34.1570" data-lon="-118.4872">ENH - Encino Hospital Medical Center</option>
+                    <option value="FPH - Emanate Health Foothill Presbyterian Hospital" data-lat="34.1334" data-lon="-117.8725">FPH - Emanate Health Foothill Presbyterian Hospital</option>
+                    <option value="GAR - Garfield Medical Center" data-lat="34.0677" data-lon="-118.1234">GAR - Garfield Medical Center</option>
+                    <option value="GEM - Greater El Monte Community Hospital" data-lat="34.0478" data-lon="-118.0434">GEM - Greater El Monte Community Hospital</option>
+                    <option value="GMH - Dignity Health-Glendale Memorial Hospital and Health Center" data-lat="34.1284" data-lon="-118.2576">GMH - Dignity Health-Glendale Memorial Hospital and Health Center</option>
+                    <option value="GSH - PIH Health Good Samaritan Hospital" data-lat="34.0534" data-lon="-118.2654">GSH - PIH Health Good Samaritan Hospital</option>
+                    <option value="GWT - Adventist Health Glendale" data-lat="34.1467" data-lon="-118.2294">GWT - Adventist Health Glendale</option>
+                    <option value="HCH - Providence Holy Cross Medical Center" data-lat="34.2792" data-lon="-118.4603">HCH - Providence Holy Cross Medical Center</option>
+                    <option value="HGH - Harbor-UCLA Medical Center" data-lat="33.8310" data-lon="-118.2922">HGH - Harbor-UCLA Medical Center</option>
+                    <option value="HMH - Huntington Hospital" data-lat="34.1337" data-lon="-118.1519">HMH - Huntington Hospital</option>
+                    <option value="HMN - Henry Mayo Newhall Hospital" data-lat="34.3978" data-lon="-118.5536">HMN - Henry Mayo Newhall Hospital</option>
+                    <option value="HWH - UCLA West Valley Medical Center" data-lat="34.2028" data-lon="-118.6293">HWH - UCLA West Valley Medical Center</option>
+                    <option value="ICH - Emanate Health Inter-Community Hospital" data-lat="34.0880" data-lon="-117.8934">ICH - Emanate Health Inter-Community Hospital</option>
+                    <option value="KFA - Kaiser Foundation Hospital - Baldwin Park" data-lat="34.0654" data-lon="-117.9859">KFA - Kaiser Foundation Hospital - Baldwin Park</option>
+                    <option value="KFB - Kaiser Foundation Hospital - Downey" data-lat="33.9175" data-lon="-118.1288">KFB - Kaiser Foundation Hospital - Downey</option>
+                    <option value="KFH - Kaiser Foundation Hospital - South Bay" data-lat="33.7881" data-lon="-118.2954">KFH - Kaiser Foundation Hospital - South Bay</option>
+                    <option value="KFL - Kaiser Foundation Hospital - Los Angeles" data-lat="34.0983" data-lon="-118.2956">KFL - Kaiser Foundation Hospital - Los Angeles</option>
+                    <option value="KFO - Kaiser Foundation Hospital - Woodland Hills" data-lat="34.1713" data-lon="-118.5886">KFO - Kaiser Foundation Hospital - Woodland Hills</option>
+                    <option value="KFP - Kaiser Foundation Hospital - Panorama City" data-lat="34.2197" data-lon="-118.4308">KFP - Kaiser Foundation Hospital - Panorama City</option>
+                    <option value="KFW - Kaiser Foundation Hospital- West Los Angeles" data-lat="34.0381" data-lon="-118.3759">KFW - Kaiser Foundation Hospital- West Los Angeles</option>
+                    <option value="LAG - UCI Health - Los Alamitos (Orange County)" data-lat="33.8044" data-lon="-118.0665">LAG - UCI Health - Los Alamitos (Orange County)</option>
+                    <option value="LBM - MemorialCare Long Beach Medical Center" data-lat="33.8076" data-lon="-118.1872">LBM - MemorialCare Long Beach Medical Center</option>
+                    <option value="LCH - Palmdale Regional Medical Center" data-lat="34.5835" data-lon="-118.1445">LCH - Palmdale Regional Medical Center</option>
+                    <option value="LCM - Providence Little Company of Mary Medical Center - Torrance" data-lat="33.8382" data-lon="-118.3568">LCM - Providence Little Company of Mary Medical Center - Torrance</option>
+                    <option value="LMC - Los Angeles General Medical Center" data-lat="34.0604" data-lon="-118.2088">LMC - Los Angeles General Medical Center</option>
+                    <option value="LPI - La Palma Intercommunity Hospital (Orange County)" data-lat="33.8477" data-lon="-118.0377">LPI - La Palma Intercommunity Hospital (Orange County)</option>
+                    <option value="LRR - Los Robles Regional Medical Center (Ventura County)" data-lat="34.2076" data-lon="-118.8822">LRR - Los Robles Regional Medical Center (Ventura County)</option>
+                    <option value="MAC - LA County EMS Agency" data-lat="33.9441" data-lon="-118.0804">MAC - LA County EMS Agency</option>
+                    <option value="MCP - Mission Community Hospital" data-lat="34.2213" data-lon="-118.4568">MCP - Mission Community Hospital</option>
+                    <option value="MHG - Memorial Hospital of Gardena" data-lat="33.8931" data-lon="-118.2951">MHG - Memorial Hospital of Gardena</option>
+                    <option value="MLK - Martin Luther King, Jr. Community Hospital" data-lat="33.9242" data-lon="-118.2442">MLK - Martin Luther King, Jr. Community Hospital</option>
+                    <option value="MPH - Monterey Park Hospital" data-lat="34.0496" data-lon="-118.1385">MPH - Monterey Park Hospital</option>
+                    <option value="NOR - Norwalk Community Hospital" data-lat="33.9107" data-lon="-118.0639">NOR - Norwalk Community Hospital</option>
+                    <option value="NRH - Dignity Health-Northridge Hospital Medical Center" data-lat="34.2206" data-lon="-118.5320">NRH - Dignity Health-Northridge Hospital Medical Center</option>
+                    <option value="OVM - Olive View Medical Center" data-lat="34.3244" data-lon="-118.4484">OVM - Olive View Medical Center</option>
+                    <option value="PAC - Pacifica Hospital of the Valley" data-lat="34.2410" data-lon="-118.3959">PAC - Pacifica Hospital of the Valley</option>
+                    <option value="PIH - PIH Health Whittier Hospital" data-lat="33.9685" data-lon="-118.0484">PIH - PIH Health Whittier Hospital</option>
+                    <option value="PLB - College Medical Center" data-lat="33.8073" data-lon="-118.1931">PLB - College Medical Center</option>
+                    <option value="PVC - Pomona Valley Hospital Medical Center" data-lat="34.0771" data-lon="-117.7506">PVC - Pomona Valley Hospital Medical Center</option>
+                    <option value="QOA - Hollywood Presbyterian Medical Center" data-lat="34.0958" data-lon="-118.2915">QOA - Hollywood Presbyterian Medical Center</option>
+                    <option value="QVH - Emanate Health Queen of the Valley Hospital" data-lat="34.0649" data-lon="-117.9463">QVH - Emanate Health Queen of the Valley Hospital</option>
+                    <option value="SDC - San Dimas Community Hospital" data-lat="34.0992" data-lon="-117.8348">SDC - San Dimas Community Hospital</option>
+                    <option value="SFM - St. Francis Medical Center" data-lat="33.9298" data-lon="-118.2031">SFM - St. Francis Medical Center</option>
+                    <option value="SGC - San Gabriel Valley Medical Center" data-lat="34.1026" data-lon="-118.1052">SGC - San Gabriel Valley Medical Center</option>
+                    <option value="SJD - St. Jude Medical Center (Orange County)" data-lat="33.8946" data-lon="-117.9272">SJD - St. Jude Medical Center (Orange County)</option>
+                    <option value="SJH - Providence Saint John's Health Center" data-lat="34.0299" data-lon="-118.4788">SJH - Providence Saint John's Health Center</option>
+                    <option value="SJS - Providence Saint Joseph Medical Center" data-lat="34.1560" data-lon="-118.3284">SJS - Providence Saint Joseph Medical Center</option>
+                    <option value="SMH - Santa Monica-UCLA Medical Center" data-lat="34.0275" data-lon="-118.4863">SMH - Santa Monica-UCLA Medical Center</option>
+                    <option value="SMM - Dignity Health-St. Mary Medical Center" data-lat="33.7800" data-lon="-118.1859">SMM - Dignity Health-St. Mary Medical Center</option>
+                    <option value="SOC - Sherman Oaks Hospital" data-lat="34.1603" data-lon="-118.4489">SOC - Sherman Oaks Hospital</option>
+                    <option value="SPP - Providence Little Company of Mary Medical Center - San Pedro" data-lat="33.7381" data-lon="-118.3041">SPP - Providence Little Company of Mary Medical Center - San Pedro</option>
+                    <option value="TOR - Torrance Memorial Medical Center" data-lat="33.8120" data-lon="-118.3437">TOR - Torrance Memorial Medical Center</option>
+                    <option value="TRM - Providence Cedars-Sinai Tarzana Medical Center" data-lat="34.1699" data-lon="-118.5312">TRM - Providence Cedars-Sinai Tarzana Medical Center</option>
+                    <option value="UCI - UC Irvine Medical Center (Orange County)" data-lat="33.7861" data-lon="-117.8855">UCI - UC Irvine Medical Center (Orange County)</option>
+                    <option value="UCL - Ronald Reagan UCLA Medical Center" data-lat="34.0662" data-lon="-118.4460">UCL - Ronald Reagan UCLA Medical Center</option>
+                    <option value="VHH - USC Verdugo Hills Hospital" data-lat="34.2055" data-lon="-118.2168">VHH - USC Verdugo Hills Hospital</option>
+                    <option value="VPH - Valley Presbyterian Hospital" data-lat="34.1941" data-lon="-118.4625">VPH - Valley Presbyterian Hospital</option>
+                    <option value="WHH - Whittier Hospital Medical Center" data-lat="33.9504" data-lon="-118.0046">WHH - Whittier Hospital Medical Center</option>
+                    <option value="WMH - Adventist Health White Memorial" data-lat="34.0505" data-lon="-118.2167">WMH - Adventist Health White Memorial</option>
+                </select>
+            </div>
+            <div class="field-group">
+                <label for="operator-location" data-en="Location or Facility" data-de="Standort oder Einrichtung">Location or Facility</label>
+                <input type="text" id="operator-location" data-en-placeholder="e.g., Pasadena EOC, or street address" data-de-placeholder="z.B. EOC Pasadena oder Straßenadresse" placeholder="e.g., Pasadena EOC, or street address" autocomplete="off">
+            </div>
+            <div class="field-group">
+                <label data-en="UTC Date/Time" data-de="UTC Datum/Zeit">UTC Date/Time</label>
+                <div class="input-action">
+                    <input type="text" id="utc-datetime" readonly placeholder="YYYY-MM-DD HH:mm UTC">
+                    <button class="btn btn-primary btn-sm" type="button" id="set-utc" data-en="Update UTC" data-de="UTC Setzen">Update UTC</button>
+                </div>
+            </div>
+            <div class="grid-2">
+                <div class="field-group">
+                    <label data-en="Latitude" data-de="Breitengrad">Latitude</label>
+                    <input type="number" id="latitude" step="any" placeholder="34.052200">
+                </div>
+                <div class="field-group">
+                    <label data-en="Longitude" data-de="Längengrad">Longitude</label>
+                    <input type="number" id="longitude" step="any" placeholder="-118.243700">
+                </div>
+            </div>
+            <div class="btn-row">
+                <button type="button" class="btn btn-primary btn-sm" id="get-gps" data-en="📡 Get GPS" data-de="📡 GPS Abrufen">📡 Get GPS</button>
+                <button type="button" class="btn btn-secondary btn-sm" id="check-osm" data-en="🗺 Verify on Map" data-de="🗺 Auf Karte prüfen">🗺 Verify on Map</button>
+            </div>
+            <div id="gps-error"></div>
+        </section>
+
+        <!-- Export -->
+        <section class="export-section">
+            <h2 data-en="Export Report" data-de="Bericht Exportieren">Export Report</h2>
+                <div class="email-subject-bar">
+        <span class="email-subject-label">Suggested Email Subject:</span>
+        <span id="email-subject" class="email-subject-text"></span>
+        <button class="btn btn-secondary btn-xs" type="button" id="copy-subject-btn" onclick="copyEmailSubject()">&#128203; Copy</button>
+    </div>
+<div class="header-toggle">
+                <input type="checkbox" id="include-headers">
+                <label for="include-headers" data-en="Add Headers (opt-in)" data-de="Kopfzeilen hinzufügen (opt-in)">Add Headers (opt-in)</label>
+            </div>
+            <textarea id="csv-output" rows="4" readonly
+                data-en-placeholder="Fill in To, From and Callsign to generate CSV…"
+                data-de-placeholder="An, Von und Rufzeichen ausfüllen, um CSV zu generieren…"
+                placeholder="Fill in To, From and Callsign to generate CSV…"></textarea>
+            <div class="btn-row">
+                <button class="btn btn-secondary" type="button" id="download-json" data-en="💾 Save JSON" data-de="⬇ JSON Herunterladen">💾 Save JSON</button>
+                <button class="btn btn-secondary" type="button" id="copy-csv" data-en="📋 Copy CSV" data-de="📋 CSV Kopieren">📋 Copy CSV</button>
+                <input class="btn btn-primary" type="submit" name="Submit" value="Winlink" id="winlink-submit">
+                <button class="btn btn-gold" type="button" id="btn-print" data-en="🖨 Print Form" data-de="🖨 Formular Drucken">🖨 Print Form</button>
+            </div>
+        </section>
+
+        <!-- Import -->
+        <section class="import-section">
+            <h2 data-en="Import Message" data-de="Nachricht Importieren">Import Message</h2>
+            <div class="field-group">
+                <label for="csv-import-area" data-en="Paste CSV Data" data-de="CSV-Daten einfügen">Paste CSV Data</label>
+                <textarea id="csv-import-area" rows="4"
+                    data-en-placeholder="Paste CSV data here (with or without headers)…"
+                    data-de-placeholder="CSV-Daten hier einfügen…"
+                    placeholder="Paste CSV data here (with or without headers)…"></textarea>
+            </div>
+            <div class="btn-row">
+                <button class="btn btn-secondary" type="button" id="btn-load-json" data-en="📂 Load JSON File" data-de="📂 JSON Laden">📂 Load JSON File</button>
+                <button class="btn btn-primary" type="button" id="btn-process-csv" data-en="↩ Load CSV" data-de="↩ CSV Laden">↩ Load CSV</button>
+                <input type="file" id="file-loader-json" accept=".json" style="display:none">
+            </div>
+            <p class="helper-text" data-en="Importing overwrites current form values." data-de="Beim Import werden aktuelle Formularwerte überschrieben.">Importing overwrites current form values.</p>
+        </section>
+    </form>
+    </main>
+</div>
+
+<script>
+    /* ── Language ── */
+    let currentLang = 'en';
+
+    document.querySelectorAll('#language-toggle button').forEach(btn => {
+        btn.addEventListener('click', () => setLanguage(btn.dataset.lang));
+    });
+
+    function setLanguage(lang) {
+        currentLang = lang;
+        document.querySelectorAll('#language-toggle button').forEach(b => b.classList.toggle('active', b.dataset.lang===lang));
+        document.querySelectorAll('[data-en][data-de]').forEach(el => {
+            const tags = ['BUTTON','OPTION','LABEL','H1','H2','H3','SPAN','STRONG','DIV','P'];
+            if(tags.includes(el.tagName)) el.textContent = lang==='en' ? el.dataset.en : el.dataset.de;
+        });
+        document.querySelectorAll('[data-en-placeholder]').forEach(el => {
+            el.placeholder = lang==='en' ? el.dataset.enPlaceholder : (el.dataset.dePlaceholder||el.dataset.enPlaceholder);
+        });
+    }
+
+    /* ── Init ── */
+    document.addEventListener('DOMContentLoaded', () => {
+        setLanguage('en');
+        setUTC();
+        const now = new Date();
+        document.getElementById('message-date').value = now.toISOString().split('T')[0];
+        document.getElementById('message-time').value = now.toTimeString().slice(0,5);
+        setupListeners();
+        generateCSV();
+    });
+
+    function setupListeners() {
+        document.getElementById('set-utc').addEventListener('click', setUTC);
+        document.getElementById('get-gps').addEventListener('click', getGPS);
+        document.getElementById('check-osm').addEventListener('click', checkOSM);
+        document.getElementById('copy-csv').addEventListener('click', copyCSV);
+        document.getElementById('download-json').addEventListener('click', downloadJSON);
+        document.getElementById('btn-print').addEventListener('click', () => window.print());
+        document.getElementById('btn-process-csv').addEventListener('click', () => {
+            const v = document.getElementById('csv-import-area').value.trim();
+            if(v) { fillFormFromCsv(v); generateCSV(); }
+        });
+        document.getElementById('btn-load-json').addEventListener('click', () => document.getElementById('file-loader-json').click());
+        document.getElementById('file-loader-json').addEventListener('change', e => {
+            const f=e.target.files[0]; if(!f) return;
+            const r=new FileReader();
+            r.onload=ev=>{try{fillFormFromJson(JSON.parse(ev.target.result));generateCSV();}catch(err){alert('Error loading JSON.');}e.target.value='';};
+            r.readAsText(f);
+        });
+        document.getElementById('include-headers').addEventListener('change', generateCSV);
+        document.getElementById('callsign').addEventListener('input', function(){ this.value=this.value.toUpperCase(); });
+
+        document.querySelectorAll('input,textarea,select').forEach(el => {
+            if(!['utc-datetime','csv-import-area','csv-output','file-loader-json'].includes(el.id) && el.type!=='file')
+                el.addEventListener('input', () => { validateForm(); generateCSV(); });
+        });
+    }
+
+        /* ── HamDB Lookup & Quick Select ── */
+    function lookupHamDB() {
+        const csInput = document.getElementById('callsign');
+        const cs = csInput ? csInput.value.trim() : '';
+        if (!cs) {
+            alert(currentLang === 'de' ? 'Bitte geben Sie ein Rufzeichen ein.' : 'Please enter a callsign to lookup.');
+            return;
+        }
+        const btn = document.getElementById('btn-hamdb');
+        if (btn) btn.textContent = '⏳ ...';
+        fetch('https://api.hamdb.org/' + encodeURIComponent(cs) + '/json/LAXNORTHEAST')
+            .then(res => res.json())
+            .then(data => {
+                if (data && data.hamdb && data.hamdb.callsign) {
+                    const info = data.hamdb.callsign;
+                    if (info.fname || info.name) {
+                        const fullName = [info.fname, info.name].filter(Boolean).join(' ');
+                        const nameInput = document.getElementById('operator-name');
+                        if (nameInput) nameInput.value = fullName;
+                        validateForm();
+                        generateCSV();
+                    } else {
+                        alert(currentLang === 'de' ? 'Kein Name für Rufzeichen gefunden: ' + cs : 'No name found for callsign: ' + cs);
+                    }
+                } else {
+                    alert(currentLang === 'de' ? 'Rufzeichen nicht in HamDB gefunden.' : 'Callsign not found in HamDB.');
+                }
+            })
+            .catch(err => {
+                console.error('HamDB error:', err);
+                alert(currentLang === 'de' ? 'Fehler beim Abfragen von HamDB.' : 'Error connecting to HamDB.');
+            })
+            .finally(() => {
+                if (btn) btn.textContent = currentLang === 'de' ? '🔍 HamDB' : '🔍 HamDB';
+            });
+    }
+
+    function selectFacility(selectEl) {
+        const opt = selectEl.options[selectEl.selectedIndex];
+        if (!opt || !opt.value) return;
+        const locInput = document.getElementById('operator-location');
+        const latInput = document.getElementById('latitude');
+        const lonInput = document.getElementById('longitude');
+        if (locInput) locInput.value = opt.value;
+        if (latInput && opt.dataset.lat) latInput.value = opt.dataset.lat;
+        if (lonInput && opt.dataset.lon) lonInput.value = opt.dataset.lon;
+        validateForm();
+        generateCSV();
+    }
+
+    /* ── UTC / GPS ── */
+    function setUTC() {
+        const now = new Date();
+        const pad = n => String(n).padStart(2,'0');
+        document.getElementById('utc-datetime').value =
+            `${now.getUTCFullYear()}-${pad(now.getUTCMonth()+1)}-${pad(now.getUTCDate())} ${pad(now.getUTCHours())}:${pad(now.getUTCMinutes())} UTC`;
+        generateCSV();
+        updateEmailSubject();
+    }
+
+    function getGPS() {
+        const err = document.getElementById('gps-error');
+        if (!err) return;
+        err.style.display='none';
+        if(!navigator.geolocation){err.textContent='Geolocation not supported.';err.style.display='block';return;}
+        navigator.geolocation.getCurrentPosition(
+            pos=>{document.getElementById('latitude').value=pos.coords.latitude.toFixed(6);document.getElementById('longitude').value=pos.coords.longitude.toFixed(6);generateCSV();},
+            e=>{err.textContent='GPS error: '+e.message;err.style.display='block';},
+            {enableHighAccuracy:true,timeout:8000,maximumAge:0}
+        );
+    }
+
+    function checkOSM() {
+        const la=document.getElementById('latitude').value, lo=document.getElementById('longitude').value;
+        if(la&&lo) window.open(`https://www.openstreetmap.org/?mlat=${la}&mlon=${lo}#map=15/${la}/${lo}`,'_blank');
+    }
+
+    /* ── Validation ── */
+    function validateForm() {
+        let ok=true;
+        ['to-name','from-name','callsign'].forEach(id=>{
+            const el=document.getElementById(id);
+            const errEl=document.getElementById(id.replace('-name','')+'-error')||document.getElementById(id+'-error');
+            if(errEl){ if(!el.value.trim()){errEl.style.display='block';ok=false;}else errEl.style.display='none'; }
+        });
+        return ok;
+    }
+
+    /* ── CSV map ── */
+    const CSV_MAP = [
+        {id:'form_name',constant:'ICS_213_GENERAL_MESSAGE'},
+        {id:'incident-name'},{id:'to-name'},{id:'from-name'},{id:'subject'},
+        {id:'message-date'},{id:'message-time'},{id:'message-content'},
+        {id:'approved-name'},{id:'approved-position'},{id:'approved-signature'},
+        {id:'reply-content'},{id:'replied-name'},{id:'replied-position'},
+        {id:'replied-signature'},{id:'replied-date'},{id:'replied-time'},
+        {id:'callsign'},{id:'operator-name'},{id:'operator-location'},{id:'utc-datetime'},
+        {id:'latitude'},{id:'longitude'}
+    ];
+
+    function clean(v){return String(v||'').replace(/,/g,';').replace(/[\r\n]+/g,' ').trim();}
+
+    function generateCSV() {
+        if(!validateForm()){document.getElementById('csv-output').value='';return;}
+        const vals = CSV_MAP.map(item => item.constant ? item.constant : clean(document.getElementById(item.id)?.value||''));
+        const headers = CSV_MAP.map(item => item.constant ? 'Form' : item.id.replace(/-/g,'_'));
+        const withHeaders = document.getElementById('include-headers').checked;
+        let csv = withHeaders ? `"${headers.join('","')}"\n` : '';
+        csv += `"${vals.join('","')}"`;
+        document.getElementById('csv-output').value = csv;
+        updateEmailSubject();
+    }
+
+    function copyCSV() {
+        const out=document.getElementById('csv-output'); out.select(); document.execCommand('copy');
+        const btn=document.getElementById('copy-csv'); btn.textContent='✓ Copied!';
+        setTimeout(()=>btn.innerHTML='📋 Copy CSV',1600);
+    }
+
+    function buildJSON() {
+        return {
+            form:'ICS 213 General Message', version:FORM_VERSION,
+            messageDetails:{
+                incidentName:clean(document.getElementById('incident-name').value),
+                to:clean(document.getElementById('to-name').value),
+                from:clean(document.getElementById('from-name').value),
+                subject:clean(document.getElementById('subject').value),
+                date:document.getElementById('message-date').value,
+                time:document.getElementById('message-time').value,
+                message:clean(document.getElementById('message-content').value)
+            },
+            approvedBy:{
+                name:clean(document.getElementById('approved-name').value),
+                position:clean(document.getElementById('approved-position').value),
+                signature:clean(document.getElementById('approved-signature').value)
+            },
+            reply:{
+                content:clean(document.getElementById('reply-content').value),
+                repliedBy:{
+                    name:clean(document.getElementById('replied-name').value),
+                    position:clean(document.getElementById('replied-position').value),
+                    signature:clean(document.getElementById('replied-signature').value),
+                    date:document.getElementById('replied-date').value,
+                    time:document.getElementById('replied-time').value
+                }
+            },
+            operator:{
+                callsign:clean(document.getElementById('callsign').value),
+                operatorName:clean(document.getElementById('operator-name').value),
+                operatorLocation:clean(document.getElementById('operator-location').value),
+                dateTimeUTC:document.getElementById('utc-datetime').value,
+                latitude:document.getElementById('latitude').value,
+                longitude:document.getElementById('longitude').value
+            }
+        };
+    }
+
+    function downloadJSON() {
+        if(!validateForm()) return;
+        const data = buildJSON();
+        const { date, time, loc, cs } = buildStem();
+        const fn = `${date}_${time}_UTC_${FORM_NAME}_${loc}_${cs}.json`;
+        const a=document.createElement('a');
+        a.href=URL.createObjectURL(new Blob([JSON.stringify(data,null,2)],{type:'application/json'}));
+        a.download=fn; a.click();
+    }
+
+    function prepareWinlinkSubmission() {
+        if (!validateForm()) return false;
+
+        const form = document.getElementById('laxnortheast-ics213-form');
+        if (!form) return false;
+
+        generateCSV();
+        const subject = document.getElementById('email-subject')?.textContent.trim() || '';
+        const { date, time, loc, cs } = buildStem();
+        const json = JSON.stringify(buildJSON(), null, 2);
+        document.getElementById('winlink-subject').value = subject;
+        document.getElementById('winlink-message-body').value = json;
+        document.getElementById('parseme').value = json;
+        document.getElementById('winlink-attached-file').value = `${date}_${time}_UTC_${FORM_NAME}_${loc}_${cs}.json`;
+        document.getElementById('winlink-attached-text').value = json;
+        return true;
+    }
+
+    function fillFormFromCsv(content) {
+        const rows=content.trim().split('\n');
+        const dataLine = rows.length>1 && /form_name|Form/i.test(rows[0]) ? rows[1] : rows[0];
+        const vals = parseCSVLine(dataLine);
+        CSV_MAP.forEach((item,i)=>{
+            if(!item.constant&&vals[i]!==undefined){
+                const el=document.getElementById(item.id);
+                if(el) el.value=vals[i].replace(/;/g,',');
+            }
+        });
+    }
+
+    function fillFormFromJson(d) {
+        if(d.messageDetails){const md=d.messageDetails;
+            ['incidentName','to','from','subject','date','time','message'].forEach((k,i)=>{
+                const ids=['incident-name','to-name','from-name','subject','message-date','message-time','message-content'];
+                if(md[k]!==undefined) document.getElementById(ids[i]).value=md[k];
+            });
+        }
+        if(d.approvedBy){document.getElementById('approved-name').value=d.approvedBy.name||'';document.getElementById('approved-position').value=d.approvedBy.position||'';document.getElementById('approved-signature').value=d.approvedBy.signature||'';}
+        if(d.reply){document.getElementById('reply-content').value=d.reply.content||'';if(d.reply.repliedBy){const rb=d.reply.repliedBy;['name','position','signature','date','time'].forEach((k,i)=>{const ids=['replied-name','replied-position','replied-signature','replied-date','replied-time'];document.getElementById(ids[i]).value=rb[k]||'';});}}
+        if(d.operator){document.getElementById('callsign').value=d.operator.callsign||'';document.getElementById('operator-name').value=d.operator.operatorName||'';document.getElementById('operator-location').value=d.operator.operatorLocation||'';document.getElementById('utc-datetime').value=d.operator.dateTimeUTC||'';document.getElementById('latitude').value=d.operator.latitude||'';document.getElementById('longitude').value=d.operator.longitude||'';}
+    }
+
+    function parseCSVLine(line) {
+        const vals=[]; let cur='', inQ=false;
+        for(let i=0;i<line.length;i++){const c=line[i];if(c==='"'){inQ=!inQ;}else if(c===','&&!inQ){vals.push(cur.trim());cur='';}else cur+=c;}
+        vals.push(cur.trim()); return vals;
+    }
+
+    /* ════════════════════════════════════════════════════════
+       FILE STEM & EMAIL SUBJECT
+    ════════════════════════════════════════════════════════ */
+    const FORM_NAME = 'ICS213';
+    const FORM_VERSION = 'V08';
+    const UTC_FIELD = 'utc-datetime';
+    const LOC_FIELD = 'operator-location';
+    const CS_FIELD  = 'callsign';
+
+
+    function buildStem() {
+        const utc = document.getElementById(UTC_FIELD).value.trim();
+        const loc = document.getElementById(LOC_FIELD).value.trim();
+        const cs  = document.getElementById(CS_FIELD).value.trim();
+        const m   = utc.match(/(\d{4})-(\d{2})-(\d{2})\s+(\d{2}):(\d{2})/);
+        const date = m ? m[1]+m[2]+m[3] : 'NODATE';
+        const time = m ? m[4]+m[5]      : 'NOTIME';
+        const safe = s => s.replace(/[^\w\s]/g, '').trim().replace(/\s+/g, '_') || 'NONE';
+        return { date, time, loc: safe(loc), cs: safe(cs), rawLoc: loc, rawCs: cs };
+    }
+
+    function updateEmailSubject() {
+        const { date, time, rawLoc, rawCs } = buildStem();
+        const el = document.getElementById('email-subject');
+        if (el) el.textContent = [date, time, 'UTC', FORM_NAME, rawLoc, rawCs].filter(Boolean).join(' ');
+    }
+
+    function copyEmailSubject() {
+        const text = document.getElementById('email-subject').textContent;
+        if (!text) return;
+        const ta = document.createElement('textarea');
+        ta.value = text; document.body.appendChild(ta); ta.select();
+        document.execCommand('copy'); document.body.removeChild(ta);
+        const btn = document.getElementById('copy-subject-btn');
+        btn.textContent = '\u2713 Copied!';
+        setTimeout(() => { btn.textContent = '\U0001f4cb Copy'; }, 1600);
+    }
+</script>
+</body>
+</html>

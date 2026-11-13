@@ -27,6 +27,8 @@
       "server.js",
       "deliveries.js",
       "preload.js",
+      "form-loader.js",
+      "forms/**/*",
       "package.json",
       "public/**/*",
       "settings.default.json",

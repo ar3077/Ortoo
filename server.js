@@ -1544,6 +1544,69 @@ function paginate(text) {
 // ------------------------------------------------------------------- HTTP --
 
 const PUBLIC_DIR = path.join(__dirname, 'public');
+
+// ----------------------------------------------------------- forms viewer --
+//
+// forms/forms.json maps a JSON "form" value to its LAXNORTHEAST form HTML
+// (forms/README.md). The quick view shows a received/sent .json inside that
+// form: GET /forms/view/<file> serves the HTML unchanged on disk, with
+// form-loader.js added inline, under a CSP that lets it run its own inline
+// code but reach nothing (no fetch, no images from anywhere, no form posts).
+// The page runs in <iframe sandbox="allow-scripts allow-modals">; the CSP
+// sandbox makes it sandboxed even if opened directly.
+
+const FORMS_DIR = path.join(__dirname, 'forms');
+const FORM_LOADER_PATH = path.join(__dirname, 'form-loader.js');
+const FORM_CSP = [
+  "default-src 'none'",
+  "script-src 'unsafe-inline'",
+  "style-src 'unsafe-inline'",
+  'img-src data:',
+  'font-src data:',
+  "connect-src 'none'",
+  "form-action 'none'",
+  "base-uri 'none'",
+  "frame-ancestors 'self'",
+  'sandbox allow-scripts allow-modals',
+].join('; ');
+
+// Read on every use, so a new or updated form needs no restart.
+function formsRegistry() {
+  try {
+    const reg = JSON.parse(fs.readFileSync(path.join(FORMS_DIR, 'forms.json'), 'utf8'));
+    return (Array.isArray(reg.forms) ? reg.forms : []).filter((f) => f && typeof f.file === 'string' && typeof f.form === 'string');
+  } catch (err) {
+    debug(`forms: could not read forms.json: ${err.message}`);
+    return [];
+  }
+}
+
+function serveForm(file, res) {
+  let name;
+  try { name = decodeURIComponent(file); } catch { name = ''; }
+  const entry = formsRegistry().find((f) => f.file === name); // only registered files, so no path tricks
+  if (!entry) { res.writeHead(404); return res.end('Unknown form'); }
+  let html;
+  let loader;
+  try {
+    html = fs.readFileSync(path.join(FORMS_DIR, entry.file), 'utf8');
+    loader = fs.readFileSync(FORM_LOADER_PATH, 'utf8');
+  } catch (err) {
+    res.writeHead(500); return res.end(`Form not available: ${err.message}`);
+  }
+  // Inline, at the end of <body>: after the form's own scripts, so its window
+  // load handler is already registered (the loader waits for it).
+  const tag = `<script>\n${loader.replace(/<\/script/gi, '<\\/script')}\n</script>\n`;
+  const at = html.search(/<\/body>/i);
+  html = at === -1 ? html + tag : html.slice(0, at) + tag + html.slice(at);
+  res.writeHead(200, {
+    'Content-Type': 'text/html; charset=utf-8',
+    'Content-Security-Policy': FORM_CSP,
+    'Cache-Control': 'no-store',
+    'X-Content-Type-Options': 'nosniff',
+  });
+  return res.end(html);
+}
 const MIME = {
   '.html': 'text/html; charset=utf-8',
   '.js': 'text/javascript; charset=utf-8',
@@ -1938,6 +2001,9 @@ const routes = {
 
   'GET /api/deliveries': (req, res) => sendJson(res, 200, deliveries.list()),
 
+  // Forms viewer registry (forms/forms.json): which form shows which JSON.
+  'GET /api/forms': (req, res) => sendJson(res, 200, formsRegistry().map(({ form, name, file, version, token }) => ({ form, name, file, version, token }))),
+
   // Explorer with the received file selected. Only paths recorded in the
   // Deliveries list are opened; the path reaches PowerShell in an environment
   // variable, like the folder picker, so it can't inject code.
@@ -2000,8 +2066,25 @@ function serveStatic(req, res) {
   });
 }
 
+// Requests that change something must come from Ortoo's own page. readBody()
+// accepts any Content-Type, so without this a web page in the same browser,
+// or a received form shown in the sandboxed viewer (Origin "null"), could
+// POST e.g. /api/send as a "simple" text/plain request. Clients that send no
+// Origin at all (curl, test tools) are not browsers and are let through.
+function foreignOrigin(req) {
+  const origin = req.headers.origin;
+  if (origin === undefined) return false;
+  try { return new URL(origin).host !== req.headers.host; } catch { return true; } // includes "null"
+}
+
 const server = http.createServer(async (req, res) => {
-  const key = `${req.method} ${new URL(req.url, 'http://x').pathname}`;
+  const pathname = new URL(req.url, 'http://x').pathname;
+  const key = `${req.method} ${pathname}`;
+  if (req.method !== 'GET' && req.method !== 'HEAD' && foreignOrigin(req)) {
+    debug(`refused ${key} from origin ${req.headers.origin}`);
+    return sendJson(res, 403, { error: 'Forbidden' });
+  }
+  if (req.method === 'GET' && pathname.startsWith('/forms/view/')) return serveForm(pathname.slice('/forms/view/'.length), res);
   const handler = routes[key];
   if (!handler) {
     if (req.method === 'GET') return serveStatic(req, res);

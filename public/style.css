@@ -176,9 +176,33 @@ button, input { font: inherit; color: inherit; }
 /* ------------------------------------------------------- quick view -- */
 
 dialog.view { width: min(900px, calc(100vw - 32px)); height: min(80vh, 760px); }
+/* A form is shown at about 90% of the window. */
+dialog.view.form-mode { width: 90vw; height: 90vh; max-width: none; max-height: none; padding: 12px 14px; }
 .view-wrap { display: flex; flex-direction: column; gap: 8px; height: 100%; }
+.view-bar { display: flex; align-items: flex-start; gap: 12px; }
+.view-titles { flex: 1; min-width: 0; }
 .view-wrap h2 { margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-#view-meta { margin: 0; font-family: var(--mono); word-break: break-all; user-select: text; }
+#view-meta { margin: 2px 0 0; font-family: var(--mono); word-break: break-all; user-select: text; }
+.view-actions { margin: 0; flex: none; }
+.view-actions button.pressed { border-color: var(--accent); color: #fff; background: color-mix(in srgb, var(--accent) 35%, var(--chrome-hi)); }
+.view-banners { display: flex; flex-direction: column; gap: 6px; }
+.view-banners:empty { display: none; }
+.view-banner { padding: 6px 10px; border-radius: 4px; border: 1px solid; color: var(--text); user-select: text; }
+.view-banner.warn { border-color: var(--warn); background: color-mix(in srgb, var(--warn) 18%, var(--chrome)); }
+.view-banner.info { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 18%, var(--chrome)); }
+.view-form { flex: 1; min-height: 0; border: 1px solid var(--border); border-radius: 3px; overflow: hidden; background: #fff; }
+.view-form iframe { width: 100%; height: 100%; border: 0; display: block; background: #fff; }
+/* Unknown form: readable fields */
+.view-generic { flex: 1; overflow: auto; padding: 4px 2px; user-select: text; }
+.view-generic h3 { margin: 14px 0 6px; font-size: 13px; font-weight: 600; color: var(--text); border-bottom: 1px solid var(--border); padding-bottom: 3px; }
+.view-generic h4 { margin: 10px 0 4px; font-size: 12px; font-weight: 600; color: var(--muted); }
+.view-generic section section { margin-left: 12px; }
+.view-generic dl { margin: 0; display: grid; grid-template-columns: max-content 1fr; gap: 3px 14px; }
+.view-generic dt { color: var(--muted); }
+.view-generic dd { margin: 0; white-space: pre-wrap; word-break: break-word; }
+.view-generic table { border-collapse: collapse; width: 100%; margin-top: 2px; }
+.view-generic th { text-align: left; font-weight: 600; color: var(--muted); padding: 3px 8px; border-bottom: 1px solid var(--border); }
+.view-generic td { padding: 3px 8px; border-bottom: 1px solid var(--chrome-hi); vertical-align: top; white-space: pre-wrap; }
 .view-body {
   flex: 1;
   margin: 0;

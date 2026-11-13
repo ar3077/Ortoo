@@ -1,0 +1,1070 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>MCI ED Capacity Poll (MCI_EDC) V01</title>
+    <style>
+/* ============================================================================
+   SECTION 1: CSS VARIABLES (Design Tokens) - LAXNORTHEAST ARES DESIGN SYSTEM v08
+   ============================================================================ */
+:root {
+    /* Primary Brand Colors */
+    --navy:          #1B2A4A;       /* Primary brand, headers, buttons */
+    --navy-mid:      #2C4270;       /* Hover states */
+    --navy-light:    #E8EDF5;       /* Section backgrounds, dividers */
+    --surface:       #F4F6F9;       /* Page background */
+    --white:         #FFFFFF;
+    --border:        #BFC8D6;       /* Default input border */
+    --border-dark:   #8596AB;       /* Focused/emphasized borders */
+
+    /* Accent & Status Colors (Colorblind-Safe) */
+    --gold:          #B8860B;       /* Accent, section markers, export border */
+    --gold-light:    #FFF3CD;       /* Reply sub-box background */
+    --info:          #0B6090;       /* Info color */
+    --info-bg:       #E0F0FA;
+    --warn:          #7A4F00;       /* Warning color */
+    --warn-bg:       #FFF0D0;
+    --ok:            #1A5C2A;       /* Success color */
+    --ok-bg:         #D6F0DE;       /* Success background */
+    --danger:        #8B1A1A;       /* Danger color */
+    --danger-bg:     #FAE0E0;       /* Danger background */
+
+    /* Text & General */
+    --text-primary:  #1B2A4A;
+    --text-secondary:#4A5A72;
+    --text-muted:    #6E7F96;
+    --radius:        8px;
+    --shadow-sm:     0 1px 4px rgba(27,42,74,0.08);
+
+    /* Priority Levels (MCI Triage) */
+    --pri-high-bg:   #FAE0E0;   --pri-high-col: #8B1A1A;  --pri-high-bdr: #C53030;
+    --pri-med-bg:    #FFF0D0;   --pri-med-col:  #7A4F00;  --pri-med-bdr: #C48A00;
+    --pri-low-bg:    #E0F0FA;   --pri-low-col:  #0B4E72;  --pri-low-bdr: #0B6090;
+
+    /* HAvBED Service Level (Minor/Green reuse) */
+    --sl-green-bg:   #D6F0DE;   --sl-green:     #1A5C2A;
+    --sl-yellow-bg:  #FFF0D0;   --sl-yellow:    #7A4F00;
+    --sl-orange-bg:  #FFE5CC;   --sl-orange:    #6B2F00;
+    --sl-red-bg:     #FAE0E0;   --sl-red:       #8B1A1A;
+    --sl-black-bg:   #111111;   --sl-black:     #FFFFFF;
+    --sl-grey-bg:    #E8EDF5;   --sl-grey:      #4A5A72;
+}
+
+/* ============================================================================
+   SECTION 2: GLOBAL RESET & BODY
+   ============================================================================ */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+
+body {
+    font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
+    background: var(--surface);
+    color: var(--text-primary);
+    line-height: 1.55;
+    padding: 16px;
+    font-size: 16px;
+}
+
+.container { max-width: 950px; margin: 0 auto; }
+
+/* ============================================================================
+   SECTION 3: HEADER STYLES
+   ============================================================================ */
+header {
+    background: var(--navy);
+    color: var(--white);
+    border-radius: var(--radius) var(--radius) 0 0;
+    padding: 16px 24px 14px;
+    border-bottom: 4px solid var(--gold);
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+}
+
+.header-badge {
+    display: inline-block;
+    background: var(--gold); color: var(--navy);
+    font-size: 0.7rem; font-weight: 700;
+    letter-spacing: 0.08em; text-transform: uppercase;
+    padding: 3px 10px; border-radius: 20px; margin-bottom: 8px;
+}
+
+header h1  { font-size: 1.45rem; font-weight: 700; margin-bottom: 3px; }
+header .subtitle { font-size: 0.82rem; opacity: 0.85; }
+
+/* ============================================================================
+   SECTION 4: SECTIONS & HEADINGS
+   ============================================================================ */
+section {
+    background: var(--white);
+    border: 1px solid var(--border);
+    border-top: none;
+    padding: 18px 22px;
+    box-shadow: var(--shadow-sm);
+}
+
+section:first-of-type, section.first { border-top: 1px solid var(--border); }
+section:last-of-type { border-radius: 0 0 var(--radius) var(--radius); }
+
+/* Specific Section Borders */
+.operator-section { border-top: 3px solid var(--navy) !important; background: var(--white); }
+.export-section   { border-top: 3px solid var(--gold) !important; }
+.import-section   { background: var(--navy-light); border-top: 3px solid var(--text-muted) !important; }
+
+h2 {
+    font-size: 0.78rem; font-weight: 700;
+    color: var(--navy); text-transform: uppercase; letter-spacing: 0.06em;
+    padding-bottom: 8px; margin-bottom: 14px;
+    border-bottom: 2px solid var(--navy-light);
+    display: flex; align-items: center; gap: 8px;
+}
+h2::before {
+    content: ''; display: block;
+    width: 4px; height: 15px;
+    background: var(--gold); border-radius: 2px; flex-shrink: 0;
+}
+
+/* Field Styling */
+.field-group { margin-bottom: 14px; }
+.field-group:last-child { margin-bottom: 0; }
+
+label {
+    display: block; font-weight: 600;
+    font-size: 0.82rem; color: var(--text-secondary); margin-bottom: 5px;
+}
+label.required::after {
+    content: " *"; color: var(--danger); font-weight: 700;
+}
+
+input[type="text"], input[type="date"], input[type="time"], input[type="datetime-local"],
+input[type="number"], input[type="tel"], input[type="email"],
+select, textarea {
+    width: 100%; padding: 9px 12px;
+    border: 2px solid var(--border); border-radius: var(--radius);
+    font-size: 0.95rem; font-family: inherit;
+    color: var(--text-primary); background: var(--white);
+    transition: border-color 0.15s, box-shadow 0.15s;
+}
+
+input:focus, select:focus, textarea:focus {
+    outline: none; border-color: var(--navy-mid);
+    box-shadow: 0 0 0 3px rgba(44,66,112,0.18);
+}
+
+/* Inline combos */
+.input-action { display: flex; gap: 8px; }
+.input-action input { flex: 1; }
+
+.helper-text {
+    font-size: 0.78rem; color: var(--text-muted);
+    font-style: italic; margin-top: 4px;
+}
+
+/* ============================================================================
+   SECTION 5: GRID LAYOUTS
+   ============================================================================ */
+.grid-2   { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+.grid-3   { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 14px; }
+.grid-4   { display: grid; grid-template-columns: 1fr 1fr 1fr 1fr; gap: 14px; }
+.grid-2-1 { display: grid; grid-template-columns: 2fr 1fr; gap: 14px; }
+.grid-1-2 { display: grid; grid-template-columns: 1fr 2fr; gap: 14px; }
+.full { grid-column: 1 / -1; }
+
+@media (max-width: 640px) {
+    .grid-2, .grid-3, .grid-4, .grid-2-1, .grid-1-2 { grid-template-columns: 1fr; }
+}
+
+/* ============================================================================
+   SECTION 6: BUTTONS, TABLES & SPECIAL COMPONENTS
+   ============================================================================ */
+.btn {
+    display: inline-flex; align-items: center; gap: 6px;
+    padding: 9px 18px; border: none; border-radius: var(--radius);
+    font-size: 0.9rem; font-weight: 600; cursor: pointer;
+    transition: all 0.15s; white-space: nowrap; font-family: inherit;
+}
+.btn:focus-visible { outline: 3px solid var(--gold); outline-offset: 2px; }
+
+/* Variants */
+.btn-primary   { background: var(--navy); color: var(--white); }
+.btn-primary:hover   { background: var(--navy-mid); }
+.btn-secondary { background: var(--text-muted);  color: var(--white); }
+.btn-secondary:hover { background: var(--text-secondary); }
+.btn-gold      { background: var(--gold);        color: var(--white); }
+.btn-gold:hover      { background: var(--warn); }
+.btn-danger    { background: var(--danger);      color: var(--white); }
+.btn-danger:hover    { background: #6E1414; }
+.btn-sm  { padding: 6px 13px;  font-size: 0.82rem; }
+.btn-xs  { padding: 3px 8px;   font-size: 0.75rem; }
+
+/* Form controls default to width: 100%; reset button inputs so Winlink
+   Submit controls size like neighboring buttons instead of filling the row. */
+input.btn, button.btn { width: auto; }
+
+.btn-row { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+
+/* MCI Triage Category Label Cells (colorblind-safe: color *plus* text label) */
+.tri-imm {
+    background: var(--pri-high-bg); color: var(--pri-high-col);
+    border: 2px solid var(--pri-high-bdr); border-radius: var(--radius);
+    font-weight: 700; padding: 6px 12px;
+}
+.tri-del {
+    background: var(--pri-med-bg); color: var(--pri-med-col);
+    border: 2px solid var(--pri-med-bdr); border-radius: var(--radius);
+    font-weight: 700; padding: 6px 12px;
+}
+.tri-min {
+    background: var(--sl-green-bg); color: var(--sl-green);
+    border: 2px solid var(--sl-green); border-radius: var(--radius);
+    font-weight: 700; padding: 6px 12px;
+}
+
+/* Capacity Table Styles (ED Capacity Poll) */
+.capacity-table {
+    width: 100%; border-collapse: collapse; margin-top: 10px; font-size: 0.9rem;
+}
+.capacity-table th {
+    background: var(--navy); color: var(--white); padding: 8px 10px; text-align: left;
+    font-size: 0.78rem; text-transform: uppercase; letter-spacing: 0.05em; font-weight: 700;
+}
+.capacity-table td {
+    border: 1px solid var(--border); padding: 6px 10px; vertical-align: middle;
+}
+.capacity-table tr:hover td { background: var(--navy-light); }
+.capacity-table td.col-cap {
+    width: 190px; text-align: center;
+}
+.capacity-table td.col-input { text-align: center; width: 200px; }
+.bed-input {
+    width: 90px !important; text-align: center; padding: 5px 8px;
+    font-weight: 700; font-size: 0.95rem; margin: 0 auto; display: block;
+}
+
+/* Checkbox Pills (Exercise/Drill toggle) */
+.check-pill {
+    display: inline-flex; align-items: center; gap: 6px;
+    padding: 7px 14px; border: 2px solid var(--border); border-radius: 20px;
+    cursor: pointer; font-size: 0.88rem; font-weight: 600;
+    color: var(--text-secondary); transition: all 0.15s; user-select: none;
+}
+.check-pill.active, .check-pill:has(input:checked) {
+    background: var(--navy); border-color: var(--navy); color: var(--white);
+}
+.check-pill input[type="checkbox"] { margin: 0; }
+
+/* ============================================================================
+   SECTION 7: IMPORT & EXPORT STYLES
+   ============================================================================ */
+textarea#csv-output, textarea#csv-input-paste {
+    font-family: 'Courier New', monospace; font-size: 0.78rem;
+}
+textarea#csv-output {
+    background: var(--navy); color: #7ECFFF; border-color: var(--border-dark); resize: vertical;
+}
+textarea#csv-input-paste {
+    background: var(--white); color: var(--text-primary);
+}
+
+.email-subject-bar {
+    display: flex; align-items: center; gap: 10px;
+    padding: 9px 14px; margin-bottom: 12px;
+    background: var(--navy-light); border: 1px solid var(--border);
+    border-radius: var(--radius); font-size: 0.85rem; flex-wrap: wrap;
+}
+.email-subject-label { font-weight: 700; color: var(--text-secondary); white-space: nowrap; }
+.email-subject-text {
+    font-family: 'Courier New', monospace; font-size: 0.82rem;
+    color: var(--text-primary); flex: 1; min-width: 0; word-break: break-all;
+}
+
+.header-toggle {
+    display: flex; align-items: center; gap: 6px;
+    margin-bottom: 8px; font-size: 0.85rem; color: var(--text-secondary);
+}
+
+.purpose-bar {
+    background: var(--navy-light); border: 1px solid var(--border); border-top: none;
+    padding: 10px 16px; font-size: 0.76rem; color: var(--text-muted); line-height: 1.5;
+    border-radius: 0 0 var(--radius) var(--radius);
+}
+
+#gps-error {
+    color: var(--danger); font-size: 0.82rem; margin-top: 6px; display: none;
+    background: var(--danger-bg); padding: 8px 12px; border-radius: var(--radius);
+    border: 1px solid var(--danger);
+}
+
+/* ============================================================================
+   SECTION 8: PRINT STYLES
+   ============================================================================ */
+@media print {
+    @page { size: letter portrait; margin: 0.4in 0.45in; }
+
+    body { background: white; padding: 0; font-size: 10pt; color: #000; line-height: 1.35; }
+    .container { max-width: 100%; }
+
+    header {
+        background: #1B2A4A !important;
+        color: white !important; border-radius: 0; padding: 8px 14px;
+        border-bottom: 3px solid #B8860B;
+    }
+    .header-badge { display: none; }
+    header h1 { font-size: 12pt; }
+    header .subtitle { font-size: 8pt; }
+
+    .export-section, .import-section, .operator-section,
+    .btn-row, .btn, .header-toggle, #gps-error { display: none !important; }
+
+    section {
+        box-shadow: none !important; border: 1px solid #888 !important;
+        border-top: none !important; border-radius: 0; padding: 6px 10px;
+    }
+    section:first-of-type, section.first { border-top: 1px solid #888 !important; }
+
+    h2 { font-size: 8.5pt; padding-bottom: 3px; margin-bottom: 7px; border-bottom-width: 1px; }
+    h2::before { display: none; }
+    label { font-size: 7.5pt; margin-bottom: 2px; }
+    input, select, textarea {
+        padding: 3px 5px; font-size: 10pt; min-height: 18px; border: 1px solid #888; border-radius: 2px;
+    }
+    textarea { overflow: hidden; resize: none; }
+    .field-group { margin-bottom: 5px; }
+    .grid-2, .grid-3, .grid-4, .grid-2-1 { gap: 6px; }
+
+    /* Color Preservation (Crucial for MCI Triage) */
+    .tri-imm { background: #FAE0E0 !important; color: #8B1A1A !important; border-color: #C53030 !important; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+    .tri-del { background: #FFF0D0 !important; color: #7A4F00 !important; border-color: #C48A00 !important; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+    .tri-min { background: #D6F0DE !important; color: #1A5C2A !important; border-color: #1A5C2A !important; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+
+    /* Checkbox Pill (Exercise) — keep the checked state visible on paper */
+    .check-pill.active, .check-pill:has(input:checked) {
+        background: #1B2A4A !important; border-color: #1B2A4A !important;
+        color: white !important; -webkit-print-color-adjust: exact; print-color-adjust: exact;
+    }
+
+    .capacity-table th {
+        background: #1B2A4A !important; -webkit-print-color-adjust: exact; print-color-adjust: exact;
+        color: white !important; font-size: 7.5pt; padding: 4px 6px;
+    }
+    .capacity-table td { padding: 3px 6px; font-size: 9.5pt; }
+    .bed-input { width: 60px !important; font-size: 10pt; }
+    .capacity-table td.col-cap, .capacity-table td.col-input { width: auto; }
+
+    .purpose-bar { font-size: 7pt; padding: 5px 10px; border-top: none; border-radius: 0; }
+}
+    </style>
+</head>
+<body>
+<div class="container">
+<form id="laxnortheast-edcapacitypoll-form"
+      method="post"
+      action="http://{FormServer}:{FormPort}"
+      enctype="multipart/form-data"
+      onsubmit="return prepareWinlinkSubmission();">
+    <!-- Winlink Express submission fields. These remain hidden in browser-only use. -->
+    <input type="hidden" name="attached_file" id="winlink-attached-file" value="MCI_EDC.json">
+    <textarea name="attached_text" id="winlink-attached-text" hidden></textarea>
+    <textarea name="Msg" id="winlink-message-body" hidden></textarea>
+    <textarea name="parseme" id="parseme" hidden></textarea>
+    <input type="hidden" name="Subjectline" id="winlink-subject">
+
+<!-- ============================================================================
+   HEADER
+   ============================================================================ -->
+<header>
+    <div class="header-left">
+        <div class="header-badge">Los Angeles County – ARES/RACES</div>
+        <h1>Department of Health Services County of Los Angeles — MCI ED Capacity Poll</h1>
+        <div class="subtitle">MCI ED Capacity Poll · via Amateur Radio · Fax to Medical Alert Center: (562) 906-4300 or Winlink to LAC-MAC within 60 min</div>
+    </div>
+</header>
+
+<!-- ============================================================================
+   AGENCY FORM SECTION — INCIDENT INFORMATION
+   ============================================================================ -->
+<section class="first">
+    <h2>Incident Information</h2>
+    <div class="field-group">
+        <label for="hospital-name" class="required">Hospital Name</label>
+        <input type="text" id="hospital-name" placeholder="Enter Full Hospital Name" autocomplete="organization">
+    </div>
+    <div class="grid-2">
+        <div class="field-group">
+            <label for="incident">Incident</label>
+            <input type="text" id="incident" placeholder="Incident Name / Number" autocomplete="off">
+        </div>
+        <div class="field-group">
+            <label for="poll-datetime" class="required">Date/Time (Local)</label>
+            <div class="input-action">
+                <input type="datetime-local" id="poll-datetime">
+                <button class="btn btn-secondary btn-sm" type="button" onclick="updateLocalTime('poll-datetime')">Now</button>
+            </div>
+        </div>
+    </div>
+    <div class="field-group">
+        <label class="field-label">Exercise / Drill</label>
+        <label class="check-pill" id="exercise-pill" for="exercise-mode">
+            <input type="checkbox" id="exercise-mode" onchange="toggleExercise()">
+            EXERCISE — Drill Only
+        </label>
+        <p class="helper-text">Check during drills/tests. Tags the CSV output and Winlink subject line with "EXERCISE" to prevent confusion with real operations.</p>
+    </div>
+</section>
+
+<!-- ============================================================================
+   AGENCY FORM SECTION — ED CAPACITY
+   ============================================================================ -->
+<section>
+    <h2>ED Capacity — Patients Your Facility Can Accept</h2>
+    <table class="capacity-table">
+        <thead>
+            <tr>
+                <th class="col-cap">Triage Category</th>
+                <th>Can Accept</th>
+                <th>Can Accept Pediatric</th>
+            </tr>
+        </thead>
+        <tbody>
+            <tr>
+                <td class="col-cap tri-imm">Immediate</td>
+                <td class="col-input"><input type="number" min="0" value="0" class="bed-input" id="capacity-imm" name="Immediate" placeholder="0"></td>
+                <td class="col-input"><input type="number" min="0" value="0" class="bed-input" id="peds-imm" name="Peds_Immediate" placeholder="0"></td>
+            </tr>
+            <tr>
+                <td class="col-cap tri-del">Delayed</td>
+                <td class="col-input"><input type="number" min="0" value="0" class="bed-input" id="capacity-del" name="Delayed" placeholder="0"></td>
+                <td class="col-input"><input type="number" min="0" value="0" class="bed-input" id="peds-del" name="Peds_Delayed" placeholder="0"></td>
+            </tr>
+            <tr>
+                <td class="col-cap tri-min">Minor</td>
+                <td class="col-input"><input type="number" min="0" value="0" class="bed-input" id="capacity-min" name="Minor" placeholder="0"></td>
+                <td class="col-input"><input type="number" min="0" value="0" class="bed-input" id="peds-min" name="Peds_Minor" placeholder="0"></td>
+            </tr>
+        </tbody>
+    </table>
+    <p class="helper-text">Enter the number of patients your facility can currently accept in each MCI triage category (Immediate = Critical, Delayed = Urgent, Minor = Ambulatory).</p>
+</section>
+
+<!-- ============================================================================
+   AGENCY FORM SECTION — COMMENTS
+   ============================================================================ -->
+<section>
+    <h2>Comments</h2>
+    <div class="field-group">
+        <label for="comments">Comments</label>
+        <textarea id="comments" rows="3" placeholder="e.g., limiting factors, diversion status, special capabilities, or instructions for receiving units…"></textarea>
+    </div>
+</section>
+
+<!-- ============================================================================
+   AGENCY FORM SECTION — REPORT COMPLETION INFORMATION
+   ============================================================================ -->
+<section>
+    <h2>Report Completion Information</h2>
+    <div class="grid-2">
+        <div class="field-group">
+            <label for="completed-by" class="required">Report Completed By (Name)</label>
+            <input type="text" id="completed-by" placeholder="Full Name" autocomplete="name">
+        </div>
+        <div class="field-group">
+            <label for="contact-phone" class="required">Phone Number</label>
+            <input type="tel" id="contact-phone" placeholder="(555) 555-5555" autocomplete="tel">
+        </div>
+    </div>
+    <div class="field-group">
+        <label for="report-datetime" class="required">Completion Date &amp; Time (Local)</label>
+        <div class="input-action">
+            <input type="datetime-local" id="report-datetime">
+            <button class="btn btn-secondary btn-sm" type="button" onclick="updateLocalTime('report-datetime')">Now</button>
+        </div>
+    </div>
+</section>
+
+<!-- ============================================================================
+   RADIO OPERATOR SECTION
+   ============================================================================ -->
+<section class="operator-section">
+    <h2>Radio Operator Information</h2>
+    <div class="grid-2">
+        <div class="field-group">
+            <label for="callsign" class="required">Callsign</label>
+            <div class="input-action">
+                <input type="text" id="callsign" placeholder="e.g., K6OLI" oninput="this.value=this.value.toUpperCase()" autocomplete="off">
+                <button class="btn btn-secondary btn-sm" type="button" id="btn-hamdb" onclick="lookupHamDB()">🔍 HamDB</button>
+            </div>
+        </div>
+        <div class="field-group">
+            <label for="operator-name">Operator Name</label>
+            <input type="text" id="operator-name" placeholder="Full Name" autocomplete="name">
+        </div>
+    </div>
+    <div class="field-group">
+        <label for="facility-quick-select">Quick Selection (Hospital Directory)</label>
+        <select id="facility-quick-select" onchange="selectFacility(this)">
+            <option value="">-- Select Hospital / Facility --</option>
+            <option value="ACH - Alhambra Hospital Medical Center" data-lat="34.0905" data-lon="-118.1441">ACH - Alhambra Hospital Medical Center</option>
+            <option value="AHM - Catalina Island Medical Center" data-lat="33.3392" data-lon="-118.3308">AHM - Catalina Island Medical Center</option>
+            <option value="AMH - USC Arcadia Hospital" data-lat="34.1340" data-lon="-118.0422">AMH - USC Arcadia Hospital</option>
+            <option value="AVH - Antelope Valley Medical Center" data-lat="34.6892" data-lon="-118.1588">AVH - Antelope Valley Medical Center</option>
+            <option value="BEV - Adventist Health White Memorial Montebello" data-lat="34.0150" data-lon="-118.1006">BEV - Adventist Health White Memorial Montebello</option>
+            <option value="BMC - Southern California Hospital at Culver City" data-lat="34.0232" data-lon="-118.3969">BMC - Southern California Hospital at Culver City</option>
+            <option value="CAL - Dignity Health-California Hospital Medical Center" data-lat="34.0372" data-lon="-118.2657">CAL - Dignity Health-California Hospital Medical Center</option>
+            <option value="CHH - Children's Hospital Los Angeles" data-lat="34.0979" data-lon="-118.2906">CHH - Children's Hospital Los Angeles</option>
+            <option value="CHP - Community Hospital of Huntington Park" data-lat="33.9895" data-lon="-118.2243">CHP - Community Hospital of Huntington Park</option>
+            <option value="CNT - Centinela Hospital Medical Center" data-lat="33.9492" data-lon="-118.3483">CNT - Centinela Hospital Medical Center</option>
+            <option value="CPM - Coast Plaza Hospital" data-lat="33.9126" data-lon="-118.0985">CPM - Coast Plaza Hospital</option>
+            <option value="CSM - Cedars Sinai Medical Center" data-lat="34.0765" data-lon="-118.3800">CSM - Cedars Sinai Medical Center</option>
+            <option value="DCH - PIH Health Downey Hospital" data-lat="33.9344" data-lon="-118.1312">DCH - PIH Health Downey Hospital</option>
+            <option value="DFM - Cedars Sinai Marina Del Rey Hospital" data-lat="33.9820" data-lon="-118.4403">DFM - Cedars Sinai Marina Del Rey Hospital</option>
+            <option value="DHL - UCI Health - Lakewood" data-lat="33.8598" data-lon="-118.1483">DHL - UCI Health - Lakewood</option>
+            <option value="ELA - East Los Angeles Doctors Hospital" data-lat="34.0238" data-lon="-118.1842">ELA - East Los Angeles Doctors Hospital</option>
+            <option value="ENH - Encino Hospital Medical Center" data-lat="34.1570" data-lon="-118.4872">ENH - Encino Hospital Medical Center</option>
+            <option value="FPH - Emanate Health Foothill Presbyterian Hospital" data-lat="34.1334" data-lon="-117.8725">FPH - Emanate Health Foothill Presbyterian Hospital</option>
+            <option value="GAR - Garfield Medical Center" data-lat="34.0677" data-lon="-118.1234">GAR - Garfield Medical Center</option>
+            <option value="GEM - Greater El Monte Community Hospital" data-lat="34.0478" data-lon="-118.0434">GEM - Greater El Monte Community Hospital</option>
+            <option value="GMH - Dignity Health-Glendale Memorial Hospital and Health Center" data-lat="34.1284" data-lon="-118.2576">GMH - Dignity Health-Glendale Memorial Hospital and Health Center</option>
+            <option value="GSH - PIH Health Good Samaritan Hospital" data-lat="34.0534" data-lon="-118.2654">GSH - PIH Health Good Samaritan Hospital</option>
+            <option value="GWT - Adventist Health Glendale" data-lat="34.1467" data-lon="-118.2294">GWT - Adventist Health Glendale</option>
+            <option value="HCH - Providence Holy Cross Medical Center" data-lat="34.2792" data-lon="-118.4603">HCH - Providence Holy Cross Medical Center</option>
+            <option value="HGH - Harbor-UCLA Medical Center" data-lat="33.8310" data-lon="-118.2922">HGH - Harbor-UCLA Medical Center</option>
+            <option value="HMH - Huntington Hospital" data-lat="34.1337" data-lon="-118.1519">HMH - Huntington Hospital</option>
+            <option value="HMN - Henry Mayo Newhall Hospital" data-lat="34.3978" data-lon="-118.5536">HMN - Henry Mayo Newhall Hospital</option>
+            <option value="HWH - UCLA West Valley Medical Center" data-lat="34.2028" data-lon="-118.6293">HWH - UCLA West Valley Medical Center</option>
+            <option value="ICH - Emanate Health Inter-Community Hospital" data-lat="34.0880" data-lon="-117.8934">ICH - Emanate Health Inter-Community Hospital</option>
+            <option value="KFA - Kaiser Foundation Hospital - Baldwin Park" data-lat="34.0654" data-lon="-117.9859">KFA - Kaiser Foundation Hospital - Baldwin Park</option>
+            <option value="KFB - Kaiser Foundation Hospital - Downey" data-lat="33.9175" data-lon="-118.1288">KFB - Kaiser Foundation Hospital - Downey</option>
+            <option value="KFH - Kaiser Foundation Hospital - South Bay" data-lat="33.7881" data-lon="-118.2954">KFH - Kaiser Foundation Hospital - South Bay</option>
+            <option value="KFL - Kaiser Foundation Hospital - Los Angeles" data-lat="34.0983" data-lon="-118.2956">KFL - Kaiser Foundation Hospital - Los Angeles</option>
+            <option value="KFO - Kaiser Foundation Hospital - Woodland Hills" data-lat="34.1713" data-lon="-118.5886">KFO - Kaiser Foundation Hospital - Woodland Hills</option>
+            <option value="KFP - Kaiser Foundation Hospital - Panorama City" data-lat="34.2197" data-lon="-118.4308">KFP - Kaiser Foundation Hospital - Panorama City</option>
+            <option value="KFW - Kaiser Foundation Hospital- West Los Angeles" data-lat="34.0381" data-lon="-118.3759">KFW - Kaiser Foundation Hospital- West Los Angeles</option>
+            <option value="LAG - UCI Health - Los Alamitos (Orange County)" data-lat="33.8044" data-lon="-118.0665">LAG - UCI Health - Los Alamitos (Orange County)</option>
+            <option value="LBM - MemorialCare Long Beach Medical Center" data-lat="33.8076" data-lon="-118.1872">LBM - MemorialCare Long Beach Medical Center</option>
+            <option value="LCH - Palmdale Regional Medical Center" data-lat="34.5835" data-lon="-118.1445">LCH - Palmdale Regional Medical Center</option>
+            <option value="LCM - Providence Little Company of Mary Medical Center - Torrance" data-lat="33.8382" data-lon="-118.3568">LCM - Providence Little Company of Mary Medical Center - Torrance</option>
+            <option value="LMC - Los Angeles General Medical Center" data-lat="34.0604" data-lon="-118.2088">LMC - Los Angeles General Medical Center</option>
+            <option value="LPI - La Palma Intercommunity Hospital (Orange County)" data-lat="33.8477" data-lon="-118.0377">LPI - La Palma Intercommunity Hospital (Orange County)</option>
+            <option value="LRR - Los Robles Regional Medical Center (Ventura County)" data-lat="34.2076" data-lon="-118.8822">LRR - Los Robles Regional Medical Center (Ventura County)</option>
+            <option value="MAC - LA County EMS Agency" data-lat="33.9441" data-lon="-118.0804">MAC - LA County EMS Agency</option>
+            <option value="MCP - Mission Community Hospital" data-lat="34.2213" data-lon="-118.4568">MCP - Mission Community Hospital</option>
+            <option value="MHG - Memorial Hospital of Gardena" data-lat="33.8931" data-lon="-118.2951">MHG - Memorial Hospital of Gardena</option>
+            <option value="MLK - Martin Luther King, Jr. Community Hospital" data-lat="33.9242" data-lon="-118.2442">MLK - Martin Luther King, Jr. Community Hospital</option>
+            <option value="MPH - Monterey Park Hospital" data-lat="34.0496" data-lon="-118.1385">MPH - Monterey Park Hospital</option>
+            <option value="NOR - Norwalk Community Hospital" data-lat="33.9107" data-lon="-118.0639">NOR - Norwalk Community Hospital</option>
+            <option value="NRH - Dignity Health-Northridge Hospital Medical Center" data-lat="34.2206" data-lon="-118.5320">NRH - Dignity Health-Northridge Hospital Medical Center</option>
+            <option value="OVM - Olive View Medical Center" data-lat="34.3244" data-lon="-118.4484">OVM - Olive View Medical Center</option>
+            <option value="PAC - Pacifica Hospital of the Valley" data-lat="34.2410" data-lon="-118.3959">PAC - Pacifica Hospital of the Valley</option>
+            <option value="PIH - PIH Health Whittier Hospital" data-lat="33.9685" data-lon="-118.0484">PIH - PIH Health Whittier Hospital</option>
+            <option value="PLB - College Medical Center" data-lat="33.8073" data-lon="-118.1931">PLB - College Medical Center</option>
+            <option value="PVC - Pomona Valley Hospital Medical Center" data-lat="34.0771" data-lon="-117.7506">PVC - Pomona Valley Hospital Medical Center</option>
+            <option value="QOA - Hollywood Presbyterian Medical Center" data-lat="34.0958" data-lon="-118.2915">QOA - Hollywood Presbyterian Medical Center</option>
+            <option value="QVH - Emanate Health Queen of the Valley Hospital" data-lat="34.0649" data-lon="-117.9463">QVH - Emanate Health Queen of the Valley Hospital</option>
+            <option value="SDC - San Dimas Community Hospital" data-lat="34.0992" data-lon="-117.8348">SDC - San Dimas Community Hospital</option>
+            <option value="SFM - St. Francis Medical Center" data-lat="33.9298" data-lon="-118.2031">SFM - St. Francis Medical Center</option>
+            <option value="SGC - San Gabriel Valley Medical Center" data-lat="34.1026" data-lon="-118.1052">SGC - San Gabriel Valley Medical Center</option>
+            <option value="SJD - St. Jude Medical Center (Orange County)" data-lat="33.8946" data-lon="-117.9272">SJD - St. Jude Medical Center (Orange County)</option>
+            <option value="SJH - Providence Saint John's Health Center" data-lat="34.0299" data-lon="-118.4788">SJH - Providence Saint John's Health Center</option>
+            <option value="SJS - Providence Saint Joseph Medical Center" data-lat="34.1560" data-lon="-118.3284">SJS - Providence Saint Joseph Medical Center</option>
+            <option value="SMH - Santa Monica-UCLA Medical Center" data-lat="34.0275" data-lon="-118.4863">SMH - Santa Monica-UCLA Medical Center</option>
+            <option value="SMM - Dignity Health-St. Mary Medical Center" data-lat="33.7800" data-lon="-118.1859">SMM - Dignity Health-St. Mary Medical Center</option>
+            <option value="SOC - Sherman Oaks Hospital" data-lat="34.1603" data-lon="-118.4489">SOC - Sherman Oaks Hospital</option>
+            <option value="SPP - Providence Little Company of Mary Medical Center - San Pedro" data-lat="33.7381" data-lon="-118.3041">SPP - Providence Little Company of Mary Medical Center - San Pedro</option>
+            <option value="TOR - Torrance Memorial Medical Center" data-lat="33.8120" data-lon="-118.3437">TOR - Torrance Memorial Medical Center</option>
+            <option value="TRM - Providence Cedars-Sinai Tarzana Medical Center" data-lat="34.1699" data-lon="-118.5312">TRM - Providence Cedars-Sinai Tarzana Medical Center</option>
+            <option value="UCI - UC Irvine Medical Center (Orange County)" data-lat="33.7861" data-lon="-117.8855">UCI - UC Irvine Medical Center (Orange County)</option>
+            <option value="UCL - Ronald Reagan UCLA Medical Center" data-lat="34.0662" data-lon="-118.4460">UCL - Ronald Reagan UCLA Medical Center</option>
+            <option value="VHH - USC Verdugo Hills Hospital" data-lat="34.2055" data-lon="-118.2168">VHH - USC Verdugo Hills Hospital</option>
+            <option value="VPH - Valley Presbyterian Hospital" data-lat="34.1941" data-lon="-118.4625">VPH - Valley Presbyterian Hospital</option>
+            <option value="WHH - Whittier Hospital Medical Center" data-lat="33.9504" data-lon="-118.0046">WHH - Whittier Hospital Medical Center</option>
+            <option value="WMH - Adventist Health White Memorial" data-lat="34.0505" data-lon="-118.2167">WMH - Adventist Health White Memorial</option>
+        </select>
+    </div>
+    <div class="field-group">
+        <label for="operator-location">Location or Facility</label>
+        <input type="text" id="operator-location" placeholder="e.g., Pasadena EOC, or street address" autocomplete="off">
+    </div>
+    <div class="field-group">
+        <label for="utc-datetime">UTC Timestamp</label>
+        <div class="input-action">
+            <input type="text" id="utc-datetime" readonly placeholder="YYYY-MM-DD HH:mm UTC">
+            <button class="btn btn-primary btn-sm" type="button" onclick="setUTC()">Update UTC</button>
+        </div>
+    </div>
+    <div class="grid-2">
+        <div class="field-group">
+            <label for="latitude">Latitude</label>
+            <input type="number" id="latitude" step="any" placeholder="34.052200">
+        </div>
+        <div class="field-group">
+            <label for="longitude">Longitude</label>
+            <input type="number" id="longitude" step="any" placeholder="-118.243700">
+        </div>
+    </div>
+    <div class="btn-row">
+        <button class="btn btn-primary btn-sm" type="button" onclick="getGPS()">📡 Get GPS</button>
+        <button class="btn btn-secondary btn-sm" type="button" onclick="checkOSM()">🗺 Verify on Map</button>
+    </div>
+    <div id="gps-error"></div>
+</section>
+
+<!-- ============================================================================
+   EXPORT REPORT
+   ============================================================================ -->
+<section class="export-section">
+    <h2>Export Report</h2>
+    <div class="email-subject-bar">
+        <span class="email-subject-label">Suggested Email Subject:</span>
+        <span id="email-subject" class="email-subject-text">...</span>
+        <button class="btn btn-secondary btn-xs" type="button" id="copy-subject-btn" onclick="copyEmailSubject()">📋 Copy</button>
+    </div>
+    <div class="header-toggle">
+        <input type="checkbox" id="include-headers">
+        <label for="include-headers">Add Headers (opt-in)</label>
+    </div>
+    <textarea id="csv-output" rows="4" readonly placeholder="Fill in Hospital Name and Callsign to generate CSV…"></textarea>
+    <div class="btn-row">
+        <button class="btn btn-secondary" type="button" onclick="downloadJSON()">💾 Save JSON</button>
+        <button class="btn btn-secondary" type="button" id="copy-btn" onclick="copyCSV()">📋 Copy CSV</button>
+        <input class="btn btn-primary" type="submit" name="Submit" value="Winlink" id="winlink-submit">
+        <button class="btn btn-gold" type="button" onclick="window.print()">🖨 Print Form</button>
+    </div>
+</section>
+
+<!-- ============================================================================
+   IMPORT DATA
+   ============================================================================ -->
+<section class="import-section">
+    <h2>Import Data</h2>
+    <div class="field-group">
+        <label for="csv-input-paste">Paste CSV Data</label>
+        <textarea id="csv-input-paste" rows="3" placeholder="Paste received CSV here (with or without headers)…"></textarea>
+    </div>
+    <div class="btn-row">
+        <button class="btn btn-secondary" type="button" onclick="triggerJsonUpload()">📂 Load JSON File</button>
+        <button class="btn btn-primary" type="button" onclick="populateFromCSV()">↩ Load CSV</button>
+        <input type="file" id="json-upload" accept=".json" style="display:none" onchange="loadJSONFile(event)">
+    </div>
+    <p class="helper-text">Importing overwrites current form values.</p>
+</section>
+
+<!-- ============================================================================
+   PURPOSE BAR
+   ============================================================================ -->
+<div class="purpose-bar">
+    <strong>Purpose:</strong> MCI ED Capacity Poll — reporting hospital MCI triage capacity during a Mass Casualty Incident. &nbsp;
+    <strong>Origination:</strong> Hospitals via Amateur Radio; fax to Medical Alert Center at (562) 906-4300 or send via Winlink to LAC-MAC within 60 minutes of request. &nbsp;
+    <strong>Form:</strong> MCI ED Capacity Poll &nbsp;
+    <strong>Form Version:</strong> V01
+</div>
+
+</div>
+</form>
+
+<!-- ============================================================================
+   JAVASCRIPT LOGIC
+   ============================================================================ -->
+<script>
+    const FORM_NAME = 'MCI_EDC';
+    const FORM_VERSION = 'V01';
+    const UTC_FIELD = 'utc-datetime';
+    const LOC_FIELD = 'operator-location';
+    const CS_FIELD  = 'callsign';
+
+    const CAPACITY_ID_MAP = {
+        Immediate:      'capacity-imm',
+        Delayed:        'capacity-del',
+        Minor:          'capacity-min',
+        Peds_Immediate: 'peds-imm',
+        Peds_Delayed:   'peds-del',
+        Peds_Minor:     'peds-min'
+    };
+
+    /* ── HamDB Callsign Lookup ── */
+    function lookupHamDB() {
+        const csEl = document.getElementById(CS_FIELD);
+        const cs = csEl ? csEl.value.trim() : '';
+        if (!cs) { alert('Please enter a Callsign to lookup.'); return; }
+        const btn = document.getElementById('btn-hamdb');
+        if (btn) btn.textContent = '⏳ ...';
+        fetch('https://api.hamdb.org/' + encodeURIComponent(cs) + '/json/LAXNORTHEAST')
+            .then(res => res.json())
+            .then(data => {
+                if (data && data.hamdb && data.hamdb.callsign) {
+                    const info = data.hamdb.callsign;
+                    if (info.fname || info.name) {
+                        const nameEl = document.getElementById('operator-name');
+                        if (nameEl) nameEl.value = [info.fname, info.name].filter(Boolean).join(' ');
+                        generateCSV();
+                    } else {
+                        alert('No name record found for ' + cs);
+                    }
+                } else {
+                    alert('Callsign not found in HamDB.');
+                }
+            })
+            .catch(err => {
+                console.error('HamDB Lookup Error:', err);
+                alert('Error connecting to HamDB service.');
+            })
+            .finally(() => { if (btn) btn.textContent = '🔍 HamDB'; });
+    }
+
+    /* ── Hospital Quick Selection ── */
+    function selectFacility(selectEl) {
+        const opt = selectEl.options[selectEl.selectedIndex];
+        if (!opt || !opt.value) return;
+        const locEl = document.getElementById('operator-location');
+        const latEl = document.getElementById('latitude');
+        const lonEl = document.getElementById('longitude');
+        if (locEl) locEl.value = opt.value;
+        if (latEl && opt.dataset.lat) latEl.value = opt.dataset.lat;
+        if (lonEl && opt.dataset.lon) lonEl.value = opt.dataset.lon;
+        generateCSV();
+    }
+
+    /* ── Time helpers ── */
+    function localISO(d) {
+        return new Date(d - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+    }
+
+    function updateLocalTime(id) {
+        document.getElementById(id).value = localISO(new Date());
+        generateCSV();
+    }
+
+    function setUTC() {
+        const now = new Date();
+        const pad = n => String(n).padStart(2, '0');
+        document.getElementById('utc-datetime').value =
+            `${now.getUTCFullYear()}-${pad(now.getUTCMonth()+1)}-${pad(now.getUTCDate())} ${pad(now.getUTCHours())}:${pad(now.getUTCMinutes())} UTC`;
+        generateCSV();
+        updateEmailSubject();
+    }
+
+    /* ── Exercise / Drill toggle ── */
+    function toggleExercise() {
+        const ex = document.getElementById('exercise-mode');
+        const pill = document.getElementById('exercise-pill');
+        if (pill) pill.classList.toggle('active', ex.checked);
+        generateCSV();
+    }
+
+    /* ── GPS ── */
+    function getGPS() {
+        const err = document.getElementById('gps-error');
+        if (!err) return;
+        err.style.display = 'none';
+        if (!navigator.geolocation) {
+            err.textContent = 'Geolocation not supported.';
+            err.style.display = 'block';
+            return;
+        }
+        navigator.geolocation.getCurrentPosition(
+            pos => {
+                document.getElementById('latitude').value  = pos.coords.latitude.toFixed(6);
+                document.getElementById('longitude').value = pos.coords.longitude.toFixed(6);
+                generateCSV();
+            },
+            e => { err.textContent = 'GPS error: ' + e.message; err.style.display = 'block'; },
+            { enableHighAccuracy: true, timeout: 8000, maximumAge: 0 }
+        );
+    }
+
+    function checkOSM() {
+        const la = document.getElementById('latitude').value;
+        const lo = document.getElementById('longitude').value;
+        if (la && lo) {
+            window.open(`https://www.openstreetmap.org/?mlat=${la}&mlon=${lo}#map=16/${la}/${lo}`, '_blank');
+        }
+    }
+
+    /* ── Auto-update ── */
+    function setupAutoUpdate() {
+        document.querySelectorAll('input, select, textarea').forEach(el => {
+            if (!['csv-output', 'csv-input-paste', 'json-upload'].includes(el.id) && el.type !== 'file') {
+                el.addEventListener('input', generateCSV);
+            }
+        });
+        document.getElementById('include-headers').addEventListener('change', generateCSV);
+    }
+
+    function clean(v) {
+        return String(v || '').replace(/"/g, '""').replace(/,/g, ';').replace(/[\r\n]+/g, ' ').trim();
+    }
+
+    /* ── CSV generation ── */
+    function generateCSV() {
+        const hospital = document.getElementById('hospital-name').value;
+        const callsign = document.getElementById('callsign').value;
+        if (!hospital || !callsign) {
+            document.getElementById('csv-output').value = '';
+            updateEmailSubject();
+            return;
+        }
+
+        const g = id => (document.getElementById(id) || {}).value || '';
+        const isChecked = id => document.getElementById(id)?.checked === true;
+
+        const headers = ["Form", "Hospital", "Incident", "Poll_Local_DT", "Exercise",
+            "Immediate", "Delayed", "Minor", "Peds_Immediate", "Peds_Delayed", "Peds_Minor",
+            "Comments", "Completed_By", "Phone", "Report_Local_DT",
+            "Callsign", "Operator", "Op_Location", "UTC_DT", "Lat", "Lon"];
+        const values = [
+            "LA_COUNTY_MCI_EDC",
+            clean(hospital),
+            clean(g('incident')),
+            clean(g('poll-datetime')),
+            isChecked('exercise-mode') ? 'YES' : 'NO',
+            g('capacity-imm') || '0', g('capacity-del') || '0', g('capacity-min') || '0',
+            g('peds-imm') || '0', g('peds-del') || '0', g('peds-min') || '0',
+            clean(g('comments')),
+            clean(g('completed-by')),
+            clean(g('contact-phone')),
+            clean(g('report-datetime')),
+            clean(callsign),
+            clean(g('operator-name')),
+            clean(g('operator-location')),
+            clean(g('utc-datetime')),
+            clean(g('latitude')),
+            clean(g('longitude'))
+        ];
+
+        const withHeaders = document.getElementById('include-headers').checked;
+        let csv = withHeaders ? `"${headers.join('","')}"\n` : '';
+        csv += `"${values.join('","')}"`;
+        document.getElementById('csv-output').value = csv;
+        updateEmailSubject();
+    }
+
+    function copyCSV() {
+        const out = document.getElementById('csv-output');
+        if (!out || !out.value) return;
+        out.select();
+        document.execCommand('copy');
+        const btn = document.getElementById('copy-btn');
+        btn.textContent = '✓ Copied!';
+        setTimeout(() => { btn.innerHTML = '📋 Copy CSV'; }, 1600);
+    }
+
+    /* ── JSON build / save ── */
+    function buildJSON() {
+        const capacity = {};
+        Object.keys(CAPACITY_ID_MAP).forEach(k => {
+            capacity[k] = parseInt(document.getElementById(CAPACITY_ID_MAP[k]).value, 10) || 0;
+        });
+        return {
+            form: "LA County MCI ED Capacity Poll",
+            version: FORM_VERSION,
+            hospital: document.getElementById('hospital-name').value,
+            incident: document.getElementById('incident').value,
+            pollLocalTime: document.getElementById('poll-datetime').value,
+            exercise: document.getElementById('exercise-mode').checked,
+            capacity,
+            comments: document.getElementById('comments').value,
+            reporter: {
+                name: document.getElementById('completed-by').value,
+                phone: document.getElementById('contact-phone').value,
+                localTime: document.getElementById('report-datetime').value
+            },
+            comms: {
+                callsign: document.getElementById('callsign').value,
+                operator: document.getElementById('operator-name').value,
+                operatorLocation: document.getElementById('operator-location').value,
+                utc: document.getElementById('utc-datetime').value,
+                location: {
+                    lat: document.getElementById('latitude').value,
+                    lon: document.getElementById('longitude').value
+                }
+            }
+        };
+    }
+
+    function downloadJSON() {
+        const data = buildJSON();
+        const { date, time, loc, cs } = buildStem();
+        const fn = `${date}_${time}_UTC_${FORM_NAME}_${loc}_${cs}.json`;
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' }));
+        a.download = fn;
+        a.click();
+    }
+
+    /* ── Winlink submission ── */
+    function prepareWinlinkSubmission() {
+        const required = ['hospital-name', 'callsign'];
+        if (required.some(id => !document.getElementById(id)?.value.trim())) {
+            alert('Please complete Hospital Name and Callsign before submitting.');
+            return false;
+        }
+
+        generateCSV();
+        const subject = document.getElementById('email-subject')?.textContent.trim() || '';
+        const json = JSON.stringify(buildJSON(), null, 2);
+        const { date, time, loc, cs } = buildStem();
+        document.getElementById('winlink-subject').value = subject;
+        document.getElementById('winlink-message-body').value = json;
+        document.getElementById('parseme').value = json;
+        document.getElementById('winlink-attached-file').value = `${date}_${time}_UTC_${FORM_NAME}_${loc}_${cs}.json`;
+        document.getElementById('winlink-attached-text').value = json;
+        return true;
+    }
+
+    /* ── Import: CSV ── */
+    function populateFromCSV() {
+        const raw = document.getElementById('csv-input-paste').value.trim();
+        if (!raw) return;
+        const lines = raw.split('\n').filter(l => l.trim());
+        if (lines.length === 0) return;
+        const dataLine = (lines.length > 1 && /Form|Hospital|Callsign/i.test(lines[0])) ? lines[1] : lines[0];
+        const vals = parseCSVLine(dataLine);
+
+        if (vals.length < 21) {
+            alert('CSV format not recognized or missing fields.');
+            return;
+        }
+
+        const s = (id, val) => { const el = document.getElementById(id); if (el) el.value = (val || '').replace(/;/g, ','); };
+
+        s('hospital-name',   vals[1]);
+        s('incident',        vals[2]);
+        s('poll-datetime',   vals[3]);
+        const ex = document.getElementById('exercise-mode');
+        if (ex) ex.checked = String(vals[4]).trim().toUpperCase() === 'YES';
+        s('capacity-imm',    vals[5]);
+        s('capacity-del',    vals[6]);
+        s('capacity-min',    vals[7]);
+        s('peds-imm',        vals[8]);
+        s('peds-del',        vals[9]);
+        s('peds-min',        vals[10]);
+        s('comments',        vals[11]);
+        s('completed-by',    vals[12]);
+        s('contact-phone',   vals[13]);
+        s('report-datetime', vals[14]);
+        s('callsign',        vals[15]);
+        s('operator-name',   vals[16]);
+        s('operator-location', vals[17]);
+        s('utc-datetime',    vals[18]);
+        s('latitude',        vals[19]);
+        s('longitude',       vals[20]);
+
+        toggleExercise();
+    }
+
+    function parseCSVLine(line) {
+        const vals = []; let cur = '', inQ = false;
+        for (let i = 0; i < line.length; i++) {
+            const c = line[i];
+            if (c === '"') { inQ = !inQ; }
+            else if (c === ',' && !inQ) { vals.push(cur.trim().replace(/^"(.*)"$/, '$1')); cur = ''; }
+            else cur += c;
+        }
+        vals.push(cur.trim().replace(/^"(.*)"$/, '$1'));
+        return vals;
+    }
+
+    /* ── Import: JSON ── */
+    function triggerJsonUpload() {
+        document.getElementById('json-upload').click();
+    }
+
+    function loadJSONFile(e) {
+        const f = e.target.files[0]; if (!f) return;
+        const r = new FileReader();
+        r.onload = ev => {
+            try { populateFromJson(JSON.parse(ev.target.result)); }
+            catch(err) { alert('Error parsing JSON: ' + err.message); }
+        };
+        r.readAsText(f);
+    }
+
+    function populateFromJson(d) {
+        if (d.hospital) document.getElementById('hospital-name').value = d.hospital;
+        if (d.incident) document.getElementById('incident').value = d.incident;
+        if (d.pollLocalTime) document.getElementById('poll-datetime').value = d.pollLocalTime;
+        if (d.exercise !== undefined) document.getElementById('exercise-mode').checked = !!d.exercise;
+        if (d.capacity) {
+            Object.keys(CAPACITY_ID_MAP).forEach(k => {
+                const el = document.getElementById(CAPACITY_ID_MAP[k]);
+                if (el && d.capacity[k] !== undefined) el.value = d.capacity[k];
+            });
+        }
+        if (d.comments) document.getElementById('comments').value = d.comments;
+        if (d.reporter) {
+            if (d.reporter.name) document.getElementById('completed-by').value = d.reporter.name;
+            if (d.reporter.phone) document.getElementById('contact-phone').value = d.reporter.phone;
+            if (d.reporter.localTime) document.getElementById('report-datetime').value = d.reporter.localTime;
+        }
+        if (d.comms) {
+            if (d.comms.callsign) document.getElementById('callsign').value = d.comms.callsign;
+            if (d.comms.operator) document.getElementById('operator-name').value = d.comms.operator;
+            if (d.comms.operatorLocation) document.getElementById('operator-location').value = d.comms.operatorLocation;
+            if (d.comms.utc) document.getElementById('utc-datetime').value = d.comms.utc;
+            if (d.comms.location) {
+                if (d.comms.location.lat) document.getElementById('latitude').value = d.comms.location.lat;
+                if (d.comms.location.lon) document.getElementById('longitude').value = d.comms.location.lon;
+            }
+        }
+        toggleExercise();
+        document.getElementById('json-upload').value = '';
+    }
+
+    /* ── Stem & Email Subject ── */
+    function buildStem() {
+        const utcEl = document.getElementById(UTC_FIELD);
+        const locEl = document.getElementById(LOC_FIELD);
+        const csEl  = document.getElementById(CS_FIELD);
+
+        const utc = utcEl ? utcEl.value.trim() : '';
+        const loc = locEl ? locEl.value.trim() : '';
+        const cs  = csEl  ? csEl.value.trim()  : '';
+
+        const m = utc.match(/(\d{4})-(\d{2})-(\d{2})\s+(\d{2}):(\d{2})/);
+        const date = m ? m[1] + m[2] + m[3] : 'NODATE';
+        const time = m ? m[4] + m[5] : 'NOTIME';
+        const safe = s => s.replace(/[^\w\s]/g, '').trim().replace(/\s+/g, '_') || 'NONE';
+        return { date, time, loc: safe(loc), cs: safe(cs), rawLoc: loc, rawCs: cs };
+    }
+
+    function updateEmailSubject() {
+        const { date, time, rawLoc, rawCs } = buildStem();
+        const el = document.getElementById('email-subject');
+        if (el) {
+            const parts = [];
+            if (document.getElementById('exercise-mode')?.checked) parts.push('EXERCISE');
+            parts.push(date, time, 'UTC', FORM_NAME, rawLoc, rawCs);
+            el.textContent = parts.filter(Boolean).join(' ');
+        }
+    }
+
+    function copyEmailSubject() {
+        const el = document.getElementById('email-subject');
+        const text = el ? el.textContent : '';
+        if (!text) return;
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+            navigator.clipboard.writeText(text).then(() => flashCopyBtn());
+        } else {
+            const ta = document.createElement('textarea');
+            ta.value = text; document.body.appendChild(ta); ta.select();
+            document.execCommand('copy'); document.body.removeChild(ta);
+            flashCopyBtn();
+        }
+    }
+
+    function flashCopyBtn() {
+        const btn = document.getElementById('copy-subject-btn');
+        if (!btn) return;
+        btn.textContent = '✓ Copied!';
+        setTimeout(() => { btn.textContent = '📋 Copy'; }, 1600);
+    }
+
+    /* ── Init ── */
+    window.onload = function() {
+        updateLocalTime('poll-datetime');
+        updateLocalTime('report-datetime');
+        setUTC();
+        setupAutoUpdate();
+    };
+</script>
+</body>
+</html>

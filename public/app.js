@@ -1039,33 +1039,183 @@ function renderJson(pre, value) {
   pre.append(text.slice(last));
 }
 
+// A .json from a known LAXNORTHEAST form is shown inside that form (forms/,
+// served by server.js with form-loader.js); anything else as readable fields,
+// or as text. "Raw JSON" switches to the coloured JSON.
+
+const dlgView = $('dlg-view');
+let view = null;     // { id, v, data, form, raw }
+let viewFrame = null; // the form's sandboxed iframe while one is shown
+
+// The form a JSON file belongs to: by its "form" value; only if it has none,
+// by a registry token in the file name ("..._HAvBED_V08_...", "20261031 ICS214 ...").
+function matchForm(registry, data, fileName) {
+  if (typeof data.form === 'string' && data.form.trim()) return registry.find((f) => f.form === data.form) || null;
+  return registry.find((f) => f.token
+    && new RegExp(`(^|[_\\s.$-])${f.token.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}([_\\s.-]|$)`, 'i').test(fileName)) || null;
+}
+
+function addViewBanner(text, kind = 'warn') {
+  const b = Object.assign(document.createElement('div'), { className: `view-banner ${kind}`, textContent: text });
+  $('view-banners').append(b);
+}
+
+// "operatorLocation" → "Operator location", "Adult_ICU" → "Adult ICU", "dateTimeUTC" → "Date time UTC"
+function readableKey(k) {
+  const words = String(k).replace(/_/g, ' ').replace(/([a-z0-9])([A-Z])/g, '$1 $2').replace(/([A-Z]+)([A-Z][a-z])/g, '$1 $2')
+    .split(/\s+/).filter(Boolean)
+    .map((w, i) => (i > 0 && /^[A-Z][a-z]+$/.test(w) ? w.toLowerCase() : w));
+  const s = words.join(' ');
+  return s.charAt(0).toUpperCase() + s.slice(1);
+}
+
+function readableValue(v) {
+  if (v === true) return 'Yes';
+  if (v === false) return 'No';
+  if (v === null || v === undefined || v === '') return '—';
+  if (Array.isArray(v)) return v.map(readableValue).join(', ');
+  if (typeof v === 'object') return Object.entries(v).map(([k, x]) => `${readableKey(k)}: ${readableValue(x)}`).join('; ');
+  return String(v);
+}
+
+// Readable generic view: fields as label/value rows, nested objects as
+// sub-sections, arrays of objects as tables. Built with textContent only.
+function renderGeneric(el, data, depth = 0) {
+  const isObj = (x) => x && typeof x === 'object' && !Array.isArray(x);
+  if (!isObj(data)) {
+    el.append(Object.assign(document.createElement('p'), { textContent: readableValue(data) }));
+    return;
+  }
+  const dl = document.createElement('dl');
+  const flushDl = () => { if (dl.children.length) el.append(dl.cloneNode(true)); dl.replaceChildren(); };
+  for (const [k, v] of Object.entries(data)) {
+    if (isObj(v)) {
+      flushDl();
+      const sec = document.createElement('section');
+      sec.append(Object.assign(document.createElement(depth ? 'h4' : 'h3'), { textContent: readableKey(k) }));
+      renderGeneric(sec, v, depth + 1);
+      el.append(sec);
+    } else if (Array.isArray(v) && v.length && v.every(isObj)) {
+      flushDl();
+      const sec = document.createElement('section');
+      sec.append(Object.assign(document.createElement(depth ? 'h4' : 'h3'), { textContent: `${readableKey(k)} (${v.length})` }));
+      const cols = [...new Set(v.flatMap((row) => Object.keys(row)))];
+      const table = document.createElement('table');
+      const head = table.createTHead().insertRow();
+      cols.forEach((c) => head.append(Object.assign(document.createElement('th'), { textContent: readableKey(c) })));
+      const body = table.createTBody();
+      v.forEach((row) => { const tr = body.insertRow(); cols.forEach((c) => { tr.insertCell().textContent = readableValue(row[c]); }); });
+      sec.append(table);
+      el.append(sec);
+    } else {
+      dl.append(Object.assign(document.createElement('dt'), { textContent: readableKey(k) }),
+        Object.assign(document.createElement('dd'), { textContent: readableValue(v) }));
+    }
+  }
+  flushDl();
+}
+
+function showViewPart(which) {
+  for (const p of ['view-form', 'view-generic', 'view-body']) $(p).hidden = p !== which;
+}
+
+function showForm(form, text, name) {
+  const frame = document.createElement('iframe');
+  // allow-scripts so the form's own import runs; NO allow-same-origin, so it
+  // can't touch this page or Ortoo's API (server.js also sends a strict CSP).
+  frame.setAttribute('sandbox', 'allow-scripts allow-modals');
+  frame.title = `${form.name} ${form.version}`;
+  frame.src = `/forms/view/${encodeURIComponent(form.file)}`;
+  viewFrame = { el: frame, text, name };
+  $('view-form').replaceChildren(frame);
+}
+
+// Messages from the form frame (form-loader.js). Only from our own frame;
+// the content is untrusted (the frame shows a received file).
+window.addEventListener('message', (e) => {
+  if (!viewFrame || e.source !== viewFrame.el.contentWindow) return;
+  const m = e.data;
+  if (!m || typeof m !== 'object' || m.ortooForm !== 1) return;
+  if (m.type === 'ready') {
+    viewFrame.el.contentWindow.postMessage({ type: 'load', text: viewFrame.text, name: viewFrame.name }, '*');
+  } else if (m.type === 'imported') {
+    viewFrame.el.dataset.imported = '1';
+  } else if (m.type === 'alert') {
+    addViewBanner(`Form message: ${String(m.text).slice(0, 300)}`, 'info');
+  }
+});
+
+function renderViewMain() {
+  const { v, data, form, raw } = view;
+  $('view-raw').setAttribute('aria-pressed', String(raw));
+  $('view-raw').classList.toggle('pressed', raw);
+  if (raw) {
+    const pre = $('view-body');
+    pre.replaceChildren();
+    renderJson(pre, data);
+    pre.scrollTop = 0;
+    return showViewPart('view-body');
+  }
+  if (form) return showViewPart('view-form');
+  if (data !== null) {
+    const g = $('view-generic');
+    g.replaceChildren();
+    renderGeneric(g, data);
+    g.scrollTop = 0;
+    return showViewPart('view-generic');
+  }
+  const pre = $('view-body');
+  pre.textContent = v.binary ? 'Binary file: no preview. Use Open folder to open it.' : v.text;
+  pre.scrollTop = 0;
+  return showViewPart('view-body');
+}
+
 async function openView(id) {
   let v;
+  let registry;
   try {
-    v = await api(`/api/deliveries/view?id=${encodeURIComponent(id)}`);
+    [v, registry] = await Promise.all([
+      api(`/api/deliveries/view?id=${encodeURIComponent(id)}`),
+      api('/api/forms').catch(() => []),
+    ]);
   } catch (err) {
     return toast(err.message);
   }
   const d = deliveries.get(id);
-  $('view-title').textContent = v.name;
-  $('view-meta').textContent = `${v.path} · ${fmtBytes(v.size)}${v.truncated ? ' · first 2 MB shown' : ''}`;
-  const pre = $('view-body');
-  pre.replaceChildren();
-  if (v.binary) {
-    pre.textContent = 'Binary file: no preview. Use Open folder to open it.';
-  } else if (/\.json$/i.test(v.name) && !v.truncated) {
-    try { renderJson(pre, JSON.parse(v.text)); } catch (err) {
-      pre.textContent = `(Not valid JSON: ${err.message})\n\n${v.text}`;
+  $('view-banners').replaceChildren();
+
+  let data = null;
+  if (!v.binary && !v.truncated && (/\.json$/i.test(v.name) || /^\s*[{[]/.test(v.text))) {
+    try { data = JSON.parse(v.text); } catch (err) {
+      addViewBanner(`Not valid JSON (${err.message}); shown as text.`);
     }
-  } else {
-    pre.textContent = v.text;
   }
-  pre.scrollTop = 0;
-  const folder = $('view-folder');
-  folder.hidden = !d || d.dir !== 'rx';
-  folder.onclick = () => openFolder(id);
-  $('dlg-view').showModal();
+  const form = data && typeof data === 'object' && !Array.isArray(data) ? matchForm(registry, data, v.name) : null;
+  view = { id, v, data, form, raw: false };
+
+  $('view-title').textContent = form ? `${form.form} · ${form.version}` : v.name;
+  $('view-meta').textContent = `${form ? `${v.name} · ` : ''}${v.path} · ${fmtBytes(v.size)}${v.truncated ? ' · first 2 MB shown' : ''}`;
+  if (form && typeof data.version === 'string' && data.version && data.version !== form.version) {
+    addViewBanner(`This file is ${form.name} ${data.version}; Ortoo has ${form.version}. Some fields may not display.`);
+  }
+  dlgView.classList.toggle('form-mode', !!form);
+  $('view-print').hidden = !form;
+  $('view-raw').hidden = data === null;
+  $('view-folder').hidden = !d || d.dir !== 'rx';
+  $('view-folder').onclick = () => openFolder(id);
+
+  if (form) showForm(form, v.text, v.name); else { viewFrame = null; $('view-form').replaceChildren(); }
+  renderViewMain();
+  if (!dlgView.open) dlgView.showModal();
 }
+
+$('view-raw').addEventListener('click', () => { if (view) { view.raw = !view.raw; renderViewMain(); } });
+$('view-print').addEventListener('click', () => {
+  if (view && view.raw) { view.raw = false; renderViewMain(); }
+  if (viewFrame) viewFrame.el.contentWindow.postMessage({ type: 'print' }, '*');
+});
+// Closing ends the form page (and anything a received file's script was doing).
+dlgView.addEventListener('close', () => { viewFrame = null; $('view-form').replaceChildren(); view = null; });
 
 // --------------------------------------------------------------- send --
 
