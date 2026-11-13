@@ -349,6 +349,7 @@ function scheduleReconnect() {
 }
 
 function teardownVara() {
+  if (drain) finishDrain('VARA link closed'); // no waiting: the data socket is going away
   clearTimeout(replyWatchdog);
   clearTimeout(detectTimer);
   detecting = false;
@@ -582,10 +583,7 @@ function handleVaraLine(line) {
       break;
     case 'DISCONNECTED':
       ownTxPending = false;
-      abortTransfers('link disconnected');
-      if (state.session !== 'idle') addLog('sys', `Disconnected${state.peer ? ` from ${state.peer}` : ''}`);
-      setState({ session: 'idle', peer: null, buffer: 0 });
-      dataBuf = Buffer.alloc(0);
+      startDrain(); // finalized by finishDrain() once the data port goes quiet
       break;
     case 'PTT':
       setState({ ptt: (rest[0] || '').toUpperCase() === 'ON' });
@@ -769,6 +767,7 @@ function rememberPath({ target, vias }) {
 function onConnected(tokens) {
   const { calls, digis, bw } = parseConnected(tokens);
   const outgoing = state.session === 'connecting';
+  if (drain) finishDrain('new link'); // finish the old link before this one replaces it
   const peer = pickPeer(calls) || 'UNKNOWN';
   ownTxPending = false;
 
@@ -813,7 +812,73 @@ function flushPartial() {
   if (text.trim()) addLog('rx', text.replace(/[\r\n]+$/, ''), { peer: state.peer });
 }
 
+// ------------------------------------------------- drain after DISCONNECTED --
+//
+// Received data and the DISCONNECTED line come over different sockets, so the
+// last data bytes can arrive AFTER DISCONNECTED (VardeFM's docs: keep reading
+// the data port ~0.5 s). So DISCONNECTED doesn't tear down at once: the peer
+// and any file/text in progress are kept and data is still processed normally.
+// finishDrain() runs DRAIN_QUIET_MS after the last data (or after DISCONNECTED
+// if none comes), at most DRAIN_MAX_MS after DISCONNECTED; immediately if a new
+// CONNECTED arrives or the modem link itself drops.
+const DRAIN_QUIET_MS = 500;
+const DRAIN_MAX_MS = 2000;
+let drain = null; // { peer, active, startedAt, bytes, quietTimer, maxTimer }
+
+function startDrain() {
+  if (drain) { debug('DISCONNECTED again while draining; ignored'); return; }
+  drain = { peer: state.peer, active: state.session !== 'idle', startedAt: Date.now(), bytes: 0 };
+  drain.quietTimer = setTimeout(() => finishDrain('quiet'), DRAIN_QUIET_MS);
+  drain.maxTimer = setTimeout(() => finishDrain('time limit'), DRAIN_MAX_MS);
+  debug(`DISCONNECTED: draining data port (peer=${drain.peer || 'none'}, `
+    + `${rxFile ? `file in progress ${rxFile.got} of ${rxFile.size} bytes` : 'no file in progress'}, `
+    + `${dataBuf.length} bytes buffered)`);
+  // Keep the peer; 'disconnecting' stops sends and auto-disconnect meanwhile.
+  setState({ session: state.session === 'idle' ? 'idle' : 'disconnecting', buffer: 0 });
+}
+
+function finishDrain(why) {
+  const d = drain;
+  if (!d) return;
+  drain = null;
+  clearTimeout(d.quietTimer);
+  clearTimeout(d.maxTimer);
+  debug(`drain finished (${why}) after ${Date.now() - d.startedAt} ms: ${d.bytes} bytes received during drain`
+    + `${rxFile ? `; file still incomplete (${rxFile.got} of ${rxFile.size} bytes)` : ''}`);
+
+  if (rxFile) {
+    const f = rxFile;
+    rxFile = null;
+    addLog('sys', `File ${partialFileName(f)} incomplete: received ${f.got} of ${f.size} bytes, discarded`);
+    if (d.peer) sendFileAck('NACK', d.peer, `(${fmtBytes(f.got)} of ${fmtBytes(f.size)})`, 'INCOMPLETE');
+  }
+  clearTimeout(partialTimer);
+  if (dataBuf.length) flushPartial(); // shown with the peer still attached
+
+  abortTransfers('link disconnected');
+  dataBuf = Buffer.alloc(0);
+  if (d.active) addLog('sys', `Disconnected${d.peer ? ` from ${d.peer}` : ''}`);
+  setState({ session: 'idle', peer: null, buffer: 0 });
+}
+
+// The filename leads the compressed payload, so a partial file usually still
+// yields it; "incoming file" if not.
+function partialFileName(f) {
+  try {
+    const head = zlib.inflateRawSync(Buffer.concat(f.chunks), { finishFlush: zlib.constants.Z_SYNC_FLUSH });
+    const sep = head.indexOf(0x23);
+    if (sep > 0) return safeFilename(head.subarray(0, sep).toString('utf8'));
+  } catch { /* not decodable */ }
+  return f.name;
+}
+
 function onDataData(chunk) {
+  if (drain) {
+    drain.bytes += chunk.length;
+    clearTimeout(drain.quietTimer);
+    drain.quietTimer = setTimeout(() => finishDrain('quiet'), DRAIN_QUIET_MS);
+    debug(`DATA < ${chunk.length} bytes during drain (${drain.bytes} so far)`);
+  }
   if (!rxFile) debugData('<', chunk);
   clearTimeout(partialTimer);
   dataBuf = dataBuf.length ? Buffer.concat([dataBuf, chunk]) : chunk;
@@ -1410,6 +1475,7 @@ const routes = {
   },
 
   'POST /api/abort': (req, res) => {
+    if (drain) finishDrain('abort');
     varaSend('ABORT');
     setState({ session: 'idle', peer: null });
     addLog('sys', 'Link aborted');
