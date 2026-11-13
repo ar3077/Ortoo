@@ -38,9 +38,11 @@ const DEFAULT_SETTINGS = {
   saveLog: true,
   autoDisconnectAfterFile: false,
   downloadDir: 'C:\\VARA FM',
-  // Message display (Settings → Font Size / Colour)
-  fontSize: 14,
-  colorTheme: 'black',
+  // Message display (Settings → Font Size / Colour). These and showDeliveries
+  // are taken from settings.default.json (below); the values here are only
+  // used if that file is missing or unreadable.
+  fontSize: 16,
+  colorTheme: 'dark-blue',
   customBg: '#000000',
   customText: '#ffffff',
   // Connect dialog → Recent: last successful outgoing connects, newest first
@@ -50,9 +52,22 @@ const DEFAULT_SETTINGS = {
   // Deliveries panel (menu bar → Deliveries): shown or not, and its width in %
   // of the window. null = not set yet: the client sets 35 (or converts the
   // pixel width deliveriesWidth that older versions saved, if 30% or more).
-  showDeliveries: false,
+  showDeliveries: true,
   deliveriesWidthPct: null,
 };
+
+// One source of truth for the default look: settings.default.json (what new
+// installs start with). deliveriesWidthPct is not taken from it: null here
+// is what lets the client convert an older pixel width once.
+const DEFAULT_LOOK_KEYS = { fontSize: 'number', colorTheme: 'string', customBg: 'string', customText: 'string', showDeliveries: 'boolean' };
+try {
+  const file = JSON.parse(fs.readFileSync(path.join(__dirname, 'settings.default.json'), 'utf8'));
+  for (const [k, type] of Object.entries(DEFAULT_LOOK_KEYS)) {
+    if (typeof file[k] === type) DEFAULT_SETTINGS[k] = file[k];
+  }
+} catch (err) {
+  console.warn(`[settings] could not read settings.default.json (${err.message}); using built-in display defaults`);
+}
 
 const VARA_MODES = ['VARA HF', 'VARA FM', 'VARA SAT'];
 // Settings → Modem. "auto" detects the modem from its VERSION reply at connect.
