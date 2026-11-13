@@ -54,16 +54,38 @@ function toast(text) {
 
 function statusText() {
   if (!serverUp) return `Lost connection to ${appName} server. Reconnecting…`;
-  if (state.vara === 'connecting') return 'Connecting to VARA modem…';
+  if (state.vara === 'connecting') return 'Connecting to modem…';
   if (state.vara !== 'online') return state.varaError
-    ? `VARA offline: ${state.varaError}`
-    : 'VARA modem offline. Is VARA FM running? Retrying every 5 s.';
+    ? `Modem offline: ${state.varaError}`
+    : 'Modem offline. Is VARA FM (or VardeFM) running? Retrying every 5 s.';
   const me = state.mycall || '';
   switch (state.session) {
     case 'connecting': return `${me} calling ${state.peer}…`;
     case 'connected': return `Connected  ${me} ⇄ ${state.peer}`;
     case 'disconnecting': return `Disconnecting from ${state.peer}…`;
-    default: return `${settings.varaMode || 'VARA FM'}  ·  ${me}  ·  Listening${settings.listen === false ? ' off' : ''}`;
+    default: return `${state.modem && state.modem.name !== 'VARA FM' ? state.modem.name : settings.varaMode || 'VARA FM'}`
+      + `  ·  ${me}  ·  Listening${settings.listen === false ? ' off' : ''}`;
+  }
+}
+
+// Connected modem's capabilities (server: MODEM_CAPS). Until it is known,
+// assume everything is available; most controls are disabled offline anyway.
+function caps() {
+  return (state.modem && state.modem.caps) || { kiss: true, listenCq: true, cqframe: true, via: true };
+}
+function notAvailable() {
+  return `Not available on ${state.modem ? state.modem.name : 'this modem'}`;
+}
+
+// Via 1 / Via 2 in the Connect and Broadcast dialogs follow caps().via.
+function applyViaCaps() {
+  const ok = caps().via;
+  for (const id of ['via1', 'via2', 'bc-via1', 'bc-via2']) {
+    const input = $(id);
+    input.disabled = !ok;
+    if (!ok) input.value = '';
+    // Title on the label too: a disabled input may not show its own tooltip.
+    input.title = input.closest('label').title = ok ? '' : notAvailable();
   }
 }
 
@@ -82,7 +104,8 @@ function renderState() {
   // TCP dot: modem link health
   const tcp = !serverUp ? 'bad' : state.vara === 'online' ? 'ok' : state.vara === 'connecting' ? 'warn' : 'bad';
   ui.dotTcp.className = `dot ${tcp}`;
-  ui.dotTcp.title = `VARA modem TCP: ${serverUp ? state.vara : 'server unreachable'}`;
+  ui.dotTcp.title = `Modem TCP: ${serverUp ? state.vara : 'server unreachable'}`
+    + (state.modem ? ` (${state.modem.label})` : '');
 
   ui.status.textContent = statusText();
   ui.status.title = ui.status.textContent; // full text on hover when it's cut off
@@ -99,14 +122,19 @@ function renderState() {
   const how = connected ? `to ${state.peer}`
     : kissUp ? 'to all stations (via KISS, with your callsign)'
       : 'to all stations (CQFRAME on the command port; KISS port not connected)';
-  $('m-cq').disabled = transitional || !(connected || kissUp || online);
-  $('m-cq').title = `Send CQ ${how}`;
-  $('m-broadcast').disabled = !(connected || (state.session === 'idle' && kissUp));
+  const c = caps();
+  const cqCap = c.kiss || c.cqframe;
+  $('m-cq').disabled = !cqCap || transitional || !(connected || kissUp || online);
+  $('m-cq').title = cqCap ? `Send CQ ${how}` : notAvailable();
+  $('m-broadcast').disabled = !(connected || (state.session === 'idle' && kissUp && c.kiss));
   $('m-broadcast').title = connected
     ? `Send a long message to ${state.peer}`
-    : kissUp
-      ? 'Send an unconnected broadcast to ALL (via the VARA KISS port)'
-      : 'Broadcast unavailable: no connected station and the VARA KISS port is not connected';
+    : !c.kiss
+      ? notAvailable()
+      : kissUp
+        ? 'Send an unconnected broadcast to ALL (via the VARA KISS port)'
+        : 'Broadcast unavailable: no connected station and the VARA KISS port is not connected';
+  applyViaCaps();
   $('m-sendfile').disabled = !connected || sending;
   $('m-sendfile').title = sending ? 'A file is already being sent' : 'Send a file to the connected station' + needLink;
 
@@ -476,18 +504,28 @@ $('recent-path').addEventListener('change', () => {
   const p = recentPaths()[Number($('recent-path').value)];
   if (!$('recent-path').value || !p) return;
   $('target').value = p.target;
-  $('via1').value = p.vias[0] || '';
-  $('via2').value = p.vias[1] || '';
+  setConnectVias(p.vias[0] || '', p.vias[1] || '');
   $('connect-error').hidden = true;
 });
+
+// Fills Via 1 / Via 2. If the modem can't connect via digipeaters, the path is
+// dropped (the call goes direct) and a one-line note says so.
+function setConnectVias(via1, via2) {
+  const vias = [via1, via2].filter(Boolean);
+  const drop = vias.length > 0 && !caps().via;
+  $('via1').value = drop ? '' : via1;
+  $('via2').value = drop ? '' : via2;
+  $('connect-note').textContent = drop ? `Via ${vias.join(', ')} dropped: ${notAvailable()}` : '';
+  $('connect-note').hidden = !drop;
+}
 
 function openConnect({ callsign = '', via1 = '', via2 = '' } = {}) {
   buildRecentPaths();
   $('recent-path').value = '';
   $('connect-error').hidden = true;
   $('target').value = callsign;
-  $('via1').value = via1;
-  $('via2').value = via2;
+  applyViaCaps();
+  setConnectVias(via1, via2);
   syncConnectDialog();
   ui.dlgConnect.showModal();
   if (state.session !== 'idle') return;
@@ -556,8 +594,9 @@ $('form-connect').addEventListener('submit', async (e) => {
   e.preventDefault();
   const callsign = $('target').value.trim().toUpperCase();
   if (!callsign) return $('target').focus();
-  const via1 = $('via1').value.trim().toUpperCase();
-  const via2 = $('via2').value.trim().toUpperCase();
+  const via = caps().via;
+  const via1 = via ? $('via1').value.trim().toUpperCase() : '';
+  const via2 = via ? $('via2').value.trim().toUpperCase() : '';
   try {
     await api('/api/connect', { callsign, via1, via2 });
     ui.dlgConnect.close();
@@ -592,6 +631,7 @@ function openChatSetup() {
   f.downloadDir.value = settings.downloadDir || 'C:\\VARA FM';
   f.autoDisconnectAfterFile.checked = !!settings.autoDisconnectAfterFile;
   f.varaMode.value = settings.varaMode || 'VARA FM';
+  f.modem.value = settings.modem || 'auto';
   f.kissHost.value = settings.kissHost || 'localhost';
   f.kissPort.value = settings.kissPort || 8100;
   f.saveLog.checked = settings.saveLog !== false;
@@ -613,6 +653,7 @@ $('form-settings').addEventListener('submit', async (e) => {
       downloadDir: f.downloadDir.value,
       autoDisconnectAfterFile: f.autoDisconnectAfterFile.checked,
       varaMode: f.varaMode.value,
+      modem: f.modem.value,
       kissHost: f.kissHost.value,
       kissPort: Number(f.kissPort.value),
       saveLog: f.saveLog.checked,
@@ -721,6 +762,7 @@ $('m-broadcast').addEventListener('click', () => {
   const saved = Array.isArray(settings.broadcastVias) ? settings.broadcastVias : [];
   $('bc-via1').value = saved[0] || '';
   $('bc-via2').value = saved[1] || '';
+  applyViaCaps(); // clears and disables them if the modem has no Via support
   $('bc-via-row').hidden = state.session === 'connected';
   updateBroadcastCount();
   $('dlg-broadcast').showModal();
@@ -745,7 +787,7 @@ $('form-broadcast').addEventListener('submit', async (e) => {
   e.preventDefault();
   const via1 = $('bc-via1').value.trim().toUpperCase();
   const via2 = $('bc-via2').value.trim().toUpperCase();
-  saveBroadcastVias();
+  if (caps().via) saveBroadcastVias(); // disabled (emptied) fields must not wipe the saved Vias
   try {
     await api('/api/broadcast', { text: $('bc-text').value, via1, via2 });
     $('bc-text').value = '';

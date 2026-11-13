@@ -246,6 +246,11 @@ dialog textarea {
 }
 dialog input[type="file"] { padding: 6px; }
 dialog input:focus, dialog textarea:focus { outline: none; border-color: var(--accent); }
+/* A field the modem can't use (e.g. Via on VardeFM): dimmed, with its label;
+   the tooltip comes from the title set in app.js. */
+dialog input:disabled { opacity: .4; cursor: not-allowed; }
+dialog input:disabled::placeholder { color: transparent; }
+dialog label:has(> input:disabled) { color: var(--off); cursor: not-allowed; }
 dialog.wide { width: min(620px, calc(100vw - 32px)); }
 #dlg-settings { width: min(480px, calc(100vw - 32px)); max-height: calc(100vh - 32px); }
 dialog fieldset {

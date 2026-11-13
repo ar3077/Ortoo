@@ -31,6 +31,7 @@ const DEFAULT_SETTINGS = {
   httpPort: 3000,
   listen: true,
   varaMode: 'VARA FM',
+  modem: 'auto',          // auto (detect with VERSION) | VARA FM | VardeFM
   kissHost: 'localhost',
   kissPort: 8100,
   saveLog: true,
@@ -48,6 +49,14 @@ const DEFAULT_SETTINGS = {
 };
 
 const VARA_MODES = ['VARA HF', 'VARA FM', 'VARA SAT'];
+// Settings → Modem. "auto" detects the modem from its VERSION reply at connect.
+const MODEM_CHOICES = ['auto', 'VARA FM', 'VardeFM'];
+// What each modem's host interface supports. VardeFM has no KISS port, answers
+// WRONG to LISTEN CQ and CONNECT … VIA, and doesn't implement CQFRAME.
+const MODEM_CAPS = {
+  'VARA FM': { kiss: true, listenCq: true, cqframe: true, via: true },
+  VardeFM: { kiss: false, listenCq: false, cqframe: false, via: false },
+};
 // Must match FONT_SIZES / THEMES in public/app.js.
 const FONT_SIZES = [10, 11, 12, 14, 16, 18, 20];
 const COLOR_THEMES = ['black', 'white', 'dark-green', 'dark-blue', 'solarized-dark', 'monokai', 'dracula', 'nord', 'gruvbox-dark', 'custom'];
@@ -84,6 +93,7 @@ function loadSettings() {
       .filter((p) => p && typeof p.target === 'string')
       .map((p) => ({ target: p.target, vias: Array.isArray(p.vias) ? p.vias.map(String) : [] }));
     s.broadcastVias = cleanVias(s.broadcastVias);
+    if (!MODEM_CHOICES.includes(s.modem)) s.modem = 'auto';
     return s;
   } catch (err) {
     if (err.code !== 'ENOENT') console.warn(`[settings] could not read ${SETTINGS_PATH}: ${err.message}`);
@@ -119,7 +129,17 @@ const state = {
   transfer: null,         // { direction: 'tx'|'rx', name, size, done }
   varaError: null,        // plain-language reason the modem link is down
   kiss: 'offline',        // VARA KISS port (unconnected broadcasts): offline | connecting | online
+  modem: null,            // { name, label, how: detected|manual|assumed, caps } once the link is up
 };
+
+// Capabilities of the connected modem (before detection: the Settings choice, else VARA FM).
+function modemCaps() {
+  if (state.modem) return state.modem.caps;
+  return MODEM_CAPS[settings.modem] || MODEM_CAPS['VARA FM'];
+}
+function modemName() {
+  return state.modem ? state.modem.name : 'this modem';
+}
 
 const MAX_LOG = 500;
 const log = []; // { id, ts, kind: 'rx'|'tx'|'sys', text, peer? }
@@ -240,6 +260,15 @@ let txFile = null; // { name, size, sawBuffer, fallback }
 
 let lastCmd = '';
 
+// Modem detection: after both ports connect, VERSION is sent and the link
+// stays "connecting" for up to DETECT_TIMEOUT_MS while waiting for the reply.
+const DETECT_TIMEOUT_MS = 2000;
+let detecting = false;
+let detectTimer = null;
+let linkAddr = '';           // "host:cmdPort" for the connect line
+const modemNotes = new Set(); // unsolicited status lines already shown on this connection
+let heldNotes = [];           // status lines that arrived during detection, shown after the connect line
+
 // ------------------------------------------------------------- diagnostics --
 //
 // Every connection attempt, socket event and command-port line is written to
@@ -275,17 +304,17 @@ function explain(err, which, host, port) {
         + 'VARA FM only serves ONE program at a time: close VARA Chat (or Winlink/any other app using VARA), '
         + 'and check the port numbers in VARA FM → Settings → TCP Ports.';
     case 'ETIMEDOUT':
-      return `No answer from ${where} within ${CONNECT_TIMEOUT_MS / 1000} s. Check the VARA host address and firewall.`;
+      return `No answer from ${where} within ${CONNECT_TIMEOUT_MS / 1000} s. Check the modem host address and firewall.`;
     case 'ENOTFOUND':
     case 'EAI_AGAIN':
-      return `VARA host "${host}" could not be found. Check the VARA host in Settings.`;
+      return `Modem host "${host}" could not be found. Check the modem host in Settings.`;
     case 'ECONNRESET':
-      return `VARA reset the ${which} connection at ${where}. VARA may have been closed, or another program took over its TCP link.`;
+      return `The modem reset the ${which} connection at ${where}. The modem may have been closed, or another program took over its TCP link.`;
     case 'EHOSTUNREACH':
     case 'ENETUNREACH':
-      return `Network unreachable for ${where}. Check the VARA host address.`;
+      return `Network unreachable for ${where}. Check the modem host address.`;
     default:
-      return `${which} port ${where}: ${err ? `${err.code || ''} ${err.message}`.trim() : 'connection closed by VARA'}`;
+      return `${which} port ${where}: ${err ? `${err.code || ''} ${err.message}`.trim() : 'connection closed by the modem'}`;
   }
 }
 
@@ -321,6 +350,8 @@ function scheduleReconnect() {
 
 function teardownVara() {
   clearTimeout(replyWatchdog);
+  clearTimeout(detectTimer);
+  detecting = false;
   if (cmdSock) { cmdSock.removeAllListeners(); cmdSock.on('error', () => {}); cmdSock.destroy(); cmdSock = null; }
   if (dataSock) { dataSock.removeAllListeners(); dataSock.on('error', () => {}); dataSock.destroy(); dataSock = null; }
   cmdBuf = '';
@@ -364,7 +395,7 @@ function openSocket(which, host, port, onResult) {
 function connectVara() {
   teardownVara();
   attempt++;
-  setState({ vara: 'connecting', session: 'idle', peer: null, ptt: false, busy: false, buffer: 0 });
+  setState({ vara: 'connecting', session: 'idle', peer: null, ptt: false, busy: false, buffer: 0, modem: null });
 
   const host = settings.varaHost;
   const cmdPort = settings.varaCmdPort;
@@ -382,7 +413,7 @@ function connectVara() {
     setState({ vara: 'offline', session: 'idle', peer: null, ptt: false, busy: false });
     if (wasOnline) lastReportedProblem = ''; // a fresh drop is always worth showing
     reportProblem(err ? explain(err, which, host, port)
-      : `VARA closed the ${which} connection (${host}:${port}). VARA may have been closed, or another program took over its TCP link.`);
+      : `The modem closed the ${which} connection (${host}:${port}). The modem may have been closed, or another program took over its TCP link.`);
     scheduleReconnect();
   };
 
@@ -422,27 +453,108 @@ let listenCqUnsupported = false;
 
 function sendListen() {
   if (!settings.listen) return varaSend('LISTEN OFF');
+  if (!modemCaps().listenCq) {
+    debug(`LISTEN CQ is not supported by ${modemName()}; sending LISTEN ON`);
+    return varaSend('LISTEN ON');
+  }
   varaSend(listenCqUnsupported ? 'LISTEN ON' : 'LISTEN CQ');
 }
 
+// Both ports are up: ask the modem what it is before anything else.
+//   VardeFM:  "OK", then "VERSION VardeFM 0.3.1"
+//   VARA FM:  "VERSION VARA FM v4.4.0" (no OK first)
+// The link stays "connecting" until the reply or DETECT_TIMEOUT_MS.
 function onLinkUp(host, cmdPort) {
   lastReportedProblem = '';
-  gotCmdReply = false;
-  setState({ vara: 'online', mycall: settings.callsign, varaError: null });
-  addLog('sys', `Connected to VARA modem at ${host}:${cmdPort} (attempt #${attempt})`);
+  linkAddr = `${host}:${cmdPort}`;
+  modemNotes.clear();
+  heldNotes = [];
+  setState({ varaError: null });
+  debug(`attempt #${attempt}: command and data ports up; sending VERSION (waiting up to ${DETECT_TIMEOUT_MS / 1000} s)`);
+  detecting = true;
+  lastCmd = 'VERSION';
+  debug('CMD > VERSION');
+  cmdSock.write('VERSION\r', 'utf8');
+  clearTimeout(detectTimer);
+  detectTimer = setTimeout(() => {
+    debug(`no VERSION reply within ${DETECT_TIMEOUT_MS / 1000} s`);
+    finishDetection(null);
+  }, DETECT_TIMEOUT_MS);
+}
+
+// "VERSION VardeFM 0.3.1" / "VERSION VARA FM v4.4.0" → { name, label }; null if unrecognised.
+function classifyVersion(line) {
+  const label = line.replace(/^VERSION\s+/i, '').trim();
+  if (/^VardeFM\b/i.test(label)) return { name: 'VardeFM', label };
+  if (/^VARA\b/i.test(label)) return { name: 'VARA FM', label };
+  return null;
+}
+
+// found: classifyVersion() result, or null (no/unknown VERSION reply).
+function finishDetection(found) {
+  if (!detecting) return;
+  detecting = false;
+  clearTimeout(detectTimer);
+
+  let modem;
+  if (settings.modem !== 'auto') {
+    // Manual choice in Settings wins; the reply is only logged.
+    modem = { name: settings.modem, label: found && found.name === settings.modem ? found.label : settings.modem, how: 'manual' };
+    debug(`modem: ${settings.modem} chosen in Settings (VERSION reply: ${found ? found.label : 'none'})`);
+  } else if (found) {
+    modem = { ...found, how: 'detected' };
+  } else {
+    modem = { name: 'VARA FM', label: 'VARA FM', how: 'assumed' };
+  }
+  modem.caps = { ...MODEM_CAPS[modem.name] };
+  debug(`modem: ${modem.name} (${modem.how}) "${modem.label}", capabilities ${JSON.stringify(modem.caps)}`);
+
+  setState({ vara: 'online', mycall: settings.callsign, varaError: null, modem });
+  const noCq = !modem.caps.kiss && !modem.caps.cqframe;
+  addLog('sys', modem.how === 'assumed'
+    ? `Connected to modem at ${linkAddr} (type unknown, assuming VARA FM)`
+    : `Connected to ${modem.label} at ${linkAddr}${noCq ? ' (CQ and unconnected Broadcast not available)' : ''}`);
+  for (const line of heldNotes) showModemNote(line);
+  heldNotes = [];
+
+  gotCmdReply = false; // the watchdog below is about MYCALL, not the VERSION exchange
   varaSend(`MYCALL ${settings.callsign}`);
   sendListen();
+  applyKissCaps();
 
-  // A TCP connection alone doesn't prove it's VARA (e.g. the KISS port answers too).
+  // A TCP connection alone doesn't prove it's a modem (e.g. the KISS port answers too).
+  const where = linkAddr;
   clearTimeout(replyWatchdog);
   replyWatchdog = setTimeout(() => {
     if (!gotCmdReply && state.vara === 'online') {
-      const msg = `Connected to ${host}:${cmdPort}, but nothing answered MYCALL after ${REPLY_TIMEOUT_MS / 1000} s. `
-        + 'Is that really the VARA command port? Check VARA FM → Settings → TCP Ports.';
+      const msg = `Connected to ${where}, but nothing answered MYCALL after ${REPLY_TIMEOUT_MS / 1000} s. `
+        + 'Is that really the modem command port? Check the modem\'s TCP port settings.';
       debug(`PROBLEM: ${msg}`);
       addLog('sys', msg);
     }
   }, REPLY_TIMEOUT_MS);
+}
+
+// KISS only for modems that have a KISS port; otherwise no connection, no retries, no message.
+function applyKissCaps() {
+  if (modemCaps().kiss) {
+    if (state.kiss === 'offline') connectKiss();
+    return;
+  }
+  clearTimeout(kissRetry);
+  if (kissSock) { kissSock.removeAllListeners(); kissSock.on('error', () => {}); kissSock.destroy(); kissSock = null; }
+  if (state.kiss !== 'offline') setState({ kiss: 'offline' });
+  debug(`KISS: not used (${modemName()} has no KISS port)`);
+}
+
+// Unsolicited modem status lines (e.g. VARA FM's "MISSING SOUNDCARD"): each
+// distinct line shown once per connection. Routine reports stay in the debug log.
+const ROUTINE_LINE_RE = /^(SN|BITRATE|REGISTERED|UNREGISTERED|LINK|ENCRYPTION|TUNING)\b/i;
+function showModemNote(line) {
+  if (ROUTINE_LINE_RE.test(line) || modemNotes.has(line)) return;
+  if (detecting) { heldNotes.push(line); return; } // after the connect line
+  modemNotes.add(line);
+  addLog('sys', `Modem reports: ${line}`);
 }
 
 function onCmdData(chunk) {
@@ -459,6 +571,11 @@ function onCmdData(chunk) {
 function handleVaraLine(line) {
   if (line !== 'IAMALIVE') debug(`CMD < ${line}`);
   const [word, ...rest] = line.split(/\s+/);
+  if (detecting) {
+    const w = word.toUpperCase();
+    if (w === 'VERSION') return finishDetection(classifyVersion(line));
+    if (w === 'OK' || w === 'WRONG') return; // answers VERSION, not MYCALL
+  }
   switch (word.toUpperCase()) {
     case 'CONNECTED':
       onConnected(rest);
@@ -494,14 +611,25 @@ function handleVaraLine(line) {
     case 'WRONG': {
       if (lastCmd === 'LISTEN CQ') {
         listenCqUnsupported = true;
-        addLog('sys', 'This VARA version does not support LISTEN CQ, so CQs from other stations will not be shown. Using LISTEN ON (incoming calls still accepted).');
+        addLog('sys', 'This modem does not support LISTEN CQ, so CQs from other stations will not be shown. Using LISTEN ON (incoming calls still accepted).');
         varaSend('LISTEN ON');
         break;
       }
+      if (/^CONNECT /i.test(lastCmd) && state.session === 'connecting') {
+        // Don't stay stuck on "connecting": no CONNECTED/DISCONNECTED will follow.
+        pendingConnect = null;
+        ownTxPending = false;
+        setState({ session: 'idle', peer: null });
+        addLog('sys', 'Modem rejected the connect request');
+        break;
+      }
       const shown = lastCmd.length > 60 ? lastCmd.slice(0, 60) + '…' : lastCmd;
-      addLog('sys', `VARA rejected the command${shown ? `: ${shown}` : ''}`);
+      addLog('sys', `Modem rejected the command${shown ? `: ${shown}` : ''}`);
       break;
     }
+    case 'VERSION':
+      debug('VERSION reply after modem detection finished; ignored');
+      break;
     case 'CQFRAME': {
       // A CQ frame from another station was decoded (needs LISTEN CQ):
       //   CQFRAME <Source> [Digi1 Digi2]  (VARA FM)    CQFRAME <Source> <BW>  (VARA HF)
@@ -514,6 +642,7 @@ function handleVaraLine(line) {
     case 'IAMALIVE':
       break;
     default:
+      showModemNote(line);
       broadcast('vara', { line });
   }
 }
@@ -783,6 +912,10 @@ function sendFileAck(type, peer, name, reason) {
   const p2 = (n) => String(n).padStart(2, '0');
   const ts = `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())} ${p2(d.getHours())}:${p2(d.getMinutes())}`;
   const msg = `${type} ${peer} ${name}${reason ? ` ${reason}` : ''} ${ts}`;
+  if (!modemCaps().kiss) {
+    debug(`${type} for ${name} not sent: ${modemName()} has no KISS port`);
+    return;
+  }
   if (!kissReady()) {
     addLog('sys', `${type} for ${name} not sent: VARA KISS port is not connected`);
     return;
@@ -1120,7 +1253,8 @@ function connectKiss() {
     clearTimeout(timer);
     debug(`KISS: connected to ${host}:${port}`);
     setState({ kiss: 'online' });
-    if (kissProblemShown !== 'ok') addLog('sys', `Connected to VARA KISS port at ${host}:${port} (unconnected broadcasts)`);
+    // Shown only as a recovery after a reported problem; the connect line covers startup.
+    if (kissProblemShown && kissProblemShown !== 'ok') addLog('sys', `Connected to VARA KISS port at ${host}:${port} (unconnected broadcasts)`);
     kissProblemShown = 'ok';
   });
   sock.on('data', onKissData);
@@ -1252,9 +1386,13 @@ const routes = {
     const { callsign, via1, via2 } = await readBody(req);
     const target = String(callsign || '').trim().toUpperCase();
     if (!CALLSIGN_RE.test(target)) return sendJson(res, 400, { error: 'Invalid callsign' });
-    if (state.vara !== 'online') return sendJson(res, 409, { error: 'VARA modem not connected' });
+    if (state.vara !== 'online') return sendJson(res, 409, { error: 'Modem not connected' });
     if (state.session !== 'idle') return sendJson(res, 409, { error: 'Already in a session' });
-    const vias = [via1, via2].map((v) => String(v || '').trim().toUpperCase()).filter((v) => CALLSIGN_RE.test(v));
+    let vias = [via1, via2].map((v) => String(v || '').trim().toUpperCase()).filter((v) => CALLSIGN_RE.test(v));
+    if (vias.length && !modemCaps().via) {
+      debug(`connect: Via ${vias.join(' ')} dropped (${modemName()} has no Via support)`);
+      vias = [];
+    }
     varaSend(vias.length
       ? `CONNECT ${settings.callsign} ${target} VIA ${vias.join(' ')}`
       : `CONNECT ${settings.callsign} ${target}`);
@@ -1307,20 +1445,22 @@ const routes = {
     if (state.session !== 'idle') {
       return sendJson(res, 409, { error: `Link is ${state.session}. Wait for it to finish, or press Stop.` });
     }
+    const caps = modemCaps();
+    if (!caps.kiss && !caps.cqframe) return sendJson(res, 409, { error: `Not available on ${modemName()}` });
 
     // Broadcast Vias saved → CQ through those digipeaters, like VARA Chat:
     // "CQFRAME <call> <digi1> [<digi2>]" on the command port, so VARA builds
     // the frame itself. (Not over KISS: the type-1 VarAC frame has 7-char
     // addresses and there is no known-good form of it with digis.)
     const cqVias = cleanVias(settings.broadcastVias);
-    if (cqVias.length) {
+    if (cqVias.length && caps.cqframe && caps.via) {
       if (state.vara !== 'online') {
-        return sendJson(res, 409, { error: `CQ via ${cqVias.join(', ')} needs the VARA command port, which is not connected. `
+        return sendJson(res, 409, { error: `CQ via ${cqVias.join(', ')} needs the modem command port, which is not connected. `
           + 'Clear the Via fields in the Broadcast dialog to send a CQ without digipeaters.' });
       }
       const cmd = `CQFRAME ${settings.callsign} ${cqVias.join(' ')}`;
       debug(`CQ via digipeaters, command sent: ${cmd}`);
-      if (!varaSend(cmd)) return sendJson(res, 409, { error: 'VARA command port is not connected.' });
+      if (!varaSend(cmd)) return sendJson(res, 409, { error: 'Modem command port is not connected.' });
       addLog('sys', `CQ sent via ${cqVias.join(', ')}`);
       addLog('tx', `CQ DE ${settings.callsign}`, { peer: null, via: 'cqframe' });
       return sendJson(res, 200, { ok: true, via: 'cqframe', digis: cqVias });
@@ -1342,14 +1482,14 @@ const routes = {
       return sendJson(res, 200, { ok: true, via: 'kiss' });
     }
 
-    if (state.vara === 'online') {
+    if (state.vara === 'online' && caps.cqframe) {
       varaSend(`CQFRAME ${settings.callsign}`);
       addLog('sys', 'KISS port unavailable, so CQ was sent with CQFRAME on the command port instead');
       addLog('tx', `CQ DE ${settings.callsign}`, { peer: null, via: 'cqframe' });
       return sendJson(res, 200, { ok: true, via: 'cqframe' });
     }
 
-    sendJson(res, 409, { error: 'CQ needs the VARA KISS port or the VARA command port, and neither is connected.' });
+    sendJson(res, 409, { error: 'CQ needs the VARA KISS port or the modem command port, and neither is connected.' });
   },
 
   // Broadcast: each non-empty line of the message is sent as its own
@@ -1369,6 +1509,7 @@ const routes = {
       if (state.vara === 'online' && state.session !== 'idle') {
         return sendJson(res, 409, { error: `Link is ${state.session}. Wait for it to finish, or press Stop.` });
       }
+      if (!modemCaps().kiss) return sendJson(res, 409, { error: `Not available on ${modemName()}` });
       if (!kissReady()) {
         return sendJson(res, 409, { error: `VARA KISS port (${settings.kissHost}:${settings.kissPort}) is not connected, so an unconnected broadcast can't be sent.` });
       }
@@ -1465,6 +1606,10 @@ const routes = {
       if (!VARA_MODES.includes(body.varaMode)) return sendJson(res, 400, { error: 'Invalid VARA mode' });
       next.varaMode = body.varaMode;
     }
+    if (body.modem !== undefined) {
+      if (!MODEM_CHOICES.includes(body.modem)) return sendJson(res, 400, { error: 'Invalid modem' });
+      next.modem = body.modem;
+    }
     if (body.kissHost !== undefined) next.kissHost = String(body.kissHost).trim() || 'localhost';
     if (body.kissPort !== undefined) {
       const n = Number(body.kissPort);
@@ -1501,14 +1646,15 @@ const routes = {
       return sendJson(res, 200, settings);
     }
 
-    const linkChanged = ['varaHost', 'varaCmdPort', 'varaDataPort'].some((k) => next[k] !== settings[k]);
+    // A Modem change reconnects, so detection and capabilities are applied afresh.
+    const linkChanged = ['varaHost', 'varaCmdPort', 'varaDataPort', 'modem'].some((k) => next[k] !== settings[k]);
     const kissChanged = ['kissHost', 'kissPort'].some((k) => next[k] !== settings[k]);
     const logSwitchedOn = !settings.saveLog && next.saveLog;
     settings = next;
     try { saveSettings(settings); } catch (err) { return sendJson(res, 500, { error: `Could not save: ${err.message}` }); }
     broadcast('settings', settings);
     if (logSwitchedOn) writeLogHeader();
-    if (kissChanged) { kissProblemShown = ''; connectKiss(); }
+    if (kissChanged && state.modem && modemCaps().kiss) { kissProblemShown = ''; connectKiss(); }
 
     if (linkChanged) {
       connectVara();
@@ -1616,7 +1762,7 @@ function onListening(port) {
     + `mode=${settings.varaMode} callsign=${settings.callsign}`);
   debug(`debug log: ${DEBUG_LOG}`);
   writeLogHeader(); // before any connection messages reach the log file
-  connectKiss();
+  // KISS is started (or not) after modem detection: see finishDetection().
   if (process.send) process.send({ type: 'ready', port });
   connectVara();
 }
