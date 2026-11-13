@@ -181,6 +181,8 @@ function appendLine(entry) {
 
   const p = document.createElement('div');
   p.className = `line ${entry.kind}`;
+  // Delivery results (server.js): ok = ✓ Delivered, fail = ✗ …, warn = ? no confirmation
+  if (['ok', 'fail', 'warn'].includes(entry.tone)) p.classList.add(`tone-${entry.tone}`);
 
   const ts = document.createElement('span');
   ts.className = 'ts';
@@ -262,7 +264,24 @@ function paintScreen(el, bg, text, size) {
   el.style.setProperty('--scr-text', text);
   el.style.setProperty('--scr-tx', light ? '#c62828' : '#ff5c5c');
   el.style.setProperty('--scr-rx', light ? '#1b7a3d' : '#45d483');
+  // Delivery-line colours: of a bright and a dark variant, whichever contrasts
+  // more with this background (all built-in themes get at least 4.5:1).
+  for (const [tone, bright, dark] of TONE_COLOURS) {
+    el.style.setProperty(`--scr-${tone}`, contrast(bright, bg) >= contrast(dark, bg) ? bright : dark);
+  }
   el.style.fontSize = `${size}px`;
+}
+
+const TONE_COLOURS = [
+  ['ok', '#4dff88', '#13702f'],   // green
+  ['fail', '#ff7a7a', '#b3141b'], // red
+  ['warn', '#ffc940', '#8a5300'], // amber
+];
+
+// WCAG contrast ratio of two #rrggbb colours (1 to 21).
+function contrast(a, b) {
+  const [hi, lo] = [luminance(a), luminance(b)].sort((x, y) => y - x);
+  return (hi + 0.05) / (lo + 0.05);
 }
 
 function applyDisplay() {

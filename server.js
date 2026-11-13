@@ -1120,7 +1120,7 @@ function finishTxFile() {
     e.timer = setTimeout(() => {
       awaitingConfirm = awaitingConfirm.filter((x) => x !== e);
       debug(`CTRL: no confirmation for "${e.name}" within ${CONFIRM_TIMEOUT_MS / 1000} s`);
-      addLog('sys', `? ${e.name}: no confirmation from ${e.peer}`);
+      addLog('sys', `? ${e.name}: no confirmation from ${e.peer}`, { tone: 'warn' });
       autoDisconnectAfterSend();
     }, CONFIRM_TIMEOUT_MS);
     awaitingConfirm.push(e);
@@ -1187,11 +1187,11 @@ function onControlMessage(text) {
     const e = takeAwaiting(m[3]);
     if (!e) return debug(`CTRL: ACK for "${m[3]}", which is not awaiting confirmation; ignored`);
     if (parseInt(m[1], 16) === e.crc && Number(m[2]) === e.size) {
-      addLog('sys', `✓ Delivered: ${e.name}, confirmed by ${e.peer} at ${hhmm()}`);
+      addLog('sys', `✓ Delivered: ${e.name}, confirmed by ${e.peer} at ${hhmm()}`, { tone: 'ok' });
       autoDisconnectAfterSend();
     } else {
       debug(`CTRL: "${e.name}" sent crc ${e.crc.toString(16).padStart(8, '0')} size ${e.size}; peer has crc ${m[1]} size ${m[2]}`);
-      addLog('sys', `✗ ${e.name}: ${e.peer} received a different file (checksum mismatch)`);
+      addLog('sys', `✗ ${e.name}: ${e.peer} received a different file (checksum mismatch)`, { tone: 'fail' });
     }
     return undefined;
   }
@@ -1202,7 +1202,7 @@ function onControlMessage(text) {
     // in order, so it is then the oldest file awaiting confirmation.
     const e = takeAwaiting(m[2], { oldestIfNoMatch: true });
     if (!e) return debug(`CTRL: NACK for "${m[2]}", which is not awaiting confirmation; ignored`);
-    addLog('sys', `✗ ${e.name} rejected by ${e.peer}: ${m[1]}`); // stays connected so it can be resent
+    addLog('sys', `✗ ${e.name} rejected by ${e.peer}: ${m[1]}`, { tone: 'fail' }); // stays connected so it can be resent
     return undefined;
   }
 
@@ -1213,7 +1213,7 @@ function abortTransfers(reason, { sendNack = true } = {}) {
   clearTimeout(rxAutoDisconnectTimer);
   for (const e of awaitingConfirm) {
     clearTimeout(e.timer);
-    addLog('sys', `? ${e.name}: no confirmation (link lost)`);
+    addLog('sys', `? ${e.name}: no confirmation (link lost)`, { tone: 'warn' });
   }
   awaitingConfirm = [];
   if (txFile) {

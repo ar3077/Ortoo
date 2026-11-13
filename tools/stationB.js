@@ -69,6 +69,7 @@ function decodeLikeOrtoo(frame) {
 
 const cmd = net.createConnection({ host: HOST, port: CMD_PORT });
 let cmdBuf = '';
+let linked = false; // an ARQ link is up: set by CONNECTED, cleared by DISCONNECTED
 
 function sendCmd(c) {
   if (!cmd.writable) { out(`CMD  > not sent (command port not connected): ${c}`); return false; }
@@ -88,7 +89,10 @@ cmd.on('data', (chunk) => {
   while ((i = cmdBuf.search(/[\r\n]/)) !== -1) {
     const line = cmdBuf.slice(0, i).trim();
     cmdBuf = cmdBuf.slice(i + 1);
-    if (line) out('CMD  <', line); // includes BUFFER <n> and DISCONNECTED
+    if (!line) continue;
+    out('CMD  <', line); // includes BUFFER <n> and DISCONNECTED
+    if (/^CONNECTED\b/i.test(line)) linked = true;
+    else if (/^DISCONNECTED\b/i.test(line)) linked = false;
   }
 });
 
@@ -206,6 +210,7 @@ function resolveFile(p) {
 }
 
 function sendFile(args) {
+  if (!linked) return out('ERR  not connected; connect from Ortoo first');
   if (!encodeFileFrame) return out('ERR  /send unavailable: Ortoo encoder could not be loaded');
   const disc = args.includes('--disc');
   const p = args.filter((a) => a !== '--disc').join(' ').replace(/^"(.*)"$/, '$1');
