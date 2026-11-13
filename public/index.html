@@ -62,6 +62,7 @@
       <span id="transfer-label"></span>
       <span class="bar"><span id="transfer-fill"></span></span>
     </span>
+    <span class="relayq" id="relayq" hidden title="Store-and-forward files and receipts waiting to go out (Deliveries)"></span>
     <span class="buffer" id="buffer" title="Bytes waiting to transmit"></span>
     <span class="label" id="lbl-tcp">TCP</span>
     <span class="dot" id="dot-tcp" title="Modem TCP link"></span>
@@ -134,6 +135,7 @@
           </label>
         </div>
         <label class="check"><input name="listen" type="checkbox"> Accept incoming connections</label>
+        <label class="check" title="Store files that other stations send through you (Send File with Via) and pass them on. Only on modems without Via (VardeFM)."><input name="relayFiles" type="checkbox"> Relay files for other stations</label>
       </fieldset>
 
       <fieldset>
@@ -233,6 +235,21 @@
       <label>File (max 1 MB)
         <input id="sf-file" type="file">
       </label>
+      <!-- Store-and-forward (modem without Via): app.js shows this row -->
+      <div id="sf-route" hidden>
+        <label>To
+          <input id="sf-to" autocomplete="off" spellcheck="false" maxlength="10" placeholder="e.g. K1ABC">
+        </label>
+        <div class="pair">
+          <label>Via 1
+            <input id="sf-via1" autocomplete="off" spellcheck="false" maxlength="10" placeholder="relay (optional)">
+          </label>
+          <label>Via 2
+            <input id="sf-via2" autocomplete="off" spellcheck="false" maxlength="10" placeholder="relay (optional)">
+          </label>
+        </div>
+        <p class="hint" id="sf-route-note"></p>
+      </div>
       <p class="note" id="sf-info"></p>
       <p class="error" id="sf-error" hidden></p>
       <div class="buttons">
@@ -255,9 +272,9 @@
         <dt>Broadcast</dt><dd>Each line you type is sent as its own packet (empty lines are ignored). With no link: sent to ALL as unconnected packets through VARA's KISS port (up to 77 bytes each; a longer line is split between words; no delivery confirmation). While connected: sent to that station over the data link. Broadcasts from other stations show as <em>Broadcast from &lt;call&gt;</em>.</dd>
         <dt>Stop</dt><dd>Abort the current call or link immediately.</dd>
         <dt>Clear</dt><dd>Clear the message display.</dd>
-        <dt>Send File</dt><dd>Send a file (up to 1 MB). Received files are saved to the folder set in Settings.</dd>
+        <dt>Send File</dt><dd>Send a file (up to 1 MB). Received files are saved to the folder set in Settings. On VardeFM, enter <em>To</em> and up to two relays (<em>Via 1</em>, <em>Via 2</em>): <span data-app-name>Ortoo</span> calls the first station itself, hands the file over and hangs up; each relay stores it and passes it on when the channel is clear, and a receipt comes back the same way. Deliveries shows its progress.</dd>
       </dl>
-      <p class="note">Send File needs a connected station.</p>
+      <p class="note">On VARA FM, Send File needs a connected station (connect via digipeaters in Connect).</p>
       <p>Type in the bar at the bottom and press <kbd>Enter</kbd> to send while connected.</p>
       <p class="note">Status bar: left dot is <span class="c-tx">red</span> while transmitting and <span class="c-rx">green</span> while the channel is busy. Right dot is <span class="c-rx">green</span> when the modem is linked, <span class="c-warn">amber</span> while connecting and <span class="c-tx">red</span> when offline.</p>
       <div class="buttons"><button type="button" class="primary" data-close>Close</button></div>

@@ -150,6 +150,7 @@ button, input { font: inherit; color: inherit; }
 .dl-row { padding: 4px 8px 5px 10px; border-bottom: 1px solid color-mix(in srgb, var(--scr-text) 10%, var(--scr-bg)); }
 .dl-l1, .dl-l2 { display: flex; align-items: baseline; gap: 10px; min-width: 0; }
 .dl-l1 .time, .dl-l1 .dir, .dl-l1 .peer { flex: none; white-space: nowrap; }
+.dl-l1 .peer { flex: 0 1 auto; min-width: 4em; overflow: hidden; text-overflow: ellipsis; }
 .dl-l1 .time, .dl-l1 .dir { color: var(--scr-muted); }
 .dl-l1 .status { flex: 1; min-width: 6em; }
 .dl-l1 .status.tone-ok { color: var(--scr-ok); font-weight: 700; }
@@ -173,6 +174,7 @@ button, input { font: inherit; color: inherit; }
   cursor: pointer;
 }
 .dl-l2 .act button:hover { border-color: var(--scr-muted); }
+.dl-l2 .act button + button { margin-left: 4px; }
 .dl-empty { margin: 10px; color: var(--scr-muted); font-family: "Segoe UI", system-ui, sans-serif; }
 
 /* ------------------------------------------------------- quick view -- */
@@ -330,6 +332,7 @@ dialog input[type="color"] {
 .statusbar .label { font: 600 11px var(--mono); color: var(--muted); }
 .statusbar .status { flex: 1; margin-left: 8px; overflow: hidden; text-overflow: ellipsis; }
 .statusbar .buffer { font-family: var(--mono); color: var(--warn); }
+.statusbar .relayq { font-family: var(--mono); color: var(--warn); white-space: nowrap; }
 .statusbar .transfer { display: flex; align-items: center; gap: 6px; font-family: var(--mono); color: var(--warn); }
 .statusbar .bar { width: 120px; height: 8px; background: #111214; border: 1px solid var(--border); border-radius: 4px; overflow: hidden; }
 .statusbar .bar span { display: block; height: 100%; width: 0; background: var(--warn); transition: width .3s; }

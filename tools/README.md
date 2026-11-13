@@ -1,0 +1,125 @@
+# Test tools
+
+Plain Node, no dependencies. None of these touch your own `settings.json`.
+
+| Tool | What it is |
+|---|---|
+| `mock-net.js` | Mock VardeFM network of N stations with a "who can hear whom" table |
+| `relay-test.js` | End-to-end store-and-forward test: mock-net + four Ortoo servers |
+| `stationB.js` | Plays the far station on VardeFM sim-pair station B (8310/8311) |
+| `mock-race.js` | Fake modem for the receive-side DISCONNECTED race |
+
+## mock-net.js: N-station mock modem
+
+```
+node tools/mock-net.js
+```
+
+With no arguments it starts the four-station chain used for relay testing.
+N3LO and N3LO-5 can't hear each other:
+
+```
+N3LO (8400) <-> W6ABC (8410) <-> W6DEF (8420) <-> N3LO-5 (8430)
+```
+
+Each station listens on 127.0.0.1 at three ports:
+
+| Port | Use |
+|---|---|
+| `<port>` | VARA-style command port |
+| `<port>+1` | data port: the ARQ link's bytes |
+| `<port>+2` | KISS port: an unconnected frame from one station is delivered to every station that can hear it |
+
+Ortoo doesn't use the KISS port yet. It is there for the CQ/broadcast work.
+
+The mock behaves like VardeFM:
+
+- It answers `VERSION` with `VERSION VardeFM mock-net`.
+- It answers `WRONG` to `CONNECT … VIA`, `LISTEN CQ` and `CQFRAME`.
+- A call connects only if the target is listening, can hear the caller and is
+  free. Otherwise the caller gets `DISCONNECTED` after 2.5 s.
+- Data flows at 4000 B/s (`--rate`), with `BUFFER` reports to the sender.
+- `DISCONNECT` lets queued data through first.
+- Every other station that hears either end of a link gets `BUSY ON`/`BUSY OFF`.
+
+Other networks, from the command line or a file:
+
+```
+node tools/mock-net.js --station N3LO=8400 --station W6ABC=8410 --station K1XYZ=8420 ^
+     --hear N3LO,W6ABC --hear W6ABC,K1XYZ [--control 8499] [--rate 4000]
+
+node tools/mock-net.js --config net.json
+```
+
+```json
+{ "control": 8499, "rate": 4000,
+  "stations": { "N3LO": 8400, "W6ABC": 8410, "W6DEF": 8420, "N3LO-5": 8430 },
+  "hear": [["N3LO", "W6ABC"], ["W6ABC", "W6DEF"], ["W6DEF", "N3LO-5"]] }
+```
+
+### Running Ortoo instances against it
+
+Start the mock first. Then start one Ortoo per station, each with its own
+settings file in its own folder. Ortoo's debug log, Deliveries list and relay
+queue are written next to that settings file. For example,
+`C:\ortoo-test\W6ABC\settings.json` contains:
+
+```json
+{ "callsign": "W6ABC", "modem": "auto",
+  "varaCmdPort": 8410, "varaDataPort": 8411, "httpPort": 3002,
+  "downloadDir": "C:\\ortoo-test\\W6ABC\\files", "saveLog": false }
+```
+
+Start it with:
+
+```
+set ORTOO_SETTINGS=C:\ortoo-test\W6ABC\settings.json
+node server.js
+```
+
+Then open http://127.0.0.1:3002. Repeat for each station with its own ports.
+`set ORTOO_TIME_SCALE=0.0167` runs the relay timers 60 times faster: retries
+after 2, 5, 10, 20 and 20 s, and "No receipt yet" after 30 s.
+
+### Control port (default 8499)
+
+Test scripts can change the network while it runs:
+
+```
+curl http://127.0.0.1:8499/status
+curl -X POST http://127.0.0.1:8499/hear -d "{\"a\":\"W6ABC\",\"b\":\"W6DEF\",\"up\":false}"
+curl -X POST http://127.0.0.1:8499/drop -d "{\"from\":\"W6ABC\",\"to\":\"N3LO\",\"match\":\"\\u0001ACK\",\"count\":1}"
+```
+
+- `/hear` cuts or restores a path. A link in progress over a cut path drops
+  after 1 s.
+- `/drop` loses the next data write(s) from one station to another that
+  contain `match`.
+
+`require('./mock-net').startMockNet(config)` gives the same controls
+in-process.
+
+## relay-test.js: store-and-forward scenarios
+
+```
+node tools/relay-test.js [workdir] [--only direct,relay1,...]
+```
+
+This starts mock-net and four `node server.js` instances with time scale
+1/60, then runs these scenarios through Ortoo's HTTP API:
+
+| Scenario | What it tests |
+|---|---|
+| `direct` | Direct send while not connected: Ortoo calls, sends, gets the ACK and hangs up |
+| `relay1` | One relay: N3LO → W6DEF via W6ABC |
+| `relay2` | Two relays: N3LO → N3LO-5 via W6ABC, W6DEF |
+| `connected` | Already linked with the first hop: the file goes over that link |
+| `disabled` | Relaying is turned off at W6ABC: the sender gets a red RELAY DISABLED |
+| `unreachable` | W6DEF can't be reached: 6 attempts, then UNDELIVERABLE back at N3LO |
+| `duplicate` | W6ABC's ACK is lost and N3LO resends: confirmed again, delivered once |
+| `restart` | W6ABC is killed with the file in its queue, then restarted: still delivered |
+| `late` | The receipt arrives after the (shortened) 30-minute timeout: amber turns green |
+
+It prints PASS or FAIL for each scenario and exits 0 only if all of them
+pass. Each station's logs stay in `workdir` (default: a new temp folder).
+The whole run takes about 5 minutes.

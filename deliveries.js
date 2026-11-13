@@ -7,6 +7,10 @@
 //   dl.update(e.id, { status: 'delivered', at: '17:31' });
 //   dl.list()   // newest first
 //
+// dir: 'tx' sent, 'rx' received, 'relay' passed on for other stations
+// (store-and-forward, see server.js). Relayed and queued entries carry hop
+// (the station it goes to next), nextAt (next retry, ms), via (relays).
+//
 // The display text and colour of a status come from STATUS below, so every
 // caller (and the panel) agrees on them. tone: ok = green, fail = red,
 // warn = amber, pending = grey; the same colours as the display lines.
@@ -16,8 +20,15 @@
 const fs = require('fs');
 const path = require('path');
 
+const clock = (ts) => { const d = new Date(ts); return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`; };
+const nextTry = (e) => (e.nextAt && e.nextAt > Date.now() + 5000 ? ` · next try ${clock(e.nextAt)}` : '');
+const viaText = (e) => (Array.isArray(e.via) && e.via.length ? ` via ${e.via.join(', ')}` : '');
+const noticeName = (e) => (e.notice === 'und' ? 'Undeliverable notice' : 'Receipt');
+
 const STATUS = {
   // sent
+  queued: (e) => [`Queued for ${e.hop}${nextTry(e)}`, 'pending'],
+  calling: (e) => [`Calling ${e.hop}…`, 'pending'],
   sending: () => ['Sending…', 'pending'],
   awaiting: () => ['Awaiting confirmation', 'pending'],
   delivered: (e) => [`✓ Delivered ${e.at || ''}`.trim(), 'ok'],
@@ -27,6 +38,23 @@ const STATUS = {
   linklost: () => ['? No confirmation (link lost)', 'warn'],
   notcompleted: (e) => [`✗ Not completed: ${e.reason}`, 'fail'],
   sentvara: () => ['Sent (no confirmation on VARA FM)', 'pending'],
+  // sent through relays (store-and-forward)
+  handed: (e) => [`Handed to ${e.hop} ✓`, 'pending'],
+  relaying: () => ['Relaying…', 'pending'],
+  rdelivered: (e) => [`✓ Delivered to ${e.dest || e.peer}${viaText(e)} ${e.at || ''}`.trim(), 'ok'],
+  undeliverable: (e) => [`✗ Undeliverable: ${e.reason}`, 'fail'],
+  noreceipt: () => ['? No receipt yet', 'warn'],
+  cancelled: () => ['✗ Cancelled', 'fail'],
+  // relayed for other stations (dir 'relay')
+  rqueued: (e) => [e.notice ? `${noticeName(e)} queued for ${e.hop}${nextTry(e)}` : `Queued for ${e.hop}${nextTry(e)}`, 'pending'],
+  rsending: (e) => [e.notice ? `Passing ${noticeName(e).toLowerCase()} to ${e.hop}…` : `Forwarding to ${e.hop}…`, 'pending'],
+  rforwarded: (e) => [`✓ Forwarded to ${e.hop} ${e.at || ''}`.trim(), 'ok'],
+  rpassed: (e) => (e.notice === 'und'
+    ? [`✗ Undeliverable (${e.reason}), notice passed to ${e.hop}`, 'fail']
+    : [`✓ Delivered to ${e.to}, receipt passed to ${e.hop} ${e.at || ''}`.trim(), 'ok']),
+  rfailed: (e) => [`✗ Undeliverable: ${e.reason}`, 'fail'],
+  rcancelled: () => ['✗ Cancelled', 'fail'],
+  duplicate: () => ['Duplicate, acknowledged (already handled)', 'pending'],
   // received
   receiving: () => ['Receiving…', 'pending'],
   saved: () => ['✓ Saved, confirmation sent', 'ok'],
@@ -40,7 +68,11 @@ const STATUS = {
   // either
   unknown: () => ['? Unknown (app restarted)', 'warn'],
 };
-const PENDING = new Set(['sending', 'awaiting', 'receiving']);
+// In flight in this process: "unknown" after a restart (queued traffic is
+// then put back to its queued state by server.js from relay-queue.json).
+const PENDING = new Set(['sending', 'awaiting', 'receiving', 'calling', 'rsending']);
+// Not finished yet: kept in the list when a new day starts.
+const LIVE = new Set([...PENDING, 'queued', 'rqueued', 'handed', 'relaying']);
 
 function localDay(ts) {
   const d = new Date(ts);
@@ -95,7 +127,7 @@ function createDeliveries({ dir, onChange = () => {}, log = () => {} }) {
     const e = { id: `${ts.toString(36)}-${++seq}`, ts, day: localDay(ts), ...fields };
     applyStatus(e);
     // A new day starts a new file and list; entries still in flight stay until they finish.
-    entries = entries.filter((x) => x.day === e.day || PENDING.has(x.status));
+    entries = entries.filter((x) => x.day === e.day || LIVE.has(x.status));
     entries.push(e);
     save(e.day);
     onChange(e);
@@ -112,7 +144,7 @@ function createDeliveries({ dir, onChange = () => {}, log = () => {} }) {
     return e;
   }
 
-  const get = (id) => entries.find((x) => x.id === id) || null;
+  const get = (id) => (id && entries.find((x) => x.id === id)) || null;
   const list = () => entries.slice().reverse();
 
   load();

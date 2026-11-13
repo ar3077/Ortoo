@@ -11,6 +11,7 @@
   "kissPort": 8100,
   "saveLog": true,
   "autoDisconnectAfterFile": false,
+  "relayFiles": true,
   "downloadDir": "C:\\VARA FM",
   "fontSize": 16,
   "colorTheme": "dark-blue",

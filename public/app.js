@@ -71,16 +71,27 @@ function statusText() {
 // Connected modem's capabilities (server: MODEM_CAPS). Until it is known,
 // assume everything is available; most controls are disabled offline anyway.
 function caps() {
-  return (state.modem && state.modem.caps) || { kiss: true, listenCq: true, cqframe: true, via: true };
+  return (state.modem && state.modem.caps) || { kiss: true, listenCq: true, cqframe: true, via: true, ackInSession: false };
+}
+function modemLabel() {
+  return state.modem ? state.modem.name : 'this modem';
 }
 function notAvailable() {
-  return `Not available on ${state.modem ? state.modem.name : 'this modem'}`;
+  return `Not available on ${modemLabel()}`;
+}
+// Store-and-forward file relaying (server.js storeForward()): modems without
+// live Via that confirm files in session. Send File then has To / Via fields.
+function storeForward() {
+  const c = caps();
+  return !c.via && !!c.ackInSession;
 }
 
-// Via 1 / Via 2 in the Connect and Broadcast dialogs follow caps().via.
+// Via 1 / Via 2 in the Broadcast dialog follow caps().via. (The Connect
+// dialog's stay enabled: on a modem without Via, connecting with one explains
+// that Via relays files only; see the Connect form.)
 function applyViaCaps() {
   const ok = caps().via;
-  for (const id of ['via1', 'via2', 'bc-via1', 'bc-via2']) {
+  for (const id of ['bc-via1', 'bc-via2']) {
     const input = $(id);
     input.disabled = !ok;
     if (!ok) input.value = '';
@@ -110,6 +121,8 @@ function renderState() {
   ui.status.textContent = statusText();
   ui.status.title = ui.status.textContent; // full text on hover when it's cut off
   ui.buffer.textContent = connected && state.buffer > 0 && !state.transfer ? `${state.buffer} B queued` : '';
+  $('relayq').hidden = !state.relayQueue;
+  $('relayq').textContent = state.relayQueue ? `Relay queue: ${state.relayQueue}` : '';
 
   ui.mConnect.disabled = !online;
   ui.mConnect.classList.toggle('active', connected);
@@ -135,8 +148,11 @@ function renderState() {
         ? 'Send an unconnected broadcast to ALL (via the VARA KISS port)'
         : 'Broadcast unavailable: no connected station and the VARA KISS port is not connected';
   applyViaCaps();
-  $('m-sendfile').disabled = !connected || sending;
-  $('m-sendfile').title = sending ? 'A file is already being sent' : 'Send a file to the connected station' + needLink;
+  const sf = storeForward();
+  $('m-sendfile').disabled = sf ? !online : (!connected || sending);
+  $('m-sendfile').title = sf
+    ? (online ? 'Send a file, directly or through up to two relays (Via)' : 'Modem not connected')
+    : sending ? 'A file is already being sent' : 'Send a file to the connected station' + needLink;
 
   // file transfer progress
   const t = state.transfer;
@@ -556,16 +572,22 @@ $('recent-path').addEventListener('change', () => {
   $('connect-error').hidden = true;
 });
 
-// Fills Via 1 / Via 2. If the modem can't connect via digipeaters, the path is
-// dropped (the call goes direct) and a one-line note says so.
 function setConnectVias(via1, via2) {
-  const vias = [via1, via2].filter(Boolean);
-  const drop = vias.length > 0 && !caps().via;
-  $('via1').value = drop ? '' : via1;
-  $('via2').value = drop ? '' : via2;
-  $('connect-note').textContent = drop ? `Via ${vias.join(', ')} dropped: ${notAvailable()}` : '';
-  $('connect-note').hidden = !drop;
+  $('via1').value = via1;
+  $('via2').value = via2;
+  resetConnectViaNote();
 }
+
+// On a modem without Via, Connect with a Via first explains, then offers a
+// direct connection (Cancel to stay put). Editing the fields starts over.
+let connectViaWarned = false;
+function resetConnectViaNote() {
+  connectViaWarned = false;
+  $('connect-note').hidden = true;
+  $('connect-note').textContent = '';
+  $('btn-connect').textContent = 'Connect';
+}
+for (const id of ['target', 'via1', 'via2']) $(id).addEventListener('input', resetConnectViaNote);
 
 function openConnect({ callsign = '', via1 = '', via2 = '' } = {}) {
   buildRecentPaths();
@@ -642,9 +664,20 @@ $('form-connect').addEventListener('submit', async (e) => {
   e.preventDefault();
   const callsign = $('target').value.trim().toUpperCase();
   if (!callsign) return $('target').focus();
-  const via = caps().via;
-  const via1 = via ? $('via1').value.trim().toUpperCase() : '';
-  const via2 = via ? $('via2').value.trim().toUpperCase() : '';
+  let via1 = $('via1').value.trim().toUpperCase();
+  let via2 = $('via2').value.trim().toUpperCase();
+  if ((via1 || via2) && !caps().via) {
+    if (!connectViaWarned) {
+      connectViaWarned = true;
+      $('connect-note').textContent = `On ${modemLabel()}, Via relays files only. Use Send File with Via. Live chat needs a direct connection.`;
+      $('connect-note').hidden = false;
+      $('btn-connect').textContent = `Connect directly to ${callsign}`;
+      $('btn-connect').focus();
+      return undefined;
+    }
+    via1 = '';
+    via2 = '';
+  }
   try {
     await api('/api/connect', { callsign, via1, via2 });
     ui.dlgConnect.close();
@@ -683,6 +716,7 @@ function openChatSetup() {
   f.kissHost.value = settings.kissHost || 'localhost';
   f.kissPort.value = settings.kissPort || 8100;
   f.saveLog.checked = settings.saveLog !== false;
+  f.relayFiles.checked = settings.relayFiles !== false;
   updateLogPath();
   $('settings-error').hidden = true;
   ui.dlgSettings.showModal();
@@ -705,6 +739,7 @@ $('form-settings').addEventListener('submit', async (e) => {
       kissHost: f.kissHost.value,
       kissPort: Number(f.kissPort.value),
       saveLog: f.saveLog.checked,
+      relayFiles: f.relayFiles.checked,
     });
     ui.dlgSettings.close();
   } catch (err) {
@@ -867,11 +902,34 @@ $('sf-file').addEventListener('change', () => {
   $('sf-send').disabled = tooBig || file.size === 0;
 });
 
+// Store-and-forward: what the To / Via fields will do, under them.
+function updateRouteNote() {
+  const to = $('sf-to').value.trim().toUpperCase();
+  const vias = [$('sf-via1').value, $('sf-via2').value].map((v) => v.trim().toUpperCase()).filter(Boolean);
+  const first = vias[0] || to;
+  const linked = state.session === 'connected';
+  let note = '';
+  if (!first) note = '';
+  else if (linked && to === state.peer && !vias.length) note = `Sent now on the link with ${state.peer}.`;
+  else if (linked && first !== state.peer) note = `Linked with ${state.peer}: disconnect first, or make ${state.peer} Via 1.`;
+  else if (linked) note = `Sent on the link with ${first}, which passes it on to ${to}; a receipt comes back.`;
+  else if (!vias.length) note = `${appName} calls ${to}, sends the file and hangs up.`;
+  else note = `${appName} calls ${first}, hands the file over and hangs up; the relays pass it on to ${to} and a receipt comes back.`;
+  $('sf-route-note').textContent = note;
+}
+for (const id of ['sf-to', 'sf-via1', 'sf-via2']) $(id).addEventListener('input', updateRouteNote);
+
 $('m-sendfile').addEventListener('click', () => {
   $('form-sendfile').reset();
   $('sf-info').textContent = '';
   $('sf-error').hidden = true;
   $('sf-send').disabled = true;
+  const sf = storeForward();
+  $('sf-route').hidden = !sf;
+  if (sf) {
+    $('sf-to').value = state.session === 'connected' ? state.peer : '';
+    updateRouteNote();
+  }
   $('dlg-sendfile').showModal();
 });
 
@@ -890,6 +948,11 @@ $('form-sendfile').addEventListener('submit', async (e) => {
         'Content-Type': 'application/octet-stream',
         'X-Filename': encodeURIComponent(file.name),
         'X-Filepath': encodeURIComponent(localPath),
+        ...(storeForward() ? {
+          'X-To': encodeURIComponent($('sf-to').value.trim()),
+          'X-Via1': encodeURIComponent($('sf-via1').value.trim()),
+          'X-Via2': encodeURIComponent($('sf-via2').value.trim()),
+        } : {}),
       },
       body: file,
     });
@@ -964,6 +1027,7 @@ function fitName(el) {
 }
 
 const DL_TONES = new Set(['ok', 'fail', 'warn']);
+const CANCELLABLE = new Set(['queued', 'rqueued']); // store-and-forward items waiting (deliveries.js)
 
 function renderDelivery(d) {
   let li = dlBody.querySelector(`li[data-id="${CSS.escape(d.id)}"]`);
@@ -979,10 +1043,14 @@ function renderDelivery(d) {
 
   // Line 1: time · direction · peer · status (status always shown, coloured).
   const l1 = Object.assign(document.createElement('div'), { className: 'dl-l1' });
+  // Relayed for others: "from → to"; through relays: "peer via R1, R2".
+  const via = Array.isArray(d.via) && d.via.length ? ` via ${d.via.join(', ')}` : '';
+  const peer = span('peer', d.dir === 'relay' ? `${d.peer} → ${d.to}` : `${d.peer || ''}${via}`);
+  peer.title = peer.textContent;
   l1.append(
     span('time', fmtClock(d.ts)),
-    span('dir', d.dir === 'tx' ? '↑ Sent' : '↓ Received'),
-    span('peer', d.peer || ''),
+    span('dir', d.dir === 'tx' ? '↑ Sent' : d.dir === 'relay' ? '↔ Relaying' : '↓ Received'),
+    peer,
     span(`status tone-${DL_TONES.has(d.tone) ? d.tone : 'pending'}`, d.text),
   );
 
@@ -997,6 +1065,11 @@ function renderDelivery(d) {
   if (d.path) {
     const b = Object.assign(document.createElement('button'), { type: 'button', textContent: 'Open folder', title: d.path });
     b.addEventListener('click', () => openFolder(d.id));
+    act.append(b);
+  }
+  if (CANCELLABLE.has(d.status)) {
+    const b = Object.assign(document.createElement('button'), { type: 'button', textContent: 'Cancel', title: 'Take this out of the queue' });
+    b.addEventListener('click', () => api('/api/relay/cancel', { id: d.id }).catch((err) => toast(err.message)));
     act.append(b);
   }
   l2.append(name, span('size', d.size == null ? '' : fmtBytes(d.size)), act);
@@ -1017,12 +1090,14 @@ function renderDeliveries() {
   renderDeliverySummary();
 }
 
-// "Sent 5 · ✓ 4 · ✗ 0 · ? 1 · Received 3"
+// "Sent 5 · ✓ 4 · ✗ 0 · ? 1 · Received 3 · Relayed 2"
 function renderDeliverySummary() {
   const all = [...deliveries.values()];
   const sent = all.filter((d) => d.dir === 'tx');
+  const relayed = all.filter((d) => d.dir === 'relay').length;
   const n = (tone) => sent.filter((d) => d.tone === tone).length;
-  $('dl-summary').textContent = `Sent ${sent.length} · ✓ ${n('ok')} · ✗ ${n('fail')} · ? ${n('warn')} · Received ${all.length - sent.length}`;
+  $('dl-summary').textContent = `Sent ${sent.length} · ✓ ${n('ok')} · ✗ ${n('fail')} · ? ${n('warn')} · Received ${all.filter((d) => d.dir === 'rx').length}`
+    + (relayed ? ` · Relayed ${relayed}` : '');
   $('dl-empty').hidden = all.length > 0;
 }
 

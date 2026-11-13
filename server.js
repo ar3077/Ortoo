@@ -12,7 +12,9 @@ const fs = require('fs');
 const path = require('path');
 const { execFile } = require('child_process');
 const zlib = require('zlib');
+const crypto = require('crypto');
 const { createDeliveries } = require('./deliveries');
+const { createRelayStore } = require('./relay-store');
 
 // ---------------------------------------------------------------- settings --
 
@@ -54,12 +56,16 @@ const DEFAULT_SETTINGS = {
   // pixel width deliveriesWidth that older versions saved, if 30% or more).
   showDeliveries: true,
   deliveriesWidthPct: null,
+  // Store-and-forward: accept files addressed onward to other stations (a FWD
+  // envelope naming us as the next relay) and deliver them later. Default
+  // from settings.default.json.
+  relayFiles: true,
 };
 
-// One source of truth for the default look: settings.default.json (what new
-// installs start with). deliveriesWidthPct is not taken from it: null here
-// is what lets the client convert an older pixel width once.
-const DEFAULT_LOOK_KEYS = { fontSize: 'number', colorTheme: 'string', customBg: 'string', customText: 'string', showDeliveries: 'boolean' };
+// One source of truth for the default look (and relaying): settings.default.json
+// (what new installs start with). deliveriesWidthPct is not taken from it:
+// null here is what lets the client convert an older pixel width once.
+const DEFAULT_LOOK_KEYS = { fontSize: 'number', colorTheme: 'string', customBg: 'string', customText: 'string', showDeliveries: 'boolean', relayFiles: 'boolean' };
 try {
   const file = JSON.parse(fs.readFileSync(path.join(__dirname, 'settings.default.json'), 'utf8'));
   for (const [k, type] of Object.entries(DEFAULT_LOOK_KEYS)) {
@@ -95,7 +101,7 @@ const DISPLAY_KEYS = ['fontSize', 'colorTheme', 'customBg', 'customText'];
 // Defined here (not with the HTTP routes) because loadSettings() uses it at startup.
 const CALLSIGN_RE =/^[A-Z0-9]{3,7}(-\d{1,2})?$/i;
 // Settings saved without touching the modem (no MYCALL/LISTEN resend, no "Settings saved" line).
-const QUIET_KEYS = [...DISPLAY_KEYS, 'broadcastVias', 'showDeliveries', 'deliveriesWidthPct'];
+const QUIET_KEYS = [...DISPLAY_KEYS, 'broadcastVias', 'showDeliveries', 'deliveriesWidthPct', 'relayFiles'];
 const DELIVERIES_WIDTH_PCT = { min: 15, max: 70 };
 const MAX_BROADCAST_VIAS = 2;
 
@@ -161,6 +167,7 @@ const state = {
   varaError: null,        // plain-language reason the modem link is down
   kiss: 'offline',        // VARA KISS port (unconnected broadcasts): offline | connecting | online
   modem: null,            // { name, label, how: detected|manual|assumed, caps } once the link is up
+  relayQueue: 0,          // store-and-forward items waiting to go out (ours and relayed)
 };
 
 // Capabilities of the connected modem (before detection: the Settings choice, else VARA FM).
@@ -660,6 +667,7 @@ function handleVaraLine(line) {
         ownTxPending = false;
         setState({ session: 'idle', peer: null });
         addLog('sys', 'Modem rejected the connect request');
+        if (relayJob && relayJob.phase === 'calling') relayFail('the modem rejected the call');
         break;
       }
       const shown = lastCmd.length > 60 ? lastCmd.slice(0, 60) + '…' : lastCmd;
@@ -814,6 +822,7 @@ function onConnected(tokens) {
 
   // Fresh link: drop anything left over from a previous one.
   dataBuf = Buffer.alloc(0);
+  pendingFwd = null;
   abortTransfers('new link', { sendNack: false });
 
   setState({ session: 'connected', peer, buffer: 0 });
@@ -828,6 +837,7 @@ function onConnected(tokens) {
     ? `Connected to ${peer}${extra ? ` ${extra}` : ''}`
     : `Incoming connection from ${peer}${via}. Link established`);
   debug(`link up: ${outgoing ? 'outgoing' : 'incoming'} peer=${peer} calls=[${calls}] digis=[${digis}] bw=${bw}`);
+  relayOnConnected(peer);
 }
 
 // Incoming data, in order of preference:
@@ -900,8 +910,10 @@ function finishDrain(why) {
 
   abortTransfers('link disconnected');
   dataBuf = Buffer.alloc(0);
+  pendingFwd = null;
   if (d.active) addLog('sys', `Disconnected${d.peer ? ` from ${d.peer}` : ''}`);
   setState({ session: 'idle', peer: null, buffer: 0 });
+  relayOnLinkEnded(d.peer);
 }
 
 // The filename leads the compressed payload, so a partial file usually still
@@ -915,7 +927,10 @@ function partialFileName(f) {
   return f.name;
 }
 
+let lastDataInAt = 0; // last data-port bytes received (relay hang-up waits for quiet)
+
 function onDataData(chunk) {
+  lastDataInAt = Date.now();
   if (drain) {
     drain.bytes += chunk.length;
     clearTimeout(drain.quietTimer);
@@ -1025,6 +1040,18 @@ function saveSentCopy(name, data) {
   }
 }
 
+// Fallback for a sent file's quick view: the original's path as Electron
+// reported it (X-Filepath), kept only if that file really holds these bytes,
+// so the view can't be pointed elsewhere.
+function claimedPath(req, data) {
+  try {
+    const claimed = decodeURIComponent(req.headers['x-filepath'] || '');
+    if (claimed && path.isAbsolute(claimed) && fs.statSync(claimed).size === data.length
+      && zlib.crc32(fs.readFileSync(claimed)) === zlib.crc32(data)) return claimed;
+  } catch { /* unknown */ }
+  return null;
+}
+
 function fmtBytes(n) {
   if (n < 1024) return `${n} B`;
   if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
@@ -1063,9 +1090,16 @@ function sendFileAck(type, peer, name, reason) {
 
 // The filename is inside the compressed payload, so it isn't known until the
 // whole file has arrived. `size` here is the compressed length on the wire.
+// A FWD envelope just before the frame (pendingFwd) travels with it.
 function startRxFile(size) {
-  const dl = deliveries.add({ dir: 'rx', peer: state.peer || null, name: 'incoming file', size: null, status: 'receiving' });
-  rxFile = { name: 'incoming file', size, got: 0, chunks: [], deliveryId: dl.id };
+  const fwd = pendingFwd;
+  pendingFwd = null;
+  let dl = null;
+  if (!fwd) dl = deliveries.add({ dir: 'rx', peer: state.peer || null, name: 'incoming file', size: null, status: 'receiving' });
+  else if (fwd.role === 'relay') dl = deliveries.add({ dir: 'relay', peer: fwd.origin, to: fwd.dest, hop: fwd.nextHop, name: 'incoming file', size: null, status: 'receiving' });
+  else if (fwd.role === 'dest') dl = deliveries.add({ dir: 'rx', peer: fwd.origin, via: fwd.via, name: 'incoming file', size: null, status: 'receiving' });
+  // fwd.role 'reject': refused (NACK already sent); the frame is read and dropped.
+  rxFile = { name: 'incoming file', size, got: 0, chunks: [], deliveryId: dl && dl.id, fwd };
   debug(`file transfer starting: ${size} compressed bytes`);
   addLog('sys', `Receiving a file (${fmtBytes(size)} compressed) from ${state.peer || 'peer'}…`);
   if (size === 0) finishRxFile();
@@ -1087,6 +1121,7 @@ function finishRxFile() {
     content = payload.subarray(sep + 1);
     debug(`file decoded: "${name}" ${content.length} bytes (from ${f.size} compressed)`);
   } catch (err) {
+    if (f.fwd && f.fwd.role === 'reject') return debug(`refused relay file not decodable (${err.message}); dropped`);
     debug(`file decode failed: ${err.message}; first bytes: ${Buffer.concat(f.chunks).subarray(0, 32).toString('hex')}`);
     addLog('sys', `Received a file (${fmtBytes(f.size)}) but could not decode it: ${err.message}`);
     const shownName = partialFileName(f);
@@ -1097,6 +1132,13 @@ function finishRxFile() {
     return;
   }
 
+  if (f.fwd) {
+    const done = relayReceivedFile(f, name, content);
+    if (done) return;
+  }
+
+  // Received as the destination of a relayed file: "from <origin> via <relays>".
+  const fromText = f.fwd ? `${f.fwd.origin} via ${f.fwd.via.join(', ')}` : (state.peer || 'peer');
   const isJson = path.extname(name).toLowerCase() === '.json';
   let dest;
   try {
@@ -1118,8 +1160,9 @@ function finishRxFile() {
   if (inSessionAck()) {
     // The sender waits for this and drives the disconnect (see onControlMessage).
     const sent = sendControl(`ACK ${crc32Hex(content)} ${content.length} ${name}`);
+    if (f.fwd) relay.seen.set(f.fwd.msgid, { role: 'dest', from: f.fwd.from, origin: f.fwd.origin, deliveryId: f.deliveryId });
     deliveries.update(f.deliveryId, { name, size: content.length, path: dest, status: sent ? 'saved' : 'savedunconfirmed' });
-    addLog('sys', `Received file ${name} (${fmtBytes(content.length)}) from ${state.peer || 'peer'}, saved to ${dest}, `
+    addLog('sys', `Received file ${name} (${fmtBytes(content.length)}) from ${fromText}, saved to ${dest}, `
       + `${sent ? 'confirmation sent' : 'confirmation NOT sent (link down)'}`, fileRef);
     if (sent && settings.autoDisconnectAfterFile) {
       clearTimeout(rxAutoDisconnectTimer);
@@ -1185,17 +1228,24 @@ function finishTxFile() {
   txFile = null;
   setState({ transfer: null });
   if (inSessionAck()) {
-    addLog('sys', `File ${f.name} sent (${fmtBytes(f.origSize ?? f.size)}), waiting for confirmation from ${state.peer || 'peer'}…`, sentRef(f.deliveryId, f.name));
-    const e = { name: f.name, crc: f.crc, size: f.origSize, peer: state.peer || 'peer', deliveryId: f.deliveryId };
+    // relayItem: a store-and-forward queue item (relay engine below).
+    const e = { name: f.name, crc: f.crc, size: f.origSize, peer: state.peer || 'peer', deliveryId: f.deliveryId, relayItem: f.relayItem };
+    if (!e.relayItem) addLog('sys', `File ${f.name} sent (${fmtBytes(f.origSize ?? f.size)}), waiting for confirmation from ${e.peer}…`, sentRef(f.deliveryId, f.name));
     e.timer = setTimeout(() => {
       awaitingConfirm = awaitingConfirm.filter((x) => x !== e);
       debug(`CTRL: no confirmation for "${e.name}" within ${CONFIRM_TIMEOUT_MS / 1000} s`);
+      if (e.relayItem) return relayFail(`no confirmation from ${e.peer}`);
       addLog('sys', `? ${e.name}: no confirmation from ${e.peer}`, { tone: 'warn', ...sentRef(e.deliveryId, e.name) });
       deliveries.update(e.deliveryId, { status: 'noconfirm' });
-      autoDisconnectAfterSend();
+      return autoDisconnectAfterSend();
     }, CONFIRM_TIMEOUT_MS);
     awaitingConfirm.push(e);
-    deliveries.update(f.deliveryId, { status: 'awaiting' });
+    if (e.relayItem) {
+      if (relayJob) relayJob.phase = 'awaiting';
+      relayRow(relay.get(e.relayItem), { status: 'awaiting' });
+    } else {
+      deliveries.update(f.deliveryId, { status: 'awaiting' });
+    }
     return;
   }
   addLog('sys', `File ${f.name} sent (${fmtBytes(f.origSize ?? f.size)})`, sentRef(f.deliveryId, f.name));
@@ -1254,10 +1304,28 @@ function takeAwaiting(name, { oldestIfNoMatch = false } = {}) {
 function onControlMessage(text) {
   debug(`CTRL < ${text}`);
 
-  let m = /^ACK ([0-9a-f]{1,8}) (\d+) (.+)$/i.exec(text);
+  // Store-and-forward envelope and notices (relay engine below).
+  let m = /^FWD (\S+) (\S+) (\S+) (\S+)$/.exec(text);
+  if (m) return onFwd(m[1], m[2].toUpperCase(), m[3].toUpperCase(), m[4]);
+  m = /^DLV (\S+) (\S+) ([0-9a-f]{1,8}) (\S+)$/i.exec(text);
+  if (m) return onNotice({ kind: 'dlv', msgid: m[1], dest: m[2].toUpperCase(), crcHex: m[3].toLowerCase(), utc: m[4] });
+  m = /^UND (\S+) (.+)$/.exec(text);
+  if (m) return onNotice({ kind: 'und', msgid: m[1], reason: m[2] });
+  m = /^ACK (DLV|UND) (\S+)$/.exec(text);
+  if (m) return onNoticeAck(m[1].toLowerCase(), m[2]);
+  m = /^NACK (RELAY DISABLED|MISROUTED|RELAY FAILED)$/.exec(text);
+  if (m) {
+    // Sent in answer to our FWD, possibly before our own BUFFER 0.
+    const e = takeAwaiting(null, { oldestIfNoMatch: true });
+    if (!e || !e.relayItem) return debug(`CTRL: NACK ${m[1]} with no relayed file awaiting confirmation; ignored`);
+    return relayRefused(e, m[1]);
+  }
+
+  m = /^ACK ([0-9a-f]{1,8}) (\d+) (.+)$/i.exec(text);
   if (m) {
     const e = takeAwaiting(m[3]);
     if (!e) return debug(`CTRL: ACK for "${m[3]}", which is not awaiting confirmation; ignored`);
+    if (e.relayItem) return relayHopAck(e, parseInt(m[1], 16) === e.crc && Number(m[2]) === e.size, m[1].toLowerCase());
     if (parseInt(m[1], 16) === e.crc && Number(m[2]) === e.size) {
       const at = hhmm();
       addLog('sys', `✓ Delivered: ${e.name}, confirmed by ${e.peer} at ${at}`, { tone: 'ok', ...sentRef(e.deliveryId, e.name) });
@@ -1277,6 +1345,7 @@ function onControlMessage(text) {
     // in order, so it is then the oldest file awaiting confirmation.
     const e = takeAwaiting(m[2], { oldestIfNoMatch: true });
     if (!e) return debug(`CTRL: NACK for "${m[2]}", which is not awaiting confirmation; ignored`);
+    if (e.relayItem) return relayFail(`${e.peer} answered NACK ${m[1]}`);
     addLog('sys', `✗ ${e.name} rejected by ${e.peer}: ${m[1]}`, { tone: 'fail', ...sentRef(e.deliveryId, e.name) }); // stays connected so it can be resent
     deliveries.update(e.deliveryId, { status: 'rejected', reason: m[1] });
     return undefined;
@@ -1287,18 +1356,24 @@ function onControlMessage(text) {
 
 function abortTransfers(reason, { sendNack = true } = {}) {
   clearTimeout(rxAutoDisconnectTimer);
+  let relayLost = false; // a queued item was in flight: it goes back in the queue
   for (const e of awaitingConfirm) {
     clearTimeout(e.timer);
+    if (e.relayItem) { relayLost = true; continue; }
     addLog('sys', `? ${e.name}: no confirmation (link lost)`, { tone: 'warn', ...sentRef(e.deliveryId, e.name) });
     deliveries.update(e.deliveryId, { status: 'linklost' });
   }
   awaitingConfirm = [];
   if (txFile) {
     clearTimeout(txFile.fallback);
-    addLog('sys', `File ${txFile.name} not completed: ${reason}`, sentRef(txFile.deliveryId, txFile.name));
-    deliveries.update(txFile.deliveryId, { status: 'notcompleted', reason });
+    if (txFile.relayItem) relayLost = true;
+    else {
+      addLog('sys', `File ${txFile.name} not completed: ${reason}`, sentRef(txFile.deliveryId, txFile.name));
+      deliveries.update(txFile.deliveryId, { status: 'notcompleted', reason });
+    }
     txFile = null;
   }
+  if (relayJob && relayJob.phase !== 'calling' && (relayLost || relayJob.item.kind !== 'file')) relayFail(reason);
   if (rxFile) {
     addLog('sys', `Incoming file ${rxFile.name} incomplete (${fmtBytes(rxFile.got)} of ${fmtBytes(rxFile.size)}): ${reason}. Discarded.`);
     deliveries.update(rxFile.deliveryId, { name: partialFileName(rxFile), status: 'incomplete' });
@@ -1307,6 +1382,540 @@ function abortTransfers(reason, { sendNack = true } = {}) {
   }
   if (state.transfer) setState({ transfer: null });
 }
+
+// ------------------------------------------------- store-and-forward relay --
+//
+// Files can travel origin → Via 1 → Via 2 → destination when the modem has no
+// live digipeating (MODEM_CAPS via: false) but confirms files in session
+// (ackInSession). On VARA FM the Connect dialog's CONNECT … VIA is used instead.
+// Each hop is an ordinary link: the sender calls the next station (or uses a
+// link already up with it), sends, waits for the in-session ACK, hangs up.
+//
+// Control messages (chat-framed, \x01 prefix, never shown as chat):
+//   \x01FWD <msgid> <origin> <dest> <path>   just before the file frame
+//        <path>: the relays, comma-separated, "*" after each one that has
+//        already passed the file on (like the AX.25 H bit), "-" if none:
+//        "W6ABC,W6DEF" from the origin, "W6ABC*,W6DEF" from W6ABC,
+//        "W6ABC*,W6DEF*" from W6DEF. The unmarked part is the remaining path.
+//   \x01DLV <msgid> <dest> <crc32> <utc>     receipt, created by the LAST relay
+//        when the destination's ACK matches, passed back hop by hop
+//   \x01UND <msgid> <reason>                 undeliverable, passed back the same way
+//   \x01ACK DLV <msgid> / \x01ACK UND <msgid>  hop confirmation of a notice
+//   \x01NACK RELAY DISABLED                  answer to a FWD when relaying is off
+//   \x01NACK MISROUTED / \x01NACK RELAY FAILED  not on the path / could not store
+// The file frame and its \x01ACK <crc32> <size> <name> are unchanged. A file
+// sent with no relays carries no FWD: its in-session ACK is the receipt.
+// msgid = <origin call>_<UTC yyyymmddThhmmssZ>_<6 hex>, globally unique.
+//
+// Each relay stores the file and envelope (relay-store.js), delivers it when
+// the channel is clear (no session, not BUSY), retrying after RETRY_DELAYS_MS;
+// after the last attempt an UNDELIVERABLE notice goes back toward the origin.
+// Every station remembers the msgids it handled, so a retransmission is
+// acknowledged again but not relayed or saved twice.
+//
+// ORTOO_TIME_SCALE (test mode, e.g. 0.0167) shortens the retry delays and
+// the receipt timeout by that factor.
+
+const TIME_SCALE = (() => { const n = Number(process.env.ORTOO_TIME_SCALE); return n > 0 && n <= 1 ? n : 1; })();
+const MINUTE_MS = 60000 * TIME_SCALE;
+const RETRY_DELAYS_MS = [2, 5, 10, 20, 20].map((m) => m * MINUTE_MS); // 6 attempts over ~1 hour
+const RECEIPT_TIMEOUT_MS = 30 * MINUTE_MS;  // "? No receipt yet" (not final)
+const RELAY_CALL_TIMEOUT_MS = 120000;       // a call that never answers either way
+const RELAY_TICK_MS = 1000;
+const HOLDOFF_MS = [1000, 3000];            // random wait once the channel is clear, so stations don't all call at once
+const MAX_VIAS = 2;
+
+let relay = null;          // relay-store.js, created below
+let relayJob = null;       // { item, phase: 'calling'|'sending'|'awaiting', timer }: the one item in flight
+let relayLinkOurs = null;  // callsign we called for the queue: we hang up when done
+let pendingFwd = null;     // envelope from the last \x01FWD, for the file frame that follows
+let clearAt = 0;
+let holdoff = 0;
+
+// Store-and-forward is used when the modem can't digipeat but confirms files in session.
+function storeForward() {
+  const c = modemCaps();
+  return !c.via && !!c.ackInSession;
+}
+
+function relayQueueChanged() {
+  const n = relay ? relay.items().length : 0;
+  if (state.relayQueue !== n) setState({ relayQueue: n });
+  if (process.send) { try { process.send({ type: 'relayQueue', n }); } catch { /* parent gone */ } }
+}
+
+const myCall = () => settings.callsign.toUpperCase();
+const clockOf = (ts) => { const d = new Date(ts); return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`; };
+const utcStamp = () => new Date().toISOString().replace(/[-:]/g, '').replace(/\.\d+Z$/, 'Z'); // 20261113T204512Z
+function utcToClock(utc) {
+  const m = /^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})Z$/.exec(utc);
+  return m ? clockOf(Date.UTC(+m[1], m[2] - 1, +m[3], +m[4], +m[5], +m[6])) : hhmm();
+}
+
+function newMsgId() {
+  return `${myCall()}_${utcStamp()}_${crypto.randomBytes(3).toString('hex')}`;
+}
+
+// "W6ABC*,W6DEF" ⇄ [{ call: 'W6ABC', done: true }, { call: 'W6DEF', done: false }]; null if malformed.
+function parsePath(tok) {
+  if (tok === '-') return [];
+  const hops = tok.split(',').map((h) => /^([A-Z0-9]{3,7}(?:-\d{1,2})?)(\*?)$/i.exec(h));
+  if (!hops.length || hops.length > MAX_VIAS || hops.some((m) => !m)) return null;
+  return hops.map((m) => ({ call: m[1].toUpperCase(), done: m[2] === '*' }));
+}
+const fmtPath = (route) => (route.length ? route.map((h) => h.call + (h.done ? '*' : '')).join(',') : '-');
+
+function relayLabel(item) {
+  if (item.kind !== 'file') return `${item.kind === 'dlv' ? 'Receipt' : 'Undeliverable notice'} for ${item.name || item.msgid}`;
+  return item.own ? item.name : `Relay ${item.name} (${item.origin} → ${item.dest})`;
+}
+
+// The item's row in Deliveries. Our own files use the tx statuses (queued,
+// calling, sending, awaiting); relayed traffic the relay ones (rqueued, rsending).
+const RELAY_ROW_STATUS = { queued: 'rqueued', calling: 'rsending', sending: 'rsending', awaiting: 'rsending' };
+function relayRow(item, patch) {
+  if (!item) return null;
+  const p = { hop: item.nextHop, nextAt: item.nextAt, ...patch };
+  if (!item.own) {
+    p.status = RELAY_ROW_STATUS[p.status] || p.status;
+    p.notice = item.kind === 'file' ? undefined : item.kind;
+  }
+  return deliveries.update(item.deliveryId, p);
+}
+
+// A queued item whose row isn't in today's list (it was queued on an earlier
+// day) gets a new one.
+function ensureRow(item) {
+  if (deliveries.get(item.deliveryId)) return;
+  const e = item.own
+    ? deliveries.add({ dir: 'tx', peer: item.dest, via: item.route.map((h) => h.call), name: item.name, size: item.size, status: 'queued', hop: item.nextHop })
+    : deliveries.add({ dir: 'relay', peer: item.origin || '?', to: item.dest || '?', name: item.name || item.msgid, size: item.size ?? null, status: 'rqueued', hop: item.nextHop });
+  relay.update(item.id, { deliveryId: e.id });
+  if (item.own && item.route.length) relay.sent.set(item.msgid, { deliveryId: e.id });
+}
+
+// ---- origin: Send File with To / Via (or To only, while not connected) --
+
+function queueOwnFile({ name, data, to, vias, localPath }) {
+  const msgid = newMsgId();
+  const crc = zlib.crc32(data);
+  const firstHop = vias[0] || to;
+  const dl = deliveries.add({ dir: 'tx', peer: to, via: vias, name, size: data.length, path: localPath, status: 'queued', hop: firstHop });
+  const item = relay.add({
+    kind: 'file', own: true, msgid, origin: myCall(), dest: to,
+    route: vias.map((call) => ({ call, done: false })),
+    nextHop: firstHop, prevHop: null, name, size: data.length, crc, nextAt: Date.now(), deliveryId: dl.id,
+  }, data);
+  if (vias.length) relay.sent.set(msgid, { deliveryId: dl.id, name, crc, size: data.length, dest: to, vias, status: 'queued' });
+  debug(`relay: queued own file "${name}" msgid ${msgid} to ${to}${vias.length ? ` via ${vias.join(',')}` : ''} (item ${item.id})`);
+  addLog('sys', `File ${name} (${fmtBytes(data.length)}) queued for ${to}${vias.length ? ` via ${vias.join(', ')}` : ''}`, sentRef(dl.id, name));
+  setImmediate(pumpRelay);
+  return item;
+}
+
+// ---- receiving a FWD envelope and the file after it ---------------------
+
+function onFwd(msgid, origin, dest, pathTok) {
+  const me = myCall();
+  const route = parsePath(pathTok);
+  const env = { msgid, origin, dest, from: state.peer, via: (route || []).map((h) => h.call) };
+  const i = route ? route.findIndex((h) => !h.done) : -1;
+  if (route && i !== -1 && route[i].call === me) {
+    if (!settings.relayFiles) {
+      sendControl('NACK RELAY DISABLED');
+      pendingFwd = { ...env, role: 'reject' };
+      addLog('sys', `Refused to relay a file from ${origin} to ${dest}: "Relay files for other stations" is off`);
+      return;
+    }
+    const marked = route.map((h, k) => (k === i ? { ...h, done: true } : h));
+    const next = marked.find((h) => !h.done);
+    pendingFwd = { ...env, role: 'relay', route: marked, nextHop: next ? next.call : dest };
+  } else if (route && i === -1 && dest === me) {
+    pendingFwd = { ...env, role: 'dest' };
+  } else {
+    sendControl('NACK MISROUTED');
+    pendingFwd = { ...env, role: 'reject' };
+    addLog('sys', `Refused a relayed file from ${origin} to ${dest}: this station is not next on its path (${pathTok})`);
+    return;
+  }
+  debug(`relay: FWD ${msgid} ${origin}→${dest} path ${pathTok}: ${pendingFwd.role}${pendingFwd.nextHop ? `, next hop ${pendingFwd.nextHop}` : ''}`);
+}
+
+// Called by finishRxFile for a file that came with a FWD. Returns true when
+// it is fully handled here; false = save it as an ordinary received file
+// (we are the destination).
+function relayReceivedFile(f, name, content) {
+  const fwd = f.fwd;
+  if (fwd.role === 'reject') { debug(`relay: refused file "${name}" (${fwd.msgid}) dropped`); return true; }
+  const ack = `ACK ${crc32Hex(content)} ${content.length} ${name}`;
+  if (relay.seen.get(fwd.msgid) || relay.items().some((x) => x.kind === 'file' && x.msgid === fwd.msgid)) {
+    sendControl(ack);
+    deliveries.update(f.deliveryId, { name, size: content.length, status: 'duplicate' });
+    addLog('sys', `${name} from ${fwd.origin} was already ${fwd.role === 'dest' ? 'received' : 'relayed'} (${fwd.msgid}); `
+      + 'confirmed again, not delivered twice');
+    return true;
+  }
+  if (fwd.role === 'dest') return false;
+
+  let item;
+  try {
+    item = relay.add({
+      kind: 'file', own: false, msgid: fwd.msgid, origin: fwd.origin, dest: fwd.dest, route: fwd.route,
+      nextHop: fwd.nextHop, prevHop: fwd.from, name, size: content.length, crc: zlib.crc32(content),
+      nextAt: Date.now(), deliveryId: f.deliveryId,
+    }, content);
+  } catch (err) {
+    sendControl('NACK RELAY FAILED');
+    deliveries.update(f.deliveryId, { name, size: content.length, status: 'rfailed', reason: `could not store it (${err.code || err.message})` });
+    addLog('sys', `Relay: could not store ${name} from ${fwd.origin} (${err.message}); NACK sent`, { tone: 'fail' });
+    return true;
+  }
+  relay.seen.set(fwd.msgid, { role: 'relay', from: fwd.from, origin: fwd.origin, dest: fwd.dest, name, deliveryId: f.deliveryId });
+  const sent = sendControl(ack);
+  relayRow(item, { name, size: content.length, status: 'queued' });
+  addLog('sys', `Relay: stored ${name} (${fmtBytes(content.length)}) from ${fwd.origin} for ${fwd.dest}; `
+    + `will forward to ${fwd.nextHop}${sent ? '' : ' (confirmation NOT sent: link down)'}`);
+  return true;
+}
+
+// ---- receipts and undeliverable notices ---------------------------------
+
+function onNotice(n) {
+  sendControl(`ACK ${n.kind.toUpperCase()} ${n.msgid}`);
+  const key = `${n.kind.toUpperCase()} ${n.msgid}`;
+  if (relay.notices.get(key)) return debug(`relay: ${key} already handled; confirmed again`);
+  relay.notices.set(key, {});
+
+  const sent = relay.sent.get(n.msgid);
+  if (sent) return originNotice(n, sent);
+  const seen = relay.seen.get(n.msgid);
+  if (seen && seen.role === 'relay' && seen.from) {
+    return queueNotice(n, { to: seen.from, deliveryId: seen.deliveryId, name: seen.name, origin: seen.origin, dest: n.dest || seen.dest });
+  }
+  return debug(`relay: ${key} for a message this station did not send or relay; ignored`);
+}
+
+function queueNotice(n, { to, deliveryId, name, origin, dest }) {
+  const item = relay.add({
+    kind: n.kind, own: false, msgid: n.msgid, dest: dest || null, origin: origin || null, crcHex: n.crcHex, utc: n.utc,
+    reason: n.reason, nextHop: to, name, nextAt: Date.now(), deliveryId,
+  });
+  ensureRow(item);
+  relayRow(relay.get(item.id), { status: 'queued', reason: n.reason });
+  addLog('sys', `Relay: ${n.kind === 'dlv' ? 'delivery receipt' : 'undeliverable notice'} for ${name || n.msgid} queued for ${to}`);
+  setImmediate(pumpRelay);
+}
+
+// Our own relayed file has its final outcome (receipt, notice, refusal, cancel).
+const SENT_FINAL = new Set(['delivered', 'undeliverable', 'mismatch', 'rejected', 'cancelled']);
+function sentFinal(msgid) {
+  const s = relay.sent.get(msgid);
+  return !!s && SENT_FINAL.has(s.status);
+}
+
+// At the origin: the final word on a relayed file. A retransmission of it
+// still waiting in our queue (its first hop ACK was lost) is no longer needed.
+function originNotice(n, sent) {
+  for (const i of relay.items()) {
+    if (i.own && i.msgid === n.msgid && !(relayJob && relayJob.item.id === i.id)) relay.remove(i.id);
+  }
+  const ref = sentRef(sent.deliveryId, sent.name);
+  if (n.kind === 'dlv') {
+    if (parseInt(n.crcHex, 16) !== sent.crc) {
+      relay.sent.set(n.msgid, { status: 'mismatch' });
+      deliveries.update(sent.deliveryId, { status: 'mismatch' });
+      addLog('sys', `✗ ${sent.name}: ${n.dest} received a different file (checksum mismatch)`, { tone: 'fail', ...ref });
+      return;
+    }
+    const at = utcToClock(n.utc);
+    relay.sent.set(n.msgid, { status: 'delivered' });
+    deliveries.update(sent.deliveryId, { status: 'rdelivered', at, dest: n.dest, via: sent.vias });
+    addLog('sys', `✓ Delivered: ${sent.name} to ${n.dest} via ${sent.vias.join(', ')} at ${at}`, { tone: 'ok', ...ref });
+    return;
+  }
+  if (sent.status === 'delivered') { debug(`relay: UND for ${n.msgid} after its receipt; ignored`); return; }
+  relay.sent.set(n.msgid, { status: 'undeliverable' });
+  deliveries.update(sent.deliveryId, { status: 'undeliverable', reason: n.reason });
+  addLog('sys', `✗ ${sent.name} undeliverable: ${n.reason}`, { tone: 'fail', ...ref });
+}
+
+function onNoticeAck(kind, msgid) {
+  const job = relayJob;
+  if (!job || job.item.kind !== kind || job.item.msgid !== msgid) return debug(`relay: ACK ${kind.toUpperCase()} ${msgid} not expected; ignored`);
+  return relayDone(job.item);
+}
+
+// "? No receipt yet" once RECEIPT_TIMEOUT_MS has passed since the hand-off.
+function checkReceipts() {
+  const now = Date.now();
+  for (const [msgid, s] of relay.sent.all()) {
+    if ((s.status === 'handed' || s.status === 'relaying') && s.handedAt && now - s.handedAt > RECEIPT_TIMEOUT_MS) {
+      relay.sent.set(msgid, { status: 'noreceipt' });
+      deliveries.update(s.deliveryId, { status: 'noreceipt' });
+      addLog('sys', `? ${s.name}: no receipt yet from ${s.dest}`, { tone: 'warn', ...sentRef(s.deliveryId, s.name) });
+    }
+  }
+}
+
+// ---- the queue: one item in flight at a time ----------------------------
+
+function pumpRelay() {
+  checkReceipts();
+  if (relayJob || !storeForward() || state.vara !== 'online' || drain) return;
+  const now = Date.now();
+  const due = (i) => i.status === 'queued' && (i.nextAt || 0) <= now;
+  if (state.session === 'connected') {
+    // A link with the next hop is up (ours or theirs): use it.
+    if (txFile || awaitingConfirm.length || rxFile) return;
+    const item = relay.items().find((i) => due(i) && i.nextHop === state.peer);
+    if (item) startRelaySend(item);
+    return;
+  }
+  if (state.session !== 'idle' || state.busy || pendingConnect) { clearAt = 0; return; }
+  if (!clearAt) { clearAt = now; holdoff = HOLDOFF_MS[0] + Math.random() * (HOLDOFF_MS[1] - HOLDOFF_MS[0]); }
+  const item = relay.items().filter(due).sort((a, b) => (a.nextAt || 0) - (b.nextAt || 0))[0];
+  if (!item) return;
+  // Our own new file goes at once; anything else waits the holdoff after the channel clears.
+  if (!(item.own && !item.attempts) && now - clearAt < holdoff) return;
+  callForRelay(item);
+}
+
+function callForRelay(item) {
+  const job = { item, phase: 'calling' };
+  relayJob = job;
+  relayLinkOurs = item.nextHop;
+  relay.update(item.id, { status: 'sending' });
+  relayRow(item, { status: 'calling' });
+  addLog('sys', `${relayLabel(item)}: calling ${item.nextHop}${item.attempts ? ` (attempt ${item.attempts + 1})` : ''}…`);
+  pendingConnect = null;
+  if (!varaSend(`CONNECT ${settings.callsign} ${item.nextHop}`)) { relayFail('modem not connected'); return; }
+  setState({ session: 'connecting', peer: item.nextHop });
+  job.timer = setTimeout(() => {
+    if (relayJob !== job || job.phase !== 'calling') return;
+    varaSend('ABORT');
+    setState({ session: 'idle', peer: null });
+    relayFail(`no answer from ${item.nextHop} (timed out)`);
+  }, RELAY_CALL_TIMEOUT_MS);
+}
+
+function relayOnConnected(peer) {
+  const job = relayJob;
+  if (job && job.phase === 'calling') {
+    clearTimeout(job.timer);
+    if (peer === job.item.nextHop) { startRelaySend(job.item); return; }
+    // Someone else's link came up instead: try again later, not counted as a failed attempt.
+    relayJob = null;
+    relayLinkOurs = null;
+    relay.update(job.item.id, { status: 'queued' });
+    relayRow(job.item, { status: 'queued' });
+    debug(`relay: link with ${peer} came up while calling ${job.item.nextHop}; ${job.item.id} back in the queue`);
+    return;
+  }
+  setTimeout(pumpRelay, 300); // use the link if it is with a next hop of ours
+}
+
+function relayOnLinkEnded(peer) {
+  if (relayJob && relayJob.phase === 'calling') relayFail(`no answer from ${relayJob.item.nextHop}`);
+  if (!peer || peer === relayLinkOurs) relayLinkOurs = null;
+  clearAt = 0;
+  for (const [msgid, s] of relay.sent.all()) {
+    if (s.status !== 'handed') continue;
+    relay.sent.set(msgid, { status: 'relaying' });
+    deliveries.update(s.deliveryId, { status: 'relaying' });
+  }
+}
+
+function startRelaySend(item) {
+  if (relayJob) clearTimeout(relayJob.timer);
+  const job = { item, phase: 'sending' };
+  relayJob = job;
+  relay.update(item.id, { status: 'sending' });
+  relayRow(item, { status: 'sending' });
+
+  if (item.kind !== 'file') {
+    const text = item.kind === 'dlv' ? `DLV ${item.msgid} ${item.dest} ${item.crcHex} ${item.utc}` : `UND ${item.msgid} ${item.reason}`;
+    if (!sendControl(text)) { relayFail('link down'); return; }
+    job.phase = 'awaiting';
+    job.timer = setTimeout(() => { if (relayJob === job) relayFail(`no confirmation from ${item.nextHop}`); }, CONFIRM_TIMEOUT_MS);
+    return;
+  }
+
+  const data = relay.readData(item);
+  if (!data) { relayFail('the stored copy is missing', { final: true }); return; }
+  if (item.route.length) sendControl(`FWD ${item.msgid} ${item.origin} ${item.dest} ${fmtPath(item.route)}`);
+  const { safeName, frame } = encodeFileFrame(item.name, data);
+  debug(`relay: sending "${safeName}" (${item.msgid}) to ${item.nextHop}: ${data.length} bytes, ${frame.length} on the wire`);
+  debugData('>', frame);
+  dataSock.write(frame);
+  txFile = { name: safeName, size: frame.length, origSize: data.length, crc: item.crc, sawBuffer: false, deliveryId: item.deliveryId, relayItem: item.id };
+  txFile.fallback = setTimeout(() => { if (txFile && !txFile.sawBuffer && state.buffer === 0) finishTxFile(); }, 15000);
+  setState({ transfer: { direction: 'tx', name: safeName, size: frame.length, done: 0 } });
+  addLog('sys', item.own
+    ? `Sending file ${safeName} (${fmtBytes(data.length)}) to ${item.nextHop}${item.route.length ? ` for ${item.dest}` : ''}…`
+    : `Relay: forwarding ${safeName} to ${item.nextHop}…`, item.own ? sentRef(item.deliveryId, safeName) : {});
+}
+
+// The next hop confirmed a file (ok = checksum and size match).
+function relayHopAck(e, ok, crcHex) {
+  const item = relay.get(e.relayItem);
+  if (!item) return;
+  if (!ok) { relayFail(`${e.peer} received a different file (checksum mismatch)`); return; }
+  relayDone(item, { crcHex });
+}
+
+// The next hop answered our FWD with NACK RELAY DISABLED / MISROUTED / RELAY FAILED: final.
+function relayRefused(e, what) {
+  const item = relay.get(e.relayItem);
+  if (!item || !item.own) { relayFail(`${what} at ${e.peer}`, { final: true }); return; }
+  if (relayJob) clearTimeout(relayJob.timer);
+  relayJob = null;
+  relay.remove(item.id);
+  if (item.route.length) relay.sent.set(item.msgid, { status: 'rejected' });
+  deliveries.update(item.deliveryId, { status: 'rejected', reason: `${what} (${e.peer})` });
+  addLog('sys', `✗ ${item.name} rejected by ${e.peer}: ${what}`, { tone: 'fail', ...sentRef(item.deliveryId, item.name) });
+  relayHangUp();
+}
+
+function relayDone(item, { crcHex } = {}) {
+  if (relayJob) clearTimeout(relayJob.timer);
+  relayJob = null;
+  const at = hhmm();
+  if (item.kind === 'file' && item.own) {
+    if (!item.route.length) { // direct: the ACK is the receipt
+      deliveries.update(item.deliveryId, { status: 'delivered', at });
+      addLog('sys', `✓ Delivered: ${item.name}, confirmed by ${item.nextHop} at ${at}`, { tone: 'ok', ...sentRef(item.deliveryId, item.name) });
+    } else if (sentFinal(item.msgid)) {
+      // A retransmission confirmed after the receipt (or notice) already came back.
+      debug(`relay: ${item.msgid} confirmed again by ${item.nextHop}; already ${relay.sent.get(item.msgid).status}`);
+    } else {
+      relay.sent.set(item.msgid, { status: 'handed', handedAt: Date.now() });
+      deliveries.update(item.deliveryId, { status: 'handed', hop: item.nextHop });
+      addLog('sys', `${item.name} handed to ${item.nextHop} for relay to ${item.dest}`, sentRef(item.deliveryId, item.name));
+    }
+  } else if (item.kind === 'file') {
+    relayRow(item, { status: 'rforwarded', at });
+    if (item.nextHop === item.dest) {
+      // Last relay: the destination's matching ACK becomes the receipt.
+      addLog('sys', `Relay: ${item.name} delivered to ${item.dest}`, { tone: 'ok' });
+      queueNotice({ kind: 'dlv', msgid: item.msgid, dest: item.dest, crcHex, utc: utcStamp() },
+        { to: item.prevHop, deliveryId: item.deliveryId, name: item.name, origin: item.origin, dest: item.dest });
+    } else {
+      addLog('sys', `Relay: ${item.name} forwarded to ${item.nextHop}`);
+    }
+  } else {
+    relayRow(item, { status: 'rpassed', at, reason: item.reason });
+    addLog('sys', `Relay: ${item.kind === 'dlv' ? 'receipt' : 'undeliverable notice'} for ${item.name || item.msgid} passed to ${item.nextHop}`);
+  }
+  relay.remove(item.id);
+  // More for this station? Send it on the same link; else hang up if we called.
+  const more = relay.items().some((i) => i.status === 'queued' && i.nextHop === state.peer && (i.nextAt || 0) <= Date.now());
+  if (more) setImmediate(pumpRelay);
+  else relayHangUp();
+}
+
+// Hang up a link we called, once it has been quiet for HANGUP_QUIET_MS: the
+// far end may use our call to send us something (its own queue, or its
+// operator), and anything still coming in postpones the hang-up.
+const HANGUP_QUIET_MS = 1500;
+let hangUpTimer = null;
+function relayHangUp() {
+  clearTimeout(hangUpTimer);
+  if (!relayLinkOurs || state.session !== 'connected' || state.peer !== relayLinkOurs) return;
+  const quietFor = Date.now() - lastDataInAt;
+  if (relayJob || txFile || awaitingConfirm.length || rxFile || quietFor < HANGUP_QUIET_MS) {
+    hangUpTimer = setTimeout(relayHangUp, Math.max(250, HANGUP_QUIET_MS - quietFor));
+    return;
+  }
+  if (relay.items().some((i) => i.status === 'queued' && i.nextHop === state.peer && (i.nextAt || 0) <= Date.now())) {
+    setImmediate(pumpRelay); // something new for this station meanwhile
+    return;
+  }
+  debug(`relay: done with ${relayLinkOurs}; disconnecting`);
+  varaSend('DISCONNECT');
+  setState({ session: 'disconnecting' });
+}
+
+// This attempt failed: retry after the next delay, or give up.
+function relayFail(reason, { final = false } = {}) {
+  const job = relayJob;
+  if (!job) return;
+  relayJob = null;
+  clearTimeout(job.timer);
+  let item = relay.get(job.item.id);
+  if (item && item.own && sentFinal(item.msgid)) { relay.remove(item.id); item = null; } // outcome already known
+  if (item) {
+    const attempts = (item.attempts || 0) + 1;
+    if (final || attempts > RETRY_DELAYS_MS.length) {
+      relayGiveUp(item, reason, attempts);
+    } else {
+      const nextAt = Date.now() + RETRY_DELAYS_MS[attempts - 1];
+      relay.update(item.id, { status: 'queued', attempts, nextAt, lastError: reason });
+      relayRow(item, { status: 'queued' });
+      addLog('sys', `${relayLabel(item)}: ${reason}; next try at ${clockOf(nextAt)}`);
+    }
+  }
+  relayHangUp();
+}
+
+function relayGiveUp(item, reason, attempts) {
+  relay.remove(item.id);
+  const why = attempts > 1 ? `${reason} (${attempts} attempts)` : reason;
+  if (item.kind === 'file' && item.own) {
+    if (item.route.length) relay.sent.set(item.msgid, { status: 'undeliverable' });
+    deliveries.update(item.deliveryId, { status: 'undeliverable', reason: why });
+    addLog('sys', `✗ ${item.name} undeliverable: ${why}`, { tone: 'fail', ...sentRef(item.deliveryId, item.name) });
+  } else if (item.kind === 'file') {
+    const r = `${myCall()}: ${why}`;
+    relayRow(item, { status: 'rfailed', reason: r });
+    addLog('sys', `Relay: ${item.name} undeliverable (${why}); notice goes back to ${item.prevHop}`, { tone: 'fail' });
+    queueNotice({ kind: 'und', msgid: item.msgid, reason: r },
+      { to: item.prevHop, deliveryId: item.deliveryId, name: item.name, origin: item.origin, dest: item.dest });
+  } else {
+    relayRow(item, { status: 'rfailed', reason: `${item.kind === 'dlv' ? 'receipt' : 'notice'} could not be passed to ${item.nextHop}: ${why}` });
+    addLog('sys', `Relay: gave up passing the ${item.kind === 'dlv' ? 'receipt' : 'undeliverable notice'} for ${item.name || item.msgid} to ${item.nextHop}: ${why}`, { tone: 'fail' });
+  }
+}
+
+// Deliveries → Cancel on a queued item (ours or relayed). A relayed file's
+// origin is told with an undeliverable notice. Returns an error text, or null.
+function cancelQueued(deliveryId) {
+  const item = relay.items().find((i) => i.deliveryId === deliveryId);
+  if (!item) return 'Nothing queued for this entry';
+  if (item.status !== 'queued' || (relayJob && relayJob.item.id === item.id)) return 'It is being sent right now';
+  relay.remove(item.id);
+  if (item.kind === 'file' && item.own) {
+    if (item.route.length) relay.sent.set(item.msgid, { status: 'cancelled' });
+    deliveries.update(item.deliveryId, { status: 'cancelled' });
+    addLog('sys', `${item.name}: cancelled`, sentRef(item.deliveryId, item.name));
+  } else if (item.kind === 'file') {
+    const r = `cancelled at ${myCall()}`;
+    relayRow(item, { status: 'rfailed', reason: r });
+    addLog('sys', `Relay: ${item.name} cancelled; notice goes back to ${item.prevHop}`);
+    queueNotice({ kind: 'und', msgid: item.msgid, reason: r },
+      { to: item.prevHop, deliveryId: item.deliveryId, name: item.name, origin: item.origin, dest: item.dest });
+  } else {
+    relayRow(item, { status: 'rcancelled' });
+    addLog('sys', `Relay: ${relayLabel(item)} cancelled`);
+  }
+  return null;
+}
+
+// Startup: traffic that was in flight when the app closed goes back in the
+// queue (to be tried at once); every queued item has a row in today's list.
+relay = createRelayStore({ dir: path.dirname(DEBUG_LOG), log: debug, onChange: relayQueueChanged });
+for (const item of relay.items()) {
+  if (item.status !== 'queued') relay.update(item.id, { status: 'queued', nextAt: Math.min(item.nextAt || 0, Date.now()) });
+  ensureRow(item);
+  relayRow(relay.get(item.id), { status: 'queued' });
+}
+for (const [msgid, s] of relay.sent.all()) {
+  if (s.status !== 'handed') continue;
+  relay.sent.set(msgid, { status: 'relaying' });
+  deliveries.update(s.deliveryId, { status: 'relaying' });
+}
+state.relayQueue = relay.items().length;
+debug(`relay: time scale ${TIME_SCALE}; retries after ${RETRY_DELAYS_MS.map((ms) => `${Math.round(ms / 1000)} s`).join(', ')}; `
+  + `receipt timeout ${Math.round(RECEIPT_TIMEOUT_MS / 1000)} s`);
 
 // ------------------------------------------------------ KISS / UI broadcast --
 //
@@ -1744,6 +2353,7 @@ const routes = {
     varaSend('ABORT');
     setState({ session: 'idle', peer: null });
     addLog('sys', 'Link aborted');
+    if (relayJob && relayJob.phase === 'calling') relayFail('call stopped by the operator');
     sendJson(res, 200, { ok: true });
   },
 
@@ -1883,9 +2493,30 @@ const routes = {
     sendJson(res, 200, { ok: true, lines: lines.length, packets: msgCount, via: 'link' });
   },
 
+  // Headers: X-Filename, X-Filepath (Electron), and with store-and-forward
+  // (modem without Via) X-To, X-Via1, X-Via2. Connected to To with no Via:
+  // sent at once on that link, as always. Otherwise the file is queued: Ortoo
+  // calls the first hop itself (or uses the link if it is with that station).
   'POST /api/sendfile': async (req, res) => {
-    if (!linkReady()) return sendJson(res, 409, { error: 'No active link' });
-    if (txFile) return sendJson(res, 409, { error: `Still sending ${txFile.name}` });
+    const header = (k) => { try { return decodeURIComponent(req.headers[k] || '').trim().toUpperCase(); } catch { return ''; } };
+    const to = header('x-to') || (state.session === 'connected' ? state.peer : '');
+    const vias = [header('x-via1'), header('x-via2')].filter(Boolean);
+    const queued = storeForward() && !(linkReady() && !vias.length && to === state.peer);
+
+    if (queued) {
+      if (!CALLSIGN_RE.test(to)) return sendJson(res, 400, { error: to ? `Invalid callsign: ${to}` : 'Enter the station to send to (To)' });
+      const bad = vias.find((v) => !CALLSIGN_RE.test(v));
+      if (bad) return sendJson(res, 400, { error: `Invalid Via callsign: ${bad}` });
+      const hops = [...vias, to];
+      if (hops.includes(myCall())) return sendJson(res, 400, { error: 'Your own callsign can\'t be To or a Via' });
+      if (new Set(hops).size !== hops.length) return sendJson(res, 400, { error: 'To, Via 1 and Via 2 must all be different stations' });
+      if (state.session !== 'idle' && state.peer !== hops[0]) {
+        return sendJson(res, 409, { error: `Linked with ${state.peer}. Disconnect first, or send through ${state.peer} (Via 1).` });
+      }
+    } else {
+      if (!linkReady()) return sendJson(res, 409, { error: 'No active link' });
+      if (txFile) return sendJson(res, 409, { error: `Still sending ${txFile.name}` });
+    }
 
     let rawName = '';
     try { rawName = decodeURIComponent(req.headers['x-filename'] || ''); } catch { /* bad encoding */ }
@@ -1894,6 +2525,14 @@ const routes = {
 
     const data = await readRaw(req, MAX_SEND_FILE);
     if (!data.length) return sendJson(res, 400, { error: 'File is empty' });
+
+    if (queued) {
+      const safeName = name.replace(/#/g, '_'); // as encodeFileFrame() names it on the air
+      let localPath = saveSentCopy(safeName, data);
+      if (!localPath) localPath = claimedPath(req, data);
+      queueOwnFile({ name: safeName, data, to, vias, localPath });
+      return sendJson(res, 200, { ok: true, queued: true });
+    }
     if (!linkReady()) return sendJson(res, 409, { error: 'Link dropped during upload' });
 
     const { safeName, frame } = encodeFileFrame(name, data);
@@ -1905,13 +2544,7 @@ const routes = {
     // naming as received files), for the quick view and Open folder. A copy
     // that can't be saved doesn't stop the send.
     let localPath = saveSentCopy(safeName, data);
-    // Fallback: the original's path as Electron reported it, kept only if that
-    // file really holds these bytes, so the view can't be pointed elsewhere.
-    if (!localPath) try {
-      const claimed = decodeURIComponent(req.headers['x-filepath'] || '');
-      if (claimed && path.isAbsolute(claimed) && fs.statSync(claimed).size === data.length
-        && zlib.crc32(fs.readFileSync(claimed)) === zlib.crc32(data)) localPath = claimed;
-    } catch { /* unknown */ }
+    if (!localPath) localPath = claimedPath(req, data);
 
     const dl = deliveries.add({ dir: 'tx', peer: state.peer, name: safeName, size: data.length, path: localPath, status: 'sending' });
     // size = bytes on the wire (what VARA's BUFFER counts down); origSize for display.
@@ -1946,6 +2579,7 @@ const routes = {
     if (body.listen !== undefined) next.listen = Boolean(body.listen);
     if (body.autoDisconnectAfterFile !== undefined) next.autoDisconnectAfterFile = Boolean(body.autoDisconnectAfterFile);
     if (body.saveLog !== undefined) next.saveLog = Boolean(body.saveLog);
+    if (body.relayFiles !== undefined) next.relayFiles = Boolean(body.relayFiles);
     if (body.varaMode !== undefined) {
       if (!VARA_MODES.includes(body.varaMode)) return sendJson(res, 400, { error: 'Invalid VARA mode' });
       next.varaMode = body.varaMode;
@@ -2043,6 +2677,20 @@ const routes = {
   // ------------------------------------------------- Deliveries panel --
 
   'GET /api/deliveries': (req, res) => sendJson(res, 200, deliveries.list()),
+
+  // Store-and-forward queue: what is waiting (ours and relayed), and Cancel.
+  'GET /api/relay': (req, res) => sendJson(res, 200, {
+    items: relay.items().map(({ id, kind, own, msgid, origin, dest, nextHop, prevHop, name, size, attempts, nextAt, status, deliveryId, lastError }) => (
+      { id, kind, own, msgid, origin, dest, nextHop, prevHop, name, size, attempts, nextAt, status, deliveryId, lastError })),
+    job: relayJob ? { id: relayJob.item.id, phase: relayJob.phase } : null,
+  }),
+
+  'POST /api/relay/cancel': async (req, res) => {
+    const { id } = await readBody(req);
+    const err = cancelQueued(String(id || ''));
+    if (err) return sendJson(res, 409, { error: err });
+    return sendJson(res, 200, { ok: true });
+  },
 
   // Forms viewer registry (forms/forms.json): which form shows which JSON.
   'GET /api/forms': (req, res) => sendJson(res, 200, formsRegistry().map(({ form, name, file, version, token }) => ({ form, name, file, version, token }))),
@@ -2196,7 +2844,9 @@ function onListening(port) {
   writeLogHeader(); // before any connection messages reach the log file
   // KISS is started (or not) after modem detection: see finishDetection().
   if (process.send) process.send({ type: 'ready', port });
+  relayQueueChanged(); // tells Electron how many items are queued (close warning)
   connectVara();
+  setInterval(pumpRelay, RELAY_TICK_MS);
 }
 
 listenFrom(HTTP_PORT, MAX_PORT_TRIES);

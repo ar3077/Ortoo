@@ -24,6 +24,7 @@ let tray = null;
 let serverProc = null;
 let serverPort = 3000;
 let quitting = false;
+let relayQueued = 0; // store-and-forward items not yet delivered (server's 'relayQueue' messages)
 
 // ------------------------------------------------------------ safety nets --
 
@@ -144,6 +145,7 @@ function startServer() {
           .catch(() => done(new Error(`The ${APP_NAME} server started on port ${serverPort} but is not responding.`)));
       }
       if (msg.type === 'error') done(new Error(msg.message));
+      if (msg.type === 'relayQueue') relayQueued = Number(msg.n) || 0;
     });
 
     proc.on('exit', (code, signal) => {
@@ -222,7 +224,10 @@ function createWindow() {
   });
 
   mainWindow.once('ready-to-show', () => mainWindow.show());
-  mainWindow.on('close', () => { quitting = true; });
+  mainWindow.on('close', (e) => {
+    if (!quitStarted && !confirmCloseWithQueue()) { e.preventDefault(); return; }
+    quitting = true;
+  });
   mainWindow.on('closed', () => { mainWindow = null; quitApp(); });
 
   // 127.0.0.1, not "localhost": the server listens on IPv4 only, and on some
@@ -239,6 +244,25 @@ function createWindow() {
     }
   });
   mainWindow.loadURL(url).catch(() => { /* reported via did-fail-load */ });
+}
+
+// Relayed files still queued (store-and-forward): ask before closing. They
+// are kept on disk and resume at the next start. true = go ahead and close.
+function confirmCloseWithQueue() {
+  if (relayQueued <= 0) return true;
+  const options = {
+    type: 'warning',
+    title: APP_NAME,
+    message: `${relayQueued} relayed file(s) not yet delivered. Close anyway? They will resume next time ${APP_NAME} starts.`,
+    buttons: ['Close anyway', 'Cancel'],
+    defaultId: 1,
+    cancelId: 1,
+    noLink: true,
+  };
+  const choice = mainWindow && !mainWindow.isDestroyed()
+    ? dialog.showMessageBoxSync(mainWindow, options)
+    : dialog.showMessageBoxSync(options);
+  return choice === 0;
 }
 
 function showWindow() {
@@ -262,7 +286,7 @@ async function createTray() {
   tray.setContextMenu(Menu.buildFromTemplate([
     { label: 'Show', click: showWindow },
     { type: 'separator' },
-    { label: 'Quit', click: quitApp },
+    { label: 'Quit', click: () => { if (confirmCloseWithQueue()) quitApp(); } },
   ]));
   tray.on('click', showWindow);
 }
