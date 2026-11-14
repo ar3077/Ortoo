@@ -2327,10 +2327,15 @@ const routes = {
     if (!CALLSIGN_RE.test(target)) return sendJson(res, 400, { error: 'Invalid callsign' });
     if (state.vara !== 'online') return sendJson(res, 409, { error: 'Modem not connected' });
     if (state.session !== 'idle') return sendJson(res, 409, { error: 'Already in a session' });
-    let vias = [via1, via2].map((v) => String(v || '').trim().toUpperCase()).filter((v) => CALLSIGN_RE.test(v));
+    const vias = [via1, via2].map((v) => String(v || '').trim().toUpperCase()).filter((v) => CALLSIGN_RE.test(v));
+    // No CONNECT … VIA on this modem (VardeFM). The dialog disables the fields;
+    // this catches an older page (stale browser tab) that still sends one.
     if (vias.length && !modemCaps().via) {
-      debug(`connect: Via ${vias.join(' ')} dropped (${modemName()} has no Via support)`);
-      vias = [];
+      const why = `Not calling ${target} via ${vias.join(', ')}: ${modemName()} can't connect via other stations.`
+        + `${storeForward() ? ' To relay a file, use Send File → Via; for chat, connect directly.' : ''}`;
+      debug(`connect: refused, Via ${vias.join(' ')} on ${modemName()} (no Via support); no CONNECT sent`);
+      addLog('sys', why, { tone: 'fail' });
+      return sendJson(res, 409, { error: why });
     }
     varaSend(vias.length
       ? `CONNECT ${settings.callsign} ${target} VIA ${vias.join(' ')}`

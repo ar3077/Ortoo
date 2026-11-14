@@ -86,18 +86,23 @@ function storeForward() {
   return !c.via && !!c.ackInSession;
 }
 
-// Via 1 / Via 2 in the Broadcast dialog follow caps().via. (The Connect
-// dialog's stay enabled: on a modem without Via, connecting with one explains
-// that Via relays files only; see the Connect form.)
+// Via 1 / Via 2 (Broadcast and Connect dialogs) follow caps().via: disabled
+// and cleared on a modem without Via (VardeFM), enabled while no modem has
+// been detected yet. On VardeFM files are relayed with Send File → Via.
 function applyViaCaps() {
   const ok = caps().via;
-  for (const id of ['bc-via1', 'bc-via2']) {
+  const fields = [['bc-via1', notAvailable()], ['bc-via2', notAvailable()],
+    ['via1', connectViaNote()], ['via2', connectViaNote()]];
+  for (const [id, why] of fields) {
     const input = $(id);
     input.disabled = !ok;
     if (!ok) input.value = '';
     // Title on the label too: a disabled input may not show its own tooltip.
-    input.title = input.closest('label').title = ok ? '' : notAvailable();
+    input.title = input.closest('label').title = ok ? '' : why;
   }
+}
+function connectViaNote() {
+  return `Not available on ${modemLabel()}${storeForward() ? ': to relay a file, use Send File → Via' : ''}`;
 }
 
 function renderState() {
@@ -572,22 +577,13 @@ $('recent-path').addEventListener('change', () => {
   $('connect-error').hidden = true;
 });
 
+// A Recent path or Heard entry with a Via fills the fields only where Via
+// exists (applyViaCaps() has disabled them otherwise).
 function setConnectVias(via1, via2) {
-  $('via1').value = via1;
-  $('via2').value = via2;
-  resetConnectViaNote();
+  const ok = caps().via;
+  $('via1').value = ok ? via1 : '';
+  $('via2').value = ok ? via2 : '';
 }
-
-// On a modem without Via, Connect with a Via first explains, then offers a
-// direct connection (Cancel to stay put). Editing the fields starts over.
-let connectViaWarned = false;
-function resetConnectViaNote() {
-  connectViaWarned = false;
-  $('connect-note').hidden = true;
-  $('connect-note').textContent = '';
-  $('btn-connect').textContent = 'Connect';
-}
-for (const id of ['target', 'via1', 'via2']) $(id).addEventListener('input', resetConnectViaNote);
 
 function openConnect({ callsign = '', via1 = '', via2 = '' } = {}) {
   buildRecentPaths();
@@ -664,20 +660,9 @@ $('form-connect').addEventListener('submit', async (e) => {
   e.preventDefault();
   const callsign = $('target').value.trim().toUpperCase();
   if (!callsign) return $('target').focus();
-  let via1 = $('via1').value.trim().toUpperCase();
-  let via2 = $('via2').value.trim().toUpperCase();
-  if ((via1 || via2) && !caps().via) {
-    if (!connectViaWarned) {
-      connectViaWarned = true;
-      $('connect-note').textContent = `On ${modemLabel()}, Via relays files only. Use Send File with Via. Live chat needs a direct connection.`;
-      $('connect-note').hidden = false;
-      $('btn-connect').textContent = `Connect directly to ${callsign}`;
-      $('btn-connect').focus();
-      return undefined;
-    }
-    via1 = '';
-    via2 = '';
-  }
+  // Disabled fields (no Via on this modem) are empty; the server refuses a Via there anyway.
+  const via1 = $('via1').disabled ? '' : $('via1').value.trim().toUpperCase();
+  const via2 = $('via2').disabled ? '' : $('via2').value.trim().toUpperCase();
   try {
     await api('/api/connect', { callsign, via1, via2 });
     ui.dlgConnect.close();
