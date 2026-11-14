@@ -7,7 +7,10 @@
 // Point Ortoo at it with a separate settings file (your settings.json is not
 // touched), e.g. a file containing
 //   { "callsign": "N0TEST", "varaCmdPort": 8320, "varaDataPort": 8321,
+//     "kissHost": "127.0.0.1", "kissPort": 8329,
 //     "httpPort": 3020, "saveLog": false, "downloadDir": "<scratch folder>" }
+// (kissPort 8329: nothing listens there. Never leave it at the default 8100,
+// or a test server could reach your real modem's KISS port and transmit.)
 // and start Ortoo with  ORTOO_SETTINGS=<that file> node server.js
 // (ortoo-debug.log is then written next to that settings file).
 // Start the mock first; Ortoo retries every 5 s if it isn't up yet.

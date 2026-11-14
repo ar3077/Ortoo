@@ -23,6 +23,9 @@ const zlib = require('zlib');
 const TOOLS = __dirname;
 const HELPERS = path.join(TOOLS, 'acknack');
 const SERVER = path.join(TOOLS, '..', 'server.js');
+// Test servers' KISS port: nothing listens there. Never the default 8100, where
+// the real modem's KISS port may be (a test server could transmit through it).
+const DEAD_KISS_PORT = 8399;
 const argv = process.argv.slice(2);
 const wdArg = argv.indexOf('--workdir');
 const DIR = wdArg !== -1 ? path.resolve(argv.splice(wdArg, 2)[1]) : fs.mkdtempSync(path.join(os.tmpdir(), 'ortoo-acknack-'));
@@ -66,7 +69,7 @@ class Run {
   }
   ortoo(who, call, cmdPort, httpPort, opts = {}) {
     const sdir = path.join(this.dir, who); fs.mkdirSync(path.join(sdir, 'downloads'), { recursive: true });
-    const settings = { callsign: call, varaCmdPort: cmdPort, varaDataPort: cmdPort + 1, httpPort, saveLog: false, autoDisconnectAfterFile: !!opts.autoDisc, kissPort: opts.kissPort || 8100, downloadDir: opts.downloadDir || path.join(sdir, 'downloads').replace(/\\/g, '/') };
+    const settings = { callsign: call, varaCmdPort: cmdPort, varaDataPort: cmdPort + 1, httpPort, saveLog: false, autoDisconnectAfterFile: !!opts.autoDisc, kissHost: '127.0.0.1', kissPort: opts.kissPort || DEAD_KISS_PORT, downloadDir: opts.downloadDir || path.join(sdir, 'downloads').replace(/\\/g, '/') };
     Object.assign(settings, opts.extraSettings || {});
     fs.writeFileSync(path.join(sdir, 'settings.json'), JSON.stringify(settings, null, 2));
     if (opts.seed) opts.seed(sdir);
@@ -215,7 +218,7 @@ const scenarios = {
     const outF = makeFile('vara-out.txt', 4, 41); const inJ = makeFile('vara-in.json', 0, 0); fs.writeFileSync(inJ, '{"a":1}');
     const inT = makeFile('vara-in.txt', 2, 42);
     r.spawn('PAIR', [path.join(HELPERS, 'mock-pair.js'), '--vara']); await sleep(300);
-    const a = r.ortoo('A', 'N0AAA', 8330, 3030, { kissPort: 8399 }); r.stationB(['/ack off']);
+    const a = r.ortoo('A', 'N0AAA', 8330, 3030, { kissPort: DEAD_KISS_PORT }); r.stationB(['/ack off']);
     await r.connect(a, 'N0BBB');
     await r.sendFile(a, outF); await r.waitFor('A', /vara-out\.txt sent/, 8000);
     r.sbCmd(`/send ${inJ}`); await r.waitFor('A', /Received file vara-in\.json/, 8000);

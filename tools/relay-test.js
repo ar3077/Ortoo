@@ -68,6 +68,7 @@ for (const st of STATIONS) {
     callsign: st.call, varaHost: '127.0.0.1', varaCmdPort: st.port, varaDataPort: st.port + 1,
     httpPort: st.http, listen: true, modem: 'auto', saveLog: false, autoDisconnectAfterFile: false,
     downloadDir: st.files, relayFiles: true,
+    kissHost: '127.0.0.1', kissPort: st.port + 2, // mock-net's KISS port, never the real modem's 8100
   }, null, 2));
   st.history = new Map(); // delivery id → [status, …]
   st.rows = new Map();    // delivery id → latest entry
