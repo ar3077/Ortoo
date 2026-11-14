@@ -6,6 +6,7 @@ Plain Node, no dependencies. None of these touch your own `settings.json`.
 |---|---|
 | `mock-net.js` | Mock VardeFM network of N stations with a "who can hear whom" table |
 | `relay-test.js` | End-to-end store-and-forward test: mock-net + four Ortoo servers |
+| `acknack-test.js` | In-session ACK/NACK, Deliveries list and Sent-copy scenarios against a fake two-station VardeFM (`acknack/`) |
 | `stationB.js` | Plays the far station on VardeFM sim-pair station B (8310/8311) |
 | `mock-race.js` | Fake modem for the receive-side DISCONNECTED race |
 
@@ -123,3 +124,27 @@ This starts mock-net and four `node server.js` instances with time scale
 It prints PASS or FAIL for each scenario and exits 0 only if all of them
 pass. Each station's logs stay in `workdir` (default: a new temp folder).
 The whole run takes about 5 minutes.
+
+## acknack-test.js: in-session ACK/NACK scenarios
+
+```
+node tools/acknack-test.js [--workdir DIR] [scenario ...]
+```
+
+It starts `acknack/mock-pair.js`, a fake two-station VardeFM (side A on
+8330/8331, side B on 8340/8341). Ortoo A runs on HTTP 3030 against side A.
+Side B is played by a copy of `stationB.js`, or by a second Ortoo on 3040 in
+`ortoo-to-ortoo`. Scenarios:
+
+- `sentcopy`, `sentcopy-fail`, `links`, `deliveries-varafm`, `deliveries`
+- `send-ack`, `send-nack`, `send-mismatch`, `send-timeout`, `send-linklost`,
+  `send-two-queued`, `send-ack-before-buffer0`, `send-nack-unnamed`
+- `tones`, `sb-guard`
+- `recv-ack`, `recv-decode-error`, `recv-save-failed`
+- `ortoo-to-ortoo`
+
+`sentcopy` and `links` also drive headless Edge (`acknack/panelcheck.js`,
+`acknack/themeshots.js`; DevTools ports 9334/9335). `sentcopy` reads an ICS213
+and a HAvBED form from `tools/test-files/forms`, which is git-ignored and
+local only. Runs, generated files and screenshots go in the work dir (default:
+a new temp folder). The whole run takes about 5 minutes.
