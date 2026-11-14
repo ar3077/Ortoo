@@ -477,6 +477,54 @@ scenario('noack', 'files with KISS connected: only in-session ACK/NACK, zero UI 
   check(frames.length === 0, `UI frames written to any KISS port during the transfers: ${frames.length}${frames.length ? ` (${frames.map((f) => f.text).join(' | ')})` : ''}`);
 });
 
+// H bits set on the named digipeaters of a frame built by uiFrame() (type 0).
+function withH(frame, digiIdx) {
+  const f = Buffer.from(frame);
+  for (const i of digiIdx) f[1 + 7 * (2 + i) + 6] |= 0x80;
+  return f;
+}
+
+scenario('dedupe', 'receiver dedupe: a direct copy and two repeated copies are shown once, each drop in the debug log', async () => {
+  await ensureOrtoos();
+  // W6DEF hears W6ABC and N3LO-5. Stand-ins on their KISS ports play K1XYZ's
+  // frame: as repeated by W6ABC, then by N3LO-5 (W6ABC* N3LO-5*), then W6ABC again.
+  const [kr1, kb] = [await kissClient(R1), await kissClient(B)];
+  const base = uiFrame('ALL', 'K1XYZ', 'dedupe test 1', { digis: ['W6ABC', 'N3LO-5'] });
+  kr1.send(withH(base, [0]));
+  await waitFor(() => logHas(R2, /^dedupe test 1$/), 10000, 'W6DEF to show the first copy');
+  kb.send(withH(base, [0, 1]));
+  kr1.send(withH(base, [0]));
+  await waitFor(() => (debugLog(R2).match(/duplicate dropped, key \w+ K1XYZ>ALL,W6ABC\*.*dedupe test 1/g) || []).length >= 2, 15000, 'two duplicates in W6DEF\'s debug log');
+  await sleep(500);
+  const shown = R2.logs.filter((l) => l.text === 'dedupe test 1');
+  check(shown.length === 1, `W6DEF shows it once (${shown.length})`);
+  const lines = debugLog(R2).split('\n').filter((l) => /duplicate dropped/.test(l) && /dedupe test 1/.test(l));
+  check(lines.some((l) => /this copy repeated by N3LO-5; first copy \d+ ms ago, repeated by W6ABC/.test(l)), `debug: ${(lines[0] || '').replace(/^\[[^\]]+\] /, '')}`);
+  check(lines.some((l) => /this copy repeated by W6ABC; first copy/.test(l)), 'debug: the second W6ABC copy dropped too (same call twice)');
+  // A different text is not a duplicate.
+  kr1.send(withH(uiFrame('ALL', 'K1XYZ', 'dedupe test 2', { digis: ['W6ABC', 'N3LO-5'] }), [0]));
+  await waitFor(() => logHas(R2, /^dedupe test 2$/), 10000, 'W6DEF to show a different line');
+  check(true, 'a different line from the same station is shown');
+  [kr1, kb].forEach((k) => k.close());
+});
+
+scenario('own-repeat', 'own frame heard back through a digipeater: "Broadcast repeated by W6ABC", not shown as received', async () => {
+  await ensureOrtoos();
+  // A stand-in on W6ABC's KISS port repeats N3LO's 3-line broadcast (H bit on W6ABC).
+  const kr1 = await kissClient(R1);
+  const lines = ['own one', 'own two', 'own three'];
+  for (const t of lines) kr1.send(withH(uiFrame('ALL', 'N3LO', t, { digis: ['W6ABC'] }), [0]));
+  await waitFor(() => logHas(A, /^Broadcast repeated by W6ABC$/), 10000, 'N3LO to show "Broadcast repeated by W6ABC"');
+  await sleep(1500);
+  check(A.logs.filter((l) => /^Broadcast repeated by W6ABC$/.test(l.text)).length === 1, 'one "Broadcast repeated by W6ABC" line for the 3 frames');
+  check(!A.logs.some((l) => l.kind === 'rx' && lines.includes(l.text)), 'not shown as a received broadcast');
+  kr1.send(withH(uiFrame('CQ', 'N3LO', '', { digis: ['W6ABC'] }), [0]));
+  await waitFor(() => logHas(A, /^CQ repeated by W6ABC$/), 10000, 'N3LO to show "CQ repeated by W6ABC"');
+  check(true, '"CQ repeated by W6ABC" for a repeated CQ');
+  check(!logHas(A, /^CQ from N3LO/), 'own CQ not shown as "CQ from N3LO"');
+  kr1.close();
+});
+
 // ---- VARA FM: frames must stay byte-for-byte what they were ----
 //
 // A fake VARA FM (command port answering "VERSION VARA FM v4.4.0", a data

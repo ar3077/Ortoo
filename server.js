@@ -2129,6 +2129,59 @@ function recordHeard(src, path, info) {
   broadcast('heard', heardList());
 }
 
+// VardeFM: one UI frame can arrive more than once, directly and repeated by
+// one or more digipeaters (or by two stations with the same call). Copies
+// are recognised by a key over everything but the H bits: KISS type, dest,
+// source, digipeater calls, text. A copy whose key was seen in the last
+// UI_DEDUPE_MS is dropped, with a debug line.
+const UI_DEDUPE_MS = 60 * 1000;
+const UI_DEDUPE_MAX = 256;
+const uiSeen = new Map(); // key → { at, by }  (by: digipeater that repeated the first copy, or null)
+
+function uiKey(type, f) {
+  return crypto.createHash('sha1').update(`${type}|${f.dest}|${f.src}|${f.digis.join(',')}|`).update(f.info).digest('hex').slice(0, 12);
+}
+const uiSummary = (f) => {
+  const text = f.info.toString('utf8').replace(/[\x00-\x1f]+/g, ' ').trim();
+  return `${f.src}>${f.dest}${f.digis.length ? `,${f.digis.map((d) => `${d}${f.repeated.includes(d) ? '*' : ''}`).join(',')}` : ''}`
+    + ` "${text.length > 40 ? `${text.slice(0, 40)}…` : text}"`;
+};
+const repeatedBy = (f) => (f.repeated.length ? f.repeated[f.repeated.length - 1] : null);
+
+// True if this copy was already received (and is dropped).
+function uiDuplicate(type, f) {
+  const now = Date.now();
+  for (const [k, v] of uiSeen) { if (now - v.at < UI_DEDUPE_MS && uiSeen.size <= UI_DEDUPE_MAX) break; uiSeen.delete(k); }
+  const key = uiKey(type, f);
+  const first = uiSeen.get(key);
+  const by = repeatedBy(f);
+  if (first && now - first.at < UI_DEDUPE_MS) {
+    debug(`KISS: duplicate dropped, key ${key} ${uiSummary(f)}, this copy ${by ? `repeated by ${by}` : 'direct'}; `
+      + `first copy ${now - first.at} ms ago, ${first.by ? `repeated by ${first.by}` : 'direct'}`);
+    return true;
+  }
+  uiSeen.set(key, { at: now, by });
+  return false;
+}
+
+// VardeFM never echoes our own frames, so one we hear came back through a
+// digipeater: shown as "Broadcast repeated by W6ABC" (or "CQ repeated by"),
+// once per digipeater per OWN_REPEAT_QUIET_MS (a 10-line broadcast is 10 frames).
+const OWN_REPEAT_QUIET_MS = 30 * 1000;
+const ownRepeatShown = new Map(); // "Broadcast|W6ABC" → at
+
+function ownFrameHeard(f) {
+  const by = repeatedBy(f);
+  if (!by) { debug(`KISS: own frame heard with no digipeater marked (${uiSummary(f)}); ignored`); return; }
+  const what = f.dest === 'CQ' ? 'CQ' : 'Broadcast';
+  const k = `${what}|${by}`;
+  const now = Date.now();
+  if (now - (ownRepeatShown.get(k) || 0) < OWN_REPEAT_QUIET_MS) { debug(`KISS: own ${what} repeated by ${by}: ${uiSummary(f)}`); return; }
+  ownRepeatShown.set(k, now);
+  debug(`KISS: own ${what} repeated by ${by}: ${uiSummary(f)}`);
+  addLog('sys', `${what} repeated by ${by}`);
+}
+
 function onKissData(chunk) {
   kissBuf = kissBuf.length ? Buffer.concat([kissBuf, chunk]) : chunk;
   let end;
@@ -2142,6 +2195,10 @@ function onKissData(chunk) {
     if (type !== 0 && type !== 1) continue;
     const f = decodeAX25(frame.subarray(1), type === 1 ? 7 : 6);
     if (!f) continue;
+    if (kissProbe() && f.ui) {
+      if (f.src === myCall()) { ownFrameHeard(f); continue; }
+      if (uiDuplicate(type, f)) continue;
+    }
     // Return path = the digis that repeated it (H bit set), in reverse order.
     recordHeard(f.src, [...f.repeated].reverse(), f.ui ? f.info.toString('utf8') : '');
     if (!f.ui) continue;
