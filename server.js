@@ -60,6 +60,9 @@ const DEFAULT_SETTINGS = {
   // envelope naming us as the next relay) and deliver them later. Default
   // from settings.default.json.
   relayFiles: true,
+  // Last modem that answered VERSION ('VARA FM' | 'VardeFM'); with Modem = Auto
+  // it picks the wording of connection errors while the modem is down.
+  lastModem: null,
 };
 
 // One source of truth for the default look (and relaying): settings.default.json
@@ -131,6 +134,7 @@ function loadSettings() {
       .map((p) => ({ target: p.target, vias: Array.isArray(p.vias) ? p.vias.map(String) : [] }));
     s.broadcastVias = cleanVias(s.broadcastVias);
     if (!MODEM_CHOICES.includes(s.modem)) s.modem = 'auto';
+    if (!Object.hasOwn(MODEM_CAPS, s.lastModem)) s.lastModem = null;
     return s;
   } catch (err) {
     if (err.code !== 'ENOENT') console.warn(`[settings] could not read ${SETTINGS_PATH}: ${err.message}`);
@@ -177,6 +181,12 @@ function modemCaps() {
 }
 function modemName() {
   return state.modem ? state.modem.name : 'this modem';
+}
+// The modem that error messages talk about while the link is down: the
+// Settings choice, or with Auto the last one detected (kept in settings.json
+// as lastModem, so it is known from the start). null = never detected.
+function expectedModem() {
+  return settings.modem !== 'auto' ? settings.modem : settings.lastModem;
 }
 
 const MAX_LOG = 500;
@@ -344,8 +354,20 @@ let replyWatchdog = null;
 let gotCmdReply = false;
 
 // Turn a socket error into a plain explanation of what's wrong and what to check.
+// The VARA-specific hints (one program at a time, VARA Chat, VARA's TCP Ports
+// page) only when the modem is, or may be, VARA FM; see expectedModem().
 function explain(err, which, host, port) {
   const where = `${host}:${port} (${which} port)`;
+  const other = expectedModem() && expectedModem() !== 'VARA FM' ? expectedModem() : null;
+  if (other) {
+    switch (err && err.code) {
+      case 'ECONNREFUSED':
+        return `Nothing is listening on ${where}. Is the modem (${other}) running? Check the modem host and ports in Settings.`;
+      case 'ECONNRESET':
+        return `The modem (${other}) reset the ${which} connection at ${where}. It may have been stopped or restarted.`;
+      default: break;
+    }
+  }
   switch (err && err.code) {
     case 'ECONNREFUSED':
       return `Connection refused at ${where}. Nothing is accepting connections there. `
@@ -461,8 +483,11 @@ function connectVara() {
     teardownVara();
     setState({ vara: 'offline', session: 'idle', peer: null, ptt: false, busy: false });
     if (wasOnline) lastReportedProblem = ''; // a fresh drop is always worth showing
+    const other = expectedModem() && expectedModem() !== 'VARA FM' ? expectedModem() : null;
     reportProblem(err ? explain(err, which, host, port)
-      : `The modem closed the ${which} connection (${host}:${port}). The modem may have been closed, or another program took over its TCP link.`);
+      : other
+        ? `The modem (${other}) closed the ${which} connection (${host}:${port}). It may have been stopped or restarted.`
+        : `The modem closed the ${which} connection (${host}:${port}). The modem may have been closed, or another program took over its TCP link.`);
     scheduleReconnect();
   };
 
@@ -557,6 +582,11 @@ function finishDetection(found) {
   }
   modem.caps = { ...MODEM_CAPS[modem.name] };
   debug(`modem: ${modem.name} (${modem.how}) "${modem.label}", capabilities ${JSON.stringify(modem.caps)}`);
+  // Remember what answered VERSION, for the wording of errors while it's down.
+  if (found && found.name !== settings.lastModem) {
+    settings = { ...settings, lastModem: found.name };
+    try { saveSettings(settings); } catch (err) { debug(`settings: could not save lastModem: ${err.message}`); }
+  }
 
   setState({ vara: 'online', mycall: settings.callsign, varaError: null, modem });
   const noCq = !modem.caps.kiss && !modem.caps.cqframe;
