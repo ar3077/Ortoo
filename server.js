@@ -2146,7 +2146,9 @@ function recordHeard(src, path, info) {
 // are recognised by a key over everything but the H bits: KISS type, dest,
 // source, digipeater calls, text. A copy whose key was seen in the last
 // UI_DEDUPE_MS is dropped, with a debug line.
-const UI_DEDUPE_MS = 60 * 1000;
+// 30 s: copies through digipeaters arrive within seconds, and a station that
+// calls CQ again a minute later (same key: a CQ has no text) must be heard.
+const UI_DEDUPE_MS = 30 * 1000;
 const UI_DEDUPE_MAX = 256;
 const uiSeen = new Map(); // key → { at, by }  (by: digipeater that repeated the first copy, or null)
 

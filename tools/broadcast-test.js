@@ -390,6 +390,8 @@ scenario('cq', 'CQ from N3LO goes out as a KISS frame; W6ABC shows it, W6DEF doe
   check(!logHas(R2, /CQ from N3LO/), 'W6DEF (out of range) did not show it');
 });
 
+let lastCqViaAt = 0; // last CQ via W6ABC (cq-via, own-repeat): relay-cq sends the same CQ again
+
 scenario('cq-via', 'CQ via the Broadcast Vias: type 0, digipeater path W6ABC,W6DEF in the address field', async () => {
   await ensureOrtoos();
   await sleep(5000); // a CQ from the same station within 5 s isn't shown again (the "cq" scenario's)
@@ -398,6 +400,7 @@ scenario('cq-via', 'CQ via the Broadcast Vias: type 0, digipeater path W6ABC,W6D
   const b0 = bursts.length;
   const k0 = kissIn.length;
   r = await api(A, 'POST', '/api/cq');
+  lastCqViaAt = Date.now();
   check(r.status === 200 && JSON.stringify(r.json.digis) === '["W6ABC","W6DEF"]', `POST /api/cq -> ${r.status} ${JSON.stringify(r.json)}`);
   await waitFor(() => logHas(R1, /^CQ from N3LO via W6ABC W6DEF$/), 10000, 'W6ABC to show the CQ with its path');
   check(true, 'W6ABC: "CQ from N3LO via W6ABC W6DEF"');
@@ -448,7 +451,8 @@ scenario('broadcast', '3-line unconnected Broadcast from W6DEF reaches W6ABC and
     const got = st.logs.filter((l) => l.kind === 'rx' && l.peer === 'W6DEF').map((l) => l.text);
     check(JSON.stringify(got.slice(-3)) === JSON.stringify(lines), `${st.call} shows the 3 lines in order, from W6DEF`);
   }
-  check(JSON.stringify(airFrom('W6DEF', b0)) === JSON.stringify(lines.map((t) => `W6DEF>ALL: ${t}`)), 'on the air: 3 UI frames to ALL, in order');
+  const own = airFrom('W6DEF', b0).filter((t) => /^W6DEF>ALL: /.test(t)); // not W6DEF's repeats of other stations' frames
+  check(JSON.stringify(own) === JSON.stringify(lines.map((t) => `W6DEF>ALL: ${t}`)), 'on the air: 3 UI frames to ALL, in order');
   check(!logHas(A, /Net tonight/), 'N3LO (out of range) did not get it');
 });
 
@@ -521,6 +525,7 @@ scenario('own-repeat', 'own frame heard back through a digipeater: "Broadcast re
   check(A.logs.filter((l) => /^Broadcast repeated by W6ABC$/.test(l.text)).length === 1, 'one "Broadcast repeated by W6ABC" line for the 3 frames');
   check(!A.logs.some((l) => l.kind === 'rx' && lines.includes(l.text)), 'not shown as a received broadcast');
   kr1.send(withH(uiFrame('CQ', 'N3LO', '', { digis: ['W6ABC'] }), [0]));
+  lastCqViaAt = Date.now(); // 'CQ repeated by W6ABC' is shown once per 30 s: relay-cq waits for that too
   await waitFor(() => logHas(A, /^CQ repeated by W6ABC$/), 10000, 'N3LO to show "CQ repeated by W6ABC"');
   check(true, '"CQ repeated by W6ABC" for a repeated CQ');
   check(!logHas(A, /^CQ from N3LO/), 'own CQ not shown as "CQ from N3LO"');
@@ -535,13 +540,20 @@ const rxCount = (st, text) => st.logs.filter((l) => l.kind === 'rx' && l.text ==
 
 scenario('relay-cq', 'CQ via W6ABC,W6DEF: each repeats once after 1-3 s, H bits set in turn; N3LO-5 hears it', async () => {
   await ensureOrtoos();
-  await sleep(5000); // a CQ from the same station within 5 s isn't shown again
+  // The same CQ as cq-via's (a CQ has no text, so the same key): it must be
+  // repeated and shown again once the 30 s dedupe window has passed.
+  const wait = lastCqViaAt ? Math.max(0, lastCqViaAt + 31000 - Date.now()) : 5000;
+  if (lastCqViaAt) out(`   (waiting ${Math.round(wait / 1000)} s: the last CQ via W6ABC was ${Math.round((Date.now() - lastCqViaAt) / 1000)} s ago)`);
+  await sleep(wait);
   await api(A, 'POST', '/api/settings', { broadcastVias: ['W6ABC', 'W6DEF'] });
+  const l0 = B.logs.length;
+  const r0 = R1.logs.length;
+  const a0 = A.logs.length;
   const b0 = bursts.length;
   const k0 = kissIn.length;
   const r = await api(A, 'POST', '/api/cq');
   check(r.status === 200, `N3LO: POST /api/cq via W6ABC, W6DEF -> ${r.status}`);
-  await waitFor(() => logHas(B, /^CQ from N3LO via W6ABC W6DEF$/), 20000, 'N3LO-5 to show the CQ');
+  await waitFor(() => B.logs.slice(l0).some((l) => /^CQ from N3LO via W6ABC W6DEF$/.test(l.text)), 20000, 'N3LO-5 to show the CQ');
   check(true, 'N3LO-5 (two hops away): "CQ from N3LO via W6ABC W6DEF"');
   await sleep(6000); // anything more would be a loop
   const air = bursts.slice(b0).flatMap((b) => b.frames.map((f) => `${b.from}: ${f.text}`)).filter((t) => /N3LO>CQ/.test(t));
@@ -552,8 +564,8 @@ scenario('relay-cq', 'CQ via W6ABC,W6DEF: each repeats once after 1-3 s, H bits 
   const delay = relayIn.at - firstAir.at;
   check(delay >= 1000 && delay <= 3300, `W6ABC wrote its copy ${delay} ms after hearing it (1-3 s)`);
   check(relayIn.hex === withH(uiFrame('CQ', 'N3LO', '', { digis: ['W6ABC', 'W6DEF'] }), [0]).toString('hex'), 'W6ABC\'s copy is the frame byte for byte with its H bit set');
-  check(!!logHas(R1, /^Repeated CQ from N3LO$/), 'W6ABC: "Repeated CQ from N3LO"');
-  check(!!logHas(A, /^CQ repeated by W6ABC$/), 'N3LO: "CQ repeated by W6ABC"');
+  check(R1.logs.slice(r0).some((l) => /^Repeated CQ from N3LO$/.test(l.text)), 'W6ABC: "Repeated CQ from N3LO"');
+  check(A.logs.slice(a0).some((l) => /^CQ repeated by W6ABC$/.test(l.text)), 'N3LO: "CQ repeated by W6ABC" (again: the last one was over 30 s ago)');
   await api(A, 'POST', '/api/settings', { broadcastVias: [] });
 });
 
