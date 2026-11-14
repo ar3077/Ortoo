@@ -6,6 +6,19 @@ const [url, outDir] = process.argv.slice(2);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const edge = spawn('C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe', ['--headless=new', '--disable-gpu', '--remote-debugging-port=9334',
   `--user-data-dir=${path.join(outDir, '..', 'edge-profile2')}`, 'about:blank'], { stdio: 'ignore' });
+// Quit the browser itself (CDP Browser.close). Killing the launched process is
+// not enough: Edge's launcher exits after starting the real browser, which
+// would otherwise keep running on its page and DevTools port.
+const killEdge = async () => {
+  try {
+    const v = await (await fetch('http://127.0.0.1:9334/json/version')).json();
+    const b = new WebSocket(v.webSocketDebuggerUrl);
+    await new Promise((r, j) => { b.onopen = r; b.onerror = j; });
+    b.send(JSON.stringify({ id: 1, method: 'Browser.close' }));
+    await new Promise((r) => setTimeout(r, 500));
+  } catch { /* already gone */ }
+  edge.kill();
+};
 let ws; let id = 0; const pend = new Map();
 const send = (method, params = {}) => new Promise((res) => { const i = ++id; pend.set(i, res); ws.send(JSON.stringify({ id: i, method, params })); });
 const ev = async (expression) => (await send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true })).result.value;
@@ -44,5 +57,5 @@ const ev = async (expression) => (await send('Runtime.evaluate', { expression, r
   await sleep(150);
   out.push({ hoverDarkBlue: await ev('getComputedStyle(document.querySelector(".screen .file-link")).color') });
   console.log(JSON.stringify(out, null, 1));
-  ws.close(); edge.kill(); process.exit(0);
+  ws.close(); await killEdge(); process.exit(0);
 })();
