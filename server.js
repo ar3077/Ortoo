@@ -2719,7 +2719,10 @@ const routes = {
   // is split between words into several.
   'POST /api/broadcast': async (req, res) => {
     const { text, via1, via2 } = await readBody(req);
-    const vias = [via1, via2].map((v) => String(v || '').trim().toUpperCase()).filter((v) => CALLSIGN_RE.test(v));
+    const vias = [via1, via2].map((v) => String(v || '').trim().toUpperCase()).filter(Boolean);
+    // Refuse a bad Via instead of quietly sending the frame without it.
+    const badVia = vias.find((v) => !CALLSIGN_RE.test(v));
+    if (badVia) return sendJson(res, 400, { error: `Via "${badVia}" is not a valid callsign` });
     const body = String(text || '').replace(/\r\n?/g, '\n');
     const lines = body.split('\n').map((l) => l.replace(/\s+/g, ' ').trim()).filter(Boolean);
     if (!lines.length) return sendJson(res, 400, { error: 'Empty message' });
@@ -2764,6 +2767,13 @@ const routes = {
         debug(`KISS > ${fr.length} bytes: ${fr.toString('hex')}`);
         kissSock.write(fr);
       });
+      // The Vias sent are the Broadcast Vias from now on (CQ's digipeater path
+      // too), saved here so they don't depend on the page's separate save.
+      if (JSON.stringify(vias) !== JSON.stringify(settings.broadcastVias)) {
+        settings = { ...settings, broadcastVias: cleanVias(vias) };
+        try { saveSettings(settings); } catch (err) { debug(`Broadcast Vias not saved: ${err.message}`); }
+        broadcast('settings', settings);
+      }
       const viaText = kissProbe() && vias.length ? `, via ${vias.join(', ')}` : '';
       addLog('sys', `Broadcast to ALL: ${summary} via KISS (unconnected)${viaText}`);
       addLog('tx', lines.join('\n'), { peer: null, via: 'broadcast', digis: viaText ? vias : undefined });

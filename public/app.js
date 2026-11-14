@@ -107,7 +107,9 @@ function applyViaCaps() {
   for (const [id, why, ok] of fields) {
     const input = $(id);
     input.disabled = !ok;
-    if (!ok) input.value = '';
+    // Runs on every state/settings event: a KISS blip while the Broadcast
+    // dialog is open must not wipe the typed Vias (a disabled field isn't sent).
+    if (!ok && !id.startsWith('bc-')) input.value = '';
     // Title on the label too: a disabled input may not show its own tooltip.
     input.title = input.closest('label').title = ok ? '' : why;
   }
@@ -816,7 +818,7 @@ function updateBroadcastCount() {
   const lines = broadcastLines($('bc-text').value);
   const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
   if (!lines.length) {
-    $('bc-count').textContent = 'Each line is sent as its own packet.';
+    $('bc-count').textContent = ''; // the top description already says "Each line is sent as its own packet."
     $('bc-send').disabled = true;
     return;
   }
@@ -867,9 +869,10 @@ for (const id of ['bc-via1', 'bc-via2']) $(id).addEventListener('change', saveBr
 
 $('form-broadcast').addEventListener('submit', async (e) => {
   e.preventDefault();
-  const via1 = $('bc-via1').value.trim().toUpperCase();
-  const via2 = $('bc-via2').value.trim().toUpperCase();
-  if (broadcastViaOk()) saveBroadcastVias(); // disabled (emptied) fields must not wipe the saved Vias
+  const viaOk = broadcastViaOk();
+  const via1 = viaOk ? $('bc-via1').value.trim().toUpperCase() : '';
+  const via2 = viaOk ? $('bc-via2').value.trim().toUpperCase() : '';
+  if (viaOk) saveBroadcastVias(); // disabled fields must not wipe the saved Vias (the server also saves the Vias it sends with)
   try {
     await api('/api/broadcast', { text: $('bc-text').value, via1, via2 });
     $('bc-text').value = '';

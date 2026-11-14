@@ -440,6 +440,42 @@ scenario('bc-via', 'Broadcast with Via 1 / Via 2: type 0 frames with the path; 7
   check(r.status === 400 && /own callsign/.test(r.json.error), `own call as Via -> ${r.status} "${r.json.error}"`);
 });
 
+// The Broadcast dialog's Send, byte for byte as public/app.js sends it:
+// api('/api/broadcast', { text, via1, via2 }) = fetch POST, JSON, with the
+// page's Origin. No /api/settings call: the broadcast alone must save the Vias.
+scenario('bc-via-ui', 'dialog Send with Via 1 = N3LO-5: frame carries the via, Vias saved, CQ uses them', async () => {
+  await ensureOrtoos();
+  const origin = { Origin: `http://127.0.0.1:${A.http}` };
+  let r = await api(A, 'POST', '/api/settings', { broadcastVias: [] }, origin);
+  check(r.status === 200 && JSON.stringify(r.json.broadcastVias) === '[]', 'N3LO starts with no Broadcast Vias');
+  const k0 = kissIn.length;
+  r = await api(A, 'POST', '/api/broadcast', { text: 'Relay test 1', via1: 'n3lo-5 ', via2: '' }, origin);
+  check(r.status === 200 && r.json.packets === 1, `POST /api/broadcast {via1: "n3lo-5 "} -> ${r.status} ${r.json && r.json.error ? r.json.error : ''}`);
+  await waitFor(() => kissIn.slice(k0).some((k) => k.from === 'N3LO'), 5000, 'N3LO\'s KISS frame');
+  const sent = kissIn.slice(k0).filter((k) => k.from === 'N3LO');
+  const want = uiFrame('ALL', 'N3LO', 'Relay test 1', { digis: ['N3LO-5'] }).toString('hex');
+  check(sent.length === 1 && sent[0].hex === want, `KISS frame N3LO>ALL,N3LO-5 (H bit clear, end bit on the via): ${sent[0] && sent[0].hex}`);
+  check(sent.length === 1 && /^N3LO>ALL,N3LO-5: Relay test 1$/.test(sent[0].text), `decodes as ${sent[0] && sent[0].text}`);
+  r = await api(A, 'GET', '/api/settings');
+  check(JSON.stringify(r.json.broadcastVias) === '["N3LO-5"]', `GET /api/settings broadcastVias = ${JSON.stringify(r.json.broadcastVias)} (what the dialog shows on reopen)`);
+  const onDisk = JSON.parse(fs.readFileSync(A.settingsPath, 'utf8')).broadcastVias;
+  check(JSON.stringify(onDisk) === '["N3LO-5"]', `settings.json broadcastVias = ${JSON.stringify(onDisk)}`);
+
+  const k1 = kissIn.length;
+  r = await api(A, 'POST', '/api/cq', {}, origin);
+  check(r.status === 200 && JSON.stringify(r.json.digis) === '["N3LO-5"]', `POST /api/cq uses the saved Vias -> ${JSON.stringify(r.json)}`);
+  await waitFor(() => kissIn.slice(k1).some((k) => k.from === 'N3LO'), 5000, 'N3LO\'s CQ frame');
+  const cq = kissIn.slice(k1).filter((k) => k.from === 'N3LO');
+  check(cq.length === 1 && cq[0].hex === uiFrame('CQ', 'N3LO', '', { digis: ['N3LO-5'] }).toString('hex'), `CQ frame N3LO>CQ,N3LO-5: ${cq[0] && cq[0].hex}`);
+
+  r = await api(A, 'POST', '/api/broadcast', { text: 'bad via', via1: 'N3LO/5' }, origin);
+  check(r.status === 400 && /not a valid callsign/.test(r.json.error), `invalid Via refused, not dropped -> ${r.status} "${r.json && r.json.error}"`);
+  r = await api(A, 'GET', '/api/settings');
+  check(JSON.stringify(r.json.broadcastVias) === '["N3LO-5"]', 'a refused broadcast leaves the saved Vias alone');
+  await api(A, 'POST', '/api/settings', { broadcastVias: [] }, origin);
+  await sleep(5000); // a later CQ from N3LO within 5 s wouldn't be shown again
+});
+
 scenario('broadcast', '3-line unconnected Broadcast from W6DEF reaches W6ABC and N3LO-5, line by line', async () => {
   await ensureOrtoos();
   const lines = ['Net tonight 20:00', 'Check-ins on 145.550', 'Ortoo / VardeFM test'];
