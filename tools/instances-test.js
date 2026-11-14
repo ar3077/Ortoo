@@ -117,6 +117,8 @@ const idle = async (st) => { const s = await getState(st); return s && s.state.s
     await send(SENDER, f.relayTwo, 'K0GONE', 'N3LO-5');
     // And each sends one (a copy goes to its Sent\).
     await send(ONE, f.fromOne, 'W6ABC');
+    // W6ABC must be free again before N3LO-5 calls it (a failed call retries only after 120 s).
+    await waitFor(async () => fs.existsSync(path.join(SENDER.files, f.fromOne.name)) && (await getState(ONE)).state.relayQueue === 1, 60000, 'from-N3LO.json delivered');
     await send(TWO, f.fromTwo, 'W6ABC');
     await waitFor(async () => {
       const [a, b, s] = await Promise.all([getState(ONE), getState(TWO), getState(SENDER)]);

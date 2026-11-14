@@ -458,6 +458,8 @@ scenario('broadcast', '3-line unconnected Broadcast from W6DEF reaches W6ABC and
 
 scenario('noack', 'files with KISS connected: only in-session ACK/NACK, zero UI frames on the air', async () => {
   await ensureOrtoos();
+  // Earlier scenarios' digipeats may still be on their way; start on a quiet net.
+  await waitFor(() => !kissIn.length || Date.now() - kissIn[kissIn.length - 1].at > 8000, 60000, 'no KISS traffic for 8 s');
   const k0 = kissIn.length;
   // 1. a .json file N3LO -> W6ABC, confirmed in the session
   const small = Buffer.from(`${JSON.stringify({ form: 'TEST', rows: Array.from({ length: 30 }, (_, i) => ({ i, t: `row ${i}` })) }, null, 2)}\n`);
@@ -479,7 +481,11 @@ scenario('noack', 'files with KISS connected: only in-session ACK/NACK, zero UI 
   mock.setHear('N3LO', 'W6ABC', true);
   await waitFor(() => A.state.session === 'idle' && !A.state.relayQueue, 90000, 'N3LO to deliver noack-2.json after the path is back');
   check(!!logHas(R1, /^Received file noack-2\.json .*confirmation sent/), 'noack-2.json delivered and confirmed in session on the retry');
-  const frames = kissIn.slice(k0);
+  // From the two file stations, or any ACK/NACK text from anyone (other stations
+  // may still digipeat frames held while these links were on the air).
+  const frames = kissIn.slice(k0).filter((k) => ['N3LO', 'W6ABC'].includes(k.from) || /(N?ACK)/.test(k.text));
+  const others = kissIn.slice(k0).length - frames.length;
+  if (others) out(`   (${others} digipeated frame(s) from other stations meanwhile, not counted)`);
   check(frames.length === 0, `UI frames written to any KISS port during the transfers: ${frames.length}${frames.length ? ` (${frames.map((f) => f.text).join(' | ')})` : ''}`);
 });
 
