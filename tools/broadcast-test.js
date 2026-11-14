@@ -382,9 +382,57 @@ scenario('cq', 'CQ from N3LO goes out as a KISS frame; W6ABC shows it, W6DEF doe
   check(true, 'W6ABC: "CQ from N3LO"');
   const air = airFrom('N3LO', b0);
   check(air.length === 1 && /^N3LO>CQ: $/.test(air[0]), `on the air: ${JSON.stringify(air)}`);
-  check(kissIn.some((k) => k.from === 'N3LO' && k.hex.startsWith('01')), 'KISS type 1 (as today; type 0 comes with commit 5)');
+  const cqHex = (kissIn.filter((k) => k.from === 'N3LO').pop() || {}).hex;
+  check(cqHex === uiFrame('CQ', 'N3LO', '').toString('hex'), `KISS type 0, standard AX.25 (6-character addresses): ${cqHex}`);
   await sleep(1000);
   check(!logHas(R2, /CQ from N3LO/), 'W6DEF (out of range) did not show it');
+});
+
+scenario('cq-via', 'CQ via the Broadcast Vias: type 0, digipeater path W6ABC,W6DEF in the address field', async () => {
+  await ensureOrtoos();
+  await sleep(5000); // a CQ from the same station within 5 s isn't shown again (the "cq" scenario's)
+  let r = await api(A, 'POST', '/api/settings', { broadcastVias: ['W6ABC', 'W6DEF'] });
+  check(r.status === 200, 'Broadcast Vias saved on N3LO: W6ABC, W6DEF');
+  const b0 = bursts.length;
+  const k0 = kissIn.length;
+  r = await api(A, 'POST', '/api/cq');
+  check(r.status === 200 && JSON.stringify(r.json.digis) === '["W6ABC","W6DEF"]', `POST /api/cq -> ${r.status} ${JSON.stringify(r.json)}`);
+  await waitFor(() => logHas(R1, /^CQ from N3LO via W6ABC W6DEF$/), 10000, 'W6ABC to show the CQ with its path');
+  check(true, 'W6ABC: "CQ from N3LO via W6ABC W6DEF"');
+  const sent = kissIn.slice(k0).filter((k) => k.from === 'N3LO');
+  check(sent.length === 1 && sent[0].hex === uiFrame('CQ', 'N3LO', '', { digis: ['W6ABC', 'W6DEF'] }).toString('hex'),
+    `frame = standard AX.25 type 0: ${sent[0] && sent[0].hex}`);
+  check(JSON.stringify(airFrom('N3LO', b0)) === JSON.stringify(['N3LO>CQ,W6ABC,W6DEF: ']), `on the air: ${JSON.stringify(airFrom('N3LO', b0))} (no H bits: nobody has repeated it)`);
+  check(!!logHas(A, /^CQ sent via W6ABC, W6DEF$/), 'N3LO: "CQ sent via W6ABC, W6DEF"');
+  await api(A, 'POST', '/api/settings', { broadcastVias: [] });
+});
+
+scenario('bc-via', 'Broadcast with Via 1 / Via 2: type 0 frames with the path; 7-char call -> type 1, all 7 wide', async () => {
+  await ensureOrtoos();
+  const b0 = bursts.length;
+  let r = await api(A, 'POST', '/api/broadcast', { text: 'via line one\nvia line two', via1: 'W6ABC', via2: 'W6DEF' });
+  check(r.status === 200 && r.json.packets === 2, `POST /api/broadcast via W6ABC, W6DEF -> ${r.status}`);
+  await waitFor(() => R1.logs.filter((l) => l.kind === 'rx' && /^via line (one|two)$/.test(l.text)).length === 2, 10000, 'W6ABC to show 2 lines');
+  const rx = R1.logs.filter((l) => l.kind === 'rx' && /^via line/.test(l.text));
+  check(rx.every((l) => l.peer === 'N3LO' && JSON.stringify(l.digis) === '["W6ABC","W6DEF"]'), `W6ABC shows them from N3LO with digis ${JSON.stringify(rx[0].digis)}`);
+  check(JSON.stringify(airFrom('N3LO', b0)) === JSON.stringify(['N3LO>ALL,W6ABC,W6DEF: via line one', 'N3LO>ALL,W6ABC,W6DEF: via line two']),
+    `on the air: ${JSON.stringify(airFrom('N3LO', b0))}`);
+  check(!!logHas(A, /^Broadcast to ALL: 2 lines = 2 packets via KISS \(unconnected\), via W6ABC, W6DEF$/), 'N3LO: "Broadcast to ALL: … via W6ABC, W6DEF"');
+
+  const k0 = kissIn.length;
+  const b1 = bursts.length;
+  r = await api(A, 'POST', '/api/broadcast', { text: 'wide path', via1: 'KD9ABCD' });
+  check(r.status === 200, `via a 7-character call (KD9ABCD) -> ${r.status} ${r.json && r.json.error ? r.json.error : ''}`);
+  await waitFor(() => logHas(R1, /^wide path$/), 10000, 'W6ABC to show the 7-wide frame');
+  const sent = kissIn.slice(k0).filter((k) => k.from === 'N3LO');
+  check(sent.length === 1 && sent[0].hex === uiFrame('ALL', 'N3LO', 'wide path', { digis: ['KD9ABCD'], type: 1 }).toString('hex'),
+    `type 1, every address 7 wide: ${sent[0] && sent[0].hex.slice(0, 50)}…`);
+  check(JSON.stringify(airFrom('N3LO', b1)) === JSON.stringify(['N3LO>ALL,KD9ABCD: wide path']), 'decodes as N3LO>ALL,KD9ABCD');
+  const wl = logHas(R1, /^wide path$/);
+  check(wl.peer === 'N3LO' && JSON.stringify(wl.digis) === '["KD9ABCD"]', `W6ABC decodes it: from ${wl.peer} via ${JSON.stringify(wl.digis)}`);
+
+  r = await api(A, 'POST', '/api/broadcast', { text: 'me', via1: 'N3LO' });
+  check(r.status === 400 && /own callsign/.test(r.json.error), `own call as Via -> ${r.status} "${r.json.error}"`);
 });
 
 scenario('broadcast', '3-line unconnected Broadcast from W6DEF reaches W6ABC and N3LO-5, line by line', async () => {
@@ -429,6 +477,93 @@ scenario('noack', 'files with KISS connected: only in-session ACK/NACK, zero UI 
   check(frames.length === 0, `UI frames written to any KISS port during the transfers: ${frames.length}${frames.length ? ` (${frames.map((f) => f.text).join(' | ')})` : ''}`);
 });
 
+// ---- VARA FM: frames must stay byte-for-byte what they were ----
+//
+// A fake VARA FM (command port answering "VERSION VARA FM v4.4.0", a data
+// port, and a KISS port that records what Ortoo writes) and one Ortoo on it.
+// GOLDEN = the bytes Ortoo wrote before the VardeFM KISS changes (recorded
+// with server.js at 4dc83f2).
+const VARA = { call: 'V0ARA', port: 8560, http: 3186, kissPort: 8562 };
+const GOLDEN = {
+  cq: "{\"status\":200,\"kiss\":[\"c00186a2404040404060ac6082a48240406103f0c0\"],\"cmd\":[]}",
+  cqVia: "{\"status\":200,\"kiss\":[],\"cmd\":[\"CQFRAME V0ARA W6ABC W6DEF\"]}",
+  bcVia: "{\"status\":200,\"kiss\":[\"c00082989840404060ac6082a4824060ae6c8284864060ae6c888a8c406303f06c696e65206f6e65c0\",\"c00082989840404060ac6082a4824060ae6c8284864060ae6c888a8c406303f06c696e652074776fc0\"],\"cmd\":[]}",
+  bcPlain: "{\"status\":200,\"kiss\":[\"c00082989840404060ac6082a482406103f0706c61696e2062726f616463617374c0\"],\"cmd\":[]}",
+  bc7: "{\"status\":400,\"error\":\"\\\"KD9ABCD\\\" is not usable as an AX.25 callsign (max 6 characters + SSID 0-15)\",\"kiss\":[],\"cmd\":[]}",
+};
+
+function fakeVara() {
+  const fake = { cmdLines: [], kissFrames: [], servers: [] };
+  const srv = (port, onConn) => { const s = net.createServer(onConn).listen(port, '127.0.0.1'); fake.servers.push(s); };
+  srv(VARA.port, (sock) => {
+    let buf = '';
+    sock.setEncoding('latin1');
+    sock.on('error', () => {});
+    sock.on('data', (d) => {
+      buf += d;
+      let i;
+      while ((i = buf.search(/[\r\n]/)) !== -1) {
+        const l = buf.slice(0, i).trim();
+        buf = buf.slice(i + 1);
+        if (!l) continue;
+        fake.cmdLines.push(l);
+        sock.write('OK\r');
+        if (/^VERSION$/i.test(l)) sock.write('VERSION VARA FM v4.4.0\r');
+      }
+    });
+  });
+  srv(VARA.port + 1, (sock) => sock.on('error', () => {}));
+  srv(VARA.kissPort, (sock) => {
+    let buf = Buffer.alloc(0);
+    sock.on('error', () => {});
+    sock.on('data', (d) => {
+      buf = Buffer.concat([buf, d]);
+      let end;
+      while ((end = buf.indexOf(0xc0, 1)) !== -1) {
+        const body = buf.subarray(buf[0] === 0xc0 ? 1 : 0, end);
+        buf = buf.subarray(end);
+        if (body.length) fake.kissFrames.push(kissEncode(kissUnescape(body)).toString('hex'));
+      }
+    });
+  });
+  fake.stop = () => fake.servers.forEach((s) => s.close());
+  return fake;
+}
+
+scenario('vara-same', 'VARA FM: CQ, CQ via, Broadcast via, Broadcast, 7-char Via: same bytes as before', async () => {
+  const fake = fakeVara();
+  startOrtoo(VARA);
+  try {
+    await waitFor(() => VARA.state && VARA.state.vara === 'online' && VARA.state.kiss === 'online', 20000, 'V0ARA online with KISS');
+    check(VARA.state.modem.name === 'VARA FM', `modem ${VARA.state.modem.label}`);
+    const got = {};
+    const take = async (key, fn, n = 1) => {
+      const f0 = fake.kissFrames.length;
+      const c0 = fake.cmdLines.length;
+      const r = await fn();
+      await sleep(500);
+      const frames = fake.kissFrames.slice(f0);
+      const cqframes = fake.cmdLines.slice(c0).filter((l) => /^CQFRAME/.test(l));
+      got[key] = JSON.stringify({ status: r.status, error: (r.json && r.json.error) || undefined, kiss: frames, cmd: cqframes });
+      if (frames.length + cqframes.length < n && r.status === 200) throw new Error(`${key}: nothing written`);
+    };
+    await take('cq', () => api(VARA, 'POST', '/api/cq'));
+    await api(VARA, 'POST', '/api/settings', { broadcastVias: ['W6ABC', 'W6DEF'] });
+    await take('cqVia', () => api(VARA, 'POST', '/api/cq'));
+    await api(VARA, 'POST', '/api/settings', { broadcastVias: [] });
+    await take('bcVia', () => api(VARA, 'POST', '/api/broadcast', { text: 'line one\nline two', via1: 'W6ABC', via2: 'W6DEF-1' }), 2);
+    await take('bcPlain', () => api(VARA, 'POST', '/api/broadcast', { text: 'plain broadcast' }));
+    await take('bc7', () => api(VARA, 'POST', '/api/broadcast', { text: 'seven', via1: 'KD9ABCD' }), 0);
+    for (const k of Object.keys(GOLDEN)) {
+      if (GOLDEN[k].startsWith('GOLDEN_')) { out(`   GOLDEN ${k}: ${got[k]}`); check(false, `${k}: no golden value recorded yet`); continue; }
+      check(got[k] === GOLDEN[k], `${k}: ${got[k] === GOLDEN[k] ? 'same as before' : `CHANGED\n        was ${GOLDEN[k]}\n        now ${got[k]}`}`);
+    }
+  } finally {
+    if (VARA.proc) VARA.proc.kill();
+    fake.stop();
+  }
+});
+
 scenario('stock', 'VardeFM without a KISS port: CQ and Broadcast refused, one line, then quiet', async () => {
   await ensureOrtoos();
   const st = STOCK;
@@ -464,7 +599,7 @@ let finished = false;
     results.push({ name: sc.name, title: sc.title, ok: checks.length > 0 && checks.every((c) => c.ok), secs: Math.round((Date.now() - s0) / 1000) });
   }
   finished = true;
-  for (const st of ORTOOS) if (st.proc) st.proc.kill();
+  for (const st of [...ORTOOS, VARA]) if (st.proc) st.proc.kill();
   await sleep(500);
   fs.writeFileSync(path.join(workdir, 'mock-net.log'), `${mockLog.join('\n')}\n`);
   mock.stop();

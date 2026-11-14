@@ -92,12 +92,19 @@ function storeForward() {
 
 // Via 1 / Via 2 (Broadcast and Connect dialogs) follow caps().via: disabled
 // and cleared on a modem without Via (VardeFM), enabled while no modem has
-// been detected yet. On VardeFM files are relayed with Send File → Via.
+// been detected yet. On VardeFM files are relayed with Send File → Via, and
+// the Broadcast Vias (digipeaters for Broadcast and CQ) work while its KISS
+// port is up.
+function broadcastViaOk() {
+  const c = caps();
+  return c.via || (c.kiss === 'probe' && state.kiss === 'online');
+}
 function applyViaCaps() {
-  const ok = caps().via;
-  const fields = [['bc-via1', notAvailable()], ['bc-via2', notAvailable()],
-    ['via1', connectViaNote()], ['via2', connectViaNote()]];
-  for (const [id, why] of fields) {
+  const c = caps();
+  const bcWhy = c.kiss === 'probe' ? noKissNote(c) : notAvailable();
+  const fields = [['bc-via1', bcWhy, broadcastViaOk()], ['bc-via2', bcWhy, broadcastViaOk()],
+    ['via1', connectViaNote(), c.via], ['via2', connectViaNote(), c.via]];
+  for (const [id, why, ok] of fields) {
     const input = $(id);
     input.disabled = !ok;
     if (!ok) input.value = '';
@@ -860,7 +867,7 @@ $('form-broadcast').addEventListener('submit', async (e) => {
   e.preventDefault();
   const via1 = $('bc-via1').value.trim().toUpperCase();
   const via2 = $('bc-via2').value.trim().toUpperCase();
-  if (caps().via) saveBroadcastVias(); // disabled (emptied) fields must not wipe the saved Vias
+  if (broadcastViaOk()) saveBroadcastVias(); // disabled (emptied) fields must not wipe the saved Vias
   try {
     await api('/api/broadcast', { text: $('bc-text').value, via1, via2 });
     $('bc-text').value = '';

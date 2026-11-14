@@ -2007,10 +2007,20 @@ function encodeUI(dest, src, info, digis = [], width = 6) {
   return Buffer.concat([
     ax25Address(dest, { last: false, command: false, width }),
     ax25Address(src, { last: digis.length === 0, command: false, width }),
-    ...digis.map((d, i) => ax25Address(d, { last: i === digis.length - 1, command: false, width: 6 })),
+    ...digis.map((d, i) => ax25Address(d, { last: i === digis.length - 1, command: false, width })),
     Buffer.from([0x03, 0xf0]),
     info,
   ]);
+}
+
+// VardeFM (KISS port of the unproto-kiss fork): standard AX.25, KISS type 0
+// with 6-character addresses, when every address fits; otherwise VarAC's
+// type 1 with every address 7 characters wide. VARA FM keeps its own forms
+// (type 1 CQ without digis, type 0 broadcasts).
+const FITS_6 = /^[A-Z0-9]{1,6}(-\d{1,2})?$/i;
+function vardeUiFrame(dest, src, info, digis = []) {
+  const wide = ![dest, src, ...digis].every((c) => FITS_6.test(c));
+  return kissFrame(encodeUI(dest, src, info, digis, wide ? 7 : 6), wide ? 1 : 0);
 }
 
 function kissFrame(ax25, type = 0) {
@@ -2477,6 +2487,23 @@ const routes = {
       return sendJson(res, 200, { ok: true, via: 'cqframe', digis: cqVias });
     }
 
+    // VardeFM: the KISS port is up (kissUsable() above). The Broadcast Vias
+    // are the CQ's digipeater path, as with CQFRAME on VARA FM.
+    if (kissProbe()) {
+      const vias = cleanVias(settings.broadcastVias);
+      let frame;
+      try {
+        frame = vardeUiFrame('CQ', settings.callsign, Buffer.alloc(0), vias);
+      } catch (err) {
+        return sendJson(res, 400, { error: err.message });
+      }
+      debug(`KISS > CQ${vias.length ? ` via ${vias.join(',')}` : ''} ${frame.length} bytes: ${frame.toString('hex')}`);
+      kissSock.write(frame);
+      if (vias.length) addLog('sys', `CQ sent via ${vias.join(', ')}`);
+      addLog('tx', `CQ DE ${settings.callsign}`, { peer: null, via: 'cqframe', digis: vias.length ? vias : undefined });
+      return sendJson(res, 200, { ok: true, via: 'kiss', digis: vias });
+    }
+
     if (kissReady()) {
       let frame;
       try {
@@ -2537,7 +2564,12 @@ const routes = {
       })));
       let frames;
       try {
-        frames = wire.map((w) => kissFrame(encodeUI('ALL', settings.callsign, Buffer.from(w.text, 'utf8'), vias)));
+        if (kissProbe() && vias.includes(myCall())) {
+          throw new Error('Your own callsign can\'t be a Via');
+        }
+        frames = wire.map((w) => (kissProbe()
+          ? vardeUiFrame('ALL', settings.callsign, Buffer.from(w.text, 'utf8'), vias)
+          : kissFrame(encodeUI('ALL', settings.callsign, Buffer.from(w.text, 'utf8'), vias))));
       } catch (err) {
         return sendJson(res, 400, { error: err.message });
       }
@@ -2548,8 +2580,9 @@ const routes = {
         debug(`KISS > ${fr.length} bytes: ${fr.toString('hex')}`);
         kissSock.write(fr);
       });
-      addLog('sys', `Broadcast to ALL: ${summary} via KISS (unconnected)`);
-      addLog('tx', lines.join('\n'), { peer: null, via: 'broadcast' });
+      const viaText = kissProbe() && vias.length ? `, via ${vias.join(', ')}` : '';
+      addLog('sys', `Broadcast to ALL: ${summary} via KISS (unconnected)${viaText}`);
+      addLog('tx', lines.join('\n'), { peer: null, via: 'broadcast', digis: viaText ? vias : undefined });
       return sendJson(res, 200, { ok: true, lines: lines.length, packets: contentCount, via: 'kiss' });
     }
 
