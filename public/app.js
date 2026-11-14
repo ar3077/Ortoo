@@ -63,7 +63,7 @@ function statusText() {
     case 'connecting': return `${me} calling ${state.peer}…`;
     case 'connected': return `Connected  ${me} ⇄ ${state.peer}`;
     case 'disconnecting': return `Disconnecting from ${state.peer}…`;
-    default: return `${state.modem && state.modem.name !== 'VARA FM' ? state.modem.name : settings.varaMode || 'VARA FM'}`
+    default: return `${state.modem ? state.modem.label : 'Modem'}`
       + `  ·  ${me}  ·  Listening${settings.listen === false ? ' off' : ''}`;
   }
 }
@@ -696,7 +696,6 @@ function openChatSetup() {
   f.listen.checked = settings.listen !== false;
   f.downloadDir.value = settings.downloadDir || 'C:\\VARA FM';
   f.autoDisconnectAfterFile.checked = !!settings.autoDisconnectAfterFile;
-  f.varaMode.value = settings.varaMode || 'VARA FM';
   f.modem.value = settings.modem || 'auto';
   f.kissHost.value = settings.kissHost || 'localhost';
   f.kissPort.value = settings.kissPort || 8100;
@@ -719,7 +718,6 @@ $('form-settings').addEventListener('submit', async (e) => {
       listen: f.listen.checked,
       downloadDir: f.downloadDir.value,
       autoDisconnectAfterFile: f.autoDisconnectAfterFile.checked,
-      varaMode: f.varaMode.value,
       modem: f.modem.value,
       kissHost: f.kissHost.value,
       kissPort: Number(f.kissPort.value),

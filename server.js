@@ -33,7 +33,6 @@ const DEFAULT_SETTINGS = {
   varaDataPort: 8301,
   httpPort: 3000,
   listen: true,
-  varaMode: 'VARA FM',
   modem: 'auto',          // auto (detect with VERSION) | VARA FM | VardeFM
   kissHost: 'localhost',
   kissPort: 8100,
@@ -78,7 +77,6 @@ try {
   console.warn(`[settings] could not read settings.default.json (${err.message}); using built-in display defaults`);
 }
 
-const VARA_MODES = ['VARA HF', 'VARA FM', 'VARA SAT'];
 // Settings → Modem. "auto" detects the modem from its VERSION reply at connect.
 const MODEM_CHOICES = ['auto', 'VARA FM', 'VardeFM'];
 // What each modem's host interface supports. VardeFM has no KISS port, answers
@@ -135,6 +133,7 @@ function loadSettings() {
     s.broadcastVias = cleanVias(s.broadcastVias);
     if (!MODEM_CHOICES.includes(s.modem)) s.modem = 'auto';
     if (!Object.hasOwn(MODEM_CAPS, s.lastModem)) s.lastModem = null;
+    delete s.varaMode; // old setting (status bar label); the modem's VERSION string replaces it
     return s;
   } catch (err) {
     if (err.code !== 'ENOENT') console.warn(`[settings] could not read ${SETTINGS_PATH}: ${err.message}`);
@@ -2615,10 +2614,6 @@ const routes = {
     if (body.autoDisconnectAfterFile !== undefined) next.autoDisconnectAfterFile = Boolean(body.autoDisconnectAfterFile);
     if (body.saveLog !== undefined) next.saveLog = Boolean(body.saveLog);
     if (body.relayFiles !== undefined) next.relayFiles = Boolean(body.relayFiles);
-    if (body.varaMode !== undefined) {
-      if (!VARA_MODES.includes(body.varaMode)) return sendJson(res, 400, { error: 'Invalid VARA mode' });
-      next.varaMode = body.varaMode;
-    }
     if (body.modem !== undefined) {
       if (!MODEM_CHOICES.includes(body.modem)) return sendJson(res, 400, { error: 'Invalid modem' });
       next.modem = body.modem;
@@ -2874,7 +2869,7 @@ function onListening(port) {
   debug(`http: listening on 127.0.0.1:${port}${port !== HTTP_PORT ? ` (port ${HTTP_PORT} was busy)` : ''}`);
   debug(`settings: ${SETTINGS_PATH}`);
   debug(`VARA: host=${settings.varaHost} cmdPort=${settings.varaCmdPort} dataPort=${settings.varaDataPort} `
-    + `mode=${settings.varaMode} callsign=${settings.callsign}`);
+    + `callsign=${settings.callsign}`);
   debug(`debug log: ${DEBUG_LOG}`);
   writeLogHeader(); // before any connection messages reach the log file
   // KISS is started (or not) after modem detection: see finishDetection().
