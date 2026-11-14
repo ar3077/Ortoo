@@ -697,7 +697,7 @@ function openChatSetup() {
   f.downloadDir.value = settings.downloadDir || 'C:\\VARA FM';
   f.autoDisconnectAfterFile.checked = !!settings.autoDisconnectAfterFile;
   f.modem.value = settings.modem || 'auto';
-  f.kissHost.value = settings.kissHost || 'localhost';
+  f.kissHost.value = settings.kissHost || '127.0.0.1';
   f.kissPort.value = settings.kissPort || 8100;
   f.saveLog.checked = settings.saveLog !== false;
   f.relayFiles.checked = settings.relayFiles !== false;

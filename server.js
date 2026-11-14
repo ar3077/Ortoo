@@ -34,7 +34,7 @@ const DEFAULT_SETTINGS = {
   httpPort: 3000,
   listen: true,
   modem: 'auto',          // auto (detect with VERSION) | VARA FM | VardeFM
-  kissHost: 'localhost',
+  kissHost: '127.0.0.1',
   kissPort: 8100,
   saveLog: true,
   autoDisconnectAfterFile: false,
@@ -2145,7 +2145,7 @@ function connectKiss() {
   if (kissSock) { kissSock.removeAllListeners(); kissSock.on('error', () => {}); kissSock.destroy(); kissSock = null; }
   kissBuf = Buffer.alloc(0);
 
-  const host = settings.kissHost === 'localhost' ? '127.0.0.1' : settings.kissHost; // VARA listens on IPv4
+  const host = settings.kissHost === 'localhost' ? '127.0.0.1' : settings.kissHost; // the modem listens on IPv4 only; Node resolves localhost to ::1 first
   const port = settings.kissPort;
   setState({ kiss: 'connecting' });
   debug(`KISS: connecting to ${host}:${port}…`);
@@ -2618,7 +2618,7 @@ const routes = {
       if (!MODEM_CHOICES.includes(body.modem)) return sendJson(res, 400, { error: 'Invalid modem' });
       next.modem = body.modem;
     }
-    if (body.kissHost !== undefined) next.kissHost = String(body.kissHost).trim() || 'localhost';
+    if (body.kissHost !== undefined) next.kissHost = String(body.kissHost).trim() || '127.0.0.1';
     if (body.kissPort !== undefined) {
       const n = Number(body.kissPort);
       if (!Number.isInteger(n) || n < 1 || n > 65535) return sendJson(res, 400, { error: 'Invalid KISS port' });
