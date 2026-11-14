@@ -52,7 +52,7 @@ const mock = startMockNet({
   control: 0,
   rate: 4000,
   airScale: AIR_SCALE,
-  stations: { ...Object.fromEntries(STATIONS.map((s) => [s.call, s.port])), K0STK: 8540 }, // K0STK hears nobody
+  stations: { ...Object.fromEntries(STATIONS.map((s) => [s.call, s.port])), K0STK: 8540, 'W6ABC~2': 8550 }, // K0STK and W6ABC~2 hear nobody (until relay-twins)
   hear: [[A.call, R1.call], [R1.call, R2.call], [R2.call, B.call]],
 }, { quiet: true });
 mock.events.on('log', (l) => mockLog.push(l));
@@ -278,7 +278,9 @@ scenario('mock-queue', 'more than 64 frames waiting: the oldest are dropped', as
 const TIME_SCALE = 1 / 60; // relay retries after 2 s instead of 2 min
 // A station whose KISS port doesn't answer: like stock VardeFM (no KISS port).
 const STOCK = { call: 'K0STK', port: 8540, http: 3185, kissPort: 8549 };
-const ORTOOS = [...STATIONS, STOCK];
+// A second station called W6ABC (relay-twins); its mock name is W6ABC~2.
+const TWIN = { call: 'W6ABC~2', callsign: 'W6ABC', port: 8550, http: 3187 };
+const ORTOOS = [...STATIONS, STOCK, TWIN];
 
 function startOrtoo(st) {
   st.dir = path.join(workdir, st.call);
@@ -286,7 +288,7 @@ function startOrtoo(st) {
   fs.mkdirSync(st.files, { recursive: true });
   st.settingsPath = path.join(st.dir, 'settings.json');
   fs.writeFileSync(st.settingsPath, JSON.stringify({
-    callsign: st.call, varaHost: '127.0.0.1', varaCmdPort: st.port, varaDataPort: st.port + 1,
+    callsign: st.callsign || st.call, varaHost: '127.0.0.1', varaCmdPort: st.port, varaDataPort: st.port + 1,
     httpPort: st.http, listen: true, modem: 'auto', saveLog: false, autoDisconnectAfterFile: false,
     downloadDir: st.files, relayFiles: true,
     kissHost: '127.0.0.1', kissPort: st.kissPort || kissPortOf(st), // never 8100
@@ -523,6 +525,154 @@ scenario('own-repeat', 'own frame heard back through a digipeater: "Broadcast re
   check(true, '"CQ repeated by W6ABC" for a repeated CQ');
   check(!logHas(A, /^CQ from N3LO/), 'own CQ not shown as "CQ from N3LO"');
   kr1.close();
+});
+
+// ---- Relay broadcasts (digipeating) ----
+
+const runId = Date.now().toString(36).slice(-4); // unique texts: the receiver dedupe keeps keys 60 s
+const textFrom = (st, b0, re) => airFrom(st, b0).filter((t) => re.test(t));
+const rxCount = (st, text) => st.logs.filter((l) => l.kind === 'rx' && l.text === text).length;
+
+scenario('relay-cq', 'CQ via W6ABC,W6DEF: each repeats once after 1-3 s, H bits set in turn; N3LO-5 hears it', async () => {
+  await ensureOrtoos();
+  await sleep(5000); // a CQ from the same station within 5 s isn't shown again
+  await api(A, 'POST', '/api/settings', { broadcastVias: ['W6ABC', 'W6DEF'] });
+  const b0 = bursts.length;
+  const k0 = kissIn.length;
+  const r = await api(A, 'POST', '/api/cq');
+  check(r.status === 200, `N3LO: POST /api/cq via W6ABC, W6DEF -> ${r.status}`);
+  await waitFor(() => logHas(B, /^CQ from N3LO via W6ABC W6DEF$/), 20000, 'N3LO-5 to show the CQ');
+  check(true, 'N3LO-5 (two hops away): "CQ from N3LO via W6ABC W6DEF"');
+  await sleep(6000); // anything more would be a loop
+  const air = bursts.slice(b0).flatMap((b) => b.frames.map((f) => `${b.from}: ${f.text}`)).filter((t) => /N3LO>CQ/.test(t));
+  check(JSON.stringify(air) === JSON.stringify(['N3LO: N3LO>CQ,W6ABC,W6DEF: ', 'W6ABC: N3LO>CQ,W6ABC*,W6DEF: ', 'W6DEF: N3LO>CQ,W6ABC*,W6DEF*: ']),
+    `on the air, in order, nothing more after 6 s: ${JSON.stringify(air)}`);
+  const firstAir = bursts.slice(b0).find((b) => b.from === 'N3LO');
+  const relayIn = kissIn.slice(k0).find((k) => k.from === 'W6ABC');
+  const delay = relayIn.at - firstAir.at;
+  check(delay >= 1000 && delay <= 3300, `W6ABC wrote its copy ${delay} ms after hearing it (1-3 s)`);
+  check(relayIn.hex === withH(uiFrame('CQ', 'N3LO', '', { digis: ['W6ABC', 'W6DEF'] }), [0]).toString('hex'), 'W6ABC\'s copy is the frame byte for byte with its H bit set');
+  check(!!logHas(R1, /^Repeated CQ from N3LO$/), 'W6ABC: "Repeated CQ from N3LO"');
+  check(!!logHas(A, /^CQ repeated by W6ABC$/), 'N3LO: "CQ repeated by W6ABC"');
+  await api(A, 'POST', '/api/settings', { broadcastVias: [] });
+});
+
+scenario('relay-10', '10-line broadcast via W6ABC,W6DEF: N3LO-5 gets all 10 once, in order, byte-identical text', async () => {
+  await ensureOrtoos();
+  const lines = Array.from({ length: 10 }, (_, i) => `R${runId} line ${String(i + 1).padStart(2, '0')} of the relay test`);
+  const b0 = bursts.length;
+  const r = await api(A, 'POST', '/api/broadcast', { text: lines.join('\n'), via1: 'W6ABC', via2: 'W6DEF' });
+  check(r.status === 200 && r.json.packets === 10, `N3LO: 10 lines via W6ABC, W6DEF -> ${r.status}`);
+  await waitFor(() => lines.every((t) => rxCount(B, t) >= 1), 90000, 'N3LO-5 to show all 10 lines');
+  await sleep(6000);
+  const got = B.logs.filter((l) => l.kind === 'rx' && lines.includes(l.text));
+  check(JSON.stringify(got.map((l) => l.text)) === JSON.stringify(lines), 'N3LO-5 shows the 10 lines once each, in order');
+  check(got.every((l) => l.peer === 'N3LO' && JSON.stringify(l.digis) === '["W6ABC","W6DEF"]'), 'from N3LO via W6ABC, W6DEF');
+  check(lines.every((t) => rxCount(R1, t) === 1) && lines.every((t) => rxCount(R2, t) === 1), 'W6ABC and W6DEF show each line once (repeats heard back are dropped)');
+  const byW6DEF = textFrom('W6DEF', b0, new RegExp(`R${runId}`));
+  check(JSON.stringify(byW6DEF) === JSON.stringify(lines.map((t) => `N3LO>ALL,W6ABC*,W6DEF*: ${t}`)), 'W6DEF repeated all 10, in order, both H bits set');
+  check(textFrom('W6ABC', b0, new RegExp(`R${runId}`)).length === 10 && textFrom('N3LO-5', b0, /./).length === 0, 'W6ABC repeated each once; N3LO-5 (not in the path) none');
+  const batches = R1.logs.filter((l) => /^Repeated broadcast from N3LO/.test(l.text)).map((l) => l.text);
+  check(batches.length >= 1, `W6ABC's display: ${JSON.stringify(batches)}`);
+});
+
+scenario('relay-off', 'Relay broadcasts off at W6ABC: shown there, not repeated', async () => {
+  await ensureOrtoos();
+  let r = await api(R1, 'POST', '/api/settings', { relayBroadcasts: false });
+  check(r.status === 200, 'W6ABC: Relay broadcasts off');
+  const text = `R${runId} relay off`;
+  r = await api(A, 'POST', '/api/broadcast', { text, via1: 'W6ABC', via2: 'W6DEF' });
+  await waitFor(() => rxCount(R1, text) === 1, 10000, 'W6ABC to show it');
+  await sleep(5000);
+  check(rxCount(R2, text) === 0, 'W6DEF did not get it');
+  check(/relay: not repeated \(Relay broadcasts is off\): N3LO>ALL,W6ABC,W6DEF "R\w+ relay off"/.test(debugLog(R1)), 'W6ABC debug: not repeated (Relay broadcasts is off)');
+  r = await api(R1, 'POST', '/api/settings', { relayBroadcasts: true });
+  const saved = JSON.parse(fs.readFileSync(R1.settingsPath, 'utf8'));
+  check(r.status === 200 && saved.relayBroadcasts === true, 'back on, saved in its settings.json');
+});
+
+scenario('relay-session', 'a session starts while a repeat waits: dropped, not sent after the session either', async () => {
+  await ensureOrtoos();
+  const text = `R${runId} session`;
+  const b0 = bursts.length;
+  await api(A, 'POST', '/api/broadcast', { text, via1: 'W6ABC', via2: 'W6DEF' });
+  await waitFor(() => rxCount(R1, text) === 1, 10000, 'W6ABC to show it');
+  const r = await api(R1, 'POST', '/api/connect', { callsign: 'W6DEF' });
+  check(r.status === 200, `W6ABC calls W6DEF at once -> ${r.status}`);
+  await waitFor(() => R1.state.session === 'connected', 10000, 'W6ABC-W6DEF link');
+  await sleep(3000);
+  await api(R1, 'POST', '/api/disconnect', {});
+  await waitFor(() => R1.state.session === 'idle' && R2.state.session === 'idle', 15000, 'link down');
+  await sleep(5000);
+  check(textFrom('W6ABC', b0, new RegExp(text)).length === 0 && rxCount(R2, text) === 0, 'never repeated: not during the session, not after it');
+  check(new RegExp(`relay: dropped N3LO>ALL,W6ABC,W6DEF "${text}": a session started`).test(debugLog(R1)), 'W6ABC debug: "relay: dropped … a session started"');
+});
+
+scenario('relay-cancel', 'a copy with our slot already used arrives while ours waits: ours is cancelled', async () => {
+  await ensureOrtoos();
+  const ka = await kissClient(A); // stands in for K1XYZ and for another "W6ABC", both heard by W6ABC
+  const text = `R${runId} cancel`;
+  const k0 = kissIn.length;
+  const orig = uiFrame('ALL', 'K1XYZ', text, { digis: ['W6ABC'] });
+  ka.send(orig);
+  await waitFor(() => rxCount(R1, text) === 1, 10000, 'W6ABC to show it');
+  ka.send(withH(orig, [0]));
+  await sleep(5000);
+  check(!kissIn.slice(k0).some((k) => k.from === 'W6ABC'), 'W6ABC wrote nothing to its KISS port');
+  check(new RegExp(`relay: cancelled K1XYZ>ALL,W6ABC\\* "${text}", key \\w+: already repeated by W6ABC`).test(debugLog(R1)), 'W6ABC debug: "relay: cancelled … already repeated by W6ABC"');
+  check(rxCount(R1, text) === 1, 'and shows it once');
+  ka.close();
+});
+
+scenario('relay-twins', 'two stations named W6ABC: W6DEF shows each line once (both may repeat)', async () => {
+  await ensureOrtoos();
+  for (const [a, b] of [['N3LO', 'W6ABC~2'], ['W6ABC~2', 'W6DEF'], ['W6ABC', 'W6ABC~2']]) mock.setHear(a, b, true);
+  let cancels = 0;
+  let both = 0;
+  for (let i = 1; i <= 3; i++) {
+    const text = `R${runId} twin ${i}`;
+    const b0 = bursts.length;
+    await api(A, 'POST', '/api/broadcast', { text, via1: 'W6ABC' });
+    await waitFor(() => rxCount(R2, text) === 1, 15000, `W6DEF to show twin ${i}`);
+    await sleep(5000);
+    const reps = textFrom('W6ABC', b0, new RegExp(text)).length + textFrom('W6ABC~2', b0, new RegExp(text)).length;
+    const c = (`${debugLog(R1)}${debugLog(TWIN)}`.match(new RegExp(`relay: cancelled N3LO>ALL,W6ABC\\* "${text}"`, 'g')) || []).length;
+    cancels += c;
+    if (reps === 2) both++;
+    check(rxCount(R2, text) === 1 && reps >= 1 && reps <= 2, `twin ${i}: W6DEF shows it once; repeated ${reps} time(s), ${c} cancel(s)`);
+  }
+  check(true, `over 3 broadcasts: ${cancels} cancelled, ${both} repeated by both (a cancel needs the delays 1+ s apart, so both usually repeat; receivers drop the second copy)`);
+  for (const [a, b] of [['N3LO', 'W6ABC~2'], ['W6ABC~2', 'W6DEF'], ['W6ABC', 'W6ABC~2']]) mock.setHear(a, b, false);
+});
+
+scenario('kiss-restart', 'W6ABC\'s KISS port closes mid-net and comes back: one line each way, CQ off/on, held repeat sent once', async () => {
+  await ensureOrtoos();
+  const l0 = R1.logs.length;
+  const b0 = bursts.length;
+  const text = `R${runId} restart`;
+  await api(A, 'POST', '/api/broadcast', { text, via1: 'W6ABC', via2: 'W6DEF' });
+  await waitFor(() => rxCount(R1, text) === 1, 10000, 'W6ABC to show it (its repeat now waits 1-3 s)');
+  mock.setKiss('W6ABC', false);
+  const downAt = Date.now();
+  await waitFor(() => R1.state.kiss !== 'online', 5000, 'W6ABC to see its KISS port gone');
+  let r = await api(R1, 'POST', '/api/cq');
+  check(r.status === 409 && /no KISS port answering/.test(r.json.error), `KISS down: CQ -> ${r.status} "${r.json.error}"`);
+  r = await api(R1, 'POST', '/api/broadcast', { text: 'while down' });
+  check(r.status === 409, `KISS down: Broadcast -> ${r.status}`);
+  await sleep(4000);
+  check(/relay: KISS port down; 1 frame\(s\) held until it is back/.test(debugLog(R1)), 'W6ABC debug: the waiting repeat is held');
+  mock.setKiss('W6ABC', true);
+  const upAt = Date.now();
+  await waitFor(() => R1.state.kiss === 'online', 15000, 'W6ABC to reconnect');
+  check(Date.now() - upAt <= 11000, `reconnected ${((Date.now() - upAt) / 1000).toFixed(1)} s after the port came back (${((Date.now() - downAt) / 1000).toFixed(1)} s after it closed)`);
+  await waitFor(() => rxCount(R2, text) >= 1, 15000, 'W6DEF to get the held repeat');
+  await sleep(5000);
+  const lines = R1.logs.slice(l0).filter((l) => l.kind === 'sys' && /KISS port/.test(l.text)).map((l) => l.text);
+  check(lines.length === 2 && /^VardeFM KISS port 127\.0\.0\.1:8512 closed: CQ and unconnected Broadcast off until it is back$/.test(lines[0])
+    && /^VardeFM KISS port 127\.0\.0\.1:8512 connected: CQ and unconnected Broadcast available$/.test(lines[1]), `display: ${JSON.stringify(lines)}`);
+  check(textFrom('W6ABC', b0, new RegExp(text)).length === 1 && rxCount(R2, text) === 1, 'the held repeat went out once, W6DEF shows it once');
+  r = await api(R1, 'POST', '/api/cq');
+  check(r.status === 200, `KISS back: CQ -> ${r.status}`);
 });
 
 // ---- VARA FM: frames must stay byte-for-byte what they were ----

@@ -715,6 +715,7 @@ function openChatSetup() {
   f.kissPort.value = settings.kissPort || 8100;
   f.saveLog.checked = settings.saveLog !== false;
   f.relayFiles.checked = settings.relayFiles !== false;
+  f.relayBroadcasts.checked = settings.relayBroadcasts !== false;
   updateLogPath();
   $('settings-error').hidden = true;
   ui.dlgSettings.showModal();
@@ -737,6 +738,7 @@ $('form-settings').addEventListener('submit', async (e) => {
       kissPort: Number(f.kissPort.value),
       saveLog: f.saveLog.checked,
       relayFiles: f.relayFiles.checked,
+      relayBroadcasts: f.relayBroadcasts.checked,
     });
     ui.dlgSettings.close();
   } catch (err) {

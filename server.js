@@ -59,6 +59,10 @@ const DEFAULT_SETTINGS = {
   // envelope naming us as the next relay) and deliver them later. Default
   // from settings.default.json.
   relayFiles: true,
+  // VardeFM: repeat CQs and unconnected broadcasts whose next unused Via is
+  // this station (digipeating, see "Relay broadcasts"). Default from
+  // settings.default.json.
+  relayBroadcasts: true,
   // Last modem that answered VERSION ('VARA FM' | 'VardeFM'); with Modem = Auto
   // it picks the wording of connection errors while the modem is down.
   lastModem: null,
@@ -67,7 +71,7 @@ const DEFAULT_SETTINGS = {
 // One source of truth for the default look (and relaying): settings.default.json
 // (what new installs start with). deliveriesWidthPct is not taken from it:
 // null here is what lets the client convert an older pixel width once.
-const DEFAULT_LOOK_KEYS = { fontSize: 'number', colorTheme: 'string', customBg: 'string', customText: 'string', showDeliveries: 'boolean', relayFiles: 'boolean' };
+const DEFAULT_LOOK_KEYS = { fontSize: 'number', colorTheme: 'string', customBg: 'string', customText: 'string', showDeliveries: 'boolean', relayFiles: 'boolean', relayBroadcasts: 'boolean' };
 try {
   const file = JSON.parse(fs.readFileSync(path.join(__dirname, 'settings.default.json'), 'utf8'));
   for (const [k, type] of Object.entries(DEFAULT_LOOK_KEYS)) {
@@ -105,7 +109,7 @@ const DISPLAY_KEYS = ['fontSize', 'colorTheme', 'customBg', 'customText'];
 // Defined here (not with the HTTP routes) because loadSettings() uses it at startup.
 const CALLSIGN_RE =/^[A-Z0-9]{3,7}(-\d{1,2})?$/i;
 // Settings saved without touching the modem (no MYCALL/LISTEN resend, no "Settings saved" line).
-const QUIET_KEYS = [...DISPLAY_KEYS, 'broadcastVias', 'showDeliveries', 'deliveriesWidthPct', 'relayFiles'];
+const QUIET_KEYS = [...DISPLAY_KEYS, 'broadcastVias', 'showDeliveries', 'deliveriesWidthPct', 'relayFiles', 'relayBroadcasts'];
 const DELIVERIES_WIDTH_PCT = { min: 15, max: 70 };
 const MAX_BROADCAST_VIAS = 2;
 
@@ -2066,6 +2070,7 @@ function decodeAX25(buf, width = 6) {
     src: calls[1],
     digis: calls.slice(2),
     repeated: calls.slice(2).filter((_, k) => hbits[k + 2]), // digis that actually repeated it
+    digiH: hbits.slice(2), // H bit of each digi, in path order
     ui: buf[i] === 0x03 && buf[i + 1] === 0xf0,
     info: buf.subarray(i + 2),
   };
@@ -2171,6 +2176,117 @@ function uiDuplicate(type, f) {
   return false;
 }
 
+// ------------------------------------------------------- Relay broadcasts --
+//
+// VardeFM: Ortoo digipeats UI frames itself (VARA FM's network does that
+// for VARA). A received frame is repeated when its next unused digipeater
+// (the first without the H bit) is this station's exact call (N3LO ≠ N3LO-5)
+// and Settings → "Relay broadcasts" is on. The copy is the frame byte for
+// byte with that digipeater's H bit set. Frames wait a random 1–3 s, as a
+// batch in arrival order (a 10-line broadcast arrives a few frames per
+// burst), then go to the KISS port together, so the modem keeps them in one
+// burst where they fit.
+//   - No repeat while a session is active or being set up (the modem would
+//     hold the frame until it ends): checked on arrival and when sent.
+//   - A frame waiting here is cancelled if a copy with our slot already used
+//     arrives (another station with our call repeated it first).
+//   - Each frame (key without H bits, see uiKey) is repeated at most once.
+//   - KISS port down when they're due: kept up to RELAY_HOLD_MAX_MS and sent
+//     once it's back; older ones are dropped.
+// Loops can't form: H bits are only ever set, each station acts only on the
+// first unused slot and only once per frame, and the path has at most a few
+// slots (Ortoo sends at most 2).
+const RELAY_DELAY_MS = [1000, 3000];
+const RELAY_HOLD_MAX_MS = 30 * 1000;
+const uiRelayPending = [];        // { key, frame, f, at }
+let uiRelayTimer = null;
+const uiRelayDone = new Map();    // key → at, frames we repeated (UI_DEDUPE_MS)
+
+// Index of our slot if we are the next unused digipeater, else -1.
+function nextDigiIsMe(f) {
+  const i = f.digiH.findIndex((h) => !h);
+  return i !== -1 && f.digis[i] === myCall() ? i : -1;
+}
+
+function uiRelayBusy() { return state.session !== 'idle'; }
+
+// A whole KISS frame (type byte first, unescaped) as it goes on the wire.
+function kissWire(frame) {
+  const out = [FEND];
+  for (const b of frame) {
+    if (b === FEND) out.push(FESC, TFEND);
+    else if (b === FESC) out.push(FESC, TFESC);
+    else out.push(b);
+  }
+  out.push(FEND);
+  return Buffer.from(out);
+}
+
+// Called for every UI frame from another station (before the receiver dedupe).
+function considerRelay(type, frame, f) {
+  const key = uiKey(type, f);
+  const mine = f.digis.indexOf(myCall());
+  // Someone (with our call) already used our slot: drop our pending copy.
+  if (mine !== -1 && f.digiH[mine]) {
+    const i = uiRelayPending.findIndex((p) => p.key === key);
+    if (i !== -1) {
+      uiRelayPending.splice(i, 1);
+      debug(`relay: cancelled ${uiSummary(f)}, key ${key}: already repeated by ${repeatedBy(f)} (our slot is used)`);
+    }
+    return;
+  }
+  const slot = nextDigiIsMe(f);
+  if (slot === -1) return;
+  const now = Date.now();
+  for (const [k, at] of uiRelayDone) { if (now - at < UI_DEDUPE_MS) break; uiRelayDone.delete(k); }
+  if (uiRelayDone.has(key) || uiRelayPending.some((p) => p.key === key)) {
+    debug(`relay: ${uiSummary(f)}, key ${key}: already repeated or waiting; not again`);
+    return;
+  }
+  if (settings.relayBroadcasts === false) { debug(`relay: not repeated (Relay broadcasts is off): ${uiSummary(f)}`); return; }
+  if (uiRelayBusy()) { debug(`relay: not repeated (session ${state.session}): ${uiSummary(f)}`); return; }
+  const width = type === 1 ? 7 : 6;
+  const copy = Buffer.from(frame); // type byte first
+  copy[1 + (width + 1) * (2 + slot) + width] |= 0x80;
+  uiRelayPending.push({ key, frame: copy, f, at: now });
+  if (!uiRelayTimer) {
+    const ms = RELAY_DELAY_MS[0] + Math.random() * (RELAY_DELAY_MS[1] - RELAY_DELAY_MS[0]);
+    debug(`relay: ${uiSummary(f)}, key ${key}: repeating in ${Math.round(ms)} ms`);
+    uiRelayTimer = setTimeout(sendUiRelays, ms);
+  } else {
+    debug(`relay: ${uiSummary(f)}, key ${key}: joins the batch waiting to go out`);
+  }
+}
+
+function sendUiRelays() {
+  uiRelayTimer = null;
+  if (!uiRelayPending.length) return;
+  const now = Date.now();
+  if (settings.relayBroadcasts === false || uiRelayBusy()) {
+    for (const p of uiRelayPending.splice(0)) {
+      debug(`relay: dropped ${uiSummary(p.f)}: ${settings.relayBroadcasts === false ? 'Relay broadcasts was turned off' : `a session started (${state.session})`}`);
+    }
+    return;
+  }
+  if (!kissReady()) {
+    while (uiRelayPending.length && now - uiRelayPending[0].at > RELAY_HOLD_MAX_MS) {
+      debug(`relay: dropped ${uiSummary(uiRelayPending.shift().f)}: KISS port down for more than ${RELAY_HOLD_MAX_MS / 1000} s`);
+    }
+    if (uiRelayPending.length) debug(`relay: KISS port down; ${uiRelayPending.length} frame(s) held until it is back`);
+    return; // connectKiss() calls sendUiRelays() again on connect
+  }
+  const sent = uiRelayPending.splice(0);
+  const counts = new Map(); // "Broadcast from N3LO" → frames
+  for (const p of sent) {
+    debug(`relay: KISS > ${p.frame.length} bytes, ${uiSummary(p.f)}: ${p.frame.toString('hex')}`);
+    kissSock.write(kissWire(p.frame)); // the whole type byte too, port nibble included
+    uiRelayDone.set(p.key, now);
+    const what = `${p.f.dest === 'CQ' ? 'CQ' : 'broadcast'} from ${p.f.src}`;
+    counts.set(what, (counts.get(what) || 0) + 1);
+  }
+  for (const [what, n] of counts) addLog('sys', `Repeated ${what}${n > 1 ? ` (${n} packets)` : ''}`);
+}
+
 // VardeFM never echoes our own frames, so one we hear came back through a
 // digipeater: shown as "Broadcast repeated by W6ABC" (or "CQ repeated by"),
 // once per digipeater per OWN_REPEAT_QUIET_MS (a 10-line broadcast is 10 frames).
@@ -2204,6 +2320,7 @@ function onKissData(chunk) {
     if (!f) continue;
     if (kissProbe() && f.ui) {
       if (f.src === myCall()) { ownFrameHeard(f); continue; }
+      considerRelay(type, frame, f);
       if (uiDuplicate(type, f)) continue;
     }
     // Return path = the digis that repeated it (H bit set), in reverse order.
@@ -2256,6 +2373,7 @@ function connectKiss() {
     if (kissProbe()) {
       addLog('sys', `${modemName()} KISS port ${host}:${port} connected: CQ and unconnected Broadcast available`);
       kissProblemShown = 'ok';
+      if (uiRelayPending.length && !uiRelayTimer) sendUiRelays(); // held while the port was down
       return;
     }
     // Shown only as a recovery after a reported problem; the connect line covers startup.
@@ -2747,6 +2865,7 @@ const routes = {
     if (body.autoDisconnectAfterFile !== undefined) next.autoDisconnectAfterFile = Boolean(body.autoDisconnectAfterFile);
     if (body.saveLog !== undefined) next.saveLog = Boolean(body.saveLog);
     if (body.relayFiles !== undefined) next.relayFiles = Boolean(body.relayFiles);
+    if (body.relayBroadcasts !== undefined) next.relayBroadcasts = Boolean(body.relayBroadcasts);
     if (body.modem !== undefined) {
       if (!MODEM_CHOICES.includes(body.modem)) return sendJson(res, 400, { error: 'Invalid modem' });
       next.modem = body.modem;

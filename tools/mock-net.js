@@ -53,7 +53,7 @@
 // hear table uses the names; calls to W6ABC reach the first one.
 // airScale (default 1) scales the Unproto air time; 0.25 makes tests faster.
 //
-// Also usable as a module: require('./mock-net').startMockNet(config) → { setHear, drop, stop, events }.
+// Also usable as a module: require('./mock-net').startMockNet(config) → { setHear, setKiss, drop, stop, events }.
 
 'use strict';
 
@@ -411,6 +411,36 @@ function startMockNet(config = DEFAULT_CONFIG, { quiet = false } = {}) {
     srv.on('error', (err) => out(`ERR     port ${port}: ${err.message}`));
     srv.listen(port, HOST);
     servers.push(srv);
+    return srv;
+  }
+
+  // A station's KISS port: one listener, any number of clients.
+  function listenKiss(st) {
+    st.kissSrv = listen(st.port + 2, (sock) => {
+      st.kiss.add(sock);
+      sock.on('data', (c) => onKiss(st, sock, c));
+      sock.on('error', () => {});
+      sock.on('close', () => st.kiss.delete(sock));
+    });
+  }
+
+  // Close a station's KISS port (clients dropped, connections refused) or
+  // open it again, like the modem's KISS listener restarting. Frames already
+  // queued for the air stay queued.
+  function setKiss(call, up) {
+    const st = byCall(call);
+    if (!st) throw new Error(`unknown station ${call}`);
+    if (!up && st.kissSrv) {
+      st.kissSrv.close();
+      servers.splice(servers.indexOf(st.kissSrv), 1);
+      st.kissSrv = null;
+      for (const k of st.kiss) k.destroy();
+      st.kiss.clear();
+      out(`KISS    ${st.call}: KISS port closed`);
+    } else if (up && !st.kissSrv) {
+      listenKiss(st);
+      out(`KISS    ${st.call}: KISS port open again`);
+    }
   }
 
   function dropStation(st, why) {
@@ -450,12 +480,7 @@ function startMockNet(config = DEFAULT_CONFIG, { quiet = false } = {}) {
       sock.on('error', () => {});
       sock.on('close', () => { if (st.data === sock) st.data = null; });
     });
-    listen(st.port + 2, (sock) => {
-      st.kiss.add(sock);
-      sock.on('data', (c) => onKiss(st, sock, c));
-      sock.on('error', () => {});
-      sock.on('close', () => st.kiss.delete(sock));
-    });
+    listenKiss(st);
   }
 
   // ------------------------------------------------------------- control --
@@ -522,7 +547,7 @@ function startMockNet(config = DEFAULT_CONFIG, { quiet = false } = {}) {
     for (const srv of servers) srv.close();
   }
 
-  return { setHear, drop, status, stop, events, stations };
+  return { setHear, setKiss, drop, status, stop, events, stations };
 }
 
 // --------------------------------------------------------------- command line --
