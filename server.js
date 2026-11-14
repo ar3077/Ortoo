@@ -79,14 +79,17 @@ try {
 
 // Settings → Modem. "auto" detects the modem from its VERSION reply at connect.
 const MODEM_CHOICES = ['auto', 'VARA FM', 'VardeFM'];
-// What each modem's host interface supports. VardeFM has no KISS port, answers
-// WRONG to LISTEN CQ and CONNECT … VIA, and doesn't implement CQFRAME.
+// What each modem's host interface supports. VardeFM answers WRONG to
+// LISTEN CQ and CONNECT … VIA and doesn't implement CQFRAME. Stock VardeFM has
+// no KISS port; the unproto-kiss fork has one (unconnected "Unproto" bursts).
+// kiss: true = the modem has a KISS port; 'probe' = try to connect quietly,
+// and CQ / unconnected Broadcast are available only while it answers.
 // ackInSession: received files are confirmed over the ARQ link itself
 // (\x01ACK / \x01NACK, see "in-session file confirmation") instead of a KISS
 // broadcast. Only on VardeFM, where every peer runs this app.
 const MODEM_CAPS = {
   'VARA FM': { kiss: true, listenCq: true, cqframe: true, via: true, ackInSession: false },
-  VardeFM: { kiss: false, listenCq: false, cqframe: false, via: false, ackInSession: true },
+  VardeFM: { kiss: 'probe', listenCq: false, cqframe: false, via: false, ackInSession: true },
 };
 // In-session confirmation (VardeFM): how long a sender waits for the
 // receiver's \x01ACK/\x01NACK after the file has left the modem buffer, and how
@@ -168,7 +171,7 @@ const state = {
   buffer: 0,
   transfer: null,         // { direction: 'tx'|'rx', name, size, done }
   varaError: null,        // plain-language reason the modem link is down
-  kiss: 'offline',        // VARA KISS port (unconnected broadcasts): offline | connecting | online
+  kiss: 'offline',        // modem KISS port (unconnected broadcasts): offline | connecting | online
   modem: null,            // { name, label, how: detected|manual|assumed, caps } once the link is up
   relayQueue: 0,          // store-and-forward items waiting to go out (ours and relayed)
 };
@@ -181,6 +184,16 @@ function modemCaps() {
 function modemName() {
   return state.modem ? state.modem.name : 'this modem';
 }
+// KISS can be used for CQ / unconnected Broadcast: VARA FM always (its port may
+// be down, see kissReady()), VardeFM only while its KISS port answers.
+function kissUsable() {
+  const k = modemCaps().kiss;
+  return k === true || (k === 'probe' && kissReady());
+}
+const kissProbe = () => modemCaps().kiss === 'probe';
+const kissAddr = () => `${settings.kissHost === 'localhost' ? '127.0.0.1' : settings.kissHost}:${settings.kissPort}`;
+// Shown when CQ / Broadcast are refused because there is no KISS port.
+const noKissText = () => `Not available on ${modemName()}${kissProbe() ? ` (no KISS port answering at ${kissAddr()})` : ''}`;
 // The modem that error messages talk about while the link is down: the
 // Settings choice, or with Auto the last one detected (kept in settings.json
 // as lastModem, so it is known from the start). null = never detected.
@@ -613,9 +626,11 @@ function finishDetection(found) {
   }, REPLY_TIMEOUT_MS);
 }
 
-// KISS only for modems that have a KISS port; otherwise no connection, no retries, no message.
+// KISS only for modems that have (or may have) a KISS port; otherwise no
+// connection, no retries, no message.
 function applyKissCaps() {
   if (modemCaps().kiss) {
+    if (kissProbe() && state.kiss === 'offline') kissProblemShown = ''; // one "no KISS port" line per modem connection
     if (state.kiss === 'offline') connectKiss();
     return;
   }
@@ -1094,6 +1109,12 @@ function sendFileAck(type, peer, name, reason) {
   const p2 = (n) => String(n).padStart(2, '0');
   const ts = `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())} ${p2(d.getHours())}:${p2(d.getMinutes())}`;
   const msg = `${type} ${peer} ${name}${reason ? ` ${reason}` : ''} ${ts}`;
+  // Modems that confirm files in the session (VardeFM) never broadcast the
+  // old KISS ACK/NACK, even with a KISS port: only \x01ACK / \x01NACK.
+  if (inSessionAck()) {
+    debug(`${type} for ${name} not broadcast: ${modemName()} confirms files in the session`);
+    return false;
+  }
   if (!modemCaps().kiss) {
     debug(`${type} for ${name} not sent: ${modemName()} has no KISS port`);
     return false;
@@ -2158,6 +2179,11 @@ function connectKiss() {
     clearTimeout(timer);
     debug(`KISS: connected to ${host}:${port}`);
     setState({ kiss: 'online' });
+    if (kissProbe()) {
+      addLog('sys', `${modemName()} KISS port ${host}:${port} connected: CQ and unconnected Broadcast available`);
+      kissProblemShown = 'ok';
+      return;
+    }
     // Shown only as a recovery after a reported problem; the connect line covers startup.
     if (kissProblemShown && kissProblemShown !== 'ok') addLog('sys', `Connected to VARA KISS port at ${host}:${port} (unconnected broadcasts)`);
     kissProblemShown = 'ok';
@@ -2170,6 +2196,16 @@ function connectKiss() {
     const why = err ? `${err.code || ''} ${err.message}`.trim() : 'closed by VARA';
     debug(`KISS: ${host}:${port} ${why}`);
     setState({ kiss: 'offline' });
+    if (kissProbe()) {
+      // VardeFM: stock builds have no KISS port. One line per modem connection, then quiet.
+      const msg = kissProblemShown === 'ok'
+        ? `${modemName()} KISS port ${host}:${port} closed: CQ and unconnected Broadcast off until it is back`
+        : `No KISS port at ${host}:${port} on ${modemName()}: CQ and unconnected Broadcast not available`;
+      if (!kissProblemShown || kissProblemShown === 'ok') addLog('sys', msg);
+      kissProblemShown = 'missing';
+      kissRetry = setTimeout(connectKiss, KISS_RETRY_MS);
+      return;
+    }
     const msg = `VARA KISS port ${host}:${port} unavailable (${err && err.code === 'ECONNREFUSED' ? 'connection refused' : why}). `
       + `Unconnected Broadcast is off until it connects. Check KISS settings in VARA FM and ${APP_NAME}.`;
     if (kissProblemShown !== msg) { kissProblemShown = msg; addLog('sys', msg); }
@@ -2421,7 +2457,7 @@ const routes = {
       return sendJson(res, 409, { error: `Link is ${state.session}. Wait for it to finish, or press Stop.` });
     }
     const caps = modemCaps();
-    if (!caps.kiss && !caps.cqframe) return sendJson(res, 409, { error: `Not available on ${modemName()}` });
+    if (!kissUsable() && !caps.cqframe) return sendJson(res, 409, { error: noKissText() });
 
     // Broadcast Vias saved → CQ through those digipeaters, like VARA Chat:
     // "CQFRAME <call> <digi1> [<digi2>]" on the command port, so VARA builds
@@ -2484,7 +2520,7 @@ const routes = {
       if (state.vara === 'online' && state.session !== 'idle') {
         return sendJson(res, 409, { error: `Link is ${state.session}. Wait for it to finish, or press Stop.` });
       }
-      if (!modemCaps().kiss) return sendJson(res, 409, { error: `Not available on ${modemName()}` });
+      if (!kissUsable()) return sendJson(res, 409, { error: noKissText() });
       if (!kissReady()) {
         return sendJson(res, 409, { error: `VARA KISS port (${settings.kissHost}:${settings.kissPort}) is not connected, so an unconnected broadcast can't be sent.` });
       }

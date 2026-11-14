@@ -10,7 +10,9 @@
 // touched, and no server is ever pointed at KISS port 8100.
 //
 // Network: N3LO <-> W6ABC <-> W6DEF <-> N3LO-5 (mock-net's default chain),
-// on ports 8500/8510/8520/8530 (KISS = +2) so it can run beside relay-test.
+// on ports 8500/8510/8520/8530 (KISS = +2) so it can run beside relay-test,
+// plus K0STK (8540, hears nobody) whose Ortoo points at a dead KISS port
+// (8549), like stock VardeFM.
 
 'use strict';
 
@@ -50,7 +52,7 @@ const mock = startMockNet({
   control: 0,
   rate: 4000,
   airScale: AIR_SCALE,
-  stations: Object.fromEntries(STATIONS.map((s) => [s.call, s.port])),
+  stations: { ...Object.fromEntries(STATIONS.map((s) => [s.call, s.port])), K0STK: 8540 }, // K0STK hears nobody
   hear: [[A.call, R1.call], [R1.call, R2.call], [R2.call, B.call]],
 }, { quiet: true });
 mock.events.on('log', (l) => mockLog.push(l));
@@ -271,6 +273,178 @@ scenario('mock-queue', 'more than 64 frames waiting: the oldest are dropped', as
   await sleep(300);
 });
 
+// ---- Ortoo servers (one per station) ----
+
+const TIME_SCALE = 1 / 60; // relay retries after 2 s instead of 2 min
+// A station whose KISS port doesn't answer: like stock VardeFM (no KISS port).
+const STOCK = { call: 'K0STK', port: 8540, http: 3185, kissPort: 8549 };
+const ORTOOS = [...STATIONS, STOCK];
+
+function startOrtoo(st) {
+  st.dir = path.join(workdir, st.call);
+  st.files = path.join(st.dir, 'files');
+  fs.mkdirSync(st.files, { recursive: true });
+  st.settingsPath = path.join(st.dir, 'settings.json');
+  fs.writeFileSync(st.settingsPath, JSON.stringify({
+    callsign: st.call, varaHost: '127.0.0.1', varaCmdPort: st.port, varaDataPort: st.port + 1,
+    httpPort: st.http, listen: true, modem: 'auto', saveLog: false, autoDisconnectAfterFile: false,
+    downloadDir: st.files, relayFiles: true,
+    kissHost: '127.0.0.1', kissPort: st.kissPort || kissPortOf(st), // never 8100
+  }, null, 2));
+  st.logs = [];
+  st.state = null;
+  const outFile = fs.openSync(path.join(st.dir, 'server.out'), 'a');
+  st.proc = spawn(process.execPath, [SERVER_JS], {
+    env: { ...process.env, ORTOO_SETTINGS: st.settingsPath, PORT: String(st.http), ORTOO_TIME_SCALE: String(TIME_SCALE) },
+    stdio: ['ignore', outFile, outFile],
+    windowsHide: true,
+  });
+  watch(st);
+}
+
+function watch(st) {
+  const retry = () => { if (!finished) setTimeout(() => watch(st), 300); };
+  const req = http.get({ host: '127.0.0.1', port: st.http, path: '/api/events' }, (res) => {
+    let buf = '';
+    res.setEncoding('utf8');
+    res.on('data', (chunk) => {
+      buf += chunk;
+      let i;
+      while ((i = buf.indexOf('\n\n')) !== -1) {
+        const block = buf.slice(0, i);
+        buf = buf.slice(i + 2);
+        const ev = /^event: (.*)$/m.exec(block);
+        const data = /^data: (.*)$/m.exec(block);
+        if (!ev || !data) continue;
+        const d = JSON.parse(data[1]);
+        if (ev[1] === 'init') { st.state = d.state; st.logs = d.log.slice(); } // lines written before we connected
+        if (ev[1] === 'state') st.state = d;
+        if (ev[1] === 'log') st.logs.push(d);
+      }
+    });
+    res.on('end', retry);
+    res.on('error', retry);
+  });
+  req.on('error', retry);
+}
+
+function api(st, method, p, body, headers = {}) {
+  return new Promise((resolve, reject) => {
+    const data = body === undefined ? null : Buffer.isBuffer(body) ? body : Buffer.from(JSON.stringify(body));
+    const req = http.request({
+      host: '127.0.0.1', port: st.http, path: p, method,
+      headers: { ...(data ? { 'Content-Length': data.length } : {}), ...(Buffer.isBuffer(body) ? {} : { 'Content-Type': 'application/json' }), ...headers },
+    }, (res) => {
+      let txt = '';
+      res.setEncoding('utf8');
+      res.on('data', (c) => { txt += c; });
+      res.on('end', () => { let json = null; try { json = JSON.parse(txt); } catch { /* not JSON */ } resolve({ status: res.statusCode, json }); });
+    });
+    req.on('error', reject);
+    req.end(data);
+  });
+}
+
+const debugLog = (st) => { try { return fs.readFileSync(path.join(st.dir, 'ortoo-debug.log'), 'utf8'); } catch { return ''; } };
+const logHas = (st, re) => st.logs.find((l) => re.test(l.text)) || null;
+const sysLines = (st, re) => st.logs.filter((l) => l.kind === 'sys' && re.test(l.text));
+let ortoosUp = false;
+
+async function ensureOrtoos() {
+  if (ortoosUp) return;
+  ortoosUp = true;
+  for (const st of ORTOOS) startOrtoo(st);
+  await waitFor(() => ORTOOS.every((s) => s.state && s.state.vara === 'online' && s.state.modem), 30000, 'all Ortoo servers online');
+  await waitFor(() => STATIONS.every((s) => s.state.kiss === 'online'), 15000, 'KISS connected on the 4 stations');
+}
+
+// Frames on the air from one station since index b0, as "src>dest,digis: text".
+const airFrom = (call, b0) => bursts.slice(b0).filter((b) => b.from === call).flatMap((b) => b.frames.map((f) => f.text));
+
+// ---- Ortoo on VardeFM with a KISS port ----
+
+scenario('probe', 'VardeFM: the KISS port is probed and connected; one line in the display', async () => {
+  await ensureOrtoos();
+  for (const st of STATIONS) {
+    const line = sysLines(st, /KISS port .* connected: CQ and unconnected Broadcast available/);
+    check(st.state.kiss === 'online' && line.length === 1, `${st.call}: KISS online, "${line[0] && line[0].text}"`);
+  }
+  check(STATIONS.every((s) => s.state.modem.caps.kiss === 'probe'), 'caps.kiss is "probe" on VardeFM');
+  check(!STATIONS.some((s) => sysLines(s, /CQ and unconnected Broadcast not available/).length), 'no "not available" line on stations with a KISS port');
+});
+
+scenario('cq', 'CQ from N3LO goes out as a KISS frame; W6ABC shows it, W6DEF does not hear it', async () => {
+  await ensureOrtoos();
+  const b0 = bursts.length;
+  const r = await api(A, 'POST', '/api/cq');
+  check(r.status === 200 && r.json.via === 'kiss', `POST /api/cq -> ${r.status} via ${r.json && r.json.via}`);
+  await waitFor(() => logHas(R1, /^CQ from N3LO$/), 10000, 'W6ABC to show the CQ');
+  check(true, 'W6ABC: "CQ from N3LO"');
+  const air = airFrom('N3LO', b0);
+  check(air.length === 1 && /^N3LO>CQ: $/.test(air[0]), `on the air: ${JSON.stringify(air)}`);
+  check(kissIn.some((k) => k.from === 'N3LO' && k.hex.startsWith('01')), 'KISS type 1 (as today; type 0 comes with commit 5)');
+  await sleep(1000);
+  check(!logHas(R2, /CQ from N3LO/), 'W6DEF (out of range) did not show it');
+});
+
+scenario('broadcast', '3-line unconnected Broadcast from W6DEF reaches W6ABC and N3LO-5, line by line', async () => {
+  await ensureOrtoos();
+  const lines = ['Net tonight 20:00', 'Check-ins on 145.550', 'Ortoo / VardeFM test'];
+  const b0 = bursts.length;
+  const r = await api(R2, 'POST', '/api/broadcast', { text: lines.join('\n') });
+  check(r.status === 200 && r.json.via === 'kiss' && r.json.packets === 3, `POST /api/broadcast -> ${r.status} ${JSON.stringify(r.json)}`);
+  for (const st of [R1, B]) {
+    await waitFor(() => lines.every((t) => st.logs.some((l) => l.kind === 'rx' && l.text === t && l.peer === 'W6DEF')), 15000, `${st.call} to show 3 lines`);
+    const got = st.logs.filter((l) => l.kind === 'rx' && l.peer === 'W6DEF').map((l) => l.text);
+    check(JSON.stringify(got.slice(-3)) === JSON.stringify(lines), `${st.call} shows the 3 lines in order, from W6DEF`);
+  }
+  check(JSON.stringify(airFrom('W6DEF', b0)) === JSON.stringify(lines.map((t) => `W6DEF>ALL: ${t}`)), 'on the air: 3 UI frames to ALL, in order');
+  check(!logHas(A, /Net tonight/), 'N3LO (out of range) did not get it');
+});
+
+scenario('noack', 'files with KISS connected: only in-session ACK/NACK, zero UI frames on the air', async () => {
+  await ensureOrtoos();
+  const k0 = kissIn.length;
+  // 1. a .json file N3LO -> W6ABC, confirmed in the session
+  const small = Buffer.from(`${JSON.stringify({ form: 'TEST', rows: Array.from({ length: 30 }, (_, i) => ({ i, t: `row ${i}` })) }, null, 2)}\n`);
+  let r = await api(A, 'POST', '/api/sendfile', small, { 'Content-Type': 'application/octet-stream', 'X-Filename': 'noack-1.json', 'X-To': 'W6ABC' });
+  check(r.status === 200, `send noack-1.json -> ${r.status}`);
+  await waitFor(() => logHas(R1, /^Received file noack-1\.json .*confirmation sent/), 30000, 'W6ABC to confirm noack-1.json');
+  check(true, 'W6ABC: "Received file noack-1.json … confirmation sent" (in session)');
+  await waitFor(() => A.state.session === 'idle' && !A.state.relayQueue, 30000, 'N3LO done');
+  // 2. a larger file, the path cut halfway: W6ABC's copy is incomplete (NACK INCOMPLETE path)
+  const big = Buffer.from(Array.from({ length: 30000 }, () => Math.floor(Math.random() * 256)));
+  r = await api(A, 'POST', '/api/sendfile', big, { 'Content-Type': 'application/octet-stream', 'X-Filename': 'noack-2.json', 'X-To': 'W6ABC' });
+  check(r.status === 200, `send noack-2.json (30 KB) -> ${r.status}`);
+  await waitFor(() => R1.state && R1.state.transfer && R1.state.transfer.direction === 'rx' && R1.state.transfer.done > 4000, 30000, 'W6ABC receiving');
+  mock.setHear('N3LO', 'W6ABC', false);
+  await waitFor(() => logHas(R1, /incomplete/i), 20000, 'W6ABC to report the incomplete file');
+  check(true, `W6ABC: "${logHas(R1, /incomplete/i).text}"`);
+  await sleep(1500);
+  check(/not broadcast: VardeFM confirms files in the session/.test(debugLog(R1)), 'W6ABC debug log: legacy NACK not broadcast (guard hit)');
+  mock.setHear('N3LO', 'W6ABC', true);
+  await waitFor(() => A.state.session === 'idle' && !A.state.relayQueue, 90000, 'N3LO to deliver noack-2.json after the path is back');
+  check(!!logHas(R1, /^Received file noack-2\.json .*confirmation sent/), 'noack-2.json delivered and confirmed in session on the retry');
+  const frames = kissIn.slice(k0);
+  check(frames.length === 0, `UI frames written to any KISS port during the transfers: ${frames.length}${frames.length ? ` (${frames.map((f) => f.text).join(' | ')})` : ''}`);
+});
+
+scenario('stock', 'VardeFM without a KISS port: CQ and Broadcast refused, one line, then quiet', async () => {
+  await ensureOrtoos();
+  const st = STOCK;
+  await waitFor(() => /KISS: 127\.0\.0\.1:8549/.test(debugLog(st)), 15000, 'a failed probe in the debug log');
+  await sleep(11000); // let at least one retry happen
+  const tries = (debugLog(st).match(/KISS: connecting to 127\.0\.0\.1:8549/g) || []).length;
+  const lines = sysLines(st, /KISS/);
+  check(st.state.kiss !== 'online', `K0STK KISS state ${st.state.kiss}`);
+  check(lines.length === 1 && /^No KISS port at 127\.0\.0\.1:8549 on VardeFM: CQ and unconnected Broadcast not available$/.test(lines[0].text),
+    `one line after ${tries} probe(s): "${lines.map((l) => l.text).join(' | ')}"`);
+  const cq = await api(st, 'POST', '/api/cq');
+  check(cq.status === 409 && /no KISS port answering at 127\.0\.0\.1:8549/.test(cq.json.error), `CQ -> ${cq.status} "${cq.json.error}"`);
+  const bc = await api(st, 'POST', '/api/broadcast', { text: 'hello' });
+  check(bc.status === 409 && /no KISS port answering/.test(bc.json.error), `Broadcast -> ${bc.status} "${bc.json.error}"`);
+});
+
 // ------------------------------------------------------------------- run --
 
 let finished = false;
@@ -290,6 +464,8 @@ let finished = false;
     results.push({ name: sc.name, title: sc.title, ok: checks.length > 0 && checks.every((c) => c.ok), secs: Math.round((Date.now() - s0) / 1000) });
   }
   finished = true;
+  for (const st of ORTOOS) if (st.proc) st.proc.kill();
+  await sleep(500);
   fs.writeFileSync(path.join(workdir, 'mock-net.log'), `${mockLog.join('\n')}\n`);
   mock.stop();
   console.log('');

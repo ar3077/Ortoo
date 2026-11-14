@@ -79,6 +79,10 @@ function modemLabel() {
 function notAvailable() {
   return `Not available on ${modemLabel()}`;
 }
+// CQ / Broadcast with no KISS port: VardeFM has one only in the unproto-kiss build.
+function noKissNote(c) {
+  return c.kiss === 'probe' ? `${notAvailable()}: its KISS port is not connected` : notAvailable();
+}
 // Store-and-forward file relaying (server.js storeForward()): modems without
 // live Via that confirm files in session. Send File then has To / Via fields.
 function storeForward() {
@@ -141,17 +145,20 @@ function renderState() {
     : kissUp ? 'to all stations (via KISS, with your callsign)'
       : 'to all stations (CQFRAME on the command port; KISS port not connected)';
   const c = caps();
-  const cqCap = c.kiss || c.cqframe;
+  // VardeFM (kiss 'probe'): CQ / unconnected Broadcast only while its KISS port answers.
+  const kissOk = c.kiss === true || (c.kiss === 'probe' && kissUp);
+  const kissName = c.kiss === 'probe' ? `${modemLabel()} KISS port` : 'VARA KISS port';
+  const cqCap = kissOk || c.cqframe;
   $('m-cq').disabled = !cqCap || transitional || !(connected || kissUp || online);
-  $('m-cq').title = cqCap ? `Send CQ ${how}` : notAvailable();
-  $('m-broadcast').disabled = !(connected || (state.session === 'idle' && kissUp && c.kiss));
+  $('m-cq').title = cqCap ? `Send CQ ${how}` : noKissNote(c);
+  $('m-broadcast').disabled = !(connected || (state.session === 'idle' && kissUp && kissOk));
   $('m-broadcast').title = connected
     ? `Send a long message to ${state.peer}`
-    : !c.kiss
-      ? notAvailable()
+    : !kissOk && c.kiss !== true
+      ? noKissNote(c)
       : kissUp
-        ? 'Send an unconnected broadcast to ALL (via the VARA KISS port)'
-        : 'Broadcast unavailable: no connected station and the VARA KISS port is not connected';
+        ? `Send an unconnected broadcast to ALL (via the ${kissName})`
+        : `Broadcast unavailable: no connected station and the ${kissName} is not connected`;
   applyViaCaps();
   const sf = storeForward();
   $('m-sendfile').disabled = sf ? !online : (!connected || sending);
