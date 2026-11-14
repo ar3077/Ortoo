@@ -9,6 +9,11 @@ Plain Node, no dependencies. None of these touch your own `settings.json`.
 | `acknack-test.js` | In-session ACK/NACK, Deliveries list and Sent-copy scenarios against a fake two-station VardeFM (`acknack/`) |
 | `stationB.js` | Plays the far station on VardeFM sim-pair station B (8310/8311) |
 | `mock-race.js` | Fake modem for the receive-side DISCONNECTED race |
+| `broadcast-test.js` | CQ / unconnected Broadcast over a VardeFM-fork-style KISS port: mock-net + Ortoo servers, plus a fake VARA FM for the byte-for-byte check |
+| `instances-test.js` | Two Ortoo instances side by side: every file each one writes stays in its own folders |
+
+No test server is ever pointed at KISS port 8100, where the real modem's
+KISS port may be: a test server connected there could transmit.
 
 ## mock-net.js: N-station mock modem
 
@@ -29,9 +34,11 @@ Each station listens on 127.0.0.1 at three ports:
 |---|---|
 | `<port>` | VARA-style command port |
 | `<port>+1` | data port: the ARQ link's bytes |
-| `<port>+2` | KISS port: an unconnected frame from one station is delivered to every station that can hear it |
+| `<port>+2` | KISS port, like the VardeFM fork's: frames go out as Unproto bursts (held during a session, batched within 0.3 s, 291/729-byte bursts, carrier sense) to every station that can hear the sender |
 
-Ortoo doesn't use the KISS port yet. It is there for the CQ/broadcast work.
+`airScale` in the config (or `--air-scale`) scales the bursts' air time. A
+second station with the same callsign gets its own name with a `~` suffix,
+e.g. `"W6ABC~2": 8440`, and its Ortoo uses callsign W6ABC.
 
 The mock behaves like VardeFM:
 
@@ -81,6 +88,26 @@ node server.js
 Then open http://127.0.0.1:3002. Repeat for each station with its own ports.
 `set ORTOO_TIME_SCALE=0.0167` runs the relay timers 60 times faster: retries
 after 2, 5, 10, 20 and 20 s, and "No receipt yet" after 30 s.
+
+### Where an instance's files go
+
+Everything a server writes is under the settings file's folder or its
+`downloadDir` (the server prints both at startup, in a `files:` line):
+
+| File | Folder |
+|---|---|
+| `settings.json` (incl. `lastModem`, Recent paths, Broadcast Vias) | the `ORTOO_SETTINGS` file itself |
+| `ortoo-debug.log` (and `.old` after 2 MB) | next to the settings file |
+| `deliveries-YYYY-MM-DD.json` (Deliveries panel) | next to the settings file |
+| `relay-queue.json` and `relay-queue\<id>.dat` (store-and-forward) | next to the settings file |
+| received files | `downloadDir` |
+| `Sent\` copies of files sent | `downloadDir\Sent` |
+| `Logs\Ortoo-YYYY-MM-DD.log` (Save Log File) | `downloadDir\Logs` |
+
+The app folder is only read (`public\`, `forms\`, `settings.default.json`).
+If `ORTOO_SETTINGS` names a file that doesn't exist, the server warns and
+uses the built-in defaults, whose `downloadDir` is `C:\VARA FM`: give every
+instance its own `downloadDir`. `tools/instances-test.js` checks all of this.
 
 ### Control port (default 8499)
 

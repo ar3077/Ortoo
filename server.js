@@ -128,7 +128,8 @@ const FILE_PREFIX_RE = /^(\d{1,9})#/;
 
 function loadSettings() {
   try {
-    const raw = JSON.parse(fs.readFileSync(SETTINGS_PATH, 'utf8'));
+    // A BOM (Windows PowerShell 5.1's "Set-Content -Encoding utf8") would break JSON.parse.
+    const raw = JSON.parse(fs.readFileSync(SETTINGS_PATH, 'utf8').replace(/^﻿/, ''));
     const s = { ...DEFAULT_SETTINGS, ...raw };
     s.recentPaths = (Array.isArray(s.recentPaths) ? s.recentPaths : [])
       .filter((p) => p && typeof p.target === 'string')
@@ -140,6 +141,12 @@ function loadSettings() {
     return s;
   } catch (err) {
     if (err.code !== 'ENOENT') console.warn(`[settings] could not read ${SETTINGS_PATH}: ${err.message}`);
+    // A second instance pointed at a settings file that isn't there would
+    // otherwise quietly share the default download folder with the first.
+    else if (process.env.ORTOO_SETTINGS) {
+      console.warn(`[settings] ${SETTINGS_PATH} not found: using the built-in defaults `
+        + `(received files go to ${DEFAULT_SETTINGS.downloadDir}); the file is created when settings are saved`);
+    }
     return { ...DEFAULT_SETTINGS };
   }
 }
@@ -2997,6 +3004,11 @@ function onListening(port) {
   debug(`VARA: host=${settings.varaHost} cmdPort=${settings.varaCmdPort} dataPort=${settings.varaDataPort} `
     + `callsign=${settings.callsign}`);
   debug(`debug log: ${DEBUG_LOG}`);
+  // Every file this server writes is under one of these two folders.
+  const where = `files: settings, debug log, Deliveries and relay queue in ${path.dirname(SETTINGS_PATH)}; `
+    + `received files, Sent\\ and Logs\\ in ${settings.downloadDir}`;
+  console.log(where);
+  debug(where);
   writeLogHeader(); // before any connection messages reach the log file
   // KISS is started (or not) after modem detection: see finishDetection().
   if (process.send) process.send({ type: 'ready', port });
