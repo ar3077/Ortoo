@@ -8,9 +8,10 @@
 // Side B is played by tools/stationB.js (a copy re-pointed at 8340/8341).
 // sentcopy and links also drive headless Edge (tools/acknack/panelcheck.js,
 // themeshots.js; DevTools ports 9334/9335). sentcopy reads an ICS213 and a
-// HAvBED form from tools/test-files/forms (git-ignored, local only).
+// HAvBED form from tools/test-files/forms (git-ignored, local only; another
+// folder with ACKNACK_FORMS_DIR) and is skipped, not failed, without them.
 // Runs, generated files and screenshots go in the work dir (default: a new
-// temp folder). Exits 0 only if every scenario passes.
+// temp folder). Exits 0 unless a scenario fails.
 'use strict';
 const { spawn } = require('child_process');
 const http = require('http');
@@ -101,6 +102,19 @@ class Run {
   sbCmd(c) { this.log('B-IN', c); this.sb.stdin.write(`${c}\n`); }
   checks = [];
   check(ok, what) { this.checks.push({ ok, what }); }
+  skip(why) { this.skipped = why; }
+  // Make the next sends' Sent copy fail, as sentcopy-fail does at startup: a
+  // file where <downloads>\Sent would go (the real folder is moved aside).
+  blockSent(who) {
+    const sent = path.join(this.dir, who, 'downloads', 'Sent');
+    if (fs.existsSync(sent)) fs.renameSync(sent, `${sent}.real`);
+    fs.writeFileSync(sent, 'a file where the Sent folder would go');
+  }
+  unblockSent(who) {
+    const sent = path.join(this.dir, who, 'downloads', 'Sent');
+    fs.rmSync(sent, { force: true });
+    if (fs.existsSync(`${sent}.real`)) fs.renameSync(`${sent}.real`, sent);
+  }
   has(who, re) { return this.lines.some((x) => x.who === who && re.test(x.text)); }
   async end() { this.ended = true; for (const q of this.reqs || []) q.destroy(); for (const p of this.procs) p.kill(); await sleep(400); }
 }
@@ -111,8 +125,12 @@ const getJson = async (port, p) => JSON.parse((await req(port, 'GET', p)).body);
 
 const scenarios = {
   async 'sentcopy'(r) {
-    const FX = path.join(TOOLS, 'test-files', 'forms');
-    const fx = fs.readdirSync(FX);
+    // Real forms from tools/test-files/forms (git-ignored, not in a fresh clone).
+    const FX = process.env.ACKNACK_FORMS_DIR || path.join(TOOLS, 'test-files', 'forms');
+    const fx = fs.existsSync(FX) ? fs.readdirSync(FX) : [];
+    if (!fx.some((n) => /ICS213/.test(n)) || !fx.some((n) => /HAvBED/.test(n))) {
+      return r.skip(`needs an ICS213 and a HAvBED form in ${FX} (git-ignored, local only)`);
+    }
     const outF = path.join(DIR, 'files', '20261031_1545_UTC_ICS213_PVC_Pomona_Valley_Hospital_Medical_Center_KO6NGO.json');
     fs.mkdirSync(path.dirname(outF), { recursive: true });
     fs.copyFileSync(path.join(FX, fx.find((n) => /ICS213/.test(n))), outF);
@@ -168,17 +186,23 @@ const scenarios = {
     r.spawn('PAIR', [path.join(HELPERS, 'mock-pair.js')]); await sleep(300);
     const a = r.ortoo('A', 'N0AAA', 8330, 3030); r.stationB(['/ack on']);
     await r.connect(a, 'N0BBB');
+    // Every sent file gets a Sent\ copy, so its lines are linked (claimed path or not).
     await r.sendFile(a, okF, okF); await r.waitFor('A', /Delivered: ics213/, 8000);
     r.sbCmd('/ack nack'); await sleep(300);
-    await r.sendFile(a, nackF, nackF); await r.waitFor('A', /nacked.json rejected/, 8000);
+    await r.sendFile(a, nackF); await r.waitFor('A', /nacked.json rejected/, 8000);
     r.sbCmd('/ack on'); await sleep(300);
+    // No path at all: the Sent copy fails and no path is claimed -> no link.
+    r.blockSent('A');
     await r.sendFile(a, noPathF); await r.waitFor('A', /Delivered: nopath/, 8000);
+    r.unblockSent('A');
     r.sbCmd(`/send ${inF}`); await r.waitFor('A', /Received file incoming/, 8000);
-    const log = JSON.parse((await req(3030, 'GET', '/api/state')).body).log.filter((e) => e.kind === 'sys');
+    const log = JSON.parse((await req(3030, 'GET', '/api/state')).body).log.filter((e) => e.kind === 'sys' && !/^Warning: could not save a copy/.test(e.text));
     const refd = (re) => log.filter((e) => re.test(e.text)).map((e) => !!(e.delivery && e.fileName && e.text.includes(e.fileName)));
-    r.check(refd(/ics213.json/).length === 3 && refd(/ics213.json/).every(Boolean), `ics213.json: Sending / sent / ✓ Delivered lines all linked (${refd(/ics213.json/)})`);
-    r.check(refd(/nacked.json/).length === 3 && refd(/nacked.json/).every(Boolean), `nacked.json: Sending / sent / ✗ rejected lines all linked (${refd(/nacked.json/)})`);
-    r.check(refd(/nopath.txt/).length === 3 && refd(/nopath.txt/).every((x) => !x), `nopath.txt (path unknown): no link (${refd(/nopath.txt/)})`);
+    r.check(refd(/ics213.json/).length === 3 && refd(/ics213.json/).every(Boolean), `ics213.json (Sent copy + claimed path): Sending / sent / ✓ Delivered lines all linked (${refd(/ics213.json/)})`);
+    r.check(refd(/nacked.json/).length === 3 && refd(/nacked.json/).every(Boolean), `nacked.json (Sent copy only): Sending / sent / ✗ rejected lines all linked (${refd(/nacked.json/)})`);
+    const nopathRow = (await getJson(3030, '/api/deliveries')).find((d) => d.name === 'nopath.txt') || {};
+    r.check(nopathRow.path === null, `nopath.txt: Sent copy failed, nothing claimed -> path ${nopathRow.path}`);
+    r.check(refd(/nopath.txt/).length === 3 && refd(/nopath.txt/).every((x) => !x), `nopath.txt (no path): no link (${refd(/nopath.txt/)})`);
     r.check(refd(/Received file incoming/).every(Boolean), 'received line linked');
     const sdir = path.join(r.dir, 'A'); const st = JSON.parse(fs.readFileSync(path.join(sdir, 'settings.json'), 'utf8'));
     const shots = SHOTS; fs.mkdirSync(shots, { recursive: true });
@@ -208,34 +232,43 @@ const scenarios = {
     const nackF = makeFile('rejected.txt', 4, 31); const quietF = makeFile('unanswered.txt', 4, 32); const inF = makeFile('incoming-net.json', 0, 0);
     fs.writeFileSync(inF, JSON.stringify({ from: 'N0BBB', items: Array.from({ length: 30 }, (_, i) => ({ seq: i + 1, msg: `item ${i + 1}`, done: i % 3 === 0 })) }));
     const otherF = makeFile('other.txt', 1, 33);
+    const badClaimF = makeFile('nocopy-badclaim.txt', 2, 35); const goodClaimF = makeFile('nocopy-claim.txt', 2, 36);
     const lostF = makeFile('in-flight.txt', 4, 34);
+    const sentDir = path.join(r.dir, 'A', 'downloads', 'Sent');
     r.spawn('PAIR', [path.join(HELPERS, 'mock-pair.js')]); await sleep(300);
     const a = r.ortoo('A', 'N0AAA', 8330, 3030); r.stationB(['/ack on']);
     await r.connect(a, 'N0BBB');
-    await r.sendFile(a, okF, okF); await r.waitFor('A', /Delivered: report-ok/, 8000);                 // sent ✓ (path claimed, valid)
+    await r.sendFile(a, okF, okF); await r.waitFor('A', /Delivered: report-ok/, 8000);                 // sent ✓ (Sent copy; claim not needed)
     r.sbCmd('/ack nack'); await sleep(300);
-    await r.sendFile(a, nackF, otherF); await r.waitFor('A', /rejected\.txt rejected/, 8000);        // sent ✗ (claimed path is a DIFFERENT file)
+    await r.sendFile(a, nackF, otherF); await r.waitFor('A', /rejected\.txt rejected/, 8000);        // sent ✗ (Sent copy; wrong claim ignored)
     r.sbCmd('/ack off'); await sleep(300);
     await r.sendFile(a, quietF); await r.waitFor('A', /no confirmation from/, 40000);                   // sent ? (30 s timeout)
     r.sbCmd('/ack on'); r.sbCmd(`/send ${inF}`); await r.waitFor('A', /Received file incoming-net/, 8000); // received
+    // Sent copy fails: the claimed path is the fallback, kept only if it holds the sent bytes.
+    r.blockSent('A');
+    await r.sendFile(a, badClaimF, otherF); await r.waitFor('A', /Delivered: nocopy-badclaim/, 8000);   // claim = a DIFFERENT file
+    await r.sendFile(a, goodClaimF, goodClaimF); await r.waitFor('A', /Delivered: nocopy-claim/, 8000); // claim = the same bytes
+    r.unblockSent('A');
     r.sbCmd('/ack off'); await sleep(300);
     await r.sendFile(a, lostF); await r.waitFor('A', /in-flight\.txt sent/, 8000);                     // awaiting when the app dies
     const before = await getJson(3030, '/api/deliveries');
     const by = (list, n) => list.find((d) => d.name === n) || {};
-    r.check(before.length === 5 && before[0].name === 'in-flight.txt', `5 rows, newest first (got ${before.map((d) => d.name).join(', ')})`);
+    r.check(before.length === 7 && before[0].name === 'in-flight.txt', `7 rows, newest first (got ${before.map((d) => d.name).join(', ')})`);
     r.check(by(before, 'report-ok.json').text?.startsWith('✓ Delivered ') && by(before, 'report-ok.json').tone === 'ok', `sent ✓: "${by(before, 'report-ok.json').text}"`);
-    r.check(by(before, 'report-ok.json').path === okF, 'sent ✓ row has the local path (verified claim)');
+    r.check(by(before, 'report-ok.json').path === path.join(sentDir, 'report-ok.json'), `sent ✓ row path = Sent copy (${by(before, 'report-ok.json').path})`);
     r.check(by(before, 'rejected.txt').text === '✗ Rejected: DECODE ERROR' && by(before, 'rejected.txt').tone === 'fail', `sent ✗: "${by(before, 'rejected.txt').text}"`);
-    r.check(by(before, 'rejected.txt').path === null, 'claimed path holding other bytes was NOT recorded');
+    r.check(by(before, 'rejected.txt').path === path.join(sentDir, 'rejected.txt'), `sent ✗ row path = Sent copy, wrong claim ignored (${by(before, 'rejected.txt').path})`);
+    r.check(by(before, 'nocopy-badclaim.txt').path === null, `Sent copy failed + claimed path holding other bytes -> NOT recorded (path ${by(before, 'nocopy-badclaim.txt').path})`);
+    r.check(by(before, 'nocopy-claim.txt').path === goodClaimF, `Sent copy failed + claimed path holding the same bytes -> claim recorded (${by(before, 'nocopy-claim.txt').path})`);
     r.check(by(before, 'unanswered.txt').text === '? No confirmation' && by(before, 'unanswered.txt').tone === 'warn', `sent ?: "${by(before, 'unanswered.txt').text}"`);
     r.check(by(before, 'incoming-net.json').text === '✓ Saved, confirmation sent' && by(before, 'incoming-net.json').dir === 'rx' && by(before, 'incoming-net.json').peer === 'N0BBB', `received: "${by(before, 'incoming-net.json').text}"`);
     r.check(by(before, 'in-flight.txt').text === 'Awaiting confirmation', `in flight: "${by(before, 'in-flight.txt').text}"`);
     r.check(new Set(before.map((d) => d.id)).size === before.length, 'no duplicate rows');
     const view = await getJson(3030, `/api/deliveries/view?id=${by(before, 'incoming-net.json').id}`);
     r.check(view.text === fs.readFileSync(inF, 'utf8') && !view.binary, 'quick view returns the received file');
-    const viewTx = await getJson(3030, `/api/deliveries/view?id=${by(before, 'report-ok.json').id}`);
-    r.check(viewTx.text === fs.readFileSync(okF, 'utf8'), 'quick view returns the sent local copy');
-    const noView = await req(3030, 'GET', `/api/deliveries/view?id=${by(before, 'rejected.txt').id}`);
+    const viewTx = await req(3030, 'GET', `/api/deliveries/view?id=${by(before, 'report-ok.json').id}`);
+    r.check(viewTx.status === 200 && JSON.parse(viewTx.body).text === fs.readFileSync(okF, 'utf8'), `quick view returns the Sent copy (HTTP ${viewTx.status})`);
+    const noView = await req(3030, 'GET', `/api/deliveries/view?id=${by(before, 'nocopy-badclaim.txt').id}`);
     r.check(noView.status === 404, `no quick view without a known path (HTTP ${noView.status})`);
 
     // The display line of the received file carries what the click needs (no text parsing).
@@ -244,12 +277,13 @@ const scenarios = {
     r.check(line && line.delivery === by(before, 'incoming-net.json').id && line.fileName === 'incoming-net.json'
       && / from N0BBB, saved to .*incoming-net\.json, confirmation sent$/.test(line.text), 'receive line: text + delivery id + fileName');
 
-    // Panel settings: clamped, saved to settings.json.
-    await req(3030, 'POST', '/api/settings', JSON.stringify({ deliveriesWidth: 50 }), { 'Content-Type': 'application/json' });
-    r.check((await getJson(3030, '/api/settings')).deliveriesWidth === 240, 'width clamped to 240');
-    await req(3030, 'POST', '/api/settings', JSON.stringify({ showDeliveries: true, deliveriesWidth: 640 }), { 'Content-Type': 'application/json' });
+    // Panel settings: width in % of the window, clamped to 15-70, saved to settings.json.
+    const setPct = async (pct) => { await req(3030, 'POST', '/api/settings', JSON.stringify({ deliveriesWidthPct: pct }), { 'Content-Type': 'application/json' }); return (await getJson(3030, '/api/settings')).deliveriesWidthPct; };
+    const got = [await setPct(5), await setPct(99), await setPct(45)];
+    r.check(got[0] === 15 && got[1] === 70 && got[2] === 45, `deliveriesWidthPct 5 / 99 / 45 -> ${got.join(' / ')} (expected 15 / 70 / 45)`);
+    await req(3030, 'POST', '/api/settings', JSON.stringify({ showDeliveries: true }), { 'Content-Type': 'application/json' });
     const saved = JSON.parse(fs.readFileSync(path.join(r.dir, 'A', 'settings.json'), 'utf8'));
-    r.check(saved.showDeliveries === true && saved.deliveriesWidth === 640, 'showDeliveries/deliveriesWidth written to settings.json');
+    r.check(saved.showDeliveries === true && saved.deliveriesWidthPct === 45, `settings.json: showDeliveries ${saved.showDeliveries}, deliveriesWidthPct ${saved.deliveriesWidthPct}`);
 
     // Kill Ortoo A (like a crash) while in-flight.txt awaits confirmation, then start it again
     // with the same settings file.
@@ -260,18 +294,19 @@ const scenarios = {
     r.spawn('A', [SERVER], { ORTOO_SETTINGS: path.join(r.dir, 'A', 'settings.json') });
     await r.waitState(a, (s) => s.vara === 'online');
     const after = await getJson(3030, '/api/deliveries');
-    r.check(after.length === 5, `list reloaded after restart (${after.length} rows)`);
-    r.check(['report-ok.json', 'rejected.txt', 'unanswered.txt', 'incoming-net.json'].every((n) => by(after, n).text === by(before, n).text), 'finished rows unchanged after restart');
+    r.check(after.length === 7, `list reloaded after restart (${after.length} rows)`);
+    r.check(['report-ok.json', 'rejected.txt', 'unanswered.txt', 'incoming-net.json', 'nocopy-badclaim.txt', 'nocopy-claim.txt']
+      .every((n) => by(after, n).text === by(before, n).text && by(after, n).path === by(before, n).path), 'finished rows (status and path) unchanged after restart');
     r.check(by(after, 'in-flight.txt').text === '? Unknown (app restarted)' && by(after, 'in-flight.txt').tone === 'warn', `in-flight row after restart: "${by(after, 'in-flight.txt').text}"`);
     const st = await getJson(3030, '/api/settings');
-    r.check(st.showDeliveries === true && st.deliveriesWidth === 640, 'panel shown/width still set after restart');
+    r.check(st.showDeliveries === true && st.deliveriesWidthPct === 45, `after restart: showDeliveries ${st.showDeliveries}, deliveriesWidthPct ${st.deliveriesWidthPct}`);
     const init = await new Promise((resolve) => {
       http.get({ host: '127.0.0.1', port: 3030, path: '/api/events' }, (res) => {
         let b = ''; res.setEncoding('utf8');
         res.on('data', (c) => { b += c; const m = /^event: init\ndata: (.*)$/m.exec(b); if (m) { res.destroy(); resolve(JSON.parse(m[1])); } });
       });
     });
-    r.check(init.deliveries.length === 5 && init.deliveries[0].name === 'in-flight.txt', 'SSE init carries the list for the panel, newest first');
+    r.check(init.deliveries.length === 7 && init.deliveries[0].name === 'in-flight.txt', 'SSE init carries the list for the panel, newest first');
     const bad = await req(3030, 'POST', '/api/deliveries/open-folder', JSON.stringify({ id: 'nope' }), { 'Content-Type': 'application/json' });
     r.check(bad.status === 404, `open-folder with an unknown id refused (HTTP ${bad.status})`);
   },
@@ -444,16 +479,19 @@ const scenarios = {
 (async () => {
   const names = argv.length ? argv : Object.keys(scenarios);
   console.log(`workdir ${DIR}`);
-  let fails = 0;
+  let fails = 0; let skips = 0;
   for (const n of names) {
+    if (!scenarios[n]) { fails++; console.log(`\n=== ${n}: FAIL (no such scenario)`); continue; }
     const r = new Run(n);
     try { await scenarios[n](r); } catch (err) { r.check(false, `error: ${err.message}`); }
     await r.end();
+    if (r.skipped && !r.checks.length) { skips++; console.log(`\n=== ${n}: SKIP (${r.skipped})`); continue; }
     const pass = r.checks.every((c) => c.ok); if (!pass) fails++;
     console.log(`\n=== ${n}: ${pass ? 'PASS' : 'FAIL'}`);
     for (const c of r.checks) console.log(`  ${c.ok ? 'ok  ' : 'FAIL'}  ${c.what}`);
     for (const l of r.lines.filter((x) => x.who !== 'PAIR' && !/^(\+\s*\d+ ms )?\d\d:\d\d:\d\d\.\d{3} (CMD|DATA)/.test(x.text))) console.log(`      +${String(l.t).padStart(6)} ${l.who.padEnd(4)} ${l.text.slice(0, 140)}`);
   }
-  console.log(`\n${fails ? `${fails} scenario(s) FAILED` : 'ALL PASS'}\nlogs: ${DIR}`);
+  const passed = names.length - fails - skips;
+  console.log(`\n${passed} passed, ${fails} failed, ${skips} skipped (of ${names.length})${fails ? '' : ' - ALL PASS'}\nlogs: ${DIR}`);
   process.exit(fails ? 1 : 0);
 })();

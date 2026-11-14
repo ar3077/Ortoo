@@ -146,5 +146,7 @@ Side B is played by a copy of `stationB.js`, or by a second Ortoo on 3040 in
 `sentcopy` and `links` also drive headless Edge (`acknack/panelcheck.js`,
 `acknack/themeshots.js`; DevTools ports 9334/9335). `sentcopy` reads an ICS213
 and a HAvBED form from `tools/test-files/forms`, which is git-ignored and
-local only. Runs, generated files and screenshots go in the work dir (default:
-a new temp folder). The whole run takes about 5 minutes.
+local only (`ACKNACK_FORMS_DIR` points it elsewhere). Without them `sentcopy`
+is reported as SKIP, not FAIL, so the suite also runs on a fresh clone. Runs, generated files and screenshots go in the work dir (default:
+a new temp folder). It prints PASS, FAIL or SKIP for each scenario and exits 0
+unless one fails. The whole run takes about 5 minutes.
