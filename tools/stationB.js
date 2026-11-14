@@ -67,48 +67,94 @@ function decodeLikeOrtoo(frame) {
 
 // ---------------------------------------------------------- command port --
 
-const cmd = net.createConnection({ host: HOST, port: CMD_PORT });
+// Both ports are (re)opened together. If the modem closes or resets either one
+// (e.g. sim-pair restarted), both are dropped and retried every RETRY_MS; once
+// both are back, MYCALL / LISTEN ON / VERSION go out again and "reconnected" is
+// printed.
+const RETRY_MS = 5000;
+let cmd = null;
+let data = null;
 let cmdBuf = '';
 let linked = false; // an ARQ link is up: set by CONNECTED, cleared by DISCONNECTED
+let everUp = false; // both ports have been up at least once
+let retryTimer = null;
+let announcedDown = false; // "retrying" printed for this outage
+let rxTotal = 0;
 
 function sendCmd(c) {
-  if (!cmd.writable) { out(`CMD  > not sent (command port not connected): ${c}`); return false; }
+  if (!cmd || !cmd.writable) { out(`CMD  > not sent (command port not connected): ${c}`); return false; }
   cmd.write(`${c}\r`, 'latin1');
   out('CMD  >', c);
   return true;
 }
 
-cmd.on('connect', () => {
-  out(`connected to command port ${HOST}:${CMD_PORT}`);
-  for (const c of [`MYCALL ${CALL}`, 'LISTEN ON', 'VERSION']) sendCmd(c);
-});
+function bothUp() {
+  if (!cmd || !data || cmd.connecting || data.connecting || !cmd.writable || !data.writable) return;
+  if (everUp) out('reconnected');
+  everUp = true;
+  announcedDown = false;
+}
 
-cmd.on('data', (chunk) => {
-  cmdBuf += chunk.toString('latin1');
-  let i;
-  while ((i = cmdBuf.search(/[\r\n]/)) !== -1) {
-    const line = cmdBuf.slice(0, i).trim();
-    cmdBuf = cmdBuf.slice(i + 1);
-    if (!line) continue;
-    out('CMD  <', line); // includes BUFFER <n> and DISCONNECTED
-    if (/^CONNECTED\b/i.test(line)) linked = true;
-    else if (/^DISCONNECTED\b/i.test(line)) linked = false;
+function connectModem() {
+  retryTimer = null;
+  cmdBuf = '';
+  rxBuf = Buffer.alloc(0);
+  linked = false;
+  const c = net.createConnection({ host: HOST, port: CMD_PORT });
+  const d = net.createConnection({ host: HOST, port: DATA_PORT });
+  cmd = c;
+  data = d;
+
+  c.on('connect', () => {
+    out(`connected to command port ${HOST}:${CMD_PORT}`);
+    for (const line of [`MYCALL ${CALL}`, 'LISTEN ON', 'VERSION']) sendCmd(line);
+    bothUp();
+  });
+  c.on('data', (chunk) => {
+    cmdBuf += chunk.toString('latin1');
+    let i;
+    while ((i = cmdBuf.search(/[\r\n]/)) !== -1) {
+      const line = cmdBuf.slice(0, i).trim();
+      cmdBuf = cmdBuf.slice(i + 1);
+      if (!line) continue;
+      out('CMD  <', line); // includes BUFFER <n> and DISCONNECTED
+      if (/^CONNECTED\b/i.test(line)) linked = true;
+      else if (/^DISCONNECTED\b/i.test(line)) linked = false;
+    }
+  });
+
+  d.on('connect', () => { out(`connected to data port ${HOST}:${DATA_PORT}`); bothUp(); });
+  d.on('data', (chunk) => {
+    rxTotal += chunk.length;
+    out('DATA <', `${chunk.length} bytes (total ${rxTotal})`,
+      JSON.stringify(chunk.toString('latin1').slice(0, 80)));
+    parseData(chunk);
+  });
+
+  for (const [name, sock] of [['command', c], ['data', d]]) {
+    sock.on('error', (err) => { if (!announcedDown) out(`ERR  ${name} port: ${err.code || ''} ${err.message}`.trim()); });
+    sock.on('close', () => {
+      if (sock !== cmd && sock !== data) return; // from an earlier attempt
+      if (!announcedDown) out(`${name} port closed`);
+      dropAndRetry();
+    });
   }
-});
+}
+
+// One port went away: close the other too and try both again in RETRY_MS.
+function dropAndRetry() {
+  if (retryTimer) return;
+  linked = false;
+  const old = [cmd, data];
+  cmd = null;
+  data = null;
+  for (const s of old) if (s) s.destroy();
+  if (!announcedDown) out(`modem not reachable; retrying every ${RETRY_MS / 1000} s`);
+  announcedDown = true;
+  retryTimer = setTimeout(connectModem, RETRY_MS); // still down: 'close' brings us back here
+}
 
 // ------------------------------------------------------------- data port --
-
-const data = net.createConnection({ host: HOST, port: DATA_PORT });
-let rxTotal = 0;
-
-data.on('connect', () => out(`connected to data port ${HOST}:${DATA_PORT}`));
-
-data.on('data', (chunk) => {
-  rxTotal += chunk.length;
-  out('DATA <', `${chunk.length} bytes (total ${rxTotal})`,
-    JSON.stringify(chunk.toString('latin1').slice(0, 80)));
-  parseData(chunk);
-});
 
 // ------------------------------------------------- incoming data frames --
 //
@@ -135,7 +181,7 @@ function utf8BytesForUnits(buf, start, units) {
 
 function sendControl(text) {
   const t = `\x01${text}`;
-  if (!data.writable) return out('ACK  > not sent (data port not connected):', text);
+  if (!data || !data.writable) return out('ACK  > not sent (data port not connected):', text);
   data.write(`${t.length} ${t}`, 'utf8');
   return out('ACK  >', text);
 }
@@ -217,7 +263,7 @@ function sendFile(args) {
   if (!p) return out('usage: /send <path> [--disc]');
   const file = resolveFile(p);
   if (!file) return out(`ERR  file not found: ${p}`);
-  if (!data.writable) return out('ERR  data port not connected; file not sent');
+  if (!data || !data.writable) return out('ERR  data port not connected; file not sent');
 
   const bytes = fs.readFileSync(file);
   const { safeName, frame } = encodeFileFrame(path.basename(file), bytes);
@@ -345,7 +391,7 @@ process.stdin.on('data', (chunk) => {
       continue;
     }
     const frame = `${Buffer.byteLength(text, 'utf8')} ${text}`;
-    if (data.writable) {
+    if (data && data.writable) {
       data.write(frame, 'utf8');
       out('DATA >', JSON.stringify(frame));
     } else {
@@ -354,9 +400,6 @@ process.stdin.on('data', (chunk) => {
   }
 });
 
-// -------------------------------------------------------- errors / close --
+// ------------------------------------------------------------------ start --
 
-for (const [name, sock] of [['command', cmd], ['data', data]]) {
-  sock.on('error', (err) => out(`ERR  ${name} port: ${err.code || ''} ${err.message}`.trim()));
-  sock.on('close', () => out(`${name} port closed`));
-}
+connectModem();
