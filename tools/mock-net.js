@@ -11,15 +11,16 @@
 //     N3LO (8400) <-> W6ABC (8410) <-> W6DEF (8420) <-> N3LO-5 (8430)
 //
 // Config file:
-//   { "control": 8499, "rate": 4000,
+//   { "control": 8499, "rate": 4000, "airScale": 1,
 //     "stations": { "N3LO": 8400, "W6ABC": 8410, "W6DEF": 8420, "N3LO-5": 8430 },
 //     "hear": [["N3LO", "W6ABC"], ["W6ABC", "W6DEF"], ["W6DEF", "N3LO-5"]] }
 //
 // Each station listens on 127.0.0.1:
 //   <port>     command port   (VARA-style text commands, CR-terminated)
 //   <port>+1   data port      (raw bytes of the ARQ link)
-//   <port>+2   KISS port      (KISS frames: an unconnected frame from one
-//                              station goes to every station that hears it)
+//   <port>+2   KISS port      (KISS frames, sent as Unproto bursts like the
+//                              VardeFM fork: held during a session, batched,
+//                              carrier sense; see "KISS" below)
 // Point one Ortoo at each station: its own settings file with varaCmdPort =
 // <port>, varaDataPort = <port>+1, its own httpPort and downloadDir, and
 // callsign = the station's callsign; start each with
@@ -46,6 +47,11 @@
 //            (a link in progress over a cut path drops after 1 s)
 //   POST /drop  {"from":"W6ABC","to":"N3LO","match":"\u0001ACK","count":1}
 //            lose the next <count> data writes from→to containing <match>
+//
+// Two stations with the same callsign: give the second one its own name with a
+// "~" suffix (e.g. "W6ABC~2": 8440) and run its Ortoo with callsign W6ABC. The
+// hear table uses the names; calls to W6ABC reach the first one.
+// airScale (default 1) scales the Unproto air time; 0.25 makes tests faster.
 //
 // Also usable as a module: require('./mock-net').startMockNet(config) → { setHear, drop, stop, events }.
 
@@ -93,6 +99,7 @@ function startMockNet(config = DEFAULT_CONFIG, { quiet = false } = {}) {
       link: null,      // the link this station is in
       calling: null,   // { to, timer }
       busy: 0,         // links heard (not ours)
+      uQueue: [], uBytes: 0, uFirstAt: 0, uLastAt: 0, airUntil: 0, clearSince: null, clearWant: 0, // Unproto (KISS)
     };
     stations.set(st.call, st);
   }
@@ -256,9 +263,72 @@ function startMockNet(config = DEFAULT_CONFIG, { quiet = false } = {}) {
   }
 
   // ---------------------------------------------------------------- KISS --
+  //
+  // Like the VardeFM fork's Unproto bursts (vardeFM docs/PROTOCOL.md §3.4, §4.5):
+  //   - data frames only: type & 0x0F == 0 with data, or 1 with more than one
+  //     data byte; other KISS commands (TXDELAY etc.) are ignored
+  //   - held while the station is in a session or calling
+  //   - frames arriving within 0.3 s share a burst (the first waits at most 2 s),
+  //     in order; a burst holds 1 + sum(2 + frame) bytes: 291 at level 0, 729 at
+  //     level 1 (used when the first frame doesn't fit level 0); a frame longer
+  //     than 727 bytes is dropped
+  //   - sent after the channel has been clear for 0.5 s + random 0-0.5 s
+  //     (clear = no link heard, no other burst heard on the air)
+  //   - on the air for an approximate time (config.airScale scales it), then
+  //     delivered to every KISS client of every station that hears the sender,
+  //     whatever its state; never echoed to the sender
+  //   - at most 64 frames / 32 KB wait; beyond that the oldest are dropped
 
-  // Frames are FEND (C0)-delimited; each complete one is passed on unchanged
-  // (C0 <frame> C0) to every KISS client of every station that hears this one.
+  const U_BATCH_MS = 300;
+  const U_BATCH_MAX_MS = 2000;
+  const U_CAP = [291, 729];
+  const U_MAX_FRAME = 727;
+  const U_QUEUE_FRAMES = 64;
+  const U_QUEUE_BYTES = 32 * 1024;
+  const airScale = config.airScale === undefined ? 1 : Number(config.airScale);
+  // Approximate narrow-mode air time: leader + per 146-byte codeword.
+  const airMs = (level, ncw) => Math.round((600 + ncw * (level === 0 ? 1300 : 650)) * airScale);
+
+  const kissEncode = (frame) => {
+    const o = [0xc0];
+    for (const b of frame) {
+      if (b === 0xc0) o.push(0xdb, 0xdc); else if (b === 0xdb) o.push(0xdb, 0xdd); else o.push(b);
+    }
+    o.push(0xc0);
+    return Buffer.from(o);
+  };
+  const kissUnescape = (buf) => {
+    const o = [];
+    for (let i = 0; i < buf.length; i++) {
+      if (buf[i] === 0xdb && i + 1 < buf.length) { o.push(buf[i + 1] === 0xdc ? 0xc0 : buf[i + 1] === 0xdd ? 0xdb : buf[i + 1]); i++; } else o.push(buf[i]);
+    }
+    return Buffer.from(o);
+  };
+  const isData = (f) => ((f[0] & 0x0f) === 0 && f.length > 1) || ((f[0] & 0x0f) === 1 && f.length > 2);
+
+  // "N3LO>ALL,W6ABC*,W6DEF: text" for the log (type 1 = 7-character addresses);
+  // '*' marks a digipeater whose H bit is set. Not AX.25: the first bytes in hex.
+  function describe(frame) {
+    const raw = () => `type ${frame[0]} ${frame.subarray(1, 24).toString('hex')}`;
+    const w = (frame[0] & 0x0f) === 1 ? 7 : 6;
+    const calls = [];
+    let i = 1;
+    for (;;) {
+      if (i + w + 1 > frame.length || calls.length > 10) return raw();
+      let base = '';
+      for (let k = 0; k < w; k++) base += String.fromCharCode(frame[i + k] >> 1);
+      const ssidByte = frame[i + w];
+      const ssid = (ssidByte >> 1) & 0x0f;
+      calls.push({ call: base.trim() + (ssid ? `-${ssid}` : ''), h: (ssidByte & 0x80) !== 0 });
+      i += w + 1;
+      if (ssidByte & 1) break;
+    }
+    if (calls.length < 2) return raw();
+    const digis = calls.slice(2).map((c) => `${c.call}${c.h ? '*' : ''}`);
+    const info = frame.subarray(i + 2).toString('utf8').replace(/[\x00-\x1f]/g, '.');
+    return `${calls[1].call}>${calls[0].call}${digis.length ? `,${digis.join(',')}` : ''}: ${info}`;
+  }
+
   function onKiss(st, sock, chunk) {
     sock.kissBuf = Buffer.concat([sock.kissBuf || Buffer.alloc(0), chunk]);
     let end;
@@ -266,13 +336,73 @@ function startMockNet(config = DEFAULT_CONFIG, { quiet = false } = {}) {
       const body = sock.kissBuf.subarray(0, end);
       sock.kissBuf = sock.kissBuf.subarray(end + 1);
       if (!body.length) continue; // FEND FEND, or the opening FEND
-      const frame = Buffer.concat([Buffer.from([0xc0]), body, Buffer.from([0xc0])]);
-      const to = [...stations.values()].filter((s) => canHear(st, s));
-      out(`KISS    ${st.call} -> ${to.map((s) => s.call).join(', ') || '(nobody hears it)'}: ${frame.length} bytes`);
-      events.emit('kiss', { from: st.call, to: to.map((s) => s.call), bytes: frame.length });
-      for (const s of to) for (const k of s.kiss) k.write(frame);
+      const frame = kissUnescape(body);
+      if (!isData(frame)) { out(`KISS    ${st.call}: command 0x${frame[0].toString(16)} (${frame.length - 1} bytes) ignored`); continue; }
+      if (frame.length > U_MAX_FRAME) {
+        out(`KISS    ${st.call}: ${frame.length}-byte frame too long for a burst (max ${U_MAX_FRAME}); dropped`);
+        events.emit('kissdrop', { from: st.call, why: 'too long', bytes: frame.length });
+        continue;
+      }
+      const now = Date.now();
+      if (!st.uQueue.length) st.uFirstAt = now;
+      st.uLastAt = now;
+      st.uQueue.push(frame);
+      st.uBytes += frame.length;
+      const held = !!(st.link || st.calling);
+      out(`KISS    ${st.call} queued (type ${frame[0]}, ${frame.length} bytes${held ? ', held: session active' : ''}): ${describe(frame)}`);
+      events.emit('kiss', { from: st.call, bytes: frame.length, held, hex: frame.toString('hex'), text: describe(frame) });
+      while (st.uQueue.length > U_QUEUE_FRAMES || st.uBytes > U_QUEUE_BYTES) {
+        const old = st.uQueue.shift();
+        st.uBytes -= old.length;
+        out(`KISS    ${st.call}: queue full, oldest frame dropped: ${describe(old)}`);
+        events.emit('kissdrop', { from: st.call, why: 'queue full', bytes: old.length });
+      }
     }
   }
+
+  // The channel as `st` hears it: a link it hears, or a burst on the air from a station it hears.
+  const channelBusy = (st, now) => st.busy > 0
+    || [...stations.values()].some((x) => x !== st && x.airUntil > now && canHear(st, x));
+
+  function sendBurst(st, now) {
+    const level = 1 + 2 + st.uQueue[0].length <= U_CAP[0] ? 0 : 1;
+    const frames = [];
+    let size = 1;
+    while (st.uQueue.length && size + 2 + st.uQueue[0].length <= U_CAP[level]) {
+      const f = st.uQueue.shift();
+      st.uBytes -= f.length;
+      size += 2 + f.length;
+      frames.push(f);
+    }
+    const ncw = Math.ceil(size / 146);
+    const ms = airMs(level, ncw);
+    st.airUntil = now + ms;
+    const to = [...stations.values()].filter((s) => canHear(st, s));
+    out(`BURST   ${st.call} level ${level}, ${ncw} codeword(s), ${frames.length} frame(s), ${size} bytes, ${ms} ms -> ${to.map((s) => s.call).join(', ') || '(nobody hears it)'}`);
+    setTimeout(() => {
+      for (const f of frames) {
+        out(`UNPROTO ${st.call} -> ${to.map((s) => s.call).join(', ') || '-'}: ${describe(f)}`);
+        const wire = kissEncode(f);
+        for (const s of to) for (const k of s.kiss) k.write(wire);
+      }
+      events.emit('burst', { from: st.call, to: to.map((s) => s.call), level, ncw, size,
+        frames: frames.map((f) => ({ hex: f.toString('hex'), text: describe(f) })) });
+    }, ms);
+  }
+
+  const unprotoTimer = setInterval(() => {
+    const now = Date.now();
+    for (const st of stations.values()) {
+      if (!st.uQueue.length || st.link || st.calling || st.airUntil > now) { st.clearSince = null; continue; }
+      const ready = now - st.uLastAt >= U_BATCH_MS || now - st.uFirstAt >= U_BATCH_MAX_MS;
+      if (!ready) continue;
+      if (channelBusy(st, now)) { st.clearSince = null; continue; }
+      if (st.clearSince === null) { st.clearSince = now; st.clearWant = 500 + Math.random() * 500; }
+      if (now - st.clearSince < st.clearWant) continue;
+      st.clearSince = null;
+      sendBurst(st, now);
+    }
+  }, 50);
 
   // ------------------------------------------------------------- sockets --
 
@@ -352,6 +482,7 @@ function startMockNet(config = DEFAULT_CONFIG, { quiet = false } = {}) {
       stations: [...stations.values()].map((s) => ({
         call: s.call, port: s.port, mycall: s.mycall, online: !!s.cmd, listen: s.listen, busy: s.busy > 0,
         link: s.link ? (s.link.a === s ? s.link.b.call : s.link.a.call) : null, calling: s.calling ? s.calling.to : null,
+        kissClients: s.kiss.size, unprotoQueued: s.uQueue.length,
       })),
       hear: [...hear].map((k) => k.split('|')),
     };
@@ -384,6 +515,7 @@ function startMockNet(config = DEFAULT_CONFIG, { quiet = false } = {}) {
 
   function stop() {
     clearInterval(pump);
+    clearInterval(unprotoTimer);
     for (const st of stations.values()) {
       for (const s of [st.cmd, st.data, ...st.kiss]) if (s) s.destroy();
     }
@@ -411,12 +543,12 @@ function parseArgs(argv) {
       if (!x || !y) throw new Error(`--hear CALL,CALL, got ${v}`);
       cfg.hear.push([x, y]);
       i++;
-    } else if (a === '--control') { cfg.control = Number(v); i++; } else if (a === '--rate') { cfg.rate = Number(v); i++; } else {
+    } else if (a === '--air-scale') { cfg.airScale = Number(v); i++; } else if (a === '--control') { cfg.control = Number(v); i++; } else if (a === '--rate') { cfg.rate = Number(v); i++; } else {
       throw new Error(`unknown argument ${a}`);
     }
   }
   if (file) return { ...cfg, ...JSON.parse(require('fs').readFileSync(file, 'utf8')) };
-  if (!Object.keys(cfg.stations).length) return { ...DEFAULT_CONFIG, control: cfg.control, rate: cfg.rate };
+  if (!Object.keys(cfg.stations).length) return { ...DEFAULT_CONFIG, control: cfg.control, rate: cfg.rate, airScale: cfg.airScale };
   return cfg;
 }
 
@@ -424,7 +556,7 @@ if (require.main === module) {
   let cfg;
   try { cfg = parseArgs(process.argv.slice(2)); } catch (err) {
     console.error(err.message);
-    console.error('usage: node tools/mock-net.js [--config net.json] [--station CALL=PORT ...] [--hear CALL,CALL ...] [--control PORT] [--rate BYTES_PER_S]');
+    console.error('usage: node tools/mock-net.js [--config net.json] [--station CALL=PORT ...] [--hear CALL,CALL ...] [--control PORT] [--rate BYTES_PER_S] [--air-scale X]');
     process.exit(2);
   }
   const mock = startMockNet(cfg);
