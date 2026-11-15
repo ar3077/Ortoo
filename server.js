@@ -331,9 +331,14 @@ function pickFolder(startDir) {
       'powershell.exe',
       ['-NoProfile', '-NonInteractive', '-STA', '-ExecutionPolicy', 'Bypass', '-Command', PICK_FOLDER_PS],
       { env: { ...process.env, ORTOO_START_DIR: startDir || '' }, windowsHide: true, encoding: 'utf8', timeout: PICK_FOLDER_TIMEOUT_MS },
-      (err, stdout) => {
+      (err, stdout, stderr) => {
         if (err && err.killed) resolve({ path: null, timedOut: true }); // timeout: PowerShell (and its dialog) killed
-        else if (err) reject(err);
+        else if (err) {
+          // Short reason only: err.message would carry the whole PowerShell script.
+          const why = String(stderr || '').trim().split(/\r?\n/)[0]
+            || (typeof err.code === 'number' ? `the picker closed unexpectedly (exit code ${err.code})` : (err.code || 'unknown error'));
+          reject(new Error(why.slice(0, 200)));
+        }
         else resolve({ path: stdout.trim() || null });
       },
     );
