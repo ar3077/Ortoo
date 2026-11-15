@@ -1119,13 +1119,17 @@ function renderDeliveries() {
   renderDeliverySummary();
 }
 
-// "Sent 5 · ✓ 4 · ✗ 0 · ? 1 · Received 3 · Relayed 2"
+// "Sent 5 · ✓ 4 · ✗ 0 · ? 1 · Cancelled 1 · Received 3 · Relayed 2"
+// Cancelled is the operator's choice, not a failure: counted on its own (shown when any).
 function renderDeliverySummary() {
   const all = [...deliveries.values()];
   const sent = all.filter((d) => d.dir === 'tx');
   const relayed = all.filter((d) => d.dir === 'relay').length;
-  const n = (tone) => sent.filter((d) => d.tone === tone).length;
-  $('dl-summary').textContent = `Sent ${sent.length} · ✓ ${n('ok')} · ✗ ${n('fail')} · ? ${n('warn')} · Received ${all.filter((d) => d.dir === 'rx').length}`
+  const cancelled = sent.filter((d) => d.status === 'cancelled').length;
+  const n = (tone) => sent.filter((d) => d.tone === tone && d.status !== 'cancelled').length;
+  $('dl-summary').textContent = `Sent ${sent.length} · ✓ ${n('ok')} · ✗ ${n('fail')} · ? ${n('warn')}`
+    + (cancelled ? ` · Cancelled ${cancelled}` : '')
+    + ` · Received ${all.filter((d) => d.dir === 'rx').length}`
     + (relayed ? ` · Relayed ${relayed}` : '');
   $('dl-empty').hidden = all.length > 0;
 }

@@ -1815,7 +1815,8 @@ function callForRelay(item) {
   relayLinkOurs = item.nextHop;
   relay.update(item.id, { status: 'sending' });
   relayRow(item, { status: 'calling' });
-  addLog('sys', `${relayLabel(item)}: calling ${item.nextHop}${item.attempts ? ` (attempt ${item.attempts + 1})` : ''}…`);
+  const which = item.retryAt != null ? ' (retry now)' : item.attempts ? ` (attempt ${item.attempts + 1})` : '';
+  addLog('sys', `${relayLabel(item)}: calling ${item.nextHop}${which}…`);
   pendingConnect = null;
   if (!varaSend(`CONNECT ${settings.callsign} ${item.nextHop}`)) { relayFail('modem not connected'); return; }
   setState({ session: 'connecting', peer: item.nextHop });
@@ -1974,7 +1975,16 @@ function relayFail(reason, { final = false, call: c = null } = {}) {
   let item = relay.get(job.item.id);
   if (item && item.own && sentFinal(item.msgid)) { relay.remove(item.id); item = null; } // outcome already known
   const busy = !!c && (state.busy || !c.clearSeen || lastBusyAt >= c.startedAt - BUSY_LOOKBACK_MS);
-  if (item && busy && !final) {
+  // A Retry-now call that did not connect: not counted, and the schedule it
+  // jumped stays as it was (unless that time has passed meanwhile: then it
+  // stood in for the scheduled try and is handled as one).
+  const retryAt = item && item.retryAt != null ? item.retryAt : null;
+  if (item && retryAt != null) relay.update(item.id, { retryAt: null });
+  if (item && retryAt != null && retryAt > Date.now() && job.phase === 'calling' && !final) {
+    relay.update(item.id, { status: 'queued', nextAt: retryAt, lastError: reason });
+    relayRow(relay.get(item.id), { status: 'queued' });
+    addLog('sys', `${relayLabel(item)}: retry now: ${reason} (not counted); next try still at ${nextTryText(retryAt)}`);
+  } else if (item && busy && !final) {
     const step = Math.min(item.attempts || 0, RETRY_DELAYS_MS.length - 1); // same backoff step again
     const nextAt = Date.now() + RETRY_DELAYS_MS[step];
     relay.update(item.id, { status: 'queued', nextAt, lastError: reason });
@@ -2064,7 +2074,8 @@ function retryQueued(deliveryId) {
   if (!item) return 'Nothing queued for this entry';
   if (linkedWith(item)) return `Connected to ${item.nextHop}: it is being handled on this link`;
   if (item.status !== 'queued' || (relayJob && relayJob.item.id === item.id)) return `Calling ${item.nextHop} right now`;
-  relay.update(item.id, { nextAt: 0 });
+  // retryAt: the scheduled time, put back if this call gets no answer (relayFail).
+  relay.update(item.id, { nextAt: 0, retryAt: item.retryAt != null ? item.retryAt : (item.nextAt || 0) });
   relayRow(relay.get(item.id), { status: 'queued' });
   addLog('sys', `${relayLabel(item)}: retry now; calls ${item.nextHop} when the channel is clear`);
   setImmediate(pumpRelay);
@@ -2725,8 +2736,8 @@ const routes = {
 
   'POST /api/abort': (req, res) => {
     if (drain) finishDrain('abort');
-    abortCall(); // ABORT; idle; no call or Connect path left over
-    addLog('sys', 'Link aborted');
+    const c = abortCall(); // ABORT; idle; no call or Connect path left over
+    addLog('sys', c ? `Call to ${c.target} cancelled` : 'Link aborted'); // c: Stop before it connected
     if (relayJob && relayJob.phase === 'calling') relayFail('call stopped by the operator');
     sendJson(res, 200, { ok: true });
   },

@@ -1,7 +1,9 @@
 // calls-test.js — outgoing calls that don't connect, and the store-and-forward
 // queue around them: no-answer / channel-busy messages, the 20 s call timeout,
 // Stop while calling, busy attempts not counted, the 6 h cap, "next try at
-// HH:MM (in N min)", and Deliveries → Cancel / Retry now.
+// HH:MM (in N min)", Deliveries → Cancel / Retry now (a Retry-now call with
+// no answer is not counted and keeps the schedule), and the Deliveries header
+// (Cancelled is not counted under ✗).
 //
 //   node tools/calls-test.js [workdir] [--only name,name]
 //
@@ -245,6 +247,31 @@ async function busyLink(up) {
   }
 }
 let lastBusyOff = 0; // N3LO: last BUSY seen (busy-not-counted looks 35 s back)
+// makeDue: queue item name whose next try is moved to now in relay-queue.json
+// while the server is stopped (its scheduled time "arrives" without the wait).
+async function restart(st, makeDue) {
+  await stopOrtoo(st);
+  if (makeDue) {
+    const f = path.join(st.dir, 'relay-queue.json');
+    const q = JSON.parse(fs.readFileSync(f, 'utf8'));
+    for (const i of q.items) if (i.name === makeDue) i.nextAt = Date.now();
+    fs.writeFileSync(f, JSON.stringify(q, null, 1));
+  }
+  st.rows = new Map();
+  st.state = null;
+  startOrtoo(st);
+  await waitFor(() => st.state && st.state.vara === 'online' && st.state.modem, 20000, `${st.call} back online`);
+}
+
+// The Deliveries header (public/app.js renderDeliverySummary), run on its own.
+function deliverySummary(rows) {
+  const src = fs.readFileSync(path.join(__dirname, '..', 'public', 'app.js'), 'utf8').replace(/\r\n/g, '\n');
+  const m = /\nfunction renderDeliverySummary\(\) \{[\s\S]*?\n\}\n/.exec(src);
+  const els = { 'dl-summary': {}, 'dl-empty': {} };
+  const deliveries = new Map(rows.map((r, i) => [String(i), r]));
+  new Function('$', 'deliveries', `${m[0]}\nrenderDeliverySummary();`)((id) => els[id], deliveries);
+  return els['dl-summary'].textContent;
+}
 
 async function run() {
   out(`workdir ${workdir}`);
@@ -254,6 +281,16 @@ async function run() {
   def = await cmdClient(8820); def.send('MYCALL W6DEF'); def.send('LISTEN OFF'); // calls to W6DEF: no answer
   ghi = await cmdClient(8830); ghi.send('MYCALL W6GHI'); ghi.send('LISTEN OFF');
   await sleep(300);
+
+  await scenario('dl-summary', 'Deliveries header: Cancelled is not counted under ✗ (shown on its own)', async () => {
+    const { STATUS } = require('../deliveries');
+    const row = (dir, status, reason) => { const [text, tone] = STATUS[status]({ reason, hop: 'W6DEF' }); return { dir, status, text, tone }; };
+    const rows = [row('tx', 'delivered'), row('tx', 'cancelled'), row('tx', 'cancelled'), row('tx', 'undeliverable', 'no answer'), row('tx', 'noconfirm'), row('rx', 'saved')];
+    let t = deliverySummary(rows);
+    check(t === 'Sent 5 · ✓ 1 · ✗ 1 · ? 1 · Cancelled 2 · Received 1', `"${t}"`);
+    t = deliverySummary(rows.filter((r) => r.status !== 'cancelled'));
+    check(t === 'Sent 3 · ✓ 1 · ✗ 1 · ? 1 · Received 1', `no Cancelled rows: "${t}"`);
+  });
 
   await scenario('manual-then-queue', 'failed manual Connect: one "No answer" line; a queued file still goes; no stale recent path', async () => {
     const s0 = Date.now();
@@ -301,7 +338,7 @@ async function run() {
     check(r.status === 200 && fakeVar.count(/^ABORT$/, st0) === 1, 'Stop on VARA FM: ABORT sent (the operator\'s, as before)');
     await waitFor(() => idle(VAR), 3000, 'N0VAR idle');
     await sleep(1500);
-    check(logsSince(VAR, st0, /Link aborted/).length === 1 && !logsSince(VAR, st0, /No answer|Disconnected/).length,
+    check(logsSince(VAR, st0, /^Call to K0XYZ cancelled$/).length === 1 && !logsSince(VAR, st0, /No answer|Disconnected|Link aborted/).length,
       `after Stop: ${fmtLines(logsSince(VAR, st0))}`);
   });
 
@@ -318,11 +355,11 @@ async function run() {
     check(true, 'session idle, no peer');
     await sleep(22000); // past CALL_TIMEOUT_MS: the stopped call's timer must be gone
     const lines = logsSince(SIL, s0).filter((l) => l.kind === 'sys' && !/^Calling /.test(l.text));
-    check(lines.length === 1 && lines[0].text === 'Link aborted' && fakeSil.count(/^ABORT$/, s0) === 1,
-      `only "Link aborted", no second ABORT or no-answer line (${fmtLines(lines)})`);
+    check(lines.length === 1 && lines[0].text === 'Call to K0STP cancelled' && fakeSil.count(/^ABORT$/, s0) === 1,
+      `only "Call to K0STP cancelled" (not "Link aborted"), no second ABORT or no-answer line (${fmtLines(lines)})`);
   });
 
-  await scenario('timeout-queued', 'queued call, no answer: ABORT at 20 s, one line with "(in 2 min)"; Retry now keeps the count; Cancel mid-call survives a restart', async () => {
+  await scenario('timeout-queued', 'queued call, no answer: ABORT at 20 s, one line with "(in 2 min)"; Retry now with no answer: not counted, schedule kept; Cancel mid-call survives a restart', async () => {
     const s0 = Date.now();
     const name = await sendFile(SIL, 'silent', 'K0XYZ');
     await waitFor(() => fakeSil.count(/^CONNECT N0SIL K0XYZ$/, s0) === 1, 5000, 'N0SIL calls K0XYZ');
@@ -341,12 +378,30 @@ async function run() {
     `one line after "calling": ${fmtLines(lines)}`);
     check(/^Queued for K0XYZ · next try at \d\d:\d\d \(in 2 min\)$/.test(rowOf(SIL, name).text), `Deliveries row: "${rowOf(SIL, name).text}"`);
 
-    const r0 = Date.now();
+    const sched = (await queueItem(SIL, name)).nextAt;
+    const hhmm = /next try at (\d\d:\d\d)/.exec(rowOf(SIL, name).text)[1];
+
+    // Retry now, no answer: not counted, and the next try stays where it was.
+    let r0 = Date.now();
     r = await api(SIL, 'POST', '/api/relay/retry', { id: rowOf(SIL, name).id });
     check(r.status === 200, 'Retry now -> 200');
     await waitFor(() => fakeSil.count(/^CONNECT N0SIL K0XYZ$/, r0) === 1, 6000, 'call after Retry now');
     check((Date.now() - r0) < 6000, `called again ${((Date.now() - r0) / 1000).toFixed(1)} s after Retry now (next try was 2 min away)`);
-    check(logsSince(SIL, r0, /calling K0XYZ \(attempt 2\)…/).length === 1, 'announced as attempt 2: the count was kept, not reset or raised by Retry now');
+    check(logsSince(SIL, r0, /: calling K0XYZ \(retry now\)…$/).length === 1, `announced as "(retry now)", not "attempt 2" (${fmtLines(logsSince(SIL, r0, /calling K0XYZ/))})`);
+    await waitFor(() => fakeSil.count(/^ABORT$/, r0) === 1, 26000, 'ABORT for the Retry-now call');
+    await waitFor(async () => { const i = await queueItem(SIL, name); return i && i.status === 'queued'; }, 3000, 'queued again');
+    await sleep(500);
+    const item = await queueItem(SIL, name);
+    check(item.attempts === 1 && item.nextAt === sched, `not counted (attempts ${item.attempts}), next try unchanged (${item.nextAt === sched ? 'same time' : `moved by ${Math.round((item.nextAt - sched) / 1000)} s`})`);
+    const rl = logsSince(SIL, r0, /No answer/);
+    check(rl.length === 1 && new RegExp(`^${name.replace('.', '\\.')}: retry now: No answer from K0XYZ \\(busy, out of range, or not listening\\) \\(not counted\\); next try still at ${hhmm} \\(in [12] min\\)$`).test(rl[0].text),
+      `one line: ${fmtLines(rl)}`);
+    check(new RegExp(`^Queued for K0XYZ · next try at ${hhmm} \\(in [12] min\\)$`).test(rowOf(SIL, name).text), `row still at ${hhmm}: "${rowOf(SIL, name).text}"`);
+
+    // Retry now again, then Cancel while it calls.
+    r0 = Date.now();
+    r = await api(SIL, 'POST', '/api/relay/retry', { id: rowOf(SIL, name).id });
+    await waitFor(() => fakeSil.count(/^CONNECT N0SIL K0XYZ$/, r0) === 1, 6000, 'call after the second Retry now');
     await waitFor(() => (rowOf(SIL, name) || {}).status === 'calling', 3000, 'row "calling"');
     await sleep(1000);
     const c0 = Date.now();
@@ -386,7 +441,7 @@ async function run() {
     await waitFor(() => !SIL.state.busy, 3000, 'N0SIL clear');
   });
 
-  await scenario('busy-not-counted', 'queued call fails right after BUSY: not counted; later failures counted; "in N min"; Cancel / Retry now refused while linked', async () => {
+  await scenario('busy-not-counted', 'queued call fails right after BUSY: not counted; later failures counted; "in N min"; Retry now after attempt 2 not counted; Cancel / Retry now refused while linked', async () => {
     await busyLink(true);
     const name = await sendFile(A, 'busy', 'W6DEF');
     const a0 = airCalls.length;
@@ -409,16 +464,33 @@ async function run() {
 
     out(`   (waiting until 36 s after BUSY OFF: ${Math.round((lastBusyOff + 36000 - Date.now()) / 1000)} s)`);
     await sleep(Math.max(0, lastBusyOff + 36000 - Date.now()));
+    // Scheduled tries: N3LO stopped, the item's next try set to now, started again.
     for (const [n, mins] of [[1, 2], [2, 5]]) {
       const r0 = Date.now();
-      const r = await api(A, 'POST', '/api/relay/retry', { id: rowOf(A, name).id });
-      check(r.status === 200, `Retry now #${n} -> 200`);
-      await waitFor(async () => { const i = await queueItem(A, name); return i && i.status === 'queued' && i.attempts === n; }, 12000, `attempt ${n} counted`);
+      await restart(A, name);
+      await waitFor(async () => { const i = await queueItem(A, name); return i && i.status === 'queued' && i.attempts === n; }, 20000, `attempt ${n} counted`);
+      await waitFor(() => rowOf(A, name) && rowOf(A, name).status === 'queued' && NEXT_TRY_RE.test(rowOf(A, name).text), 3000, 'row queued');
       await sleep(300);
       const l = logsSince(A, r0, /No answer from W6DEF/);
       const m = l.length === 1 && NEXT_TRY_RE.exec(l[0].text);
       check(m && Number(m[1]) === mins && !/not counted/.test(l[0].text), `counted (attempts ${n}): "${l[0] && l[0].text}"`);
       check(new RegExp(`· next try at \\d\\d:\\d\\d \\(in ${mins} min\\)$`).test(rowOf(A, name).text), `row: "${rowOf(A, name).text}"`);
+    }
+    // The live case: attempt 2 failed (next try in 5 min), then Retry now gets no answer.
+    {
+      const before = await queueItem(A, name);
+      const hhmm = /next try at (\d\d:\d\d)/.exec(rowOf(A, name).text)[1];
+      const r0 = Date.now();
+      const r = await api(A, 'POST', '/api/relay/retry', { id: rowOf(A, name).id });
+      check(r.status === 200, 'Retry now after attempt 2 -> 200');
+      await waitFor(() => logsSince(A, r0, /retry now: No answer/).length, 12000, 'Retry-now call failed');
+      await sleep(300);
+      const item = await queueItem(A, name);
+      const l = logsSince(A, r0, /No answer from W6DEF/);
+      check(item.attempts === 2 && item.nextAt === before.nextAt, `not counted (attempts ${item.attempts}, not 3), next try unchanged (${item.nextAt === before.nextAt ? 'same' : 'MOVED'})`);
+      check(logsSince(A, r0, /calling W6DEF \(retry now\)…$/).length === 1 && !logsSince(A, r0, /attempt 3/).length, 'announced as "(retry now)", not "attempt 3"');
+      check(l.length === 1 && new RegExp(`: retry now: No answer from W6DEF \\(busy, out of range, or not listening\\) \\(not counted\\); next try still at ${hhmm} \\(in [45] min\\)$`).test(l[0].text), `"${l[0] && l[0].text}"`);
+      check(new RegExp(`· next try at ${hhmm} \\(in [45] min\\)$`).test(rowOf(A, name).text), `row still at ${hhmm}: "${rowOf(A, name).text}"`);
     }
 
     // Linked with the next hop (it is not due for 5 min): both refused.
