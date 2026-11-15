@@ -35,6 +35,20 @@
       "file": "LAXNORTHEAST_EDCAPACITYPOLL.html",
       "version": "V01",
       "token": "MCI_EDC"
+    },
+    {
+      "form": "Check-In",
+      "name": "Check-In",
+      "file": "LAXNORTHEAST_CheckIn.html",
+      "version": "V01",
+      "token": "CheckIn"
+    },
+    {
+      "form": "Check-Out",
+      "name": "Check-Out",
+      "file": "LAXNORTHEAST_CheckOut.html",
+      "version": "V01",
+      "token": "CheckOut"
     }
   ]
 }

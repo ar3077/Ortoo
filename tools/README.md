@@ -11,6 +11,7 @@ Plain Node, no dependencies. None of these touch your own `settings.json`.
 | `mock-race.js` | Fake modem for the receive-side DISCONNECTED race |
 | `broadcast-test.js` | CQ / unconnected Broadcast over a VardeFM-fork-style KISS port: mock-net + Ortoo servers, plus a fake VARA FM for the byte-for-byte check |
 | `instances-test.js` | Two Ortoo instances side by side: every file each one writes stays in its own folders |
+| `forms-test.js` | Forms viewer and the Check-In / Check-Out forms: every sample in `test-files/forms` opened in Ortoo's viewer (headless Edge), hostile values, and the forms on their own (MGRS / grid, JSON round trip, no network) |
 
 No test server is ever pointed at KISS port 8100, where the real modem's
 KISS port may be: a test server connected there could transmit.
