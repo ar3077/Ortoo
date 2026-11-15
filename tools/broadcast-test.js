@@ -560,11 +560,14 @@ scenario('own-repeat', 'own frame heard back through a digipeater: "Broadcast re
   await ensureOrtoos();
   // A stand-in on W6ABC's KISS port repeats N3LO's 3-line broadcast (H bit on W6ABC).
   const kr1 = await kissClient(R1);
+  // Count only this scenario's lines: bc-via's broadcast is also repeated by
+  // W6ABC, and the line is shown once per 30 s, so it may or may not be in the log.
+  const a0 = A.logs.length;
   const lines = ['own one', 'own two', 'own three'];
   for (const t of lines) kr1.send(withH(uiFrame('ALL', 'N3LO', t, { digis: ['W6ABC'] }), [0]));
-  await waitFor(() => logHas(A, /^Broadcast repeated by W6ABC$/), 10000, 'N3LO to show "Broadcast repeated by W6ABC"');
+  await waitFor(() => A.logs.slice(a0).some((l) => /^Broadcast repeated by W6ABC$/.test(l.text)), 10000, 'N3LO to show "Broadcast repeated by W6ABC"');
   await sleep(1500);
-  check(A.logs.filter((l) => /^Broadcast repeated by W6ABC$/.test(l.text)).length === 1, 'one "Broadcast repeated by W6ABC" line for the 3 frames');
+  check(A.logs.slice(a0).filter((l) => /^Broadcast repeated by W6ABC$/.test(l.text)).length === 1, 'one "Broadcast repeated by W6ABC" line for the 3 frames');
   check(!A.logs.some((l) => l.kind === 'rx' && lines.includes(l.text)), 'not shown as a received broadcast');
   kr1.send(withH(uiFrame('CQ', 'N3LO', '', { digis: ['W6ABC'] }), [0]));
   lastCqViaAt = Date.now(); // 'CQ repeated by W6ABC' is shown once per 30 s: relay-cq waits for that too
@@ -668,9 +671,13 @@ scenario('relay-cancel', 'a copy with our slot already used arrives while ours w
   const text = `R${runId} cancel`;
   const k0 = kissIn.length;
   const orig = uiFrame('ALL', 'K1XYZ', text, { digis: ['W6ABC'] });
+  // Both in one burst (frames within 0.3 s share one): the copy with W6ABC's
+  // slot used reaches W6ABC right after the original, well inside its 1-3 s
+  // repeat delay. Sent after the original was shown, it arrived ~1.4 s later
+  // and lost to a short delay now and then.
   ka.send(orig);
-  await waitFor(() => rxCount(R1, text) === 1, 10000, 'W6ABC to show it');
   ka.send(withH(orig, [0]));
+  await waitFor(() => rxCount(R1, text) === 1, 10000, 'W6ABC to show it');
   await sleep(5000);
   check(!kissIn.slice(k0).some((k) => k.from === 'W6ABC'), 'W6ABC wrote nothing to its KISS port');
   check(new RegExp(`relay: cancelled K1XYZ>ALL,W6ABC\\* "${text}", key \\w+: already repeated by W6ABC`).test(debugLog(R1)), 'W6ABC debug: "relay: cancelled … already repeated by W6ABC"');
