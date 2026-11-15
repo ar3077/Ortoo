@@ -40,14 +40,14 @@
       "form": "Check-In",
       "name": "Check-In",
       "file": "LAXNORTHEAST_CheckIn.html",
-      "version": "V01",
+      "version": "V02",
       "token": "CheckIn"
     },
     {
       "form": "Check-Out",
       "name": "Check-Out",
       "file": "LAXNORTHEAST_CheckOut.html",
-      "version": "V01",
+      "version": "V02",
       "token": "CheckOut"
     }
   ]

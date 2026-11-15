@@ -3,11 +3,10 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Check-In V01</title>
+    <title>Check-In V02</title>
     <style>
         /* ═══════════════════════════════════════════
            LAXNORTHEAST ARES DESIGN SYSTEM v08
-           Fields follow the Winlink Check-in form (5.1.4).
            Fully offline: no external requests of any kind.
            ─────────────────────────────────────────── */
         :root {
@@ -134,6 +133,8 @@
             box-shadow: 0 0 0 3px rgba(44,66,112,0.18);
         }
         input[readonly] { background: var(--surface); }
+        /* A read-only date (Ortoo's viewer) has no picker to open. */
+        input[readonly]::-webkit-calendar-picker-indicator { display: none; }
         input.invalid { border-color: var(--danger); }
         .upper { text-transform: uppercase; }
         .upper::placeholder { text-transform: none; }
@@ -175,7 +176,7 @@
 
         .btn-row { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
         .input-action { display: flex; gap: 8px; }
-        .input-action input { flex: 1; }
+        .input-action input { flex: 1; min-width: 0; }
 
         /* ── Export / Import ── */
         .export-section   { border-top: 3px solid var(--gold); }
@@ -213,6 +214,7 @@
             .export-section, .import-section,
             .btn, .btn-row, .input-action .btn,
             .form-note, .helper-text, .counter, .error-msg { display: none !important; }
+            input::-webkit-calendar-picker-indicator { display: none; }
 
             section {
                 box-shadow: none !important; border: 1px solid #888;
@@ -247,15 +249,15 @@
     <header>
         <div class="header-badge">Los Angeles County – ARES/RACES</div>
         <h1>Check-In</h1>
-        <div class="subtitle">Station check-in · Fields as in the Winlink Check-in form</div>
-        <div class="subtitle"><strong>Form Version:</strong> V01</div>
+        <div class="subtitle">Report a station coming on the air</div>
+        <div class="subtitle"><strong>Form Version:</strong> V02</div>
     </header>
 
     <main>
     <form id="laxnortheast-checkin-form" onsubmit="return false;" novalidate>
         <section>
             <div class="form-note">
-                Sent by a station when it comes on the air for an exercise or event. Click 1a to fill in the current local date and time. MGRS and Grid Square are worked out from the latitude and longitude (or type an MGRS to fill in the latitude and longitude).
+                Sent by a station when it comes on the air for an exercise or event. Pick 1a from the calendar or press "Use current time". MGRS and Grid Square are worked out from the latitude and longitude (or type an MGRS to fill in the latitude and longitude).
             </div>
             <div class="field-group">
                 <label for="incident-id">Optional Incident / Exercise ID</label>
@@ -269,8 +271,11 @@
             <div class="grid-2">
                 <div class="field-group">
                     <label for="date-time" class="required">a. Date/Time (local)</label>
-                    <input type="text" id="date-time" maxlength="16" placeholder="Click to add date/time" title="YYYY-MM-DD HH:MM, local time. Can be overwritten." autocomplete="off">
-                    <div class="error-msg" id="date-time-error">Use YYYY-MM-DD HH:MM (24-hour)</div>
+                    <div class="input-action">
+                        <input type="datetime-local" id="date-time" step="60">
+                        <button class="btn btn-primary btn-sm" type="button" id="btn-now">🕒 Use current time</button>
+                    </div>
+                    <div class="error-msg" id="date-time-error">Date and time are required</div>
                 </div>
                 <div class="field-group">
                     <label for="date-time-utc">Same time in UTC</label>
@@ -301,46 +306,28 @@
         <!-- 2. Session -->
         <section>
             <h2>2. Session</h2>
-            <div class="grid-2">
+            <div class="grid-3">
                 <div class="field-group">
-                    <span class="group-label">a. Type</span>
+                    <span class="group-label required">a. Type</span>
                     <div class="choice-row" data-group="type">
                         <label class="choice"><input type="radio" name="type" value="EXERCISE"> EXERCISE</label>
                         <label class="choice"><input type="radio" name="type" value="REAL EVENT"> REAL EVENT</label>
                     </div>
+                    <div class="error-msg" id="type-error">Choose EXERCISE or REAL EVENT</div>
                 </div>
                 <div class="field-group">
-                    <span class="group-label">b. Service</span>
-                    <div class="choice-row" data-group="service">
-                        <label class="choice"><input type="radio" name="service" value="AMATEUR"> AMATEUR</label>
-                        <label class="choice"><input type="radio" name="service" value="SHARES"> SHARES</label>
+                    <span class="group-label">b. Band</span>
+                    <div class="choice-row" data-group="band">
+                        <label class="choice"><input type="radio" name="band" value="VHF"> VHF</label>
+                        <label class="choice"><input type="radio" name="band" value="UHF"> UHF</label>
                     </div>
                 </div>
-            </div>
-            <div class="field-group">
-                <span class="group-label">c. Band</span>
-                <div class="choice-row" data-group="band">
-                    <label class="choice"><input type="radio" name="band" value="NA"> NA</label>
-                    <label class="choice"><input type="radio" name="band" value="Telnet"> Telnet</label>
-                    <label class="choice"><input type="radio" name="band" value="HF"> HF</label>
-                    <label class="choice"><input type="radio" name="band" value="VHF"> VHF</label>
-                    <label class="choice"><input type="radio" name="band" value="UHF"> UHF</label>
-                    <label class="choice"><input type="radio" name="band" value="SHF"> SHF</label>
-                </div>
-            </div>
-            <div class="field-group">
-                <span class="group-label">d. Session</span>
-                <div class="choice-row" data-group="session">
-                    <label class="choice"><input type="radio" name="session" value="Telnet"> Telnet</label>
-                    <label class="choice"><input type="radio" name="session" value="Packet"> Packet</label>
-                    <label class="choice"><input type="radio" name="session" value="Pactor"> Pactor</label>
-                    <label class="choice"><input type="radio" name="session" value="Robust Packet"> Robust Packet</label>
-                    <label class="choice"><input type="radio" name="session" value="Ardop"> Ardop</label>
-                    <label class="choice"><input type="radio" name="session" value="VARA HF"> VARA HF</label>
-                    <label class="choice"><input type="radio" name="session" value="VARA FM"> VARA FM</label>
-                    <label class="choice"><input type="radio" name="session" value="VardeFM"> VardeFM</label>
-                    <label class="choice"><input type="radio" name="session" value="Iridium Go"> Iridium Go</label>
-                    <label class="choice"><input type="radio" name="session" value="Mesh"> Mesh</label>
+                <div class="field-group">
+                    <span class="group-label">c. Session</span>
+                    <div class="choice-row" data-group="session">
+                        <label class="choice"><input type="radio" name="session" value="VardeFM"> VardeFM</label>
+                        <label class="choice"><input type="radio" name="session" value="VARA FM"> VARA FM</label>
+                    </div>
                 </div>
             </div>
         </section>
@@ -376,6 +363,12 @@
                     <input type="text" id="grid-square" readonly tabindex="-1" placeholder="Calculated from b/c">
                 </div>
             </div>
+            <div class="field-group">
+                <label for="w3w">f. what3words (optional)</label>
+                <input type="text" id="w3w" maxlength="80" placeholder="e.g., ///filled.count.soap" autocomplete="off" spellcheck="false">
+                <div class="error-msg" id="w3w-error">Three words with dots between them, e.g. filled.count.soap</div>
+                <p class="helper-text">Typed in as-is: there is no lookup.</p>
+            </div>
         </section>
 
         <!-- 4. Comments -->
@@ -393,6 +386,7 @@
             <h2>Export Report</h2>
             <div class="btn-row">
                 <button class="btn btn-secondary" type="button" id="download-json">💾 Save JSON</button>
+                <button class="btn btn-secondary" type="button" id="download-csv">💾 Save CSV</button>
                 <button class="btn btn-gold" type="button" id="btn-print">🖨 Print Form</button>
                 <button class="btn btn-secondary" type="button" id="btn-clear">✖ Clear Form</button>
             </div>
@@ -404,7 +398,9 @@
             <h2>Import</h2>
             <div class="btn-row">
                 <button class="btn btn-secondary" type="button" id="btn-load-json">📂 Load JSON File</button>
+                <button class="btn btn-secondary" type="button" id="btn-load-csv">📂 Load CSV</button>
                 <input type="file" id="file-loader-json" accept=".json" style="display:none">
+                <input type="file" id="file-loader-csv" accept=".csv" style="display:none">
             </div>
             <p class="helper-text">Importing overwrites current form values.</p>
         </section>
@@ -418,33 +414,37 @@
 
     const FORM_NAME = 'CheckIn';      // file-name tag
     const FORM_TITLE = 'Check-In';    // JSON "form"
-    const FORM_VERSION = 'V01';
+    const FORM_VERSION = 'V02';
+    const CSV_FORM = 'CHECK_IN';      // CSV "Form" column, like ICS213's ICS_213_GENERAL_MESSAGE
 
     const $ = (id) => document.getElementById(id);
     const TEXT_FIELDS = ['incident-id', 'date-time', 'date-time-utc', 'to', 'from', 'contact-name', 'operators',
-        'location', 'latitude', 'longitude', 'mgrs', 'grid-square', 'comments'];
-    const GROUPS = ['type', 'service', 'band', 'session'];
+        'location', 'latitude', 'longitude', 'mgrs', 'grid-square', 'w3w', 'comments'];
+    const GROUPS = ['type', 'band', 'session'];
     const pad = (n) => String(n).padStart(2, '0');
 
-    /* ── Date/time (local, "YYYY-MM-DD HH:MM") ── */
-    function localNow() {
-        const d = new Date();
-        return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
-    }
-    // The local date/time as a Date, or null if it isn't a valid "YYYY-MM-DD HH:MM".
+    /* ── Date/time: the picker holds "YYYY-MM-DDTHH:MM"; the JSON "YYYY-MM-DD HH:MM" (local) ── */
+    // The local date/time as a Date, or null if it isn't a valid date and time.
     function parseLocal(s) {
-        const m = /^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2})$/.exec(String(s).trim());
+        const m = /^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2})(?::\d{2}(?:\.\d+)?)?$/.exec(String(s).trim());
         if (!m) return null;
         const d = new Date(+m[1], +m[2] - 1, +m[3], +m[4], +m[5]);
         if (d.getFullYear() !== +m[1] || d.getMonth() !== +m[2] - 1 || d.getDate() !== +m[3] || d.getHours() !== +m[4] || d.getMinutes() !== +m[5]) return null;
         return d;
     }
+    const fmtLocal = (d, sep) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}${sep}${pad(d.getHours())}:${pad(d.getMinutes())}`;
+    const toPicker = (s) => { const d = parseLocal(s); return d ? fmtLocal(d, 'T') : ''; };
+    const fromPicker = (s) => { const d = parseLocal(s); return d ? fmtLocal(d, ' ') : ''; };
     const utcText = (d) => `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())} ${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())} UTC`;
     function updateUtc() {
-        const v = $('date-time').value.trim();
-        const d = parseLocal(v);
+        const d = parseLocal($('date-time').value);
         $('date-time-utc').value = d ? utcText(d) : '';
-        showError('date-time', v !== '' && !d);
+        if (d) showError('date-time', false);
+    }
+    function useCurrentTime() {
+        if ($('date-time').readOnly) return;
+        $('date-time').value = fmtLocal(new Date(), 'T');
+        updateUtc(); updateFileHint();
     }
 
     /* ── Coordinates: WGS84 UTM / MGRS and Maidenhead grid, computed here (offline) ── */
@@ -577,6 +577,16 @@
         $('grid-square').value = toGrid(p.lat, p.lon);
     }
 
+    /* ── what3words: three words of letters, optional leading "///"; saved lower case without it ── */
+    const W3W_RE = /^(?:\/\/\/)?(\p{L}+)\.(\p{L}+)\.(\p{L}+)$/u;
+    const normW3w = (s) => { const m = W3W_RE.exec(String(s).trim()); return m ? `${m[1]}.${m[2]}.${m[3]}`.toLowerCase() : null; };
+    function w3wChanged() {
+        const raw = $('w3w').value.trim();
+        const n = normW3w(raw);
+        showError('w3w', raw !== '' && n === null);
+        if (n !== null) $('w3w').value = n;
+    }
+
     /* ── Validation ── */
     function showError(id, on) {
         const el = $(id), err = $(`${id}-error`);
@@ -586,13 +596,18 @@
     function validateForm() {
         const from = $('from').value.trim() !== '';
         showError('from', !from);
-        const dtRaw = $('date-time').value.trim();
-        const dt = dtRaw !== '' && !!parseLocal(dtRaw);
+        const dt = !!parseLocal($('date-time').value);
         showError('date-time', !dt);
+        const type = radioValue('type') !== '';
+        showError('type', !type);
         const lat = $('latitude').value.trim() === '' || isFinite(readCoord('latitude', 90));
         const lon = $('longitude').value.trim() === '' || isFinite(readCoord('longitude', 180));
-        return from && dt && lat && lon;
+        const w3wRaw = $('w3w').value.trim();
+        const w3w = w3wRaw === '' || normW3w(w3wRaw) !== null;
+        showError('w3w', !w3w);
+        return from && dt && type && lat && lon && w3w;
     }
+    const SAVE_HELP = 'Please fill in 1a Date/Time, 1c From and 2a Type, and check the latitude/longitude and what3words.';
 
     /* ── JSON ── */
     const radioValue = (name) => { const r = document.querySelector(`input[name="${name}"]:checked`); return r ? r.value : ''; };
@@ -604,37 +619,40 @@
             version: FORM_VERSION,
             incidentId: val('incident-id').toUpperCase(),
             station: {
-                dateTime: val('date-time'),
+                dateTime: fromPicker($('date-time').value),
                 dateTimeUTC: val('date-time-utc'),
                 to: val('to'),
                 from: val('from').toUpperCase(),
                 contactName: val('contact-name'),
                 operators: val('operators'),
             },
-            session: { type: radioValue('type'), service: radioValue('service'), band: radioValue('band'), session: radioValue('session') },
+            session: { type: radioValue('type'), band: radioValue('band'), session: radioValue('session') },
             location: {
                 location: val('location'),
                 latitude: val('latitude'),
                 longitude: val('longitude'),
                 mgrs: val('mgrs').toUpperCase(),
                 gridSquare: val('grid-square'),
+                w3w: normW3w(val('w3w')) || '',
             },
             comments: $('comments').value.slice(0, 500),
         };
     }
 
-    // Values from a loaded file are only ever assigned as field values (never as
-    // HTML), so nothing in a received file can add markup or script to the page.
+    // Values from a loaded file (JSON or CSV) are only ever assigned as field
+    // values (never as HTML), so nothing in a received file can add markup or
+    // script to the page. V01 files load too: their "service" is ignored, and a
+    // band or session not offered here selects nothing.
     const str = (v) => (typeof v === 'string' ? v : typeof v === 'number' && isFinite(v) ? String(v) : '');
     const obj = (v) => (v && typeof v === 'object' && !Array.isArray(v) ? v : {});
     function fillFormFromJson(d) {
         d = obj(d);
         const st = obj(d.station), se = obj(d.session), lo = obj(d.location);
         const set = {
-            'incident-id': d.incidentId, 'date-time': st.dateTime, 'date-time-utc': st.dateTimeUTC, to: st.to,
+            'incident-id': d.incidentId, 'date-time': toPicker(str(st.dateTime)), 'date-time-utc': st.dateTimeUTC, to: st.to,
             from: st.from, 'contact-name': st.contactName, operators: st.operators,
             location: lo.location, latitude: lo.latitude, longitude: lo.longitude, mgrs: lo.mgrs, 'grid-square': lo.gridSquare,
-            comments: d.comments,
+            w3w: lo.w3w, comments: d.comments,
         };
         TEXT_FIELDS.forEach((id) => { $(id).value = str(set[id]); });
         GROUPS.forEach((g) => {
@@ -642,44 +660,120 @@
             document.querySelectorAll(`input[name="${g}"]`).forEach((r) => { r.checked = r.value === want; });
         });
         // As in the file: the UTC, MGRS and grid values are shown as sent, not recalculated.
-        TEXT_FIELDS.forEach((id) => showError(id, false));
+        [...TEXT_FIELDS, 'type'].forEach((id) => showError(id, false));
         updateCount();
         updateFileHint();
     }
 
+    /* ── CSV: the older LAXNORTHEAST forms' layout (a header row of field names,
+       then one data row, every value in double quotes, "Form" first), saved as a
+       file. Quoting is RFC 4180: quotes doubled; commas and line breaks kept
+       inside the quotes. A text value starting with = + - or @ gets a leading '
+       so a spreadsheet doesn't run it as a formula; Load CSV takes it off. ── */
+    const CSV_COLS = [
+        ['incident_id', 'incidentId'], ['date_time', 'station.dateTime'], ['date_time_utc', 'station.dateTimeUTC'],
+        ['to', 'station.to'], ['from', 'station.from'], ['contact_name', 'station.contactName'], ['operators', 'station.operators'],
+        ['type', 'session.type'], ['band', 'session.band'], ['session', 'session.session'],
+        ['location', 'location.location'], ['latitude', 'location.latitude'], ['longitude', 'location.longitude'],
+        ['mgrs', 'location.mgrs'], ['grid_square', 'location.gridSquare'], ['w3w', 'location.w3w'], ['comments', 'comments'],
+    ];
+    const getPath = (o, p) => p.split('.').reduce((x, k) => (x && typeof x === 'object' ? x[k] : undefined), o);
+    function setPath(o, p, v) {
+        const ks = p.split('.');
+        let x = o;
+        ks.slice(0, -1).forEach((k) => { x = x[k] = obj(x[k]); });
+        x[ks[ks.length - 1]] = v;
+    }
+    const PLAIN_NUMBER = /^[+-]?(\d+(\.\d*)?|\.\d+)$/;
+    const guard = (v) => (/^'*[=+\-@]/.test(v) && !PLAIN_NUMBER.test(v) ? `'${v}` : v);
+    const unguard = (v) => (/^'+[=+\-@]/.test(v) ? v.slice(1) : v);
+    const csvCell = (v) => `"${String(v).replace(/"/g, '""')}"`;
+
+    function buildCSV() {
+        const d = buildJSON();
+        const head = ['Form', ...CSV_COLS.map(([h]) => h)];
+        const row = [CSV_FORM, ...CSV_COLS.map(([, p]) => guard(str(getPath(d, p))))];
+        return `﻿${head.map(csvCell).join(',')}\r\n${row.map(csvCell).join(',')}\r\n`;
+    }
+
+    // RFC 4180 rows (quoted fields may hold commas, "" and line breaks).
+    function parseCSV(text) {
+        const rows = [];
+        let row = [], cell = '', q = false, i = 0;
+        const s = String(text).replace(/^﻿/, '');
+        const endCell = () => { row.push(cell); cell = ''; };
+        const endRow = () => { endCell(); rows.push(row); row = []; };
+        while (i < s.length) {
+            const c = s[i];
+            if (q) {
+                if (c === '"') { if (s[i + 1] === '"') { cell += '"'; i++; } else q = false; } else cell += c;
+            } else if (c === '"') q = true;
+            else if (c === ',') endCell();
+            else if (c === '\r' || c === '\n') { if (c === '\r' && s[i + 1] === '\n') i++; endRow(); }
+            else cell += c;
+            i++;
+        }
+        if (cell !== '' || row.length) endRow();
+        return rows.filter((r) => r.some((x) => x !== ''));
+    }
+
+    // CSV → the JSON shape, then the same fill as Load JSON. With a header row
+    // the columns are found by name; without one, in the order above.
+    function fillFormFromCsv(text) {
+        const rows = parseCSV(text);
+        if (!rows.length) throw new Error('empty CSV');
+        let names = ['Form', ...CSV_COLS.map(([h]) => h)];
+        let data = rows[0];
+        if (/^form$/i.test((rows[0][0] || '').trim()) && rows.length > 1) { names = rows[0].map((h) => h.trim().toLowerCase()); data = rows[1]; }
+        const d = {};
+        CSV_COLS.forEach(([h, p]) => {
+            const i = names.findIndex((n) => n.toLowerCase() === h);
+            if (i !== -1 && data[i] !== undefined) setPath(d, p, unguard(data[i]));
+        });
+        fillFormFromJson(d);
+    }
+
+    /* ── Files ── */
     function buildStem() {
-        const d = parseLocal(val('date-time'));
+        const d = parseLocal($('date-time').value);
         const date = d ? `${d.getUTCFullYear()}${pad(d.getUTCMonth() + 1)}${pad(d.getUTCDate())}` : 'NODATE';
         const time = d ? `${pad(d.getUTCHours())}${pad(d.getUTCMinutes())}` : 'NOTIME';
         const safe = (s) => s.replace(/[^\w\s]/g, '').trim().replace(/\s+/g, '_') || 'NONE';
         return `${date}_${time}_UTC_${FORM_NAME}_${safe(val('location'))}_${safe(val('from').toUpperCase())}`;
     }
-    function updateFileHint() { $('file-name-hint').textContent = `Saves as ${buildStem()}.json`; }
+    function updateFileHint() { $('file-name-hint').textContent = `Saves as ${buildStem()}.json / .csv`; }
 
-    function downloadJSON() {
-        if (!validateForm()) { alert('Please fill in 1a Date/Time and 1c From, and check the latitude/longitude.'); return; }
+    function download(text, type, ext) {
         const a = document.createElement('a');
-        a.href = URL.createObjectURL(new Blob([JSON.stringify(buildJSON(), null, 2)], { type: 'application/json' }));
-        a.download = `${buildStem()}.json`;
+        a.href = URL.createObjectURL(new Blob([text], { type }));
+        a.download = `${buildStem()}.${ext}`;
         document.body.appendChild(a); a.click(); a.remove();
         setTimeout(() => URL.revokeObjectURL(a.href), 1000);
     }
-
-    function clearForm() {
-        fillFormFromJson({});
+    function downloadJSON() {
+        if (!validateForm()) { alert(SAVE_HELP); return; }
+        download(JSON.stringify(buildJSON(), null, 2), 'application/json', 'json');
+    }
+    function downloadCSV() {
+        if (!validateForm()) { alert(SAVE_HELP); return; }
+        download(buildCSV(), 'text/csv;charset=utf-8', 'csv');
+    }
+    function readFile(input, fill) {
+        const f = input.files[0]; if (!f) return;
+        const r = new FileReader();
+        r.onload = (ev) => {
+            try { fill(ev.target.result); } catch (err) { alert('Error loading the file.'); }
+            input.value = '';
+        };
+        r.readAsText(f);
     }
 
     function updateCount() { $('comments-count').textContent = `${$('comments').value.length} / 500`; }
 
     /* ── Wiring ── */
     document.addEventListener('DOMContentLoaded', () => {
-        // 1a: a click on an empty field fills in "now"; it can be edited afterwards.
-        $('date-time').addEventListener('click', function () {
-            if (this.readOnly || this.value.trim()) return;
-            this.value = localNow();
-            updateUtc(); updateFileHint();
-        });
-        $('date-time').addEventListener('input', () => { updateUtc(); updateFileHint(); });
+        $('btn-now').addEventListener('click', useCurrentTime);
+        ['input', 'change'].forEach((ev) => $('date-time').addEventListener(ev, () => { updateUtc(); updateFileHint(); }));
         ['incident-id', 'from', 'mgrs'].forEach((id) => $(id).addEventListener('input', function () {
             const p = this.selectionStart; this.value = this.value.toUpperCase(); this.setSelectionRange(p, p);
         }));
@@ -688,26 +782,24 @@
         $('latitude').addEventListener('input', coordsChanged);
         $('longitude').addEventListener('input', coordsChanged);
         $('mgrs').addEventListener('change', mgrsChanged);
+        $('w3w').addEventListener('change', w3wChanged);
+        $('w3w').addEventListener('input', () => showError('w3w', false));
+        document.querySelectorAll('input[name="type"]').forEach((r) => r.addEventListener('change', () => showError('type', false)));
         $('comments').addEventListener('input', updateCount);
         $('download-json').addEventListener('click', downloadJSON);
+        $('download-csv').addEventListener('click', downloadCSV);
         $('btn-print').addEventListener('click', () => window.print());
-        $('btn-clear').addEventListener('click', clearForm);
+        $('btn-clear').addEventListener('click', () => fillFormFromJson({}));
         $('btn-load-json').addEventListener('click', () => $('file-loader-json').click());
-        $('file-loader-json').addEventListener('change', (e) => {
-            const f = e.target.files[0]; if (!f) return;
-            const r = new FileReader();
-            r.onload = (ev) => {
-                try { fillFormFromJson(JSON.parse(ev.target.result)); } catch (err) { alert('Error loading JSON.'); }
-                e.target.value = '';
-            };
-            r.readAsText(f);
-        });
+        $('btn-load-csv').addEventListener('click', () => $('file-loader-csv').click());
+        $('file-loader-json').addEventListener('change', (e) => readFile(e.target, (t) => fillFormFromJson(JSON.parse(t))));
+        $('file-loader-csv').addEventListener('change', (e) => readFile(e.target, fillFormFromCsv));
         updateCount();
         updateFileHint();
     });
 
     // For tests (tools/forms-test.js): the conversions on their own.
-    window.__checkForm = { toMgrs, fromMgrs, toGrid, buildJSON, fillFormFromJson, buildStem };
+    window.__checkForm = { toMgrs, fromMgrs, toGrid, buildJSON, buildCSV, parseCSV, fillFormFromJson, fillFormFromCsv, buildStem, validateForm };
 })();
 </script>
 </body>
