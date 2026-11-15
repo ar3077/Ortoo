@@ -751,23 +751,43 @@ $('form-settings').addEventListener('submit', async (e) => {
   }
 });
 
-// "Change…" — native Windows folder picker (opened by the server); fills the
-// field only. The user still clicks Save to apply.
+// "Change…" — native folder picker; fills the field only. The user still
+// clicks Save to apply. In the Electron app it is Electron's dialog (preload.js
+// / main.js, in front of the window); in a browser the server opens a
+// PowerShell one (topmost). Cancelled, or no answer in 2 minutes: the button
+// comes back and the path stays as it was. The field can always be typed in.
+const PICK_FOLDER_TIMEOUT_MS = 2 * 60 * 1000; // the server closes its picker then too
+let pickSeq = 0;
 $('btn-pick-folder').addEventListener('click', async () => {
   const btn = $('btn-pick-folder');
   const field = $('form-settings').elements.downloadDir;
+  const seq = ++pickSeq;
+  const showError = (text) => { $('settings-error').textContent = text; $('settings-error').hidden = false; };
   btn.disabled = true;
   btn.textContent = 'Choosing…';
   $('settings-error').hidden = true;
+  const host = window.ortooHost && typeof window.ortooHost.pickFolder === 'function' ? window.ortooHost : null;
+  const pick = host
+    ? host.pickFolder(field.value).then((p) => ({ type: 'folder-picked', path: p }))
+    : api('/api/pick-folder', { current: field.value });
+  let timer;
+  // The server answers by itself at 2 min (it closes its picker); this is the
+  // page's own limit (Electron's dialog can't be closed, so a late pick is ignored).
+  const limit = host ? PICK_FOLDER_TIMEOUT_MS : PICK_FOLDER_TIMEOUT_MS + 5000;
+  const timeout = new Promise((resolve) => { timer = setTimeout(() => resolve({ type: 'folder-picked', path: null, timedOut: true }), limit); });
   try {
-    const msg = await api('/api/pick-folder', { current: field.value });
-    if (msg.type === 'folder-picked' && msg.path) { field.value = msg.path; updateLogPath(); }
+    const msg = await Promise.race([pick, timeout]);
+    if (seq !== pickSeq) return; // a later click owns the button now
+    if (msg.timedOut) showError('No folder chosen within 2 minutes; the folder was not changed. You can also type the path in the box.');
+    else if (msg.type === 'folder-picked' && typeof msg.path === 'string' && msg.path) { field.value = msg.path; updateLogPath(); }
   } catch (err) {
-    $('settings-error').textContent = err.message;
-    $('settings-error').hidden = false;
+    if (seq === pickSeq) showError(err.message);
   } finally {
-    btn.disabled = false;
-    btn.textContent = 'Change…';
+    clearTimeout(timer);
+    if (seq === pickSeq) {
+      btn.disabled = false;
+      btn.textContent = 'Change…';
+    }
   }
 });
 

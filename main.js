@@ -4,7 +4,7 @@
 
 'use strict';
 
-const { app, BrowserWindow, Tray, Menu, nativeImage, dialog, shell } = require('electron');
+const { app, BrowserWindow, Tray, Menu, nativeImage, dialog, shell, ipcMain } = require('electron');
 const { fork } = require('child_process');
 const http = require('http');
 const path = require('path');
@@ -271,6 +271,24 @@ function showWindow() {
   mainWindow.show();
   mainWindow.focus();
 }
+
+// ------------------------------------------------------------ folder picker --
+
+// Settings > "Save received files to" > Change…: Electron's own folder dialog,
+// modal to the main window, so it always opens in front of it (the server's
+// PowerShell picker is for the browser / `node server.js` only). Resolves the
+// chosen folder, or null if cancelled. Only the main window may ask.
+ipcMain.handle('pick-folder', async (event, current) => {
+  if (!mainWindow || mainWindow.isDestroyed() || event.sender !== mainWindow.webContents) return null;
+  const start = typeof current === 'string' && current && fs.existsSync(current) ? current : undefined;
+  showWindow();
+  const r = await dialog.showOpenDialog(mainWindow, {
+    title: `Choose where ${APP_NAME} saves received files`,
+    defaultPath: start,
+    properties: ['openDirectory', 'createDirectory'],
+  });
+  return r.canceled || !r.filePaths.length ? null : r.filePaths[0];
+});
 
 // -------------------------------------------------------------------- tray --
 

@@ -291,30 +291,51 @@ function writeLogHeader() {
 
 // ----------------------------------------------------------- folder picker --
 
-// Native Windows folder dialog via PowerShell. The starting folder is passed in
-// an environment variable rather than spliced into the script, so no path can
-// inject PowerShell code.
+// Native Windows folder dialog via PowerShell, for the browser / `node
+// server.js` (the Electron app uses its own dialog: main.js). The starting
+// folder is passed in an environment variable rather than spliced into the
+// script, so no path can inject PowerShell code.
+//
+// In front: PowerShell runs in the background, so Windows won't let it take
+// the focus from the browser, and a dialog owned by a hidden form opens behind
+// other windows. The owner is therefore a real, shown, topmost window (1x1,
+// fully transparent, centred on the screen with the mouse); the dialog it owns
+// is topmost too, so it shows above everything even without the focus.
 const PICK_FOLDER_PS = `
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
 Add-Type -AssemblyName System.Windows.Forms
-$owner = New-Object System.Windows.Forms.Form -Property @{ TopMost = $true; ShowInTaskbar = $false }
+$screen = [System.Windows.Forms.Screen]::FromPoint([System.Windows.Forms.Cursor]::Position).WorkingArea
+$owner = New-Object System.Windows.Forms.Form -Property @{
+  TopMost = $true; ShowInTaskbar = $false; FormBorderStyle = 'None'; Opacity = 0
+  StartPosition = 'Manual'; Size = New-Object System.Drawing.Size(1, 1)
+  Location = New-Object System.Drawing.Point(($screen.Left + $screen.Width / 2), ($screen.Top + $screen.Height / 3))
+}
+$owner.Show()
+$owner.Activate()
 $dlg = New-Object System.Windows.Forms.FolderBrowserDialog
 $dlg.Description = 'Choose where ${APP_NAME} saves received files'
 $dlg.ShowNewFolderButton = $true
 if ($env:ORTOO_START_DIR -and (Test-Path -LiteralPath $env:ORTOO_START_DIR)) { $dlg.SelectedPath = $env:ORTOO_START_DIR }
 if ($dlg.ShowDialog($owner) -eq [System.Windows.Forms.DialogResult]::OK) { [Console]::Out.Write($dlg.SelectedPath) }
+$owner.Close()
 $owner.Dispose()
 `;
+const PICK_FOLDER_TIMEOUT_MS = 2 * 60 * 1000; // no answer by then: the picker is closed, the path stays
 
 let pickerOpen = false;
 
+// Resolves { path } (null if cancelled) or { path: null, timedOut: true }.
 function pickFolder(startDir) {
   return new Promise((resolve, reject) => {
     execFile(
       'powershell.exe',
       ['-NoProfile', '-NonInteractive', '-STA', '-ExecutionPolicy', 'Bypass', '-Command', PICK_FOLDER_PS],
-      { env: { ...process.env, ORTOO_START_DIR: startDir || '' }, windowsHide: true, encoding: 'utf8' },
-      (err, stdout) => (err ? reject(err) : resolve(stdout.trim() || null)),
+      { env: { ...process.env, ORTOO_START_DIR: startDir || '' }, windowsHide: true, encoding: 'utf8', timeout: PICK_FOLDER_TIMEOUT_MS },
+      (err, stdout) => {
+        if (err && err.killed) resolve({ path: null, timedOut: true }); // timeout: PowerShell (and its dialog) killed
+        else if (err) reject(err);
+        else resolve({ path: stdout.trim() || null });
+      },
     );
   });
 }
@@ -3066,8 +3087,10 @@ const routes = {
     sendJson(res, 200, settings);
   },
 
-  // Opens a native folder picker; replies { type: 'folder-picked', path } (path null if cancelled).
-  // Doesn't change settings — the dialog's Save button does that.
+  // Opens a native folder picker (browser / dev mode; the Electron app uses its
+  // own); replies { type: 'folder-picked', path } (path null if cancelled), or
+  // with timedOut: true after PICK_FOLDER_TIMEOUT_MS. Doesn't change settings —
+  // the dialog's Save button does that.
   'POST /api/pick-folder': async (req, res) => {
     if (process.platform !== 'win32') return sendJson(res, 501, { error: 'Folder picker is only available on Windows' });
     if (pickerOpen) return sendJson(res, 409, { error: 'A folder picker is already open' });
@@ -3075,7 +3098,8 @@ const routes = {
     pickerOpen = true;
     try {
       const picked = await pickFolder(typeof current === 'string' ? current : settings.downloadDir);
-      sendJson(res, 200, { type: 'folder-picked', path: picked });
+      if (picked.timedOut) debug(`folder picker: no answer in ${PICK_FOLDER_TIMEOUT_MS / 1000} s; closed`);
+      sendJson(res, 200, { type: 'folder-picked', path: picked.path, ...(picked.timedOut ? { timedOut: true } : {}) });
     } catch (err) {
       sendJson(res, 500, { error: `Could not open folder picker: ${err.message}` });
     } finally {
