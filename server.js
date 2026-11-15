@@ -443,6 +443,7 @@ function scheduleReconnect() {
 
 function teardownVara() {
   if (drain) finishDrain('VARA link closed'); // no waiting: the data socket is going away
+  if (endCall() && relayJob && relayJob.phase === 'calling') relayFail('the modem connection was lost');
   clearTimeout(replyWatchdog);
   clearTimeout(detectTimer);
   detecting = false;
@@ -691,9 +692,13 @@ function handleVaraLine(line) {
     case 'PTT':
       setState({ ptt: (rest[0] || '').toUpperCase() === 'ON' });
       break;
-    case 'BUSY':
-      setState({ busy: (rest[0] || '').toUpperCase() === 'ON' });
+    case 'BUSY': {
+      const on = (rest[0] || '').toUpperCase() === 'ON';
+      lastBusyAt = Date.now(); // ON or OFF: the channel was busy up to now
+      if (call && !on) call.clearSeen = true;
+      setState({ busy: on });
       break;
+    }
     case 'BUFFER':
       onBuffer(Number(rest[0]) || 0);
       break;
@@ -718,7 +723,7 @@ function handleVaraLine(line) {
       }
       if (/^CONNECT /i.test(lastCmd) && state.session === 'connecting') {
         // Don't stay stuck on "connecting": no CONNECTED/DISCONNECTED will follow.
-        pendingConnect = null;
+        endCall();
         ownTxPending = false;
         setState({ session: 'idle', peer: null });
         addLog('sys', 'Modem rejected the connect request');
@@ -871,6 +876,7 @@ function rememberPath({ target, vias }) {
 function onConnected(tokens) {
   const { calls, digis, bw } = parseConnected(tokens);
   const outgoing = state.session === 'connecting';
+  if (call) { clearTimeout(call.timer); call = null; } // connected: no timeout (pendingConnect is used below)
   if (drain) finishDrain('new link'); // finish the old link before this one replaces it
   const peer = pickPeer(calls) || 'UNKNOWN';
   ownTxPending = false;
@@ -934,7 +940,8 @@ let drain = null; // { peer, active, startedAt, bytes, quietTimer, maxTimer }
 
 function startDrain() {
   if (drain) { debug('DISCONNECTED again while draining; ignored'); return; }
-  drain = { peer: state.peer, active: state.session !== 'idle', startedAt: Date.now(), bytes: 0 };
+  // calling: a call of ours that never connected (no "Disconnected" line for it).
+  drain = { peer: state.peer, active: state.session !== 'idle', calling: state.session === 'connecting', startedAt: Date.now(), bytes: 0 };
   drain.quietTimer = setTimeout(() => finishDrain('quiet'), DRAIN_QUIET_MS);
   drain.maxTimer = setTimeout(() => finishDrain('time limit'), DRAIN_MAX_MS);
   debug(`DISCONNECTED: draining data port (peer=${drain.peer || 'none'}, `
@@ -966,7 +973,9 @@ function finishDrain(why) {
   abortTransfers('link disconnected');
   dataBuf = Buffer.alloc(0);
   pendingFwd = null;
-  if (d.active) addLog('sys', `Disconnected${d.peer ? ` from ${d.peer}` : ''}`);
+  const c = d.calling ? endCall() : null;
+  if (d.calling) callFailed(c || { target: d.peer || '?', startedAt: d.startedAt, clearSeen: true });
+  else if (d.active) addLog('sys', `Disconnected${d.peer ? ` from ${d.peer}` : ''}`);
   setState({ session: 'idle', peer: null, buffer: 0 });
   relayOnLinkEnded(d.peer);
 }
@@ -1481,10 +1490,58 @@ const TIME_SCALE = (() => { const n = Number(process.env.ORTOO_TIME_SCALE); retu
 const MINUTE_MS = 60000 * TIME_SCALE;
 const RETRY_DELAYS_MS = [2, 5, 10, 20, 20].map((m) => m * MINUTE_MS); // 6 attempts over ~1 hour
 const RECEIPT_TIMEOUT_MS = 30 * MINUTE_MS;  // "? No receipt yet" (not final)
-const RELAY_CALL_TIMEOUT_MS = 120000;       // a call that never answers either way
+const QUEUE_MAX_AGE_MS = 6 * 60 * MINUTE_MS; // queued longer than this (6 h): undeliverable
+const BUSY_LOOKBACK_MS = 35000;             // BUSY this close before a failed call: attempt not counted
 const RELAY_TICK_MS = 1000;
 const HOLDOFF_MS = [1000, 3000];            // random wait once the channel is clear, so stations don't all call at once
 const MAX_VIAS = 2;
+
+// ---- outgoing calls (Connect dialog and the queue) -----------------------
+//
+// A call is CONNECT sent, CONNECTED not yet seen. It ends connected
+// (onConnected), or not: the modem's DISCONNECTED (finishDrain), WRONG,
+// Stop (ABORT), Cancel, or CALL_TIMEOUT_MS. VARA FM keeps its own call timing
+// (no ABORT from us), so its traffic on the wire is unchanged.
+const CALL_TIMEOUT_MS = 20000;
+const ABORT_SETTLE_MS = 2000; // the modem's DISCONNECTED for an aborted call arrives just after
+let call = null;   // { target, startedAt, clearSeen, timer }
+let lastBusyAt = 0; // last BUSY ON/OFF report: the channel was busy then
+let abortedAt = 0;
+
+function startCall(target) {
+  endCall(); // the caller sets pendingConnect afterwards (Connect dialog only)
+  call = { target, startedAt: Date.now(), clearSeen: !state.busy, timer: null };
+  if (!modemCaps().via) call.timer = setTimeout(callTimedOut, CALL_TIMEOUT_MS); // VardeFM
+}
+// Clears the call and the Connect dialog's path, so neither outlives it.
+function endCall() {
+  const c = call;
+  call = null;
+  if (c) clearTimeout(c.timer);
+  pendingConnect = null;
+  return c;
+}
+function abortCall() {
+  varaSend('ABORT');
+  abortedAt = Date.now();
+  setState({ session: 'idle', peer: null });
+  return endCall();
+}
+const callFailText = (c) => (c.clearSeen
+  ? `No answer from ${c.target} (busy, out of range, or not listening)`
+  : `Channel busy, call to ${c.target} cancelled`);
+// One line for a call that did not connect; the queue's line also says what happens next.
+function callFailed(c) {
+  const text = callFailText(c);
+  debug(`call to ${c.target} ended without connecting after ${Date.now() - c.startedAt} ms: ${text}`);
+  if (relayJob && relayJob.phase === 'calling') relayFail(text, { call: c });
+  else addLog('sys', text, { tone: 'warn' });
+}
+function callTimedOut() {
+  if (!call || state.session !== 'connecting') return;
+  debug(`call to ${call.target}: no CONNECTED within ${CALL_TIMEOUT_MS / 1000} s; ABORT`);
+  callFailed(abortCall());
+}
 
 let relay = null;          // relay-store.js, created below
 let relayJob = null;       // { item, phase: 'calling'|'sending'|'awaiting', timer }: the one item in flight
@@ -1533,7 +1590,7 @@ function relayLabel(item) {
 
 // The item's row in Deliveries. Our own files use the tx statuses (queued,
 // calling, sending, awaiting); relayed traffic the relay ones (rqueued, rsending).
-const RELAY_ROW_STATUS = { queued: 'rqueued', calling: 'rsending', sending: 'rsending', awaiting: 'rsending' };
+const RELAY_ROW_STATUS = { queued: 'rqueued', calling: 'rcalling', sending: 'rsending', awaiting: 'rsending' };
 function relayRow(item, patch) {
   if (!item) return null;
   const p = { hop: item.nextHop, nextAt: item.nextAt, ...patch };
@@ -1656,13 +1713,14 @@ function onNotice(n) {
   return debug(`relay: ${key} for a message this station did not send or relay; ignored`);
 }
 
-function queueNotice(n, { to, deliveryId, name, origin, dest }) {
+// shown: the reason for this station's own row, when it differs from the one sent (n.reason).
+function queueNotice(n, { to, deliveryId, name, origin, dest, shown }) {
   const item = relay.add({
     kind: n.kind, own: false, msgid: n.msgid, dest: dest || null, origin: origin || null, crcHex: n.crcHex, utc: n.utc,
-    reason: n.reason, nextHop: to, name, nextAt: Date.now(), deliveryId,
+    reason: n.reason, shownReason: shown || null, nextHop: to, name, nextAt: Date.now(), deliveryId,
   });
   ensureRow(item);
-  relayRow(relay.get(item.id), { status: 'queued', reason: n.reason });
+  relayRow(relay.get(item.id), { status: 'queued', reason: shown || n.reason });
   addLog('sys', `Relay: ${n.kind === 'dlv' ? 'delivery receipt' : 'undeliverable notice'} for ${name || n.msgid} queued for ${to}`);
   setImmediate(pumpRelay);
 }
@@ -1724,6 +1782,16 @@ function pumpRelay() {
   checkReceipts();
   if (relayJob || !storeForward() || state.vara !== 'online' || drain) return;
   const now = Date.now();
+  // Overall cap: anything queued QUEUE_MAX_AGE_MS ago gives up, called or not (e.g. a channel that never cleared).
+  for (const i of relay.items()) {
+    if (i.status === 'queued' && now - (i.createdAt || now) >= QUEUE_MAX_AGE_MS) {
+      relay.remove(i.id); // relayGiveUp removes it too; first, so it isn't picked below
+      const n = i.attempts || 0;
+      relayGiveUp(i, `not delivered within ${QUEUE_MAX_AGE_MS / (60 * MINUTE_MS)} h of being queued`
+        + ` (${n} attempt${n === 1 ? '' : 's'}${i.lastError ? `; last: ${i.lastError}` : ''})`, 1);
+    }
+  }
+  if (now - abortedAt < ABORT_SETTLE_MS) return; // let the aborted call's DISCONNECTED arrive first
   const due = (i) => i.status === 'queued' && (i.nextAt || 0) <= now;
   if (state.session === 'connected') {
     // A link with the next hop is up (ours or theirs): use it.
@@ -1751,12 +1819,7 @@ function callForRelay(item) {
   pendingConnect = null;
   if (!varaSend(`CONNECT ${settings.callsign} ${item.nextHop}`)) { relayFail('modem not connected'); return; }
   setState({ session: 'connecting', peer: item.nextHop });
-  job.timer = setTimeout(() => {
-    if (relayJob !== job || job.phase !== 'calling') return;
-    varaSend('ABORT');
-    setState({ session: 'idle', peer: null });
-    relayFail(`no answer from ${item.nextHop} (timed out)`);
-  }, RELAY_CALL_TIMEOUT_MS);
+  startCall(item.nextHop); // CALL_TIMEOUT_MS, then ABORT and callFailed()
 }
 
 function relayOnConnected(peer) {
@@ -1776,7 +1839,8 @@ function relayOnConnected(peer) {
 }
 
 function relayOnLinkEnded(peer) {
-  if (relayJob && relayJob.phase === 'calling') relayFail(`no answer from ${relayJob.item.nextHop}`);
+  // (A call that never connected was already handled by finishDrain → callFailed.)
+  if (relayJob && relayJob.phase === 'calling') relayFail(callFailText({ target: relayJob.item.nextHop, clearSeen: true }));
   if (!peer || peer === relayLinkOurs) relayLinkOurs = null;
   clearAt = 0;
   for (const [msgid, s] of relay.sent.all()) {
@@ -1864,7 +1928,7 @@ function relayDone(item, { crcHex } = {}) {
       addLog('sys', `Relay: ${item.name} forwarded to ${item.nextHop}`);
     }
   } else {
-    relayRow(item, { status: 'rpassed', at, reason: item.reason });
+    relayRow(item, { status: 'rpassed', at, reason: item.shownReason || item.reason });
     addLog('sys', `Relay: ${item.kind === 'dlv' ? 'receipt' : 'undeliverable notice'} for ${item.name || item.msgid} passed to ${item.nextHop}`);
   }
   relay.remove(item.id);
@@ -1896,15 +1960,27 @@ function relayHangUp() {
   setState({ session: 'disconnecting' });
 }
 
+// "15:12 (in 5 min)"
+const nextTryText = (at) => `${clockOf(at)} (in ${Math.max(1, Math.ceil((at - Date.now()) / 60000))} min)`;
+
 // This attempt failed: retry after the next delay, or give up.
-function relayFail(reason, { final = false } = {}) {
+// call: the failed call (callFailed); if the channel was BUSY within
+// BUSY_LOOKBACK_MS before it, the attempt is not counted.
+function relayFail(reason, { final = false, call: c = null } = {}) {
   const job = relayJob;
   if (!job) return;
   relayJob = null;
   clearTimeout(job.timer);
   let item = relay.get(job.item.id);
   if (item && item.own && sentFinal(item.msgid)) { relay.remove(item.id); item = null; } // outcome already known
-  if (item) {
+  const busy = !!c && (state.busy || !c.clearSeen || lastBusyAt >= c.startedAt - BUSY_LOOKBACK_MS);
+  if (item && busy && !final) {
+    const step = Math.min(item.attempts || 0, RETRY_DELAYS_MS.length - 1); // same backoff step again
+    const nextAt = Date.now() + RETRY_DELAYS_MS[step];
+    relay.update(item.id, { status: 'queued', nextAt, lastError: reason });
+    relayRow(item, { status: 'queued' });
+    addLog('sys', `${relayLabel(item)}: ${reason}; not counted: channel was busy; next try at ${nextTryText(nextAt)}`);
+  } else if (item) {
     const attempts = (item.attempts || 0) + 1;
     if (final || attempts > RETRY_DELAYS_MS.length) {
       relayGiveUp(item, reason, attempts);
@@ -1912,10 +1988,18 @@ function relayFail(reason, { final = false } = {}) {
       const nextAt = Date.now() + RETRY_DELAYS_MS[attempts - 1];
       relay.update(item.id, { status: 'queued', attempts, nextAt, lastError: reason });
       relayRow(item, { status: 'queued' });
-      addLog('sys', `${relayLabel(item)}: ${reason}; next try at ${clockOf(nextAt)}`);
+      addLog('sys', `${relayLabel(item)}: ${reason}; next try at ${nextTryText(nextAt)}`);
     }
   }
   relayHangUp();
+}
+
+// Short reason for an undeliverable notice sent back over the air.
+function airReason(reason) {
+  const h = /not delivered within (\d+) h/.exec(reason);
+  if (h) return `not delivered in ${h[1]} h`;
+  if (/^(No answer from |Channel busy, call to )/.test(reason)) return 'no answer';
+  return reason;
 }
 
 function relayGiveUp(item, reason, attempts) {
@@ -1927,10 +2011,12 @@ function relayGiveUp(item, reason, attempts) {
     addLog('sys', `✗ ${item.name} undeliverable: ${why}`, { tone: 'fail', ...sentRef(item.deliveryId, item.name) });
   } else if (item.kind === 'file') {
     const r = `${myCall()}: ${why}`;
+    // Over the air the notice carries the short form; this station keeps the full wording.
+    const air = `${myCall()}: ${airReason(reason)}${attempts > 1 ? ` (${attempts} attempts)` : ''}`;
     relayRow(item, { status: 'rfailed', reason: r });
     addLog('sys', `Relay: ${item.name} undeliverable (${why}); notice goes back to ${item.prevHop}`, { tone: 'fail' });
-    queueNotice({ kind: 'und', msgid: item.msgid, reason: r },
-      { to: item.prevHop, deliveryId: item.deliveryId, name: item.name, origin: item.origin, dest: item.dest });
+    queueNotice({ kind: 'und', msgid: item.msgid, reason: air },
+      { to: item.prevHop, deliveryId: item.deliveryId, name: item.name, origin: item.origin, dest: item.dest, shown: r });
   } else {
     relayRow(item, { status: 'rfailed', reason: `${item.kind === 'dlv' ? 'receipt' : 'notice'} could not be passed to ${item.nextHop}: ${why}` });
     addLog('sys', `Relay: gave up passing the ${item.kind === 'dlv' ? 'receipt' : 'undeliverable notice'} for ${item.name || item.msgid} to ${item.nextHop}: ${why}`, { tone: 'fail' });
@@ -1939,10 +2025,20 @@ function relayGiveUp(item, reason, attempts) {
 
 // Deliveries → Cancel on a queued item (ours or relayed). A relayed file's
 // origin is told with an undeliverable notice. Returns an error text, or null.
+// While we are calling for it, the call is aborted first.
+const linkedWith = (item) => state.session === 'connected' && state.peer === item.nextHop;
 function cancelQueued(deliveryId) {
   const item = relay.items().find((i) => i.deliveryId === deliveryId);
   if (!item) return 'Nothing queued for this entry';
-  if (item.status !== 'queued' || (relayJob && relayJob.item.id === item.id)) return 'It is being sent right now';
+  if (linkedWith(item)) return `Connected to ${item.nextHop}: it is being handled on this link`;
+  const calling = relayJob && relayJob.item.id === item.id && relayJob.phase === 'calling';
+  if (!calling && (item.status !== 'queued' || (relayJob && relayJob.item.id === item.id))) return 'It is being sent right now';
+  if (calling) {
+    relayJob = null;
+    relayLinkOurs = null;
+    abortCall();
+    debug(`relay: ${item.id} cancelled while calling ${item.nextHop}; ABORT`);
+  }
   relay.remove(item.id);
   if (item.kind === 'file' && item.own) {
     if (item.route.length) relay.sent.set(item.msgid, { status: 'cancelled' });
@@ -1958,6 +2054,20 @@ function cancelQueued(deliveryId) {
     relayRow(item, { status: 'rcancelled' });
     addLog('sys', `Relay: ${relayLabel(item)} cancelled`);
   }
+  return null;
+}
+
+// Deliveries → Retry now: due at once (the next clear channel, after the usual
+// holdoff); the attempt count is left as it is.
+function retryQueued(deliveryId) {
+  const item = relay.items().find((i) => i.deliveryId === deliveryId);
+  if (!item) return 'Nothing queued for this entry';
+  if (linkedWith(item)) return `Connected to ${item.nextHop}: it is being handled on this link`;
+  if (item.status !== 'queued' || (relayJob && relayJob.item.id === item.id)) return `Calling ${item.nextHop} right now`;
+  relay.update(item.id, { nextAt: 0 });
+  relayRow(relay.get(item.id), { status: 'queued' });
+  addLog('sys', `${relayLabel(item)}: retry now; calls ${item.nextHop} when the channel is clear`);
+  setImmediate(pumpRelay);
   return null;
 }
 
@@ -2600,6 +2710,7 @@ const routes = {
       ? `CONNECT ${settings.callsign} ${target} VIA ${vias.join(' ')}`
       : `CONNECT ${settings.callsign} ${target}`);
     setState({ session: 'connecting', peer: target });
+    startCall(target);
     pendingConnect = { target, vias }; // remembered only if this link comes up (onConnected)
     addLog('sys', `Calling ${target}${vias.length ? ` via ${vias.join(', ')}` : ''}…`);
     sendJson(res, 200, { ok: true });
@@ -2614,8 +2725,7 @@ const routes = {
 
   'POST /api/abort': (req, res) => {
     if (drain) finishDrain('abort');
-    varaSend('ABORT');
-    setState({ session: 'idle', peer: null });
+    abortCall(); // ABORT; idle; no call or Connect path left over
     addLog('sys', 'Link aborted');
     if (relayJob && relayJob.phase === 'calling') relayFail('call stopped by the operator');
     sendJson(res, 200, { ok: true });
@@ -2982,6 +3092,12 @@ const routes = {
   'POST /api/relay/cancel': async (req, res) => {
     const { id } = await readBody(req);
     const err = cancelQueued(String(id || ''));
+    if (err) return sendJson(res, 409, { error: err });
+    return sendJson(res, 200, { ok: true });
+  },
+  'POST /api/relay/retry': async (req, res) => {
+    const { id } = await readBody(req);
+    const err = retryQueued(String(id || ''));
     if (err) return sendJson(res, 409, { error: err });
     return sendJson(res, 200, { ok: true });
   },

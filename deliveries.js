@@ -21,7 +21,9 @@ const fs = require('fs');
 const path = require('path');
 
 const clock = (ts) => { const d = new Date(ts); return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`; };
-const nextTry = (e) => (e.nextAt && e.nextAt > Date.now() + 5000 ? ` · next try ${clock(e.nextAt)}` : '');
+// " · next try at 15:12 (in 5 min)"; the panel refreshes the minutes (public/app.js).
+const inMin = (at) => `in ${Math.max(1, Math.ceil((at - Date.now()) / 60000))} min`;
+const nextTry = (e) => (e.nextAt && e.nextAt > Date.now() + 5000 ? ` · next try at ${clock(e.nextAt)} (${inMin(e.nextAt)})` : '');
 const viaText = (e) => (Array.isArray(e.via) && e.via.length ? ` via ${e.via.join(', ')}` : '');
 const noticeName = (e) => (e.notice === 'und' ? 'Undeliverable notice' : 'Receipt');
 
@@ -47,6 +49,7 @@ const STATUS = {
   cancelled: () => ['✗ Cancelled', 'fail'],
   // relayed for other stations (dir 'relay')
   rqueued: (e) => [e.notice ? `${noticeName(e)} queued for ${e.hop}${nextTry(e)}` : `Queued for ${e.hop}${nextTry(e)}`, 'pending'],
+  rcalling: (e) => [`Calling ${e.hop}…`, 'pending'],
   rsending: (e) => [e.notice ? `Passing ${noticeName(e).toLowerCase()} to ${e.hop}…` : `Forwarding to ${e.hop}…`, 'pending'],
   rforwarded: (e) => [`✓ Forwarded to ${e.hop} ${e.at || ''}`.trim(), 'ok'],
   rpassed: (e) => (e.notice === 'und'
@@ -70,7 +73,7 @@ const STATUS = {
 };
 // In flight in this process: "unknown" after a restart (queued traffic is
 // then put back to its queued state by server.js from relay-queue.json).
-const PENDING = new Set(['sending', 'awaiting', 'receiving', 'calling', 'rsending']);
+const PENDING = new Set(['sending', 'awaiting', 'receiving', 'calling', 'rcalling', 'rsending']);
 // Not finished yet: kept in the list when a new day starts.
 const LIVE = new Set([...PENDING, 'queued', 'rqueued', 'handed', 'relaying']);
 

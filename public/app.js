@@ -520,8 +520,10 @@ function connectEvents() {
   });
   es.addEventListener('state', (e) => {
     const was = state.session;
+    const wasPeer = state.peer;
     state = JSON.parse(e.data);
     renderState();
+    if (was !== state.session || wasPeer !== state.peer) rerenderQueueRows(); // Cancel / Retry now follow the link
     // New link (incoming or outgoing): put the cursor in the message box.
     if (was !== 'connected' && state.session === 'connected' && !document.querySelector('dialog[open]')) {
       ui.message.focus();
@@ -1029,7 +1031,21 @@ function fitName(el) {
 }
 
 const DL_TONES = new Set(['ok', 'fail', 'warn']);
-const CANCELLABLE = new Set(['queued', 'rqueued']); // store-and-forward items waiting (deliveries.js)
+// Store-and-forward items waiting or being called for (deliveries.js): Cancel; waiting: Retry now.
+const CANCELLABLE = new Set(['queued', 'rqueued', 'calling', 'rcalling']);
+const RETRYABLE = new Set(['queued', 'rqueued']);
+// Both off while a link with that station is up (the item goes on that link).
+const linkedWithHop = (d) => state.session === 'connected' && !!d.hop && state.peer === d.hop;
+// "… · next try at 15:12 (in 5 min)": the minutes as of now; dropped once due.
+function rowText(d) {
+  if (!d.nextAt || !RETRYABLE.has(d.status)) return d.text;
+  if (d.nextAt <= Date.now() + 5000) return d.text.replace(/ · next try at .*$/, '');
+  return d.text.replace(/\(in \d+ min\)/, `(in ${Math.max(1, Math.ceil((d.nextAt - Date.now()) / 60000))} min)`);
+}
+function rerenderQueueRows() {
+  for (const d of deliveries.values()) if (CANCELLABLE.has(d.status)) renderDelivery(d);
+}
+setInterval(rerenderQueueRows, 30000);
 
 function renderDelivery(d) {
   let li = dlBody.querySelector(`li[data-id="${CSS.escape(d.id)}"]`);
@@ -1053,7 +1069,7 @@ function renderDelivery(d) {
     span('time', fmtClock(d.ts)),
     span('dir', d.dir === 'tx' ? '↑ Sent' : d.dir === 'relay' ? '↔ Relaying' : '↓ Received'),
     peer,
-    span(`status tone-${DL_TONES.has(d.tone) ? d.tone : 'pending'}`, d.text),
+    span(`status tone-${DL_TONES.has(d.tone) ? d.tone : 'pending'}`, rowText(d)),
   );
 
   // Line 2: file name · size · actions.
@@ -1070,9 +1086,20 @@ function renderDelivery(d) {
     act.append(b);
   }
   if (CANCELLABLE.has(d.status)) {
-    const b = Object.assign(document.createElement('button'), { type: 'button', textContent: 'Cancel', title: 'Take this out of the queue' });
-    b.addEventListener('click', () => api('/api/relay/cancel', { id: d.id }).catch((err) => toast(err.message)));
-    act.append(b);
+    const linked = linkedWithHop(d);
+    const calling = !RETRYABLE.has(d.status);
+    const cancel = Object.assign(document.createElement('button'), {
+      type: 'button', textContent: 'Cancel', className: 'dl-cancel', disabled: linked,
+      title: linked ? `Connected to ${d.hop}: it goes on this link` : calling ? 'Stop the call and take this out of the queue' : 'Take this out of the queue',
+    });
+    cancel.addEventListener('click', () => api('/api/relay/cancel', { id: d.id }).catch((err) => toast(err.message)));
+    const retry = Object.assign(document.createElement('button'), {
+      type: 'button', textContent: 'Retry now', className: 'dl-retry', disabled: linked || calling,
+      title: linked ? `Connected to ${d.hop}: it goes on this link` : calling ? `Calling ${d.hop} now`
+        : 'Call at the next clear channel (the attempt count stays as it is)',
+    });
+    retry.addEventListener('click', () => api('/api/relay/retry', { id: d.id }).catch((err) => toast(err.message)));
+    act.append(retry, cancel);
   }
   l2.append(name, span('size', d.size == null ? '' : fmtBytes(d.size)), act);
 

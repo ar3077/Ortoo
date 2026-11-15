@@ -318,10 +318,14 @@ async function run() {
     const tries = calls.slice(callsBefore).filter((c) => c.from === R1.call && c.to === R2.call);
     const gaps = tries.slice(1).map((c, i) => Math.round((c.at - tries[i].at) / 100) / 10);
     check(tries.length === 6, `W6ABC called W6DEF 6 times (got ${tries.length}; gaps ${gaps.join(', ')} s; expected about 2+2.5, 5+2.5, 10+2.5, 20+2.5, 20+2.5)`);
-    check(/W6ABC: no answer from W6DEF \(6 attempts\)/.test(row.text), 'reason names the relay and the hop');
+    check(row.text === '✗ Undeliverable: W6ABC: no answer (6 attempts)', `short reason from over the air, names the relay: "${row.text}"`);
     await settle(); // the notice's own hop ACK (N3LO → W6ABC) may still be on its way
     const rel = rowOf(R1, f.name, 'relay');
     check(rel && rel.notice === 'und' && rel.status === 'rpassed' && rel.tone === 'fail', `W6ABC relay row: "${rel && rel.text}"`);
+    check(rel && /W6ABC: No answer from W6DEF \(busy, out of range, or not listening\) \(6 attempts\)/.test(rel.text), 'W6ABC keeps the full wording on its own row');
+    const undSent = (fs.readFileSync(path.join(R1.dir, 'ortoo-debug.log'), 'utf8').match(/CTRL > UND \S+ .*/g) || []).pop() || '';
+    check(/^CTRL > UND \S+ W6ABC: no answer \(6 attempts\)$/.test(undSent.trim()), `over the air: "${undSent.trim()}"`);
+    check(logHas(R1, /undeliverable \(No answer from W6DEF \(busy, out of range, or not listening\) \(6 attempts\)\); notice goes back to N3LO/), 'W6ABC message pane: full wording');
     check(historyOf(R1, f.name, 'relay').some((s) => s === 'rqueued'), 'W6ABC row showed the queued state with the next try');
     mock.setHear(R1.call, R2.call, true);
   });
