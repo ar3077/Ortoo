@@ -937,7 +937,7 @@ function onConnected(tokens) {
   abortTransfers('new link', { sendNack: false });
 
   setState({ session: 'connected', peer, buffer: 0 });
-  startSnrSession(peer);
+  startSnrSession(peer, { outgoing });
   // Outgoing: the digis are the path we called through, already usable to call
   // back. Incoming: they are the caller's path to us, so the return path is reversed.
   if (peer !== 'UNKNOWN') recordHeard(peer, outgoing ? digis : [...digis].reverse(), null);
@@ -1405,7 +1405,7 @@ function crc32Hex(buf) { return zlib.crc32(buf).toString(16).padStart(8, '0'); }
 
 function sendControl(text) {
   if (!dataSock) { debug(`CTRL > not sent (no data link): ${text}`); return false; }
-  debug(`CTRL > ${text}`);
+  debug(`CTRL > ${text.replace(/\r$/, '')}`);
   sendLine(`\x01${text}`);
   return true;
 }
@@ -1427,7 +1427,7 @@ function takeAwaiting(name, { oldestIfNoMatch = false } = {}) {
 }
 
 function onControlMessage(text) {
-  handleControlMessage(text);
+  handleControlMessage(text.replace(/[\r\n]+$/, '')); // the hello ends in CR (see "Ortoo peers")
   snrFlush(); // a peer just proven Ortoo: hello and S/N now, once nothing is in flight
 }
 
@@ -1547,13 +1547,20 @@ function abortTransfers(reason, { sendNack = true } = {}) {
 // awaits its ACK, or our modem buffer holds data: the report would queue
 // behind the file. After we ACK a received file, one goes in the same burst.
 //
-// Ortoo peers: any other program shows a \x01 message as text, so nothing is
-// sent until the peer is known to run Ortoo, i.e. it has sent us a control
-// message, in this session or an earlier one (such callsigns are remembered
-// in settings.ortooPeers). A remembered peer gets a hello at connect,
-//   \x01ORTOO 1         (protocol version 1)
-// and a peer that proves itself during the session gets it then, so the other
-// side learns about us too. An unknown peer never gets anything.
+// Ortoo peers: any other program shows a \x01 message as text, so reports go
+// only to a peer known to run Ortoo, i.e. it has sent us a control message,
+// in this session or an earlier one (such callsigns are remembered in
+// settings.ortooPeers). The hello
+//   \x01ORTOO 1<CR>     (protocol version 1): "9 \x01ORTOO 1\r", 11 bytes
+// goes at connect to a remembered peer, and to any peer on a call WE placed
+// (manual Connect, Send File, relay calls), so two Ortoos that never met find
+// each other even in a chat-only session. On an incoming call we stay quiet
+// until the caller proves itself (a Pat or VARA Chat-style caller gets
+// nothing), then send it. A peer that never answers the hello stays unknown
+// and gets nothing more. The CR inside the counted text ends the line for a
+// client that splits on line endings instead of the "<count> " prefix, so our
+// next chat line isn't glued to it; Ortoo strips it (older builds match
+// /^ORTOO /, which still holds).
 const SNR_SMOOTH_MS = 10 * 1000;
 const SNR_HISTORY_MS = 60 * 1000;
 const SNR_REPORT_MS = 10 * 1000;
@@ -1561,7 +1568,7 @@ const SNR_TICK_MS = 1000;
 const SNR_FIRST_WAIT_MS = 3000;
 const UNPROTO_SN_WINDOW_MS = 2000;
 const ORTOO_PEERS_MAX = 200;
-const ORTOO_HELLO = 'ORTOO 1';
+const ORTOO_HELLO = 'ORTOO 1\r';
 
 // The current session: { peer, rx: [{ at, db }], tx: [{ at, db }], lastTx,
 // rxStats, txStats, ortoo, helloSent, lastReportAt, tick }. rx/tx: last 60 s.
@@ -1585,7 +1592,9 @@ function enableSnrReports() {
   varaSend('UNPROTO SN ON'); // last, so a WRONG for it is recognised (see handleVaraLine)
 }
 
-function startSnrSession(peer) {
+// outgoing: we placed the call, so an unknown peer gets our hello right away
+// (see "Ortoo peers" above); it stays unproven until its own \x01 arrives.
+function startSnrSession(peer, { outgoing = false } = {}) {
   endSnrSession(null);
   if (!modemCaps().snr || peer === 'UNKNOWN') return; // VARA FM: no SN reports asked for
   snrSess = {
@@ -1596,6 +1605,11 @@ function startSnrSession(peer) {
   setState({ snr: { rx: null, tx: null, txAt: null } });
   snrSess.tick = setInterval(snrTick, SNR_TICK_MS);
   if ((settings.ortooPeers || []).includes(peer)) peerIsOrtoo('remembered from an earlier session', { remembered: true });
+  if (outgoing && !snrSess.helloSent && snrOn()) {
+    debug(`S/N: hello to ${peer} (our call; not known to run Ortoo yet)`);
+    snrSess.helloSent = true;
+    sendControl(ORTOO_HELLO);
+  }
 }
 
 // peer: show the session's one-line summary, or null (no line). Every end of a

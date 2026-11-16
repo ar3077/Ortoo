@@ -179,11 +179,11 @@ Scenarios:
 | `vara` | Fake VARA FM (8660-8662): no `CHAT ON` / `UNPROTO SN ON`, no `\x01` to a peer even if it is remembered as Ortoo, no S/N shown |
 | `enable` | mock-net: every Ortoo sends `CHAT ON` and `UNPROTO SN ON`; K2OLD's modem answers `WRONG`, which is noted only in the debug log |
 | `broadcast` | Heard readings for CQs and broadcasts, a digipeated copy credited to the digipeater, our own frame repeated back, K2OLD gets none |
-| `session-first` | Session S/N, highest of the last 10 s; first contact: no `\x01SNR` / `\x01ORTOO` until the peer's `\x01ACK` proves it runs Ortoo, then hellos both ways, reports, the disconnect line |
+| `chat-first` | First contact, chat only: the caller's hello (`9 \x01ORTOO 1\r`) right at connect, the called side's hello after it, reports both ways, TX on both status bars and disconnect lines, both remember each other, no control text shown as chat |
 | `session-known` | Remembered peers: hello at connect, reports without any file, none while a 40 KB file is in flight, one with the ACK |
-| `non-ortoo` | K1NON, a raw client like VARA Chat on VardeFM: never gets a `\x01` byte |
+| `non-ortoo` | K1NON, a raw client like VARA Chat on VardeFM. We call it: exactly one `\x01` message (the hello, CR-terminated so our next chat line starts on its own line), then nothing. It calls us: not one `\x01` byte. Also session RX smoothing: highest of the last 10 s |
 | `ends` | The "S/N with …" line on every session end: Stop ("Link aborted"), the modem link lost (right after the problem line), DISCONNECTED on the other side |
-| `first-quick` | First contact with a file and auto-disconnect: hello and SNR right after the ACK, the peer's own straight after, the hang-up waits for it (at most 3 s), TX known on both summary lines |
+| `first-quick` | First contact with a file and auto-disconnect: the caller's hello at connect, before the file; the peer's SNR by its ACK; the caller's SNR before the hang-up, which waits for the peer's (at most 3 s); TX known on both summary lines |
 
 Mock-net stations are on 8600-8640, Ortoo servers on HTTP 3191-3197. The
 whole run takes about 2 minutes.

@@ -11,8 +11,9 @@
 //     identical CQ, digipeated frames, readings that match nothing);
 //   - mock-net (stations 8600-8640) with Ortoo servers on HTTP 3191-3195:
 //     enabling the reports, broadcast readings through real digipeating,
-//     session S/N and the Ortoo-to-Ortoo "they hear me" exchange, and a
-//     non-Ortoo peer (a raw data-port client) that must never get any of it;
+//     session S/N and the Ortoo-to-Ortoo "they hear me" exchange (also on a
+//     chat-only first contact), and a non-Ortoo peer (a raw data-port client)
+//     that gets only our one hello when we call it, and nothing when it calls;
 //   - a fake VARA FM (8660-8662): nothing of this is ever sent to it.
 // Prints PASS/FAIL per scenario; exits 0 only if all pass.
 
@@ -470,36 +471,39 @@ async function disconnect(a, b) {
   await sleep(300);
 }
 
-scenario('session-first', 'session S/N, smoothed; first contact: nothing sent until the peer proves it runs Ortoo', async () => {
+// The hello exactly as it goes on the data port: "<count> " + \x01ORTOO 1 + CR.
+const HELLO_BYTES = '9 \x01ORTOO 1\r';
+
+scenario('chat-first', 'first contact, chat only: our call sends the hello, the peer answers, S/N both ways, no file', async () => {
   await ensureMock();
+  check(!savedSettings(N3LO).ortooPeers.includes('W6ABC') && !savedSettings(W6ABC).ortooPeers.includes('N3LO'), 'N3LO and W6ABC have never met');
   const d0 = dataLog.length;
   const l0 = [N3LO.logs.length, W6ABC.logs.length];
   await connect(N3LO, W6ABC);
-  // RX: the connect bursts' reading (14.2 - 3), or none yet.
-  check(N3LO.state.snr && [null, 11.2].includes(N3LO.state.snr.rx) && N3LO.state.snr.tx === null, `at connect: ${JSON.stringify(N3LO.state.snr)}`);
-  await api(W6ABC, 'POST', '/api/send', { text: 'data so N3LO gets a data-burst reading' });
-  await waitFor(() => N3LO.state.snr && N3LO.state.snr.rx === 14.2, 5000, 'N3LO RX 14.2');
-  check(true, 'data burst: N3LO RX 14.2');
-  await sleep(5000);
-  check(N3LO.state.snr.rx === 14.2, `5 s later, after poll readings of 11.2: still the highest, ${N3LO.state.snr.rx}`);
-  await sleep(7000);
-  check(N3LO.state.snr.rx === 11.2, `12 s later: only polls in the last 10 s, ${N3LO.state.snr.rx}`);
-  const hist = (await api(N3LO, 'GET', '/api/snr')).json.session;
-  check(hist && hist.peer === 'W6ABC' && hist.rx.length >= 4 && hist.rx.some((x) => x.db === 14.2) && hist.rx.some((x) => x.db === 11.2) && !hist.ortooPeer,
-    `/api/snr history: ${hist && hist.rx.map((x) => x.db).join(' ')}, ortooPeer ${hist && hist.ortooPeer}`);
-  check(N3LO.state.snr.tx === null && W6ABC.state.snr.tx === null, 'TX unknown both ways');
-  check(!ctrlFrom(d0, null, /^(SNR|ORTOO)$/).length, 'neither sent SNR or ORTOO yet (peer not known to run Ortoo)');
-
-  // A file: W6ABC's \x01ACK proves it runs Ortoo; N3LO answers with its hello.
-  const r = await api(N3LO, 'POST', '/api/sendfile', Buffer.from('{"snr":"first"}\n'), { 'Content-Type': 'application/octet-stream', 'X-Filename': 'snr-first.json' });
-  check(r.status === 200, `file -> ${r.status}`);
-  await waitFor(() => N3LO.state.snr && N3LO.state.snr.tx !== null && W6ABC.state.snr && W6ABC.state.snr.tx !== null, 25000, 'TX known both ways');
-  const ack = ctrlFrom(d0, 'W6ABC', /^ACK$/)[0];
+  const upAt = Date.now();
+  await waitFor(() => ctrlFrom(d0, 'W6ABC', /^ORTOO$/).length, 3000, 'W6ABC\'s hello');
   const helloN = ctrlFrom(d0, 'N3LO', /^ORTOO$/);
   const helloW = ctrlFrom(d0, 'W6ABC', /^ORTOO$/);
-  check(ack && helloN.length === 1 && helloN[0].at >= ack.at, 'N3LO sent its hello once, after W6ABC\'s ACK');
-  check(helloW.length === 1 && helloW[0].at >= helloN[0].at, 'W6ABC answered with its own hello, once');
+  check(helloN.length === 1 && helloN[0].at - upAt < 1000, `N3LO (the caller) sent its hello once, right at connect (+${helloN[0] ? helloN[0].at - upAt : '?'} ms)`);
+  const first = dataLog.slice(d0).find((d) => d.from === 'N3LO');
+  check(first && first.text.startsWith(HELLO_BYTES), `the hello's bytes: ${JSON.stringify(first && first.text.slice(0, 20))}`);
+  check(helloW.length === 1 && helloW[0].at >= helloN[0].at, 'W6ABC (called) answered with its own hello, once, after N3LO\'s');
+  // Chat only: a few lines each way, no file.
+  for (const [st, t] of [[W6ABC, 'chat 1 from W6ABC'], [N3LO, 'chat 1 from N3LO'], [W6ABC, 'chat 2 from W6ABC'], [N3LO, 'chat 2 from N3LO']]) {
+    await api(st, 'POST', '/api/send', { text: t });
+    await sleep(1500);
+  }
+  await waitFor(() => N3LO.state.snr && N3LO.state.snr.tx !== null && W6ABC.state.snr && W6ABC.state.snr.tx !== null, 15000, 'TX known both ways');
+  check(true, `TX known both ways without a file: N3LO ${N3LO.state.snr.tx}, W6ABC ${W6ABC.state.snr.tx}`);
+  await sleep(12000); // past a 10 s report interval
+  check(ctrlFrom(d0, 'N3LO', /^SNR$/).length >= 2 && ctrlFrom(d0, 'W6ABC', /^SNR$/).length >= 2,
+    `periodic reports: N3LO sent ${ctrlFrom(d0, 'N3LO', /^SNR$/).length}, W6ABC ${ctrlFrom(d0, 'W6ABC', /^SNR$/).length}`);
+  check(!ctrlFrom(d0, null, /^(ACK|NACK|FWD)$/).length && !dataLog.slice(d0).some((d) => /^\d+#/.test(d.text)), 'no file, no ACK: chat only');
+  check(N3LO.logs.slice(l0[0]).filter((l) => l.kind === 'rx').map((l) => l.text).join('|') === 'chat 1 from W6ABC|chat 2 from W6ABC'
+    && W6ABC.logs.slice(l0[1]).filter((l) => l.kind === 'rx').map((l) => l.text).join('|') === 'chat 1 from N3LO|chat 2 from N3LO',
+  'chat shown on both sides, no control text (hello / SNR) shown as chat');
   const lastSnrFrom = (st) => { const m = [...debugLog(st).matchAll(/CTRL > SNR (\S+)/g)]; return m.length ? Number(m[m.length - 1][1]) : null; };
+  check(/CTRL < ORTOO 1\r?\n/.test(debugLog(W6ABC)) && !/CTRL < ORTOO 1\r\r/.test(debugLog(W6ABC)), 'W6ABC read the hello as "ORTOO 1" (CR stripped)');
   await sleep(300);
   check(N3LO.state.snr.tx === lastSnrFrom(W6ABC) && W6ABC.state.snr.tx === lastSnrFrom(N3LO),
     `TX = what the peer reported: N3LO ${N3LO.state.snr.tx} (W6ABC sent ${lastSnrFrom(W6ABC)}), W6ABC ${W6ABC.state.snr.tx} (N3LO sent ${lastSnrFrom(N3LO)})`);
@@ -518,7 +522,7 @@ scenario('session-first', 'session S/N, smoothed; first contact: nothing sent un
     `${st.call}: ${line.map((l) => l.text).join(' | ')}`);
   }
   const ln = N3LO.logs.slice(l0[0]).find((l) => /^S\/N with /.test(l.text));
-  check(ln && /max 14\.2 dB; TX/.test(ln.text) && /min 11\.2/.test(ln.text), `N3LO RX range 11.2-14.2: ${ln && ln.text}`);
+  check(ln && /max 14\.2 dB; TX/.test(ln.text) && /RX \(I heard them\) min 1[1-4]\.\d/.test(ln.text), `N3LO RX within 11.2-14.2, max 14.2: ${ln && ln.text}`);
   const disc = N3LO.logs.slice(l0[0]).findIndex((l) => /^Disconnected from W6ABC/.test(l.text));
   check(disc !== -1 && N3LO.logs.slice(l0[0])[disc + 1] && /^S\/N with/.test(N3LO.logs.slice(l0[0])[disc + 1].text), 'the S/N line follows "Disconnected from W6ABC"');
   check(N3LO.state.snr === null, 'status bar S/N gone after disconnect');
@@ -553,7 +557,7 @@ scenario('session-known', 'remembered Ortoo peer: hello at connect, reports both
   await disconnect(N3LO, W6ABC);
 });
 
-scenario('non-ortoo', 'a peer that is not Ortoo never gets \\x01 anything (not even with CHAT ON on its modem)', async () => {
+scenario('non-ortoo', 'a non-Ortoo peer: one hello when we call it, nothing more; nothing at all when it calls us; RX smoothing', async () => {
   await ensureMock();
   // K1NON: a raw VARA-style client, like VARA Chat on VardeFM.
   const peer = { lines: [], data: [] };
@@ -567,22 +571,48 @@ scenario('non-ortoo', 'a peer that is not Ortoo never gets \\x01 anything (not e
   await sleep(300);
   peer.cmd.write('MYCALL K1NON\rLISTEN ON\rCHAT ON\r');
   await sleep(300);
-  const l0 = N3LO.logs.length;
+  let l0 = N3LO.logs.length;
   try {
+    // 1. We call K1NON: exactly one hello, then never another \x01 byte.
     await connect(N3LO, NON);
+    // RX: the connect bursts' reading (3.1 - 3), or none yet.
+    check(N3LO.state.snr && [null, 0.1].includes(N3LO.state.snr.rx) && N3LO.state.snr.tx === null, `at connect: ${JSON.stringify(N3LO.state.snr)}`);
     peer.dat.write('11 hello there');
     await api(N3LO, 'POST', '/api/send', { text: 'hi K1NON' });
     await waitFor(() => N3LO.state.snr && N3LO.state.snr.rx === 3.1, 5000, 'N3LO RX 3.1');
     check(N3LO.logs.some((l) => l.kind === 'rx' && l.text === 'hello there'), 'K1NON\'s chat shown normally');
-    await sleep(22000); // two report intervals
-    const got = Buffer.concat(peer.data);
-    check(!got.includes(1), `K1NON got no \\x01 bytes: ${JSON.stringify(got.toString('latin1'))}`);
+    await sleep(5000);
+    check(N3LO.state.snr.rx === 3.1, `5 s after K1NON's data, after poll readings of 0.1: still the highest, ${N3LO.state.snr.rx}`);
+    await sleep(7000);
+    check(N3LO.state.snr.rx === 0.1, `12 s after: only polls in the last 10 s, ${N3LO.state.snr.rx}`);
+    const hist = (await api(N3LO, 'GET', '/api/snr')).json.session;
+    check(hist && hist.peer === 'K1NON' && hist.rx.length >= 4 && hist.rx.some((x) => x.db === 3.1) && hist.rx.some((x) => x.db === 0.1) && !hist.ortooPeer,
+      `/api/snr history: ${hist && hist.rx.map((x) => x.db).join(' ')}, ortooPeer ${hist && hist.ortooPeer}`);
+    await sleep(10000); // past two report intervals in all
+    const got = Buffer.concat(peer.data).toString('latin1');
+    check(got.split('\x01').length - 1 === 1 && got.startsWith(HELLO_BYTES), `K1NON got exactly one \\x01 message, the hello, first: ${JSON.stringify(got)}`);
+    check(got === `${HELLO_BYTES}8 hi K1NON`, 'what a line-based client sees: the hello ends in CR, our chat line starts on its own line');
     check(N3LO.state.snr.rx !== null && N3LO.state.snr.tx === null, `N3LO: RX ${N3LO.state.snr.rx}, TX ${N3LO.state.snr.tx}`);
     check(peer.lines.some((l) => /^SN /.test(l)), 'K1NON\'s own modem did report SN to it (CHAT ON there)');
     await disconnect(N3LO, NON);
-    const line = N3LO.logs.slice(l0).filter((l) => /^S\/N with K1NON/.test(l.text));
+    let line = N3LO.logs.slice(l0).filter((l) => /^S\/N with K1NON/.test(l.text));
     check(line.length === 1 && /TX \(they heard me\) not known$/.test(line[0].text), `N3LO: ${line.map((l) => l.text).join(' | ')}`);
     check(!savedSettings(N3LO).ortooPeers.includes('K1NON'), `K1NON not remembered as Ortoo (${savedSettings(N3LO).ortooPeers.join(',')})`);
+
+    // 2. K1NON calls us: not a single \x01 byte (we answer only once a caller proves itself).
+    await sleep(1000);
+    peer.data = [];
+    l0 = N3LO.logs.length;
+    peer.cmd.write('CONNECT K1NON N3LO\r');
+    await waitFor(() => N3LO.state.session === 'connected' && N3LO.state.peer === 'K1NON', 10000, 'K1NON\'s call to N3LO');
+    peer.dat.write('9 hi N3LO!');
+    await api(N3LO, 'POST', '/api/send', { text: 'hello K1NON' });
+    await sleep(12000); // past a report interval
+    const got2 = Buffer.concat(peer.data).toString('latin1');
+    check(!got2.includes('\x01') && got2 === '11 hello K1NON', `K1NON (caller) got no \\x01 bytes: ${JSON.stringify(got2)}`);
+    await disconnect(N3LO, NON);
+    line = N3LO.logs.slice(l0).filter((l) => /^S\/N with K1NON/.test(l.text));
+    check(line.length === 1 && /TX \(they heard me\) not known$/.test(line[0].text), `N3LO (called): ${line.map((l) => l.text).join(' | ')}`);
   } finally {
     peer.cmd.destroy();
     peer.dat.destroy();
@@ -629,7 +659,7 @@ scenario('ends', 'the S/N line on every session end: Stop (abort), link lost, an
   await waitFor(() => K2OLD.state.vara === 'online', 20000, 'K2OLD back online');
 });
 
-scenario('first-quick', 'first contact, file then auto-disconnect: hello and S/N right away, both ways, before the hang-up', async () => {
+scenario('first-quick', 'first contact, file then auto-disconnect: hello at connect, S/N both ways before the hang-up', async () => {
   await ensureMock();
   check(!savedSettings(W6DEF).ortooPeers.includes('W6ABC') && !savedSettings(W6ABC).ortooPeers.includes('W6DEF'), 'W6DEF and W6ABC have never met');
   let r = await api(W6DEF, 'POST', '/api/settings', { autoDisconnectAfterFile: true });
@@ -651,9 +681,11 @@ scenario('first-quick', 'first contact, file then auto-disconnect: hello and S/N
   const abcHello = ctrlFrom(d0, 'W6ABC', /^ORTOO$/)[0];
   const abcSnr = ctrlFrom(d0, 'W6ABC', /^SNR$/)[0];
   const disc = mockLines(m0, / W6DEF\s+> DISCONNECT$/)[0];
-  check(ack && defHello && defSnr && defHello.at - ack.at < 300 && defSnr.at - ack.at < 300, `W6DEF: hello and SNR right after the ACK (+${defHello ? defHello.at - ack.at : '?'} / +${defSnr ? defSnr.at - ack.at : '?'} ms)`);
-  check(abcHello && abcSnr && abcSnr.at - defHello.at < 800, `W6ABC: hello and SNR as soon as W6DEF's hello arrived (+${abcSnr ? abcSnr.at - defHello.at : '?'} ms)`);
-  check(disc && disc.at >= abcSnr.at && disc.at - ack.at < 3000, `W6DEF hung up after W6ABC's report (+${disc ? disc.at - ack.at : '?'} ms after the ACK)`);
+  const fileAt = dataLog.slice(d0).find((d) => d.from === 'W6DEF' && /\d+#/.test(d.text));
+  check(ack && defHello && fileAt && defHello.at <= fileAt.at && defHello.at - upAt < 1000, `W6DEF (the caller): hello at connect, before the file (+${defHello ? defHello.at - upAt : '?'} ms)`);
+  check(abcHello && abcSnr && abcHello.at >= defHello.at && abcSnr.at - ack.at < 300, `W6ABC: hello after W6DEF's, SNR by its ACK at the latest (${abcSnr ? abcSnr.at - ack.at : '?'} ms from the ACK)`);
+  check(defSnr && disc && defSnr.at <= disc.at && disc.at >= abcSnr.at && disc.at - ack.at < 3000,
+    `W6DEF sent its SNR and hung up after W6ABC's report (+${disc ? disc.at - ack.at : '?'} ms after the ACK)`);
   for (const [st, i, peer] of [[W6DEF, 0, 'W6ABC'], [W6ABC, 1, 'W6DEF']]) {
     const line = st.logs.slice(l0[i]).filter((l) => /^S\/N with /.test(l.text));
     check(line.length === 1 && new RegExp(`^S/N with ${peer}: RX \\(I heard them\\) min [\\d.]+ / avg [\\d.]+ / max [\\d.]+ dB; TX \\(they heard me\\) min [\\d.]+ `).test(line[0].text),
