@@ -48,6 +48,9 @@ const DEFAULT_SETTINGS = {
   customText: '#ffffff',
   // Connect dialog → Recent: last successful outgoing connects, newest first
   recentPaths: [],        // [{ target, vias: [] }]
+  // Send File → Recent: delivered Send Files (VardeFM), newest first. vias are
+  // the store-and-forward relays it went through, not digipeaters (recentPaths).
+  recentSendTo: [],       // [{ to, vias: [] }]
   // Broadcast dialog → Via 1 / Via 2 (also the digipeater path for CQ)
   broadcastVias: [],      // up to 2 callsigns
   // Stations known to run Ortoo (they sent us an in-session \x01 control
@@ -143,6 +146,9 @@ function loadSettings() {
     s.recentPaths = (Array.isArray(s.recentPaths) ? s.recentPaths : [])
       .filter((p) => p && typeof p.target === 'string')
       .map((p) => ({ target: p.target, vias: Array.isArray(p.vias) ? p.vias.map(String) : [] }));
+    s.recentSendTo = (Array.isArray(s.recentSendTo) ? s.recentSendTo : [])
+      .filter((p) => p && typeof p.to === 'string')
+      .map((p) => ({ to: p.to, vias: Array.isArray(p.vias) ? p.vias.map(String) : [] }));
     s.broadcastVias = cleanVias(s.broadcastVias);
     s.ortooPeers = (Array.isArray(s.ortooPeers) ? s.ortooPeers : []).map((c) => String(c).toUpperCase()).filter((c) => CALLSIGN_RE.test(c));
     if (!MODEM_CHOICES.includes(s.modem)) s.modem = 'auto';
@@ -911,6 +917,20 @@ function pickPeer(calls) {
 const MAX_RECENT_PATHS = 10;
 let pendingConnect = null; // { target, vias }
 
+// Send File → Recent: a Send File confirmed delivered (the in-session ACK on a
+// link, the direct send's ACK, or a relayed file's receipt) is saved with the
+// relays it used. Failed, cancelled and undeliverable ones never are.
+const MAX_RECENT_SEND_TO = 10;
+function rememberSendTo(to, vias = []) {
+  if (!to) return;
+  const same = (p) => p.to === to && p.vias.length === vias.length && p.vias.every((v, i) => v === vias[i]);
+  const prev = settings.recentSendTo || [];
+  if (prev.length && same(prev[0])) return;
+  settings = { ...settings, recentSendTo: [{ to, vias: [...vias] }, ...prev.filter((p) => !same(p))].slice(0, MAX_RECENT_SEND_TO) };
+  try { saveSettings(settings); } catch (err) { debug(`recent Send File stations: could not save settings: ${err.message}`); }
+  broadcast('settings', settings);
+}
+
 function rememberPath({ target, vias }) {
   const same = (p) => p.target === target && p.vias.length === vias.length && p.vias.every((v, i) => v === vias[i]);
   const prev = settings.recentPaths || [];
@@ -1466,6 +1486,7 @@ function handleControlMessage(text) {
       const at = hhmm();
       addLog('sys', `✓ Delivered: ${e.name}, confirmed by ${e.peer} at ${at}`, { tone: 'ok', ...sentRef(e.deliveryId, e.name) });
       deliveries.update(e.deliveryId, { status: 'delivered', at });
+      rememberSendTo(e.peer);
       autoDisconnectAfterSend();
     } else {
       debug(`CTRL: "${e.name}" sent crc ${e.crc.toString(16).padStart(8, '0')} size ${e.size}; peer has crc ${m[1]} size ${m[2]}`);
@@ -2115,6 +2136,7 @@ function originNotice(n, sent) {
     const at = utcToClock(n.utc);
     relay.sent.set(n.msgid, { status: 'delivered' });
     deliveries.update(sent.deliveryId, { status: 'rdelivered', at, dest: n.dest, via: sent.vias });
+    rememberSendTo(sent.dest || n.dest, sent.vias || []);
     addLog('sys', `✓ Delivered: ${sent.name} to ${n.dest} via ${sent.vias.join(', ')} at ${at}`, { tone: 'ok', ...ref });
     return;
   }
@@ -2275,6 +2297,7 @@ function relayDone(item, { crcHex } = {}) {
   if (item.kind === 'file' && item.own) {
     if (!item.route.length) { // direct: the ACK is the receipt
       deliveries.update(item.deliveryId, { status: 'delivered', at });
+      rememberSendTo(item.dest || item.nextHop);
       addLog('sys', `✓ Delivered: ${item.name}, confirmed by ${item.nextHop} at ${at}`, { tone: 'ok', ...sentRef(item.deliveryId, item.name) });
     } else if (sentFinal(item.msgid)) {
       // A retransmission confirmed after the receipt (or notice) already came back.

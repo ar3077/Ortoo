@@ -645,24 +645,38 @@ function openConnect({ callsign = '', via1 = '', via2 = '' } = {}) {
 
 $('m-connect').addEventListener('click', () => openConnect());
 
-// Send File → Recent (store-and-forward only, where To exists): the same
-// settings.recentPaths as Connect → Recent, newest first, one entry per
-// station. It fills To only: a recent path's Vias are digipeaters for a
-// connect, not relays for a file, so Via 1 / Via 2 are left as they are.
-function recentTargets() {
-  return [...new Set(recentPaths().map((p) => p.target))];
+// Send File → Recent (store-and-forward only, where To exists), newest first:
+//   1. settings.recentSendTo: Send Files delivered before, with the relays
+//      they used ("W6ABC (direct)", "W6DEF via W6ABC (relay)"); picking one
+//      fills To and Via 1 / Via 2.
+//   2. then stations from Connect → Recent (settings.recentPaths) not listed
+//      yet, one entry each; picking one fills To only (a connect path's Vias
+//      are digipeaters, not relays, so Via 1 / Via 2 are left as they are).
+function sendFileRecent() {
+  const sent = (Array.isArray(settings.recentSendTo) ? settings.recentSendTo : [])
+    .map((p) => ({ to: p.to, vias: p.vias, label: p.vias.length ? `${p.to} via ${p.vias.join(', ')} (relay)` : `${p.to} (direct)` }));
+  const listed = new Set(sent.map((p) => p.to));
+  const called = [...new Set(recentPaths().map((p) => p.target))].filter((t) => !listed.has(t))
+    .map((t) => ({ to: t, vias: null, label: t }));
+  return [...sent, ...called];
 }
 
+let sfRecent = []; // as listed when Send File opened (settings may change while it is open)
 function buildSendFileRecent() {
-  const list = recentTargets();
-  $('sf-recent').replaceChildren(new Option('', ''), ...list.map((t) => new Option(t, t)));
+  const list = sfRecent = sendFileRecent();
+  $('sf-recent').replaceChildren(new Option('', ''), ...list.map((p, i) => new Option(p.label, String(i))));
   $('sf-recent').value = '';
   $('sf-recent-row').hidden = list.length === 0;
 }
 
 $('sf-recent').addEventListener('change', () => {
-  if (!$('sf-recent').value) return;
-  $('sf-to').value = $('sf-recent').value;
+  const p = sfRecent[Number($('sf-recent').value)];
+  if (!$('sf-recent').value || !p) return;
+  $('sf-to').value = p.to;
+  if (p.vias) { // a delivered Send File: its relays too
+    $('sf-via1').value = p.vias[0] || '';
+    $('sf-via2').value = p.vias[1] || '';
+  }
   $('sf-error').hidden = true;
   updateRouteNote();
 });
