@@ -813,6 +813,9 @@ scenario('vara-same', 'VARA FM: CQ, CQ via, Broadcast via, Broadcast, 7-char Via
     await take('bcVia', () => api(VARA, 'POST', '/api/broadcast', { text: 'line one\nline two', via1: 'W6ABC', via2: 'W6DEF-1' }), 2);
     await take('bcPlain', () => api(VARA, 'POST', '/api/broadcast', { text: 'plain broadcast' }));
     await take('bc7', () => api(VARA, 'POST', '/api/broadcast', { text: 'seven', via1: 'KD9ABCD' }), 0);
+    // S/N reports are VardeFM only: VARA FM never gets CHAT ON or UNPROTO SN ON.
+    const snCmds = fake.cmdLines.filter((l) => /^(CHAT|UNPROTO)\b/i.test(l));
+    check(!snCmds.length, `no CHAT / UNPROTO SN commands to VARA FM (${fake.cmdLines.filter((l) => !/^CQFRAME/.test(l)).join(' | ')})`);
     for (const k of Object.keys(GOLDEN)) {
       if (GOLDEN[k].startsWith('GOLDEN_')) { out(`   GOLDEN ${k}: ${got[k]}`); check(false, `${k}: no golden value recorded yet`); continue; }
       check(got[k] === GOLDEN[k], `${k}: ${got[k] === GOLDEN[k] ? 'same as before' : `CHANGED\n        was ${GOLDEN[k]}\n        now ${got[k]}`}`);

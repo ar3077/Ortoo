@@ -240,6 +240,9 @@ const HELP = [
   `  /gen <kb> <name>      create a ~<kb> KB test JSON file in ${TEST_DIR}`,
   '  /disc                 send DISCONNECT',
   '  /ack on|off|nack      reply to received files with \\x01ACK (default), nothing, or \\x01NACK DECODE ERROR',
+  '  /chat on|off          CHAT ON/OFF to the modem: VardeFM then reports "SN <dB>" for our session',
+  '  /hello                send \\x01ORTOO 1 (marks this station as an Ortoo peer, so Ortoo reports its S/N)',
+  '  /snr <dB>             send \\x01SNR <dB>: tell Ortoo how well we hear it ("They hear me")',
   '  /help                 this list',
 ];
 
@@ -369,6 +372,16 @@ function runCommand(line) {
       ackMode = mode;
       return out(`file replies: ${mode === 'on' ? '\\x01ACK' : mode === 'nack' ? '\\x01NACK DECODE ERROR' : 'none'}`);
     }
+    case '/chat': {
+      const on = (args[0] || '').toLowerCase();
+      if (!['on', 'off'].includes(on)) return out('usage: /chat on|off');
+      return sendCmd(`CHAT ${on.toUpperCase()}`);
+    }
+    case '/snr': {
+      if (!/^-?\d{1,3}(\.\d)?$/.test(args[0] || '')) return out('usage: /snr <dB>, one decimal at most, e.g. /snr 9.8');
+      return sendControl(`SNR ${args[0]}`);
+    }
+    case '/hello': return sendControl('ORTOO 1');
     case '/help': return HELP.forEach((h) => console.log(h));
     default: return out(`unknown command ${word}; type /help`);
   }

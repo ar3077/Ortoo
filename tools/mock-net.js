@@ -40,6 +40,18 @@
 //   DISCONNECT               OK; queued data goes first, then DISCONNECTED on both ends
 //   ABORT                    OK; DISCONNECTED at once
 //   BUSY ON / BUSY OFF       to every other station that hears either end of a link
+//   CHAT ON|OFF              OK; with CHAT ON a station in a session gets "SN <dB>"
+//                            once a second while data reaches it, and every 3 s on
+//                            an idle link (a poll, SNR_POLL_DROP dB lower, like
+//                            VardeFM's short control bursts)
+//   UNPROTO SN ON|OFF        OK (WRONG for stations in config.noUnprotoSn, like an
+//                            older VardeFM); then each received Unproto burst is
+//                            followed by "UNPROTO SN <dB> <crc32> …" (vardeFM
+//                            docs/PROTOCOL.md §4.5), or preceded by it with
+//                            setUnprotoSnOrder('before')
+//   Both are off again when the command port reconnects.
+//   S/N per pair of stations: config.snr {"N3LO|W6ABC": 14.2} (either order),
+//   else config.defaultSnr (15.0); setSnr(a, b, dB) changes it.
 //
 // Control (HTTP on 127.0.0.1:<control>, default 8499), for test scripts:
 //   GET  /status                              stations, links, hear table
@@ -47,18 +59,20 @@
 //            (a link in progress over a cut path drops after 1 s)
 //   POST /drop  {"from":"W6ABC","to":"N3LO","match":"\u0001ACK","count":1}
 //            lose the next <count> data writes from→to containing <match>
+//   POST /snr   {"a":"N3LO","b":"W6ABC","db":8.5}       S/N between two stations
 //
 // Two stations with the same callsign: give the second one its own name with a
 // "~" suffix (e.g. "W6ABC~2": 8440) and run its Ortoo with callsign W6ABC. The
 // hear table uses the names; calls to W6ABC reach the first one.
 // airScale (default 1) scales the Unproto air time; 0.25 makes tests faster.
 //
-// Also usable as a module: require('./mock-net').startMockNet(config) → { setHear, setKiss, drop, stop, events }.
+// Also usable as a module: require('./mock-net').startMockNet(config) → { setHear, setKiss, drop, setSnr, setUnprotoSnOrder, stop, events }.
 
 'use strict';
 
 const net = require('net');
 const http = require('http');
+const zlib = require('zlib');
 const { EventEmitter } = require('events');
 
 const HOST = '127.0.0.1';
@@ -66,6 +80,7 @@ const CONNECT_DELAY_MS = 400;   // call → CONNECTED
 const CALL_FAIL_MS = 2500;      // call → DISCONNECTED when nobody answers
 const DISCONNECT_DELAY_MS = 300;
 const TICK_MS = 100;
+const SNR_POLL_DROP = 3;        // dB: an idle link's poll bursts read lower than data
 
 const DEFAULT_CONFIG = {
   control: 8499,
@@ -87,6 +102,12 @@ function startMockNet(config = DEFAULT_CONFIG, { quiet = false } = {}) {
   const pairKey = (a, b) => [a, b].sort().join('|');
   const hear = new Set((config.hear || []).map(([a, b]) => pairKey(a.toUpperCase(), b.toUpperCase())));
   const drops = []; // { from, to, match, count }
+  const snr = new Map(Object.entries(config.snr || {}).map(([k, v]) => [pairKey(...k.toUpperCase().split('|')), Number(v)]));
+  const defaultSnr = config.defaultSnr === undefined ? 15 : Number(config.defaultSnr);
+  const noUnprotoSn = new Set((config.noUnprotoSn || []).map((c) => c.toUpperCase()));
+  let unprotoSnOrder = 'after';
+  const snrOf = (a, b) => (snr.has(pairKey(a.call, b.call)) ? snr.get(pairKey(a.call, b.call)) : defaultSnr);
+  const fmtDb = (v) => { const r = Math.round(v * 10) / 10; return (r === 0 ? 0 : r).toFixed(1); };
 
   // ------------------------------------------------------------ stations --
 
@@ -99,6 +120,8 @@ function startMockNet(config = DEFAULT_CONFIG, { quiet = false } = {}) {
       link: null,      // the link this station is in
       calling: null,   // { to, timer }
       busy: 0,         // links heard (not ours)
+      chat: false, unprotoSn: false, // CHAT ON / UNPROTO SN ON
+      rxAt: 0,         // data last delivered to this station (SN reports)
       uQueue: [], uBytes: 0, uFirstAt: 0, uLastAt: 0, airUntil: 0, clearSince: null, clearWant: 0, // Unproto (KISS)
     };
     stations.set(st.call, st);
@@ -170,6 +193,7 @@ function startMockNet(config = DEFAULT_CONFIG, { quiet = false } = {}) {
           const head = p.queue[0];
           const n = Math.min(left, head.length);
           if (p.to.data && !p.to.data.destroyed) p.to.data.write(head.subarray(0, n));
+          p.to.rxAt = Date.now();
           if (n === head.length) p.queue.shift(); else p.queue[0] = head.subarray(n);
           p.queued -= n;
           left -= n;
@@ -182,6 +206,21 @@ function startMockNet(config = DEFAULT_CONFIG, { quiet = false } = {}) {
       }
     }
   }, TICK_MS);
+
+  // SN reports to stations with CHAT ON in a session: each second in which
+  // data reached them, else every 3 s (an idle link's poll, a few dB lower).
+  let snTicks = 0;
+  const snTimer = setInterval(() => {
+    snTicks++;
+    const now = Date.now();
+    for (const st of stations.values()) {
+      if (!st.link || !st.chat) continue;
+      const peer = st.link.a === st ? st.link.b : st.link.a;
+      const db = snrOf(st, peer);
+      if (now - st.rxAt < 1000) cmdOut(st, `SN ${fmtDb(db)}`);
+      else if (snTicks % 3 === 0) cmdOut(st, `SN ${fmtDb(db - SNR_POLL_DROP)}`);
+    }
+  }, 1000);
 
   function onData(st, chunk) {
     const link = st.link;
@@ -199,8 +238,10 @@ function startMockNet(config = DEFAULT_CONFIG, { quiet = false } = {}) {
     p.queue.push(chunk);
     p.queued += chunk.length;
     cmdOut(st, `BUFFER ${p.queued}`);
-    const ctrl = text.match(/\x01([A-Z]+(?: [A-Z]+)?)/);
-    out(`DATA    ${st.call} -> ${p.to.call}: ${chunk.length} bytes${ctrl ? ` (${ctrl[1]})` : ''}`);
+    // Every control message in the chunk (two writes can arrive as one chunk).
+    const ctrl = [...text.matchAll(/\x01([A-Z]+(?: [A-Z]+)?)/g)].map((m) => m[1]);
+    out(`DATA    ${st.call} -> ${p.to.call}: ${chunk.length} bytes${ctrl.length ? ` (${ctrl.join(', ')})` : ''}`);
+    events.emit('data', { from: st.call, to: p.to.call, chunk });
   }
 
   // ------------------------------------------------------------- commands --
@@ -258,6 +299,19 @@ function startMockNet(config = DEFAULT_CONFIG, { quiet = false } = {}) {
         if (st.link) linkDown(st.link, 'abort');
         return undefined;
       case 'CQFRAME': return cmdOut(st, 'WRONG');
+      case 'CHAT': {
+        const arg = (rest[0] || '').toUpperCase();
+        if (rest.length !== 1 || !['ON', 'OFF'].includes(arg)) return cmdOut(st, 'WRONG');
+        st.chat = arg === 'ON';
+        return cmdOut(st, 'OK');
+      }
+      case 'UNPROTO': {
+        const arg = (rest[1] || '').toUpperCase();
+        if (rest.length !== 2 || (rest[0] || '').toUpperCase() !== 'SN' || !['ON', 'OFF'].includes(arg)) return cmdOut(st, 'WRONG');
+        if (noUnprotoSn.has(st.call)) return cmdOut(st, 'WRONG'); // like a VardeFM without UNPROTO SN
+        st.unprotoSn = arg === 'ON';
+        return cmdOut(st, 'OK');
+      }
       default: return cmdOut(st, 'OK');
     }
   }
@@ -380,11 +434,16 @@ function startMockNet(config = DEFAULT_CONFIG, { quiet = false } = {}) {
     const to = [...stations.values()].filter((s) => canHear(st, s));
     out(`BURST   ${st.call} level ${level}, ${ncw} codeword(s), ${frames.length} frame(s), ${size} bytes, ${ms} ms -> ${to.map((s) => s.call).join(', ') || '(nobody hears it)'}`);
     setTimeout(() => {
+      // UNPROTO SN: the burst's S/N at each receiver and the CRC-32 of each frame
+      // (type byte first, unescaped, no FENDs), on the command port.
+      const snLine = (s) => `UNPROTO SN ${fmtDb(snrOf(st, s))} ${frames.map((f) => zlib.crc32(f).toString(16).toUpperCase().padStart(8, '0')).join(' ')}`;
+      if (unprotoSnOrder === 'before') for (const s of to) if (s.unprotoSn) cmdOut(s, snLine(s));
       for (const f of frames) {
         out(`UNPROTO ${st.call} -> ${to.map((s) => s.call).join(', ') || '-'}: ${describe(f)}`);
         const wire = kissEncode(f);
         for (const s of to) for (const k of s.kiss) k.write(wire);
       }
+      if (unprotoSnOrder !== 'before') for (const s of to) if (s.unprotoSn) cmdOut(s, snLine(s));
       events.emit('burst', { from: st.call, to: to.map((s) => s.call), level, ncw, size,
         frames: frames.map((f) => ({ hex: f.toString('hex'), text: describe(f) })) });
     }, ms);
@@ -453,6 +512,8 @@ function startMockNet(config = DEFAULT_CONFIG, { quiet = false } = {}) {
       if (st.cmd) { st.cmd.destroy(); dropStation(st, 'command port replaced'); }
       st.cmd = sock;
       st.listen = true;
+      st.chat = false;
+      st.unprotoSn = false;
       out(`${st.call.padEnd(7)} command port connected`);
       let buf = '';
       sock.setEncoding('latin1');
@@ -502,6 +563,17 @@ function startMockNet(config = DEFAULT_CONFIG, { quiet = false } = {}) {
     out(`DROP    armed: next ${count} write(s) ${from} -> ${to} containing ${JSON.stringify(match)}`);
   }
 
+  function setSnr(a, b, db) {
+    const A = byCall(a);
+    const B = byCall(b);
+    if (!A || !B) throw new Error(`unknown station ${!A ? a : b}`);
+    snr.set(pairKey(A.call, B.call), Number(db));
+    out(`SNR     ${A.call} <-> ${B.call} ${fmtDb(Number(db))} dB`);
+  }
+
+  // 'after' (VardeFM's own order: frames, then the line) or 'before'.
+  function setUnprotoSnOrder(order) { unprotoSnOrder = order === 'before' ? 'before' : 'after'; }
+
   function status() {
     return {
       stations: [...stations.values()].map((s) => ({
@@ -524,6 +596,7 @@ function startMockNet(config = DEFAULT_CONFIG, { quiet = false } = {}) {
           if (req.method === 'GET' && req.url === '/status') return reply(200, status());
           if (req.method === 'POST' && req.url === '/hear') { setHear(b.a, b.b, !!b.up); return reply(200, { ok: true }); }
           if (req.method === 'POST' && req.url === '/drop') { drop(b); return reply(200, { ok: true }); }
+          if (req.method === 'POST' && req.url === '/snr') { setSnr(b.a, b.b, b.db); return reply(200, { ok: true }); }
           return reply(404, { error: 'unknown' });
         } catch (err) {
           return reply(400, { error: err.message });
@@ -541,13 +614,14 @@ function startMockNet(config = DEFAULT_CONFIG, { quiet = false } = {}) {
   function stop() {
     clearInterval(pump);
     clearInterval(unprotoTimer);
+    clearInterval(snTimer);
     for (const st of stations.values()) {
       for (const s of [st.cmd, st.data, ...st.kiss]) if (s) s.destroy();
     }
     for (const srv of servers) srv.close();
   }
 
-  return { setHear, setKiss, drop, status, stop, events, stations };
+  return { setHear, setKiss, drop, setSnr, setUnprotoSnOrder, status, stop, events, stations };
 }
 
 // --------------------------------------------------------------- command line --

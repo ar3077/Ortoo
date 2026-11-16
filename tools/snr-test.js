@@ -1,0 +1,621 @@
+// snr-test.js — S/N readings (VardeFM CHAT ON / UNPROTO SN ON, server.js
+// "S/N reports").
+//
+//   node tools/snr-test.js [workdir] [--only name,name]
+//
+// Three set-ups, none on the ports of a real modem (8100/8110, 8300-8311) or
+// a real Ortoo (3000/3001):
+//   - a fake single-station VardeFM (8650-8652) whose command and KISS ports
+//     the test writes to itself, in any order: CRC matching of UNPROTO SN
+//     readings to KISS frames (line before / after its frames, a repeated
+//     identical CQ, digipeated frames, readings that match nothing);
+//   - mock-net (stations 8600-8640) with Ortoo servers on HTTP 3191-3195:
+//     enabling the reports, broadcast readings through real digipeating,
+//     session S/N and the Ortoo-to-Ortoo "they hear me" exchange, and a
+//     non-Ortoo peer (a raw data-port client) that must never get any of it;
+//   - a fake VARA FM (8660-8662): nothing of this is ever sent to it.
+// Prints PASS/FAIL per scenario; exits 0 only if all pass.
+
+'use strict';
+
+const fs = require('fs');
+const os = require('os');
+const net = require('net');
+const path = require('path');
+const http = require('http');
+const zlib = require('zlib');
+const { spawn } = require('child_process');
+const { startMockNet } = require('./mock-net');
+
+const SERVER_JS = path.join(__dirname, '..', 'server.js');
+const args = process.argv.slice(2);
+const onlyArg = args.indexOf('--only');
+const only = onlyArg !== -1 ? args[onlyArg + 1].split(',') : null;
+const workdir = args.find((a, i) => !a.startsWith('--') && args[i - 1] !== '--only')
+  || fs.mkdtempSync(path.join(os.tmpdir(), 'ortoo-snr-test-'));
+
+const t0 = Date.now();
+const out = (...p) => console.log(`[${String(((Date.now() - t0) / 1000).toFixed(1)).padStart(6)} s]`, ...p);
+const sleep = (ms) => new Promise((r) => { setTimeout(r, ms); });
+
+async function waitFor(fn, ms, what) {
+  const end = Date.now() + ms;
+  for (;;) {
+    const v = await fn();
+    if (v) return v;
+    if (Date.now() > end) throw new Error(`timed out after ${Math.round(ms / 1000)} s waiting for ${what}`);
+    await sleep(100);
+  }
+}
+
+// ------------------------------------------------------------ AX.25 / KISS --
+
+// digis: [{ call, h }] or plain calls (H bit clear).
+function ax25Addr(call, last, h = false) {
+  const m = /^([A-Z0-9]+)(?:-(\d+))?$/.exec(call);
+  const b = Buffer.alloc(7);
+  const base = m[1].padEnd(6, ' ');
+  for (let i = 0; i < 6; i++) b[i] = base.charCodeAt(i) << 1;
+  b[6] = 0x60 | (Number(m[2] || 0) << 1) | (h ? 0x80 : 0) | (last ? 1 : 0);
+  return b;
+}
+// A KISS data frame, type byte first, unescaped (what the CRC is taken over).
+function uiFrame(dest, src, text, digis = []) {
+  const ds = digis.map((d) => (typeof d === 'string' ? { call: d, h: false } : d));
+  return Buffer.concat([
+    Buffer.from([0]),
+    ax25Addr(dest, false), ax25Addr(src, ds.length === 0),
+    ...ds.map((d, i) => ax25Addr(d.call, i === ds.length - 1, d.h)),
+    Buffer.from([0x03, 0xf0]), Buffer.from(text, 'utf8'),
+  ]);
+}
+function kissEncode(frame) {
+  const o = [0xc0];
+  for (const b of frame) { if (b === 0xc0) o.push(0xdb, 0xdc); else if (b === 0xdb) o.push(0xdb, 0xdd); else o.push(b); }
+  o.push(0xc0);
+  return Buffer.from(o);
+}
+const crcOf = (frame) => zlib.crc32(frame).toString(16).toUpperCase().padStart(8, '0');
+
+// --------------------------------------------------------------- scenarios --
+
+const results = [];
+let checks = [];
+const check = (ok, what) => { checks.push({ ok: !!ok, what }); out(`   ${ok ? 'ok  ' : 'FAIL'} ${what}`); };
+const scenarios = [];
+const scenario = (name, title, fn) => scenarios.push({ name, title, fn });
+
+// ------------------------------------------------------------ Ortoo servers --
+
+let finished = false;
+const procs = [];
+
+function startOrtoo(st) {
+  st.dir = path.join(workdir, st.name || st.call);
+  st.files = path.join(st.dir, 'files');
+  fs.mkdirSync(st.files, { recursive: true });
+  st.settingsPath = path.join(st.dir, 'settings.json');
+  fs.writeFileSync(st.settingsPath, JSON.stringify({
+    callsign: st.call, varaHost: '127.0.0.1', varaCmdPort: st.port, varaDataPort: st.port + 1,
+    httpPort: st.http, listen: true, modem: 'auto', saveLog: false, autoDisconnectAfterFile: false,
+    downloadDir: st.files, kissHost: '127.0.0.1', kissPort: st.port + 2, // never 8100
+    ...(st.extra || {}),
+  }, null, 2));
+  st.logs = [];
+  st.state = null;
+  const outFile = fs.openSync(path.join(st.dir, 'server.out'), 'a');
+  st.proc = spawn(process.execPath, [SERVER_JS], {
+    env: { ...process.env, ORTOO_SETTINGS: st.settingsPath, PORT: String(st.http) },
+    stdio: ['ignore', outFile, outFile],
+    windowsHide: true,
+  });
+  procs.push(st);
+  watch(st);
+}
+
+function watch(st) {
+  const retry = () => { if (!finished && st.proc) setTimeout(() => watch(st), 300); };
+  const req = http.get({ host: '127.0.0.1', port: st.http, path: '/api/events' }, (res) => {
+    let buf = '';
+    res.setEncoding('utf8');
+    res.on('data', (chunk) => {
+      buf += chunk;
+      let i;
+      while ((i = buf.indexOf('\n\n')) !== -1) {
+        const block = buf.slice(0, i);
+        buf = buf.slice(i + 2);
+        const ev = /^event: (.*)$/m.exec(block);
+        const data = /^data: (.*)$/m.exec(block);
+        if (!ev || !data) continue;
+        const d = JSON.parse(data[1]);
+        if (ev[1] === 'init') { st.state = d.state; st.logs = d.log.slice(); }
+        if (ev[1] === 'state') st.state = d;
+        if (ev[1] === 'log') st.logs.push(d);
+      }
+    });
+    res.on('end', retry);
+    res.on('error', retry);
+  });
+  req.on('error', retry);
+}
+
+function stopOrtoo(st) {
+  if (st.proc) { st.proc.kill(); st.proc = null; }
+}
+
+function api(st, method, p, body, headers = {}) {
+  return new Promise((resolve, reject) => {
+    const data = body === undefined ? null : Buffer.isBuffer(body) ? body : Buffer.from(JSON.stringify(body));
+    const req = http.request({
+      host: '127.0.0.1', port: st.http, path: p, method,
+      headers: { ...(data ? { 'Content-Length': data.length } : {}), ...(Buffer.isBuffer(body) ? {} : { 'Content-Type': 'application/json' }), ...headers },
+    }, (res) => {
+      let txt = '';
+      res.setEncoding('utf8');
+      res.on('data', (c) => { txt += c; });
+      res.on('end', () => { let json = null; try { json = JSON.parse(txt); } catch { /* not JSON */ } resolve({ status: res.statusCode, json }); });
+    });
+    req.on('error', reject);
+    req.end(data);
+  });
+}
+
+const debugLog = (st) => { try { return fs.readFileSync(path.join(st.dir, 'ortoo-debug.log'), 'utf8'); } catch { return ''; } };
+const sysLines = (st, re) => st.logs.filter((l) => l.kind === 'sys' && re.test(l.text));
+const heardOf = async (st, call) => ((await api(st, 'GET', '/api/heard')).json || []).find((h) => h.callsign === call) || null;
+const savedSettings = (st) => JSON.parse(fs.readFileSync(st.settingsPath, 'utf8'));
+
+// ===================================================== fake single VardeFM ==
+//
+// Command port: OK to everything, "VERSION VardeFM fake" to VERSION.
+// The test writes UNPROTO SN lines and KISS frames itself, in the order it wants.
+
+const FAKE = { call: 'N0CRC', port: 8650, http: 3196 };
+
+function fakeVardeFM() {
+  const fake = { cmdLines: [], cmd: null, kiss: null, servers: [] };
+  const srv = (port, onConn) => { const s = net.createServer(onConn).listen(port, '127.0.0.1'); fake.servers.push(s); };
+  srv(FAKE.port, (sock) => {
+    fake.cmd = sock;
+    let buf = '';
+    sock.setEncoding('latin1');
+    sock.on('error', () => {});
+    sock.on('data', (d) => {
+      buf += d;
+      let i;
+      while ((i = buf.search(/[\r\n]/)) !== -1) {
+        const l = buf.slice(0, i).trim();
+        buf = buf.slice(i + 1);
+        if (!l) continue;
+        fake.cmdLines.push(l);
+        sock.write('OK\r');
+        if (/^VERSION$/i.test(l)) sock.write('VERSION VardeFM fake\r');
+      }
+    });
+  });
+  srv(FAKE.port + 1, (sock) => sock.on('error', () => {}));
+  srv(FAKE.port + 2, (sock) => { fake.kiss = sock; sock.on('error', () => {}); });
+  fake.line = (l) => fake.cmd.write(`${l}\r`);
+  fake.frame = (f) => fake.kiss.write(kissEncode(f));
+  fake.stop = () => { for (const s of [fake.cmd, fake.kiss]) if (s) s.destroy(); fake.servers.forEach((s) => s.close()); };
+  return fake;
+}
+
+scenario('crc-match', 'UNPROTO SN readings matched to KISS frames by CRC-32 (fake VardeFM)', async () => {
+  const fake = fakeVardeFM();
+  startOrtoo(FAKE);
+  try {
+    await waitFor(() => FAKE.state && FAKE.state.vara === 'online' && FAKE.state.kiss === 'online' && fake.kiss, 20000, 'N0CRC online with KISS');
+    await waitFor(() => fake.cmdLines.includes('UNPROTO SN ON'), 5000, 'UNPROTO SN ON');
+    check(fake.cmdLines.includes('CHAT ON') && fake.cmdLines.indexOf('CHAT ON') < fake.cmdLines.indexOf('UNPROTO SN ON'),
+      `VardeFM gets CHAT ON, then UNPROTO SN ON (${fake.cmdLines.join(' | ')})`);
+    const snr = (await api(FAKE, 'GET', '/api/snr')).json;
+    check(snr.unprotoSn === 'on', `/api/snr unprotoSn = ${snr.unprotoSn}`);
+
+    // 1) Line after its frame (VardeFM's own order).
+    const f1 = uiFrame('CQ', 'W1AAA', '');
+    fake.frame(f1);
+    await sleep(300);
+    fake.line(`UNPROTO SN 12.3 ${crcOf(f1)}`);
+    // 2) Line before its frames, two frames in one burst, a FEND byte in one.
+    const f2a = uiFrame('ALL', 'W2BBB', 'first line');
+    const f2b = uiFrame('ALL', 'W2BBB', 'second À line'); // UTF-8 C3 80; plus a raw 0xC0 below
+    const f2c = Buffer.concat([uiFrame('ALL', 'W2BBB', 'third '), Buffer.from([0xc0, 0xdb])]);
+    fake.line(`UNPROTO SN 11.1 ${crcOf(f2a)} ${crcOf(f2b)} ${crcOf(f2c)}`);
+    await sleep(500);
+    fake.frame(f2a); fake.frame(f2b); fake.frame(f2c);
+    await sleep(500);
+    let h = await heardOf(FAKE, 'W1AAA');
+    check(h && h.snr && h.snr.db === 12.3 && h.snr.kind === 'broadcast' && !h.snr.repeatedFrom, `line after its frame: W1AAA ${JSON.stringify(h && h.snr)}`);
+    h = await heardOf(FAKE, 'W2BBB');
+    check(h && h.snr && h.snr.db === 11.1, `line before its frames: W2BBB ${JSON.stringify(h && h.snr)}`);
+    const dl = debugLog(FAKE);
+    check(/S\/N: 12\.3 dB \(line after its frame, frame [0-9A-F]{8}\) W1AAA>CQ/.test(dl), 'debug: 12.3 dB matched "line after its frame"');
+    check((dl.match(/S\/N: 11\.1 dB \(line before its frame/g) || []).length === 3, 'debug: all 3 frames of the burst matched "line before its frame" (FEND/FESC bytes unescaped before the CRC)');
+
+    // 3) The same CQ twice in two bursts: two readings, two identical frames, oldest first.
+    const cq = uiFrame('CQ', 'W3CCC', '');
+    fake.line(`UNPROTO SN 7.0 ${crcOf(cq)}`);
+    await sleep(200);
+    fake.line(`UNPROTO SN 9.5 ${crcOf(cq)}`);
+    await sleep(200);
+    fake.frame(cq);
+    await sleep(200);
+    fake.frame(cq);
+    await sleep(500);
+    const order = [...debugLog(FAKE).matchAll(/S\/N: (\d+\.\d) dB \([^)]*\) W3CCC>CQ/g)].map((m) => m[1]);
+    check(JSON.stringify(order) === '["7.0","9.5"]', `repeated CQ: first copy got 7.0, second 9.5 (got ${JSON.stringify(order)})`);
+    h = await heardOf(FAKE, 'W3CCC');
+    check(h && h.snr && h.snr.db === 9.5, `repeated CQ: W3CCC shows the later reading ${JSON.stringify(h && h.snr)}`);
+    // ... and the other way: frame, frame, line, line.
+    const cq2 = uiFrame('CQ', 'W3CCD', '');
+    fake.frame(cq2); await sleep(100); fake.frame(cq2); await sleep(100);
+    fake.line(`UNPROTO SN 3.3 ${crcOf(cq2)}`); await sleep(100);
+    fake.line(`UNPROTO SN 4.4 ${crcOf(cq2)}`); await sleep(500);
+    const order2 = [...debugLog(FAKE).matchAll(/S\/N: (\d+\.\d) dB \(line after its frame[^)]*\) W3CCD>CQ/g)].map((m) => m[1]);
+    check(JSON.stringify(order2) === '["3.3","4.4"]', `repeated CQ, lines after: each frame matched once, in order (${JSON.stringify(order2)})`);
+
+    // 4) Digipeated: the reading belongs to the last digipeater with the H bit set.
+    const viaOne = uiFrame('ALL', 'W4DDD', 'via one', [{ call: 'W5EEE', h: true }, { call: 'W6FFF', h: false }]);
+    const viaTwo = uiFrame('ALL', 'W4DDD', 'via two', [{ call: 'W5EEE', h: true }, { call: 'W6FFF', h: true }]);
+    fake.frame(viaOne);
+    fake.line(`UNPROTO SN 4.2 ${crcOf(viaOne)}`);
+    await sleep(300);
+    h = await heardOf(FAKE, 'W5EEE');
+    check(h && h.snr && h.snr.db === 4.2 && h.snr.repeatedFrom === 'W4DDD', `W4DDD via W5EEE*,W6FFF: credited to W5EEE, repeating W4DDD ${JSON.stringify(h && h.snr)}`);
+    check(h && h.count === 0, `W5EEE heard only as a digipeater: count ${h && h.count}`);
+    fake.line(`UNPROTO SN 8.8 ${crcOf(viaTwo)}`);
+    fake.frame(viaTwo);
+    await sleep(300);
+    h = await heardOf(FAKE, 'W6FFF');
+    check(h && h.snr && h.snr.db === 8.8 && h.snr.repeatedFrom === 'W4DDD', `W4DDD via W5EEE*,W6FFF*: credited to W6FFF ${JSON.stringify(h && h.snr)}`);
+    h = await heardOf(FAKE, 'W4DDD');
+    check(h && !h.snr, `the originator W4DDD gets no reading (heard via ${h && h.path.join(',')})`);
+    h = await heardOf(FAKE, 'W5EEE');
+    check(h && h.snr.db === 4.2, 'W5EEE keeps its own reading');
+
+    // 5) No match within 2 s either way: dropped.
+    const lost = uiFrame('ALL', 'W7GGG', 'never matched');
+    fake.line('UNPROTO SN 5.5 0BADC0DE');
+    fake.frame(lost);
+    await sleep(2600);
+    fake.line(`UNPROTO SN 6.6 ${crcOf(lost)}`); // too late for the frame
+    await sleep(2600);
+    fake.frame(uiFrame('ALL', 'W8HHH', 'prune')); // any frame: expiry is checked on arrival
+    await sleep(300);
+    h = await heardOf(FAKE, 'W7GGG');
+    check(h && !h.snr, `a reading 2.6 s after its frame is not credited ${JSON.stringify(h && h.snr)}`);
+    const dl2 = debugLog(FAKE);
+    check(/S\/N: 5\.5 dB for frame 0BADC0DE matched no KISS frame within 2 s; dropped/.test(dl2), 'debug: reading for a frame that never came, dropped');
+    check(new RegExp(`S/N: 6\\.6 dB for frame ${crcOf(lost)} matched no KISS frame within 2 s; dropped`).test(dl2), 'debug: late reading dropped');
+    check(!sysLines(FAKE, /Modem rejected|UNPROTO/).length, 'nothing about it in the display');
+  } finally {
+    stopOrtoo(FAKE);
+    fake.stop();
+  }
+});
+
+// ============================================================ fake VARA FM ==
+
+const VARA = { call: 'V0ARA', port: 8660, http: 3197 };
+
+scenario('vara', 'VARA FM: no CHAT ON / UNPROTO SN ON, no \\x01 to the peer, no S/N display', async () => {
+  const fake = { cmdLines: [], data: [], cmd: null, dataSock: null, kiss: null, servers: [] };
+  const srv = (port, onConn) => { const s = net.createServer(onConn).listen(port, '127.0.0.1'); fake.servers.push(s); };
+  srv(VARA.port, (sock) => {
+    fake.cmd = sock;
+    let buf = '';
+    sock.setEncoding('latin1');
+    sock.on('error', () => {});
+    sock.on('data', (d) => {
+      buf += d;
+      let i;
+      while ((i = buf.search(/[\r\n]/)) !== -1) {
+        const l = buf.slice(0, i).trim();
+        buf = buf.slice(i + 1);
+        if (!l) continue;
+        fake.cmdLines.push(l);
+        sock.write('OK\r');
+        if (/^VERSION$/i.test(l)) sock.write('VERSION VARA FM v4.4.0\r');
+      }
+    });
+  });
+  srv(VARA.port + 1, (sock) => { fake.dataSock = sock; sock.on('error', () => {}); sock.on('data', (d) => fake.data.push(d)); });
+  srv(VARA.port + 2, (sock) => { fake.kiss = sock; sock.on('error', () => {}); });
+  startOrtoo(VARA);
+  try {
+    await waitFor(() => VARA.state && VARA.state.vara === 'online' && VARA.state.kiss === 'online', 20000, 'V0ARA online with KISS');
+    await sleep(1500);
+    check(VARA.state.modem.name === 'VARA FM' && VARA.state.modem.caps.snr === false, `modem ${VARA.state.modem.label}, caps.snr ${VARA.state.modem.caps.snr}`);
+    check(!fake.cmdLines.some((l) => /^(CHAT|UNPROTO)\b/i.test(l)), `commands sent: ${fake.cmdLines.join(' | ')}`);
+    // A peer that IS remembered as Ortoo: still nothing on VARA FM.
+    VARA.extra = { ortooPeers: ['K9XYZ'] };
+    stopOrtoo(VARA);
+    await sleep(500);
+    fake.cmdLines.length = 0;
+    startOrtoo(VARA);
+    await waitFor(() => VARA.state && VARA.state.vara === 'online' && VARA.state.kiss === 'online' && fake.dataSock, 20000, 'V0ARA back online');
+    fake.cmd.write('CONNECTED K9XYZ V0ARA NARROW\r');
+    await waitFor(() => VARA.state.session === 'connected', 5000, 'session with K9XYZ');
+    fake.dataSock.write('5 hello');
+    fake.dataSock.write('8 \x01SNR 9.9'); // even if the peer sends one
+    for (let i = 0; i < 4; i++) { fake.cmd.write('SN 12.0\r'); await sleep(500); }
+    const f = uiFrame('CQ', 'W9III', '');
+    fake.kiss.write(kissEncode(f));
+    fake.cmd.write(`UNPROTO SN 10.0 ${crcOf(f)}\r`);
+    await sleep(12000); // past one report interval
+    check(VARA.state.snr === null, `state.snr ${JSON.stringify(VARA.state.snr)}`);
+    const sent = Buffer.concat(fake.data);
+    check(!sent.includes(1), `nothing with \\x01 on the data port (${sent.length} bytes: ${JSON.stringify(sent.toString('latin1').slice(0, 60))})`);
+    check(!fake.cmdLines.some((l) => /^(CHAT|UNPROTO)\b/i.test(l)), `commands after reconnect: ${fake.cmdLines.join(' | ')}`);
+    const h = await heardOf(VARA, 'W9III');
+    check(h && !h.snr, `KISS frame on VARA FM: no S/N credited ${JSON.stringify(h && h.snr)}`);
+    fake.cmd.write('DISCONNECTED\r');
+    await waitFor(() => VARA.state.session === 'idle', 5000, 'idle');
+    await sleep(300);
+    check(!sysLines(VARA, /^S\/N with/).length, 'no "S/N with" line at disconnect');
+  } finally {
+    stopOrtoo(VARA);
+    for (const sk of [fake.cmd, fake.dataSock, fake.kiss]) if (sk) sk.destroy();
+    fake.servers.forEach((sv) => sv.close());
+  }
+});
+
+// =============================================================== mock-net ==
+//
+//   N3LO (8600) <-> W6ABC (8610) <-> W6DEF (8620)
+//   N3LO <-> K1NON (8630: not Ortoo, a raw data-port client)
+//   N3LO <-> K2OLD (8640: Ortoo on an older VardeFM, WRONG to UNPROTO SN ON)
+
+const N3LO = { call: 'N3LO', port: 8600, http: 3191 };
+const W6ABC = { call: 'W6ABC', port: 8610, http: 3192 };
+const W6DEF = { call: 'W6DEF', port: 8620, http: 3193 };
+const K2OLD = { call: 'K2OLD', port: 8640, http: 3195 };
+const NON = { call: 'K1NON', port: 8630 };
+const MOCK_ORTOOS = [N3LO, W6ABC, W6DEF, K2OLD];
+const SNR = { 'N3LO|W6ABC': 14.2, 'W6ABC|W6DEF': 6.4, 'N3LO|K1NON': 3.1, 'N3LO|K2OLD': 20 };
+
+let mock = null;
+const mockLog = [];
+const dataLog = []; // every data-port write a station made: { at, from, to, text (latin1), n }
+async function ensureMock() {
+  if (mock) return;
+  mock = startMockNet({
+    control: 0, rate: 4000, airScale: 0.25,
+    stations: { N3LO: 8600, W6ABC: 8610, W6DEF: 8620, K1NON: 8630, K2OLD: 8640 },
+    hear: [['N3LO', 'W6ABC'], ['W6ABC', 'W6DEF'], ['N3LO', 'K1NON'], ['N3LO', 'K2OLD']],
+    snr: SNR, noUnprotoSn: ['K2OLD'],
+  }, { quiet: true });
+  mock.events.on('log', (l) => mockLog.push({ at: Date.now(), l }));
+  mock.events.on('data', (d) => dataLog.push({ at: Date.now(), from: d.from, to: d.to, text: d.chunk.toString('latin1'), n: d.chunk.length }));
+  for (const st of MOCK_ORTOOS) startOrtoo(st);
+  await waitFor(() => MOCK_ORTOOS.every((s) => s.state && s.state.vara === 'online' && s.state.kiss === 'online'), 30000, 'Ortoo servers online with KISS');
+  await sleep(1000);
+}
+// Mock log lines since index i0 matching re.
+const mockLines = (i0, re) => mockLog.slice(i0).filter((x) => re.test(x.l));
+
+scenario('enable', 'VardeFM: CHAT ON and UNPROTO SN ON at connect; WRONG (older VardeFM) disables it quietly', async () => {
+  await ensureMock();
+  for (const st of MOCK_ORTOOS) {
+    const cmds = mockLines(0, new RegExp(` ${st.call}\\s+> (CHAT|UNPROTO)`)).map((x) => x.l.replace(/^.*> /, ''));
+    check(JSON.stringify(cmds) === '["CHAT ON","UNPROTO SN ON"]', `${st.call} sent ${JSON.stringify(cmds)}`);
+  }
+  check((await api(N3LO, 'GET', '/api/snr')).json.unprotoSn === 'on', 'N3LO: unprotoSn on');
+  check((await api(K2OLD, 'GET', '/api/snr')).json.unprotoSn === 'unsupported', 'K2OLD: unprotoSn unsupported after WRONG');
+  check(/UNPROTO SN ON rejected by VardeFM: no S\/N for received broadcasts/.test(debugLog(K2OLD)), 'K2OLD debug: rejected, noted');
+  check(!sysLines(K2OLD, /rejected|UNPROTO|S\/N/i).length, `K2OLD display: nothing about it (${sysLines(K2OLD, /rejected/i).map((l) => l.text).join(' | ')})`);
+});
+
+scenario('broadcast', 'CQ / broadcast readings in Heard, digipeated copies credited to the digipeater', async () => {
+  await ensureMock();
+  // W6ABC calls CQ: N3LO hears it at 14.2, W6DEF at 6.4.
+  let r = await api(W6ABC, 'POST', '/api/cq');
+  check(r.status === 200, `W6ABC CQ -> ${r.status}`);
+  await waitFor(async () => { const h = await heardOf(N3LO, 'W6ABC'); return h && h.snr; }, 10000, 'N3LO reading of W6ABC');
+  let h = await heardOf(N3LO, 'W6ABC');
+  check(h.snr.db === 14.2 && h.snr.kind === 'broadcast' && !h.snr.repeatedFrom, `N3LO hears W6ABC: ${JSON.stringify(h.snr)}`);
+  await waitFor(async () => { const x = await heardOf(W6DEF, 'W6ABC'); return x && x.snr; }, 5000, 'W6DEF reading of W6ABC');
+  h = await heardOf(W6DEF, 'W6ABC');
+  check(h.snr.db === 6.4, `W6DEF hears W6ABC: ${h.snr.db}`);
+
+  // Line before the frames this time (setUnprotoSnOrder): W6DEF calls CQ, W6ABC hears it at 6.4.
+  mock.setUnprotoSnOrder('before');
+  r = await api(W6DEF, 'POST', '/api/cq');
+  await waitFor(async () => { const x = await heardOf(W6ABC, 'W6DEF'); return x && x.snr; }, 10000, 'W6ABC reading of W6DEF');
+  h = await heardOf(W6ABC, 'W6DEF');
+  check(h.snr.db === 6.4 && /line before its frame/.test(debugLog(W6ABC)), `mock line before frames: W6ABC hears W6DEF ${h.snr.db}`);
+  mock.setUnprotoSnOrder('after');
+
+  // N3LO broadcasts via W6ABC: W6ABC repeats it; W6DEF only hears the repeat.
+  const k = await heardOf(K2OLD, 'N3LO');
+  r = await api(N3LO, 'POST', '/api/broadcast', { text: 'snr via test', via1: 'W6ABC' });
+  check(r.status === 200, `N3LO broadcast via W6ABC -> ${r.status}`);
+  await waitFor(() => W6DEF.logs.some((l) => l.kind === 'rx' && l.text === 'snr via test'), 15000, 'W6DEF to get the repeat');
+  await sleep(500);
+  h = await heardOf(W6DEF, 'W6ABC');
+  check(h.snr.db === 6.4 && h.snr.repeatedFrom === 'N3LO', `W6DEF: reading credited to W6ABC repeating N3LO ${JSON.stringify(h.snr)}`);
+  h = await heardOf(W6DEF, 'N3LO');
+  check(h && !h.snr && JSON.stringify(h.path) === '["W6ABC"]', `W6DEF: N3LO (heard via W6ABC) has no reading ${JSON.stringify(h && { snr: h.snr, path: h.path })}`);
+  await waitFor(async () => { const x = await heardOf(N3LO, 'W6ABC'); return x && x.snr && x.snr.repeatedFrom === 'N3LO'; }, 5000, 'N3LO to hear its own frame repeated');
+  h = await heardOf(N3LO, 'W6ABC');
+  check(h.snr.db === 14.2, `N3LO hears W6ABC repeating N3LO's own frame: ${JSON.stringify(h.snr)}`);
+  // K2OLD (no UNPROTO SN) shows the broadcast but has no reading.
+  await waitFor(() => K2OLD.logs.some((l) => l.kind === 'rx' && l.text === 'snr via test'), 10000, 'K2OLD to show the broadcast');
+  h = await heardOf(K2OLD, 'N3LO');
+  check(h && !h.snr && (!k || h.count > k.count), `K2OLD: N3LO heard, no reading ${JSON.stringify(h && h.snr)}`);
+});
+
+// \x01 control messages written by `from` (null: anyone) since dataLog index d0:
+// [{ at, from, tag, size }], size = bytes on the data port, "<count> " included.
+function ctrlFrom(d0, from, tagRe) {
+  const found = [];
+  for (const d of dataLog.slice(d0)) {
+    if (from && d.from !== from) continue;
+    for (const m of d.text.matchAll(/(\d{1,6}) \x01([A-Z]+)/g)) {
+      if (tagRe.test(m[2])) found.push({ at: d.at, from: d.from, tag: m[2], size: m[1].length + 1 + Number(m[1]) });
+    }
+  }
+  return found;
+}
+
+async function connect(a, b) {
+  const r = await api(a, 'POST', '/api/connect', { callsign: b.call });
+  if (r.status !== 200) throw new Error(`connect ${a.call} -> ${b.call}: ${r.status} ${JSON.stringify(r.json)}`);
+  await waitFor(() => a.state.session === 'connected' && (!b.http || b.state.session === 'connected'), 10000, `${a.call}-${b.call} link`);
+}
+async function disconnect(a, b) {
+  await api(a, 'POST', '/api/disconnect');
+  await waitFor(() => a.state.session === 'idle' && (!b.http || b.state.session === 'idle'), 20000, `${a.call}-${b.call} link down`);
+  await sleep(300);
+}
+
+scenario('session-first', 'session S/N, smoothed; first contact: nothing sent until the peer proves it runs Ortoo', async () => {
+  await ensureMock();
+  const d0 = dataLog.length;
+  const l0 = [N3LO.logs.length, W6ABC.logs.length];
+  await connect(N3LO, W6ABC);
+  check(N3LO.state.snr && N3LO.state.snr.rx === null && N3LO.state.snr.tx === null, `at connect: ${JSON.stringify(N3LO.state.snr)}`);
+  await api(W6ABC, 'POST', '/api/send', { text: 'data so N3LO gets a data-burst reading' });
+  await waitFor(() => N3LO.state.snr && N3LO.state.snr.rx === 14.2, 5000, 'N3LO RX 14.2');
+  check(true, 'data burst: N3LO RX 14.2');
+  await sleep(5000);
+  check(N3LO.state.snr.rx === 14.2, `5 s later, after poll readings of 11.2: still the highest, ${N3LO.state.snr.rx}`);
+  await sleep(7000);
+  check(N3LO.state.snr.rx === 11.2, `12 s later: only polls in the last 10 s, ${N3LO.state.snr.rx}`);
+  const hist = (await api(N3LO, 'GET', '/api/snr')).json.session;
+  check(hist && hist.peer === 'W6ABC' && hist.rx.length >= 4 && hist.rx.some((x) => x.db === 14.2) && hist.rx.some((x) => x.db === 11.2) && !hist.ortooPeer,
+    `/api/snr history: ${hist && hist.rx.map((x) => x.db).join(' ')}, ortooPeer ${hist && hist.ortooPeer}`);
+  check(N3LO.state.snr.tx === null && W6ABC.state.snr.tx === null, 'TX unknown both ways');
+  check(!ctrlFrom(d0, null, /^(SNR|ORTOO)$/).length, 'neither sent SNR or ORTOO yet (peer not known to run Ortoo)');
+
+  // A file: W6ABC's \x01ACK proves it runs Ortoo; N3LO answers with its hello.
+  const r = await api(N3LO, 'POST', '/api/sendfile', Buffer.from('{"snr":"first"}\n'), { 'Content-Type': 'application/octet-stream', 'X-Filename': 'snr-first.json' });
+  check(r.status === 200, `file -> ${r.status}`);
+  await waitFor(() => N3LO.state.snr && N3LO.state.snr.tx !== null && W6ABC.state.snr && W6ABC.state.snr.tx !== null, 25000, 'TX known both ways');
+  const ack = ctrlFrom(d0, 'W6ABC', /^ACK$/)[0];
+  const helloN = ctrlFrom(d0, 'N3LO', /^ORTOO$/);
+  const helloW = ctrlFrom(d0, 'W6ABC', /^ORTOO$/);
+  check(ack && helloN.length === 1 && helloN[0].at >= ack.at, 'N3LO sent its hello once, after W6ABC\'s ACK');
+  check(helloW.length === 1 && helloW[0].at >= helloN[0].at, 'W6ABC answered with its own hello, once');
+  const lastSnrFrom = (st) => { const m = [...debugLog(st).matchAll(/CTRL > SNR (\S+)/g)]; return m.length ? Number(m[m.length - 1][1]) : null; };
+  await sleep(300);
+  check(N3LO.state.snr.tx === lastSnrFrom(W6ABC) && W6ABC.state.snr.tx === lastSnrFrom(N3LO),
+    `TX = what the peer reported: N3LO ${N3LO.state.snr.tx} (W6ABC sent ${lastSnrFrom(W6ABC)}), W6ABC ${W6ABC.state.snr.tx} (N3LO sent ${lastSnrFrom(N3LO)})`);
+  check([11.2, 14.2].includes(N3LO.state.snr.tx), `N3LO TX ${N3LO.state.snr.tx} is one of the pair's readings`);
+  const h = await heardOf(N3LO, 'W6ABC');
+  check(h && h.theyHearMe && h.theyHearMe.db === N3LO.state.snr.tx && h.snr.kind === 'session', `N3LO Heard W6ABC: I hear them ${h && h.snr.db}, they hear me ${h && h.theyHearMe && h.theyHearMe.db}`);
+  check(savedSettings(N3LO).ortooPeers.includes('W6ABC') && savedSettings(W6ABC).ortooPeers.includes('N3LO'), 'both remember each other (settings ortooPeers)');
+  const sizes = ctrlFrom(d0, null, /^SNR$/).map((x) => x.size);
+  check(sizes.length && sizes.every((n) => n <= 13), `SNR reports are tiny: ${[...new Set(sizes)].join(', ')} bytes`);
+
+  await disconnect(N3LO, W6ABC);
+  for (const [st, i] of [[N3LO, 0], [W6ABC, 1]]) {
+    const line = st.logs.slice(l0[i]).filter((l) => /^S\/N with /.test(l.text));
+    check(line.length === 1 && /^S\/N with (W6ABC|N3LO): /.test(line[0].text)
+      && /RX \(I heard them\) min \d+\.\d \/ avg \d+\.\d \/ max \d+\.\d dB; TX \(they heard me\) min \d+\.\d \/ avg \d+\.\d \/ max \d+\.\d dB$/.test(line[0].text),
+    `${st.call}: ${line.map((l) => l.text).join(' | ')}`);
+  }
+  const ln = N3LO.logs.slice(l0[0]).find((l) => /^S\/N with /.test(l.text));
+  check(ln && /max 14\.2 dB; TX/.test(ln.text) && /min 11\.2/.test(ln.text), `N3LO RX range 11.2-14.2: ${ln && ln.text}`);
+  const disc = N3LO.logs.slice(l0[0]).findIndex((l) => /^Disconnected from W6ABC/.test(l.text));
+  check(disc !== -1 && N3LO.logs.slice(l0[0])[disc + 1] && /^S\/N with/.test(N3LO.logs.slice(l0[0])[disc + 1].text), 'the S/N line follows "Disconnected from W6ABC"');
+  check(N3LO.state.snr === null, 'status bar S/N gone after disconnect');
+});
+
+scenario('session-known', 'remembered Ortoo peer: hello at connect, reports both ways; none while a file is in flight', async () => {
+  await ensureMock();
+  const d0 = dataLog.length;
+  await connect(N3LO, W6ABC);
+  await sleep(1500);
+  check(ctrlFrom(d0, 'N3LO', /^ORTOO$/).length === 1 && ctrlFrom(d0, 'W6ABC', /^ORTOO$/).length === 1, 'hello from both right at connect');
+  await api(W6ABC, 'POST', '/api/send', { text: 'x' });
+  await api(N3LO, 'POST', '/api/send', { text: 'y' });
+  await waitFor(() => N3LO.state.snr.tx !== null && W6ABC.state.snr.tx !== null, 15000, 'TX known both ways without any file');
+  check(true, `TX known: N3LO ${N3LO.state.snr.tx}, W6ABC ${W6ABC.state.snr.tx}`);
+
+  // A ~40 KB file (random bytes: no compression) takes over 10 s at 4000 B/s.
+  const big = require('crypto').randomBytes(40000);
+  const f0 = dataLog.length;
+  const r = await api(N3LO, 'POST', '/api/sendfile', big, { 'Content-Type': 'application/octet-stream', 'X-Filename': 'snr-big.bin' });
+  check(r.status === 200, `40 KB file -> ${r.status}`);
+  await waitFor(() => ctrlFrom(f0, 'W6ABC', /^ACK$/).length, 40000, 'W6ABC ACK');
+  const fileAt = dataLog.slice(f0).find((d) => d.from === 'N3LO' && /^\d+#/.test(d.text));
+  const ackAt = ctrlFrom(f0, 'W6ABC', /^ACK$/)[0].at;
+  check(fileAt && ackAt - fileAt.at > 9000, `file on the link for ${fileAt ? ((ackAt - fileAt.at) / 1000).toFixed(1) : '?'} s`);
+  // (+0.5 s: W6ABC only knows a file is coming once its header has arrived)
+  const during = ctrlFrom(f0, null, /^SNR$/).filter((x) => x.at > fileAt.at + 500 && x.at < ackAt);
+  check(!during.length, `no SNR report either way while the file was in flight (${during.map((x) => x.from).join(', ')})`);
+  await sleep(1000);
+  const afterAck = ctrlFrom(f0, 'W6ABC', /^SNR$/).filter((x) => x.at >= ackAt && x.at - ackAt < 500);
+  check(afterAck.length === 1, 'W6ABC sent one SNR right with its ACK');
+  await disconnect(N3LO, W6ABC);
+});
+
+scenario('non-ortoo', 'a peer that is not Ortoo never gets \\x01 anything (not even with CHAT ON on its modem)', async () => {
+  await ensureMock();
+  // K1NON: a raw VARA-style client, like VARA Chat on VardeFM.
+  const peer = { lines: [], data: [] };
+  peer.cmd = net.createConnection({ host: '127.0.0.1', port: NON.port });
+  peer.dat = net.createConnection({ host: '127.0.0.1', port: NON.port + 1 });
+  peer.cmd.setEncoding('latin1');
+  let buf = '';
+  peer.cmd.on('data', (d) => { buf += d; let i; while ((i = buf.search(/[\r\n]/)) !== -1) { const l = buf.slice(0, i).trim(); buf = buf.slice(i + 1); if (l) peer.lines.push(l); } });
+  peer.dat.on('data', (d) => peer.data.push(d));
+  for (const s of [peer.cmd, peer.dat]) s.on('error', () => {});
+  await sleep(300);
+  peer.cmd.write('MYCALL K1NON\rLISTEN ON\rCHAT ON\r');
+  await sleep(300);
+  const l0 = N3LO.logs.length;
+  try {
+    await connect(N3LO, NON);
+    peer.dat.write('11 hello there');
+    await api(N3LO, 'POST', '/api/send', { text: 'hi K1NON' });
+    await waitFor(() => N3LO.state.snr && N3LO.state.snr.rx === 3.1, 5000, 'N3LO RX 3.1');
+    check(N3LO.logs.some((l) => l.kind === 'rx' && l.text === 'hello there'), 'K1NON\'s chat shown normally');
+    await sleep(22000); // two report intervals
+    const got = Buffer.concat(peer.data);
+    check(!got.includes(1), `K1NON got no \\x01 bytes: ${JSON.stringify(got.toString('latin1'))}`);
+    check(N3LO.state.snr.rx !== null && N3LO.state.snr.tx === null, `N3LO: RX ${N3LO.state.snr.rx}, TX ${N3LO.state.snr.tx}`);
+    check(peer.lines.some((l) => /^SN /.test(l)), 'K1NON\'s own modem did report SN to it (CHAT ON there)');
+    await disconnect(N3LO, NON);
+    const line = N3LO.logs.slice(l0).filter((l) => /^S\/N with K1NON/.test(l.text));
+    check(line.length === 1 && /TX \(they heard me\) not known$/.test(line[0].text), `N3LO: ${line.map((l) => l.text).join(' | ')}`);
+    check(!savedSettings(N3LO).ortooPeers.includes('K1NON'), `K1NON not remembered as Ortoo (${savedSettings(N3LO).ortooPeers.join(',')})`);
+  } finally {
+    peer.cmd.destroy();
+    peer.dat.destroy();
+  }
+});
+
+// ------------------------------------------------------------------- run --
+
+(async () => {
+  out(`workdir ${workdir}`);
+  for (const sc of scenarios) {
+    if (only && !only.includes(sc.name)) continue;
+    out(`--- ${sc.name}: ${sc.title}`);
+    checks = [];
+    const s0 = Date.now();
+    try {
+      await sc.fn();
+    } catch (err) {
+      checks.push({ ok: false, what: `error: ${err.message}` });
+      out(`   FAIL error: ${err.message}`);
+    }
+    results.push({ name: sc.name, title: sc.title, ok: checks.length > 0 && checks.every((c) => c.ok), secs: Math.round((Date.now() - s0) / 1000) });
+  }
+  finished = true;
+  for (const st of procs) stopOrtoo(st);
+  await sleep(500);
+  if (mock) {
+    fs.writeFileSync(path.join(workdir, 'mock-net.log'), `${mockLog.map((x) => x.l).join('\n')}\n`);
+    mock.stop();
+  }
+  console.log('');
+  for (const r of results) console.log(`${r.ok ? 'PASS' : 'FAIL'}  ${r.name.padEnd(14)} ${r.title}  (${r.secs} s)`);
+  const passed = results.filter((r) => r.ok).length;
+  console.log(`\n${passed} passed, ${results.length - passed} failed (of ${results.length})${passed === results.length ? ' - ALL PASS' : ''}`);
+  console.log(`logs: ${workdir}`);
+  process.exit(passed === results.length ? 0 : 1);
+})();

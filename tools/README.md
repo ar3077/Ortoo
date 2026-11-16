@@ -7,10 +7,11 @@ Plain Node, no dependencies. None of these touch your own `settings.json`.
 | `mock-net.js` | Mock VardeFM network of N stations with a "who can hear whom" table |
 | `relay-test.js` | End-to-end store-and-forward test: mock-net + four Ortoo servers |
 | `acknack-test.js` | In-session ACK/NACK, Deliveries list and Sent-copy scenarios against a fake two-station VardeFM (`acknack/`) |
-| `stationB.js` | Plays the far station on VardeFM sim-pair station B (8310/8311) |
+| `stationB.js` | Plays the far station on VardeFM sim-pair station B (8310/8311). `/chat on` makes the modem report `SN`; `/hello` and `/snr <dB>` let it act as an Ortoo peer for the S/N exchange |
 | `mock-race.js` | Fake modem for the receive-side DISCONNECTED race |
 | `broadcast-test.js` | CQ / unconnected Broadcast over a VardeFM-fork-style KISS port: mock-net + Ortoo servers, plus a fake VARA FM for the byte-for-byte check |
 | `instances-test.js` | Two Ortoo instances side by side: every file each one writes stays in its own folders |
+| `snr-test.js` | S/N readings (VardeFM `CHAT ON` / `UNPROTO SN ON`): CRC matching of broadcast readings to KISS frames against a fake VardeFM, Heard and session S/N on mock-net, the Ortoo-to-Ortoo "they hear me" exchange, a non-Ortoo peer that must never get it, and a fake VARA FM that must never get any of it |
 | `forms-test.js` | Forms viewer and the Check-In / Check-Out forms: every sample in `test-files/forms` opened in Ortoo's viewer (headless Edge), hostile values, a V01 file, and the forms on their own (date picker, MGRS / grid, what3words, JSON and CSV save / load round trips, no network) |
 
 No test server is ever pointed at KISS port 8100, where the real modem's
@@ -50,6 +51,16 @@ The mock behaves like VardeFM:
 - Data flows at 4000 B/s (`--rate`), with `BUFFER` reports to the sender.
 - `DISCONNECT` lets queued data through first.
 - Every other station that hears either end of a link gets `BUSY ON`/`BUSY OFF`.
+- `CHAT ON`: a station in a session gets `SN <dB>` once a second while data
+  reaches it, and every 3 s on an idle link (a poll, 3 dB lower, like
+  VardeFM's short control bursts).
+- `UNPROTO SN ON`: each received Unproto burst is followed by
+  `UNPROTO SN <dB> <crc32> …`, one CRC per frame (vardeFM PROTOCOL.md §4.5).
+  Stations listed in `noUnprotoSn` answer `WRONG`, like an older VardeFM.
+  `setUnprotoSnOrder('before')` sends the line before the frames instead.
+- The S/N of each pair is `snr` in the config (`{"N3LO|W6ABC": 14.2}`), else
+  `defaultSnr` (15). `/snr` or `setSnr()` changes it while running.
+- Every data-port write is also an `events` `'data'` event (`{ from, to, chunk }`).
 
 Other networks, from the command line or a file:
 
@@ -118,6 +129,7 @@ Test scripts can change the network while it runs:
 curl http://127.0.0.1:8499/status
 curl -X POST http://127.0.0.1:8499/hear -d "{\"a\":\"W6ABC\",\"b\":\"W6DEF\",\"up\":false}"
 curl -X POST http://127.0.0.1:8499/drop -d "{\"from\":\"W6ABC\",\"to\":\"N3LO\",\"match\":\"\\u0001ACK\",\"count\":1}"
+curl -X POST http://127.0.0.1:8499/snr -d "{\"a\":\"N3LO\",\"b\":\"W6ABC\",\"db\":8.5}"
 ```
 
 - `/hear` cuts or restores a path. A link in progress over a cut path drops
@@ -152,6 +164,27 @@ This starts mock-net and four `node server.js` instances with time scale
 It prints PASS or FAIL for each scenario and exits 0 only if all of them
 pass. Each station's logs stay in `workdir` (default: a new temp folder).
 The whole run takes about 5 minutes.
+
+## snr-test.js: S/N readings
+
+```
+node tools/snr-test.js [workdir] [--only crc-match,vara,...]
+```
+
+Scenarios:
+
+| Scenario | What it tests |
+|---|---|
+| `crc-match` | Fake VardeFM (8650-8652): `UNPROTO SN` line after its frame, before its frames, a burst of 3 frames with FEND/FESC bytes, the same CQ twice (oldest reading first), digipeated frames credited to the last digipeater with the H bit, readings that match nothing within 2 s |
+| `vara` | Fake VARA FM (8660-8662): no `CHAT ON` / `UNPROTO SN ON`, no `\x01` to a peer even if it is remembered as Ortoo, no S/N shown |
+| `enable` | mock-net: every Ortoo sends `CHAT ON` and `UNPROTO SN ON`; K2OLD's modem answers `WRONG`, which is noted only in the debug log |
+| `broadcast` | Heard readings for CQs and broadcasts, a digipeated copy credited to the digipeater, our own frame repeated back, K2OLD gets none |
+| `session-first` | Session S/N, highest of the last 10 s; first contact: no `\x01SNR` / `\x01ORTOO` until the peer's `\x01ACK` proves it runs Ortoo, then hellos both ways, reports, the disconnect line |
+| `session-known` | Remembered peers: hello at connect, reports without any file, none while a 40 KB file is in flight, one with the ACK |
+| `non-ortoo` | K1NON, a raw client like VARA Chat on VardeFM: never gets a `\x01` byte |
+
+Mock-net stations are on 8600-8640, Ortoo servers on HTTP 3191-3197. The
+whole run takes about 2 minutes.
 
 ## acknack-test.js: in-session ACK/NACK scenarios
 

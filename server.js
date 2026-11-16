@@ -50,6 +50,9 @@ const DEFAULT_SETTINGS = {
   recentPaths: [],        // [{ target, vias: [] }]
   // Broadcast dialog → Via 1 / Via 2 (also the digipeater path for CQ)
   broadcastVias: [],      // up to 2 callsigns
+  // Stations known to run Ortoo (they sent us an in-session \x01 control
+  // message), newest first; only these get Ortoo's S/N exchange. See "S/N reports".
+  ortooPeers: [],
   // Deliveries panel (menu bar → Deliveries): shown or not, and its width in %
   // of the window. null = not set yet: the client sets 35 (or converts the
   // pixel width deliveriesWidth that older versions saved, if 30% or more).
@@ -91,9 +94,11 @@ const MODEM_CHOICES = ['auto', 'VARA FM', 'VardeFM'];
 // ackInSession: received files are confirmed over the ARQ link itself
 // (\x01ACK / \x01NACK, see "in-session file confirmation") instead of a KISS
 // broadcast. Only on VardeFM, where every peer runs this app.
+// snr: the modem reports S/N after CHAT ON ("SN <dB>") and UNPROTO SN ON
+// ("UNPROTO SN <dB> <crc> …"); see "S/N reports". Never sent to VARA FM.
 const MODEM_CAPS = {
-  'VARA FM': { kiss: true, listenCq: true, cqframe: true, via: true, ackInSession: false },
-  VardeFM: { kiss: 'probe', listenCq: false, cqframe: false, via: false, ackInSession: true },
+  'VARA FM': { kiss: true, listenCq: true, cqframe: true, via: true, ackInSession: false, snr: false },
+  VardeFM: { kiss: 'probe', listenCq: false, cqframe: false, via: false, ackInSession: true, snr: true },
 };
 // In-session confirmation (VardeFM): how long a sender waits for the
 // receiver's \x01ACK/\x01NACK after the file has left the modem buffer, and how
@@ -139,6 +144,7 @@ function loadSettings() {
       .filter((p) => p && typeof p.target === 'string')
       .map((p) => ({ target: p.target, vias: Array.isArray(p.vias) ? p.vias.map(String) : [] }));
     s.broadcastVias = cleanVias(s.broadcastVias);
+    s.ortooPeers = (Array.isArray(s.ortooPeers) ? s.ortooPeers : []).map((c) => String(c).toUpperCase()).filter((c) => CALLSIGN_RE.test(c));
     if (!MODEM_CHOICES.includes(s.modem)) s.modem = 'auto';
     if (!Object.hasOwn(MODEM_CAPS, s.lastModem)) s.lastModem = null;
     delete s.varaMode; // old setting (status bar label); the modem's VERSION string replaces it
@@ -185,6 +191,7 @@ const state = {
   kiss: 'offline',        // modem KISS port (unconnected broadcasts): offline | connecting | online
   modem: null,            // { name, label, how: detected|manual|assumed, caps } once the link is up
   relayQueue: 0,          // store-and-forward items waiting to go out (ours and relayed)
+  snr: null,              // during a session: { rx, tx, txAt } in dB (null = unknown), see "S/N reports"
 };
 
 // Capabilities of the connected modem (before detection: the Settings choice, else VARA FM).
@@ -470,6 +477,8 @@ function scheduleReconnect() {
 function teardownVara() {
   if (drain) finishDrain('VARA link closed'); // no waiting: the data socket is going away
   if (endCall() && relayJob && relayJob.phase === 'calling') relayFail('the modem connection was lost');
+  endSnrSession(null);
+  unprotoSnReset('off');
   clearTimeout(replyWatchdog);
   clearTimeout(detectTimer);
   detecting = false;
@@ -650,6 +659,7 @@ function finishDetection(found) {
   varaSend(`MYCALL ${settings.callsign}`);
   sendListen();
   applyKissCaps();
+  enableSnrReports();
 
   // A TCP connection alone doesn't prove it's a modem (e.g. the KISS port answers too).
   const where = linkAddr;
@@ -741,6 +751,12 @@ function handleVaraLine(line) {
       ownTxPending = false;
       break;
     case 'WRONG': {
+      if (lastCmd === 'UNPROTO SN ON') {
+        // Older VardeFM (no UNPROTO SN): broadcast S/N just isn't available.
+        debug(`UNPROTO SN ON rejected by ${modemName()}: no S/N for received broadcasts`);
+        unprotoSnReset('unsupported');
+        break;
+      }
       if (lastCmd === 'LISTEN CQ') {
         listenCqUnsupported = true;
         addLog('sys', 'This modem does not support LISTEN CQ, so CQs from other stations will not be shown. Using LISTEN ON (incoming calls still accepted).');
@@ -771,6 +787,14 @@ function handleVaraLine(line) {
       if (src) logCq(src, digis, '');
       break;
     }
+    case 'SN':
+      onSessionSn(rest[0]);
+      break;
+    case 'UNPROTO':
+      if ((rest[0] || '').toUpperCase() === 'SN') { onUnprotoSnLine(rest.slice(1)); break; }
+      showModemNote(line);
+      broadcast('vara', { line });
+      break;
     case 'OK':
     case 'IAMALIVE':
       break;
@@ -913,6 +937,7 @@ function onConnected(tokens) {
   abortTransfers('new link', { sendNack: false });
 
   setState({ session: 'connected', peer, buffer: 0 });
+  startSnrSession(peer);
   // Outgoing: the digis are the path we called through, already usable to call
   // back. Incoming: they are the caller's path to us, so the return path is reversed.
   if (peer !== 'UNKNOWN') recordHeard(peer, outgoing ? digis : [...digis].reverse(), null);
@@ -1002,6 +1027,7 @@ function finishDrain(why) {
   const c = d.calling ? endCall() : null;
   if (d.calling) callFailed(c || { target: d.peer || '?', startedAt: d.startedAt, clearSeen: true });
   else if (d.active) addLog('sys', `Disconnected${d.peer ? ` from ${d.peer}` : ''}`);
+  endSnrSession(d.active && !d.calling ? d.peer : null);
   setState({ session: 'idle', peer: null, buffer: 0 });
   relayOnLinkEnded(d.peer);
 }
@@ -1256,6 +1282,7 @@ function finishRxFile() {
   if (inSessionAck()) {
     // The sender waits for this and drives the disconnect (see onControlMessage).
     const sent = sendControl(`ACK ${crc32Hex(content)} ${content.length} ${name}`);
+    if (sent) sendSnrReport('with the ACK'); // rides in the same burst; skipped during transfers
     if (f.fwd) relay.seen.set(f.fwd.msgid, { role: 'dest', from: f.fwd.from, origin: f.fwd.origin, deliveryId: f.deliveryId });
     deliveries.update(f.deliveryId, { name, size: content.length, path: dest, status: sent ? 'saved' : 'savedunconfirmed' });
     addLog('sys', `Received file ${name} (${fmtBytes(content.length)}) from ${fromText}, saved to ${dest}, `
@@ -1399,6 +1426,12 @@ function takeAwaiting(name, { oldestIfNoMatch = false } = {}) {
 
 function onControlMessage(text) {
   debug(`CTRL < ${text}`);
+  peerIsOrtoo(`sent ${JSON.stringify(text.length > 30 ? `${text.slice(0, 30)}…` : text)}`); // only Ortoo sends \x01 messages
+
+  // S/N exchange (see "S/N reports").
+  const sn = /^SNR (-?\d{1,3}(?:\.\d)?)$/.exec(text);
+  if (sn) return onPeerSnr(Number(sn[1]));
+  if (/^ORTOO(?: |$)/.test(text)) return undefined; // hello: peerIsOrtoo() above did the work
 
   // Store-and-forward envelope and notices (relay engine below).
   let m = /^FWD (\S+) (\S+) (\S+) (\S+)$/.exec(text);
@@ -1477,6 +1510,242 @@ function abortTransfers(reason, { sendNack = true } = {}) {
     rxFile = null;
   }
   if (state.transfer) setState({ transfer: null });
+}
+
+// ------------------------------------------------------------- S/N reports --
+//
+// VardeFM only (MODEM_CAPS.snr). Nothing here is ever sent to VARA FM, whose
+// traffic stays byte for byte what it was. After every modem connection:
+//   CHAT ON        the modem reports "SN <dB>" after each burst of our own session
+//   UNPROTO SN ON  and "UNPROTO SN <dB> <crc32> …" after each received Unproto
+//                  burst (CQ / broadcast / beacon frames on the KISS port)
+// (vardeFM docs/PROTOCOL.md §4.1, §4.2, §4.5). An older VardeFM answers WRONG
+// to UNPROTO SN ON; broadcast readings are then just not available.
+//
+// "I hear them", session: short control bursts (acks, polls) read a few dB
+// lower than data bursts, so the value shown is the highest reading of the
+// last SNR_SMOOTH_MS (failing that, the latest of the last SNR_HISTORY_MS).
+//
+// "I hear them", broadcasts: each KISS frame is matched to a reading by the
+// CRC-32 of its bytes (type byte first, unescaped, no FENDs: what onKissData
+// calls `frame`), oldest unused entry first, within UNPROTO_SN_WINDOW_MS
+// either way (the two sockets are not ordered). The reading belongs to the
+// station that transmitted that copy: the source, or for a digipeated copy
+// the last digipeater with the H bit set. Unmatched readings are dropped.
+//
+// "They hear me": with a peer known to run Ortoo, every SNR_REPORT_MS our
+// smoothed RX value goes to the peer as an in-session control message
+//   \x01SNR <dB>        e.g. "9 \x01SNR 14.2": 11 bytes on the data port
+// Not while a file (or a relay FWD) is in flight either way, a sent file
+// awaits its ACK, or our modem buffer holds data: the report would queue
+// behind the file. After we ACK a received file, one goes in the same burst.
+//
+// Ortoo peers: any other program shows a \x01 message as text, so nothing is
+// sent until the peer is known to run Ortoo, i.e. it has sent us a control
+// message, in this session or an earlier one (such callsigns are remembered
+// in settings.ortooPeers). A remembered peer gets a hello at connect,
+//   \x01ORTOO 1         (protocol version 1)
+// and a peer that proves itself during the session gets it then, so the other
+// side learns about us too. An unknown peer never gets anything.
+const SNR_SMOOTH_MS = 10 * 1000;
+const SNR_HISTORY_MS = 60 * 1000;
+const SNR_REPORT_MS = 10 * 1000;
+const SNR_TICK_MS = 1000;
+const UNPROTO_SN_WINDOW_MS = 2000;
+const ORTOO_PEERS_MAX = 200;
+const ORTOO_HELLO = 'ORTOO 1';
+
+// The current session: { peer, rx: [{ at, db }], tx: [{ at, db }], lastTx,
+// rxStats, txStats, ortoo, helloSent, lastReportAt, tick }. rx/tx: last 60 s.
+let snrSess = null;
+let unprotoSn = 'off'; // off | on (asked for) | unsupported (WRONG)
+let snLines = [];      // readings from UNPROTO SN lines not matched yet: { crc, db, at }, oldest first
+let snFrames = [];     // KISS frames not matched yet: { crc, f, at }, oldest first
+
+const newStats = () => ({ n: 0, sum: 0, min: Infinity, max: -Infinity });
+function addStat(st, v) { st.n++; st.sum += v; st.min = Math.min(st.min, v); st.max = Math.max(st.max, v); }
+// One decimal, never "-0.0".
+function fmtDb(v) { const r = Math.round(v * 10) / 10; return (r === 0 ? 0 : r).toFixed(1); }
+const DB_RE = /^-?\d{1,3}(?:\.\d+)?$/;
+const crcHex = (c) => c.toString(16).toUpperCase().padStart(8, '0');
+function snrOn() { return state.vara === 'online' && !!modemCaps().snr; }
+
+function enableSnrReports() {
+  if (!modemCaps().snr) { unprotoSnReset('off'); return; } // VARA FM: nothing is sent
+  varaSend('CHAT ON');
+  unprotoSnReset('on');
+  varaSend('UNPROTO SN ON'); // last, so a WRONG for it is recognised (see handleVaraLine)
+}
+
+function startSnrSession(peer) {
+  endSnrSession(null);
+  if (!modemCaps().snr || peer === 'UNKNOWN') return; // VARA FM: no SN reports asked for
+  snrSess = {
+    peer, rx: [], tx: [], lastTx: null, rxStats: newStats(), txStats: newStats(),
+    ortoo: false, helloSent: false, lastReportAt: 0, tick: null,
+  };
+  setState({ snr: { rx: null, tx: null, txAt: null } });
+  snrSess.tick = setInterval(snrTick, SNR_TICK_MS);
+  if ((settings.ortooPeers || []).includes(peer)) peerIsOrtoo('remembered from an earlier session');
+}
+
+// peer: show the session's one-line summary (a link that really was up), or null.
+function endSnrSession(peer) {
+  const s = snrSess;
+  if (!s) return;
+  snrSess = null;
+  clearInterval(s.tick);
+  if (state.snr) setState({ snr: null });
+  if (!peer || (!s.rxStats.n && !s.txStats.n)) return;
+  const part = (st, what) => (st.n
+    ? `${what} min ${fmtDb(st.min)} / avg ${fmtDb(st.sum / st.n)} / max ${fmtDb(st.max)} dB`
+    : `${what} not known`);
+  addLog('sys', `S/N with ${peer}: ${part(s.rxStats, 'RX (I heard them)')}; ${part(s.txStats, 'TX (they heard me)')}`);
+}
+
+const pruneHistory = (list, now) => { while (list.length && now - list[0].at > SNR_HISTORY_MS) list.shift(); };
+
+function rxSmoothed(now = Date.now()) {
+  const s = snrSess;
+  if (!s || !s.rx.length) return null;
+  let best = null;
+  for (const r of s.rx) if (now - r.at <= SNR_SMOOTH_MS && (best === null || r.db > best)) best = r.db;
+  return best !== null ? best : s.rx[s.rx.length - 1].db;
+}
+
+function updateSnrState() {
+  const s = snrSess;
+  if (!s) return;
+  const now = Date.now();
+  pruneHistory(s.rx, now);
+  pruneHistory(s.tx, now);
+  const rx = rxSmoothed(now);
+  const next = {
+    rx: rx === null ? null : Number(fmtDb(rx)),
+    tx: s.lastTx ? s.lastTx.db : null,
+    txAt: s.lastTx ? new Date(s.lastTx.at).toISOString() : null,
+  };
+  const cur = state.snr || {};
+  if (cur.rx !== next.rx || cur.tx !== next.tx || cur.txAt !== next.txAt) setState({ snr: next });
+}
+
+// "SN 12.3" from the modem: a burst of our own session.
+function onSessionSn(arg) {
+  if (!DB_RE.test(arg || '')) return debug(`S/N: unreadable SN value ${JSON.stringify(arg)}; ignored`);
+  const s = snrSess;
+  if (!s) return debug(`S/N: SN ${arg} outside a session; ignored`);
+  const now = Date.now();
+  s.rx.push({ at: now, db: Number(arg) });
+  pruneHistory(s.rx, now);
+  const rx = rxSmoothed(now);
+  addStat(s.rxStats, rx);
+  updateSnrState();
+  heardSnr(s.peer, rx, { kind: 'session' });
+  return undefined;
+}
+
+function snrTick() {
+  updateSnrState();
+  if (snrSess && Date.now() - snrSess.lastReportAt >= SNR_REPORT_MS) sendSnrReport('periodic');
+}
+
+function snrBusy() {
+  if (txFile) return 'a file is being sent';
+  if (rxFile) return 'a file is being received';
+  if (pendingFwd) return 'a relayed file is announced';
+  if (awaitingConfirm.length) return 'a sent file awaits its ACK';
+  if (state.buffer > 0) return `${state.buffer} bytes waiting in the modem`;
+  return '';
+}
+
+// Our smoothed RX S/N to an Ortoo peer. why: 'periodic' | 'with the ACK'.
+function sendSnrReport(why) {
+  const s = snrSess;
+  if (!s || !s.ortoo || !snrOn() || state.session !== 'connected') return false;
+  const rx = rxSmoothed();
+  if (rx === null) return false;
+  if (why === 'periodic' && snrBusy()) return false; // tried again next tick
+  s.lastReportAt = Date.now();
+  return sendControl(`SNR ${fmtDb(rx)}`);
+}
+
+// "\x01SNR 9.8" from the peer: how well it hears us.
+function onPeerSnr(db) {
+  const s = snrSess;
+  if (!s) return debug('S/N: SNR report outside a session; ignored');
+  const now = Date.now();
+  s.lastTx = { at: now, db };
+  s.tx.push(s.lastTx);
+  addStat(s.txStats, db);
+  updateSnrState();
+  const e = heard.get(heardCall(s.peer));
+  if (e) { e.theyHearMe = { db, at: new Date(now).toISOString() }; heardChanged(); }
+  return undefined;
+}
+
+function peerIsOrtoo(why) {
+  const s = snrSess;
+  if (!s || s.ortoo || s.peer === 'UNKNOWN') return;
+  s.ortoo = true;
+  debug(`S/N: ${s.peer} runs Ortoo (${why})`);
+  const list = settings.ortooPeers || [];
+  if (list[0] !== s.peer) {
+    settings = { ...settings, ortooPeers: [s.peer, ...list.filter((c) => c !== s.peer)].slice(0, ORTOO_PEERS_MAX) };
+    try { saveSettings(settings); } catch (err) { debug(`settings: could not save ortooPeers: ${err.message}`); }
+  }
+  if (snrOn() && !s.helloSent) { s.helloSent = true; sendControl(ORTOO_HELLO); }
+}
+
+function unprotoSnReset(mode) {
+  unprotoSn = mode;
+  snLines = [];
+  snFrames = [];
+}
+
+function pruneUnprotoSn(now) {
+  while (snLines.length && now - snLines[0].at > UNPROTO_SN_WINDOW_MS) {
+    const e = snLines.shift();
+    debug(`S/N: ${fmtDb(e.db)} dB for frame ${crcHex(e.crc)} matched no KISS frame within ${UNPROTO_SN_WINDOW_MS / 1000} s; dropped`);
+  }
+  while (snFrames.length && now - snFrames[0].at > UNPROTO_SN_WINDOW_MS) snFrames.shift(); // no reading: nothing to credit
+}
+
+// "UNPROTO SN 17.4 6C447797 F86971FE": the burst's S/N and one CRC per frame.
+function onUnprotoSnLine(args) {
+  if (unprotoSn !== 'on') return debug('S/N: UNPROTO SN line, but not asked for; ignored');
+  const [dbText, ...crcs] = args;
+  if (!DB_RE.test(dbText || '') || !crcs.length || !crcs.every((c) => /^[0-9A-F]{8}$/i.test(c))) {
+    return debug(`S/N: unreadable UNPROTO SN line ${JSON.stringify(args.join(' ').slice(0, 80))}; ignored`);
+  }
+  const db = Number(dbText);
+  const now = Date.now();
+  pruneUnprotoSn(now);
+  for (const c of crcs) {
+    const crc = parseInt(c, 16);
+    const i = snFrames.findIndex((x) => x.crc === crc);
+    if (i !== -1) creditUnprotoSn(snFrames.splice(i, 1)[0].f, db, crc, 'line after its frame');
+    else snLines.push({ crc, db, at: now });
+  }
+  return undefined;
+}
+
+// Every frame from the KISS port (f: decoded AX.25, or null).
+function unprotoSnFrame(frame, f) {
+  if (unprotoSn !== 'on') return;
+  const now = Date.now();
+  pruneUnprotoSn(now);
+  const crc = zlib.crc32(frame);
+  const i = snLines.findIndex((e) => e.crc === crc);
+  if (i !== -1) creditUnprotoSn(f, snLines.splice(i, 1)[0].db, crc, 'line before its frame');
+  else snFrames.push({ crc, f, at: now });
+}
+
+function creditUnprotoSn(f, db, crc, how) {
+  if (!f) return debug(`S/N: ${fmtDb(db)} dB for frame ${crcHex(crc)}, not AX.25; not credited`);
+  const by = repeatedBy(f);
+  debug(`S/N: ${fmtDb(db)} dB (${how}, frame ${crcHex(crc)}) ${uiSummary(f)} -> ${by || f.src}${by ? ` (repeated ${f.src}'s frame)` : ''}`);
+  heardSnr(by || f.src, db, { kind: 'broadcast', repeatedFrom: by ? f.src : null });
+  return undefined;
 }
 
 // ------------------------------------------------- store-and-forward relay --
@@ -2256,17 +2525,23 @@ function logCq(src, digis = [], text = '') {
 // digis that repeated the frame, reversed): empty = heard direct.
 const HEARD_MAX = 50;
 const HEARD_INFO_MAX = 60;
-const heard = new Map(); // callsign → { callsign, firstHeard, lastHeard, count, lastInfo, path }
+// S/N (see "S/N reports"):
+//   snr         I hear them: { db, at, kind: 'session'|'broadcast', repeatedFrom }
+//               repeatedFrom: the reading came from this station repeating
+//               (digipeating) a frame of that station; null = its own frame
+//   theyHearMe  { db, at }: the last \x01SNR report from this (Ortoo) peer
+// A station heard only as a digipeater has count 0.
+const heard = new Map(); // callsign → { callsign, firstHeard, lastHeard, count, lastInfo, path, snr, theyHearMe }
 
 function heardList() {
   return [...heard.values()].sort((a, b) => (a.lastHeard < b.lastHeard ? 1 : a.lastHeard > b.lastHeard ? -1 : 0));
 }
 
-// info: text of the frame, or null to keep the previous text (e.g. a CONNECTED report).
-function recordHeard(src, path, info) {
-  const call = String(src || '').toUpperCase().replace(/-0$/, '');
-  if (!call || call === settings.callsign.toUpperCase().replace(/-0$/, '')) return;
-  const now = new Date().toISOString();
+const heardCall = (src) => String(src || '').toUpperCase().replace(/-0$/, '');
+
+// The entry for `call` (created if new), or null for our own call.
+function heardEntry(call, now) {
+  if (!call || call === heardCall(settings.callsign)) return null;
   let e = heard.get(call);
   if (!e) {
     if (heard.size >= HEARD_MAX) {
@@ -2274,9 +2549,33 @@ function recordHeard(src, path, info) {
       for (const x of heard.values()) if (!oldest || x.lastHeard < oldest.lastHeard) oldest = x;
       heard.delete(oldest.callsign);
     }
-    e = { callsign: call, firstHeard: now, lastHeard: now, count: 0, lastInfo: '', path: [] };
+    e = { callsign: call, firstHeard: now, lastHeard: now, count: 0, lastInfo: '', path: [], snr: null, theyHearMe: null };
     heard.set(call, e);
   }
+  return e;
+}
+
+// S/N changes come with every burst: the list goes to the browser at most once a second.
+let heardTimer = null;
+function heardChanged() {
+  if (heardTimer) return;
+  heardTimer = setTimeout(() => { heardTimer = null; broadcast('heard', heardList()); }, 1000);
+}
+
+function heardSnr(src, db, { kind, repeatedFrom = null }) {
+  const now = new Date().toISOString();
+  const e = heardEntry(heardCall(src), now);
+  if (!e) return;
+  e.lastHeard = now;
+  e.snr = { db: Number(fmtDb(db)), at: now, kind, repeatedFrom };
+  heardChanged();
+}
+
+// info: text of the frame, or null to keep the previous text (e.g. a CONNECTED report).
+function recordHeard(src, path, info) {
+  const now = new Date().toISOString();
+  const e = heardEntry(heardCall(src), now);
+  if (!e) return;
   e.lastHeard = now;
   e.count++;
   e.path = path.map((d) => String(d).toUpperCase());
@@ -2464,8 +2763,8 @@ function onKissData(chunk) {
     const frame = kissUnescape(raw);
     const type = frame[0] & 0x0f;
     debug(`KISS < type ${type}, ${frame.length - 1} bytes: ${frame.subarray(1, 80).toString('hex')}`);
-    if (type !== 0 && type !== 1) continue;
-    const f = decodeAX25(frame.subarray(1), type === 1 ? 7 : 6);
+    const f = type === 0 || type === 1 ? decodeAX25(frame.subarray(1), type === 1 ? 7 : 6) : null;
+    unprotoSnFrame(frame, f); // every copy, own and duplicate ones too: each was its own burst
     if (!f) continue;
     if (kissProbe() && f.ui) {
       if (f.src === myCall()) { ownFrameHeard(f); continue; }
@@ -2714,6 +3013,15 @@ const routes = {
   'GET /api/state': (req, res) => sendJson(res, 200, { state, log }),
 
   'GET /api/heard': (req, res) => sendJson(res, 200, heardList()),
+  // S/N of the current session: the last 60 s of readings both ways (see "S/N reports").
+  'GET /api/snr': (req, res) => {
+    const s = snrSess;
+    const iso = (list) => list.map((r) => ({ at: new Date(r.at).toISOString(), db: r.db }));
+    sendJson(res, 200, {
+      unprotoSn: unprotoSn,
+      session: s ? { peer: s.peer, ortooPeer: s.ortoo, rx: iso(s.rx), rxSmoothed: rxSmoothed(), tx: iso(s.tx) } : null,
+    });
+  },
 
   'GET /api/events': (req, res) => {
     res.writeHead(200, {

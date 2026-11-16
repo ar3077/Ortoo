@@ -332,6 +332,11 @@ dialog input[type="color"] {
 .statusbar .label { font: 600 11px var(--mono); color: var(--muted); }
 .statusbar .status { flex: 1; margin-left: 8px; overflow: hidden; text-overflow: ellipsis; }
 .statusbar .buffer { font-family: var(--mono); color: var(--warn); }
+.statusbar .snr { font-family: var(--mono); white-space: nowrap; }
+.snr-good { color: var(--rx); }
+.snr-fair { color: var(--warn); }
+.snr-poor { color: var(--tx); }
+.snr-none { color: var(--muted); }
 .statusbar .relayq { font-family: var(--mono); color: var(--warn); white-space: nowrap; }
 .statusbar .transfer { display: flex; align-items: center; gap: 6px; font-family: var(--mono); color: var(--warn); }
 .statusbar .bar { width: 120px; height: 8px; background: #111214; border: 1px solid var(--border); border-radius: 4px; overflow: hidden; }
@@ -461,6 +466,7 @@ code { font-family: var(--mono); color: var(--text); }
 .heard-table .num { text-align: right; }
 .heard-table td.call { font-family: var(--mono); color: var(--text); }
 .heard-table td.via { font-family: var(--mono); color: var(--muted); }
+.heard-table td.snr { font-family: var(--mono); white-space: nowrap; }
 .heard-table tbody tr { cursor: pointer; }
 .heard-table tbody tr:hover, .heard-table tbody tr:focus { background: var(--chrome-hi); outline: none; }
 .heard-table tbody tr:focus-visible { box-shadow: inset 0 0 0 1px var(--accent); }

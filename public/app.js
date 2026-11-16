@@ -118,6 +118,31 @@ function connectViaNote() {
   return `Not available on ${modemLabel()}${storeForward() ? ': to relay a file, use Send File → Via' : ''}`;
 }
 
+// S/N colours: green >= 10 dB, amber 5-10, red < 5, grey when unknown.
+function snrClass(db) {
+  if (db === null || db === undefined) return 'snr-none';
+  return db >= 10 ? 'snr-good' : db >= 5 ? 'snr-fair' : 'snr-poor';
+}
+const fmtSnr = (db) => (db === null || db === undefined ? '-' : `${db.toFixed(1)} dB`);
+
+// Status bar while connected on VardeFM: "RX 14.2 dB / TX 9.8 dB".
+// RX = how well I hear the peer; TX = how well the peer hears me, as its Ortoo reports it.
+function renderSnr(connected) {
+  const sn = connected ? state.snr : null;
+  $('snr').hidden = !sn;
+  if (!sn) return;
+  const rx = $('snr-rx');
+  const tx = $('snr-tx');
+  rx.textContent = `RX ${fmtSnr(sn.rx)}`;
+  rx.className = snrClass(sn.rx);
+  rx.title = sn.rx === null ? `No S/N reading of ${state.peer} yet` : `S/N of ${state.peer}'s signal here (highest of the last 10 s)`;
+  tx.textContent = `TX ${fmtSnr(sn.tx)}`;
+  tx.className = snrClass(sn.tx);
+  tx.title = sn.tx === null
+    ? `${state.peer} has not reported how well it hears you (only Ortoo stations report it)`
+    : `S/N of your signal at ${state.peer}, reported ${ago(sn.txAt)}`;
+}
+
 function renderState() {
   const online = serverUp && state.vara === 'online';
   const idle = state.session === 'idle';
@@ -139,6 +164,7 @@ function renderState() {
   ui.status.textContent = statusText();
   ui.status.title = ui.status.textContent; // full text on hover when it's cut off
   ui.buffer.textContent = connected && state.buffer > 0 && !state.transfer ? `${state.buffer} B queued` : '';
+  renderSnr(connected);
   $('relayq').hidden = !state.relayQueue;
   $('relayq').textContent = state.relayQueue ? `Relay queue: ${state.relayQueue}` : '';
 
@@ -635,6 +661,19 @@ function ago(iso) {
   return `${d} day${d === 1 ? '' : 's'} ago`;
 }
 
+// "14.2 dB, 2 min ago", coloured like the status bar; empty if never measured.
+function snrCell(r, title) {
+  const cell = document.createElement('td');
+  cell.className = 'snr';
+  if (!r) return cell;
+  const v = document.createElement('span');
+  v.className = snrClass(r.db);
+  v.textContent = fmtSnr(r.db);
+  cell.append(v, `, ${ago(r.at)}`);
+  cell.title = `${title}, ${new Date(r.at).toLocaleString()}`;
+  return cell;
+}
+
 function renderHeard() {
   const td = (text, className) => Object.assign(document.createElement('td'), { textContent: text, className });
   $('heard-body').replaceChildren(...heard.map((h) => {
@@ -646,7 +685,11 @@ function renderHeard() {
       td(ago(h.lastHeard), 'when'),
       // h.path is the return path; show it in the order the frame arrived.
       td(h.path.length ? [...h.path].reverse().join(' → ') : 'direct', 'via'),
-      td(String(h.count), 'num'),
+      td(h.count ? String(h.count) : '-', 'num'), // 0: heard only repeating others' frames
+      snrCell(h.snr, h.snr && (h.snr.repeatedFrom
+        ? `Reading of ${h.callsign} repeating ${h.snr.repeatedFrom}'s frame`
+        : `Reading of ${h.callsign}'s ${h.snr.kind === 'session' ? 'session' : 'broadcast'} signal`)),
+      snrCell(h.theyHearMe, h.theyHearMe && `${h.callsign} (Ortoo) reported hearing you at this S/N`),
     );
     const pick = () => {
       dlgHeard.close();

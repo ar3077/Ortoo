@@ -62,6 +62,7 @@
       <span id="transfer-label"></span>
       <span class="bar"><span id="transfer-fill"></span></span>
     </span>
+    <span class="snr" id="snr" hidden><span id="snr-rx"></span> / <span id="snr-tx"></span></span>
     <span class="relayq" id="relayq" hidden title="Store-and-forward files and receipts waiting to go out (Deliveries)"></span>
     <span class="buffer" id="buffer" title="Bytes waiting to transmit"></span>
     <span class="label" id="lbl-tcp">TCP</span>
@@ -105,7 +106,7 @@
       <div class="heard-scroll">
         <table class="heard-table">
           <thead>
-            <tr><th>Callsign</th><th>Last heard</th><th>Heard via</th><th class="num">Count</th></tr>
+            <tr><th>Callsign</th><th>Last heard</th><th>Heard via</th><th class="num">Count</th><th title="S/N of their signal here, last reading">I hear them</th><th title="S/N of my signal there, as their Ortoo last reported it">They hear me</th></tr>
           </thead>
           <tbody id="heard-body"></tbody>
         </table>
@@ -258,7 +259,7 @@
       <dl>
         <dt>Settings</dt><dd><em>Chat Setup</em> (<kbd>Ctrl+S</kbd>): your callsign and the modem's host and ports. <em>Font Size</em> and <em>Colour</em>: how the message display looks.</dd>
         <dt>Connect</dt><dd>Call a station, or disconnect the current link.</dd>
-        <dt>Heard</dt><dd>Stations heard recently, newest first, with the digipeaters they came through. Click one to fill in the Connect dialog.</dd>
+        <dt>Heard</dt><dd>Stations heard recently, newest first, with the digipeaters they came through. Click one to fill in the Connect dialog. On VardeFM it also shows the S/N: <em>I hear them</em> is how strong their signal was here (for a repeated frame, the station that repeated it), <em>They hear me</em> is how strong yours was there, as reported by their Ortoo during a session. The status bar shows both while connected (RX / TX: green 10 dB or more, amber 5 to 10, red below 5).</dd>
         <dt>CQ</dt><dd>With no link: transmits an unconnected CQ frame carrying your callsign, which any listening station can decode. While connected: sends <code>CQ DE &lt;your call&gt; K</code> to that station.</dd>
         <dt>Broadcast</dt><dd>Each line you type is sent as its own packet (empty lines are ignored). With no link: sent to ALL as unconnected packets through the modem's KISS port (VARA FM; VardeFM only in a build with a KISS port) (up to 77 bytes each; a longer line is split between words; no delivery confirmation). While connected: sent to that station over the data link. Broadcasts from other stations show as <em>Broadcast from &lt;call&gt;</em>.</dd>
         <dt>Stop</dt><dd>Abort the current call or link immediately.</dd>
