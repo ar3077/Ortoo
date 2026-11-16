@@ -477,7 +477,7 @@ function scheduleReconnect() {
 function teardownVara() {
   if (drain) finishDrain('VARA link closed'); // no waiting: the data socket is going away
   if (endCall() && relayJob && relayJob.phase === 'calling') relayFail('the modem connection was lost');
-  endSnrSession(null);
+  endSnrSession(snrSess && snrSess.peer, { later: true }); // link lost: after the problem line
   unprotoSnReset('off');
   clearTimeout(replyWatchdog);
   clearTimeout(detectTimer);
@@ -1379,6 +1379,8 @@ function finishTxFile() {
 function autoDisconnectAfterSend() {
   if (!settings.autoDisconnectAfterFile || state.session !== 'connected') return;
   if (txFile || awaitingConfirm.length) return; // another file is still in flight
+  snrFlush(); // a hello / S/N report held back by the file goes before DISCONNECT
+  if (snrHoldDisconnect(autoDisconnectAfterSend)) return;
   addLog('sys', 'Disconnecting automatically after file transfer');
   varaSend('DISCONNECT');
   setState({ session: 'disconnecting' });
@@ -1425,6 +1427,11 @@ function takeAwaiting(name, { oldestIfNoMatch = false } = {}) {
 }
 
 function onControlMessage(text) {
+  handleControlMessage(text);
+  snrFlush(); // a peer just proven Ortoo: hello and S/N now, once nothing is in flight
+}
+
+function handleControlMessage(text) {
   debug(`CTRL < ${text}`);
   peerIsOrtoo(`sent ${JSON.stringify(text.length > 30 ? `${text.slice(0, 30)}…` : text)}`); // only Ortoo sends \x01 messages
 
@@ -1551,6 +1558,7 @@ const SNR_SMOOTH_MS = 10 * 1000;
 const SNR_HISTORY_MS = 60 * 1000;
 const SNR_REPORT_MS = 10 * 1000;
 const SNR_TICK_MS = 1000;
+const SNR_FIRST_WAIT_MS = 3000;
 const UNPROTO_SN_WINDOW_MS = 2000;
 const ORTOO_PEERS_MAX = 200;
 const ORTOO_HELLO = 'ORTOO 1';
@@ -1582,25 +1590,31 @@ function startSnrSession(peer) {
   if (!modemCaps().snr || peer === 'UNKNOWN') return; // VARA FM: no SN reports asked for
   snrSess = {
     peer, rx: [], tx: [], lastTx: null, rxStats: newStats(), txStats: newStats(),
-    ortoo: false, helloSent: false, lastReportAt: 0, tick: null,
+    ortoo: false, helloSent: false, reportDue: false, provenNow: false, lastReportAt: 0, tick: null,
+    holdTimer: null, holdRetry: null, holdDone: false,
   };
   setState({ snr: { rx: null, tx: null, txAt: null } });
   snrSess.tick = setInterval(snrTick, SNR_TICK_MS);
-  if ((settings.ortooPeers || []).includes(peer)) peerIsOrtoo('remembered from an earlier session');
+  if ((settings.ortooPeers || []).includes(peer)) peerIsOrtoo('remembered from an earlier session', { remembered: true });
 }
 
-// peer: show the session's one-line summary (a link that really was up), or null.
-function endSnrSession(peer) {
+// peer: show the session's one-line summary, or null (no line). Every end of a
+// session that was up shows it: DISCONNECTED (finishDrain), Stop (abortCall),
+// the modem link lost (teardownVara). later: after the caller's own line.
+function endSnrSession(peer, { later = false } = {}) {
   const s = snrSess;
   if (!s) return;
   snrSess = null;
   clearInterval(s.tick);
+  clearTimeout(s.holdTimer);
   if (state.snr) setState({ snr: null });
-  if (!peer || (!s.rxStats.n && !s.txStats.n)) return;
+  if (!peer) return;
   const part = (st, what) => (st.n
     ? `${what} min ${fmtDb(st.min)} / avg ${fmtDb(st.sum / st.n)} / max ${fmtDb(st.max)} dB`
     : `${what} not known`);
-  addLog('sys', `S/N with ${peer}: ${part(s.rxStats, 'RX (I heard them)')}; ${part(s.txStats, 'TX (they heard me)')}`);
+  const line = `S/N with ${peer}: ${part(s.rxStats, 'RX (I heard them)')}; ${part(s.txStats, 'TX (they heard me)')}`;
+  if (later) setImmediate(() => addLog('sys', line));
+  else addLog('sys', line);
 }
 
 const pruneHistory = (list, now) => { while (list.length && now - list[0].at > SNR_HISTORY_MS) list.shift(); };
@@ -1646,7 +1660,33 @@ function onSessionSn(arg) {
 
 function snrTick() {
   updateSnrState();
+  snrFlush();
   if (snrSess && Date.now() - snrSess.lastReportAt >= SNR_REPORT_MS) sendSnrReport('periodic');
+}
+
+// A newly known Ortoo peer: our hello and a first report, as soon as nothing
+// is in flight (snrBusy). Called when the peer is proven, after every control
+// message, every tick, and before an automatic DISCONNECT.
+function snrFlush() {
+  const s = snrSess;
+  if (!s || !s.ortoo || !snrOn() || state.session !== 'connected' || snrBusy()) return;
+  if (!s.helloSent) { s.helloSent = true; sendControl(ORTOO_HELLO); }
+  if (s.reportDue) sendSnrReport('first');
+}
+
+// Auto-disconnect right after we first learned the peer runs Ortoo: it only
+// learns about us from the hello just sent, so give its hello / report up to
+// SNR_FIRST_WAIT_MS to arrive before hanging up. Once per session; never when
+// the peer has already reported. retry: called again when it arrives or times out.
+function snrHoldDisconnect(retry) {
+  const s = snrSess;
+  if (!s || !s.provenNow || s.lastTx || s.holdDone || !snrOn()) return false;
+  if (!s.holdTimer) {
+    debug(`S/N: waiting up to ${SNR_FIRST_WAIT_MS / 1000} s for ${s.peer}'s first report before disconnecting`);
+    s.holdRetry = retry;
+    s.holdTimer = setTimeout(() => { s.holdTimer = null; s.holdDone = true; retry(); }, SNR_FIRST_WAIT_MS);
+  }
+  return true;
 }
 
 function snrBusy() {
@@ -1658,14 +1698,15 @@ function snrBusy() {
   return '';
 }
 
-// Our smoothed RX S/N to an Ortoo peer. why: 'periodic' | 'with the ACK'.
+// Our smoothed RX S/N to an Ortoo peer. why: 'periodic' | 'first' | 'with the ACK'.
 function sendSnrReport(why) {
   const s = snrSess;
   if (!s || !s.ortoo || !snrOn() || state.session !== 'connected') return false;
   const rx = rxSmoothed();
-  if (rx === null) return false;
-  if (why === 'periodic' && snrBusy()) return false; // tried again next tick
+  if (rx === null) return false; // a first report waits for a reading (reportDue stays set)
+  if (why !== 'with the ACK' && snrBusy()) return false; // tried again next tick
   s.lastReportAt = Date.now();
+  s.reportDue = false;
   return sendControl(`SNR ${fmtDb(rx)}`);
 }
 
@@ -1680,20 +1721,28 @@ function onPeerSnr(db) {
   updateSnrState();
   const e = heard.get(heardCall(s.peer));
   if (e) { e.theyHearMe = { db, at: new Date(now).toISOString() }; heardChanged(); }
+  if (s.holdTimer) { // an automatic DISCONNECT was waiting for this
+    clearTimeout(s.holdTimer);
+    s.holdTimer = null;
+    s.holdDone = true;
+    setImmediate(s.holdRetry);
+  }
   return undefined;
 }
 
-function peerIsOrtoo(why) {
+function peerIsOrtoo(why, { remembered = false } = {}) {
   const s = snrSess;
   if (!s || s.ortoo || s.peer === 'UNKNOWN') return;
   s.ortoo = true;
+  s.reportDue = true;
+  s.provenNow = !remembered;
   debug(`S/N: ${s.peer} runs Ortoo (${why})`);
   const list = settings.ortooPeers || [];
   if (list[0] !== s.peer) {
     settings = { ...settings, ortooPeers: [s.peer, ...list.filter((c) => c !== s.peer)].slice(0, ORTOO_PEERS_MAX) };
     try { saveSettings(settings); } catch (err) { debug(`settings: could not save ortooPeers: ${err.message}`); }
   }
-  if (snrOn() && !s.helloSent) { s.helloSent = true; sendControl(ORTOO_HELLO); }
+  snrFlush();
 }
 
 function unprotoSnReset(mode) {
@@ -1819,6 +1868,8 @@ function endCall() {
 function abortCall() {
   varaSend('ABORT');
   abortedAt = Date.now();
+  // Stop on a live link: its S/N line, after the caller's "Link aborted".
+  endSnrSession(snrSess && snrSess.peer, { later: true });
   setState({ session: 'idle', peer: null });
   return endCall();
 }

@@ -43,7 +43,8 @@
 //   CHAT ON|OFF              OK; with CHAT ON a station in a session gets "SN <dB>"
 //                            once a second while data reaches it, and every 3 s on
 //                            an idle link (a poll, SNR_POLL_DROP dB lower, like
-//                            VardeFM's short control bursts)
+//                            VardeFM's short control bursts), and one such
+//                            reading at link setup (the connect bursts)
 //   UNPROTO SN ON|OFF        OK (WRONG for stations in config.noUnprotoSn, like an
 //                            older VardeFM); then each received Unproto burst is
 //                            followed by "UNPROTO SN <dB> <crc32> …" (vardeFM
@@ -162,6 +163,8 @@ function startMockNet(config = DEFAULT_CONFIG, { quiet = false } = {}) {
     const line = `CONNECTED ${a.mycall || a.call} ${b.mycall || b.call} NARROW`;
     cmdOut(a, line);
     cmdOut(b, line);
+    // The connect request / answer bursts: one (control-burst) reading each way.
+    for (const [x, y] of [[a, b], [b, a]]) if (x.chat) cmdOut(x, `SN ${fmtDb(snrOf(x, y) - SNR_POLL_DROP)}`);
     setBusy(link, true);
     events.emit('connected', { from: a.call, to: b.call });
     out(`LINK    ${a.call} <-> ${b.call} up`);

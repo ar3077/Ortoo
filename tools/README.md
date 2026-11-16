@@ -53,7 +53,7 @@ The mock behaves like VardeFM:
 - Every other station that hears either end of a link gets `BUSY ON`/`BUSY OFF`.
 - `CHAT ON`: a station in a session gets `SN <dB>` once a second while data
   reaches it, and every 3 s on an idle link (a poll, 3 dB lower, like
-  VardeFM's short control bursts).
+  VardeFM's short control bursts), plus one such reading at link setup.
 - `UNPROTO SN ON`: each received Unproto burst is followed by
   `UNPROTO SN <dB> <crc32> …`, one CRC per frame (vardeFM PROTOCOL.md §4.5).
   Stations listed in `noUnprotoSn` answer `WRONG`, like an older VardeFM.
@@ -182,6 +182,8 @@ Scenarios:
 | `session-first` | Session S/N, highest of the last 10 s; first contact: no `\x01SNR` / `\x01ORTOO` until the peer's `\x01ACK` proves it runs Ortoo, then hellos both ways, reports, the disconnect line |
 | `session-known` | Remembered peers: hello at connect, reports without any file, none while a 40 KB file is in flight, one with the ACK |
 | `non-ortoo` | K1NON, a raw client like VARA Chat on VardeFM: never gets a `\x01` byte |
+| `ends` | The "S/N with …" line on every session end: Stop ("Link aborted"), the modem link lost (right after the problem line), DISCONNECTED on the other side |
+| `first-quick` | First contact with a file and auto-disconnect: hello and SNR right after the ACK, the peer's own straight after, the hang-up waits for it (at most 3 s), TX known on both summary lines |
 
 Mock-net stations are on 8600-8640, Ortoo servers on HTTP 3191-3197. The
 whole run takes about 2 minutes.

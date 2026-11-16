@@ -475,7 +475,8 @@ scenario('session-first', 'session S/N, smoothed; first contact: nothing sent un
   const d0 = dataLog.length;
   const l0 = [N3LO.logs.length, W6ABC.logs.length];
   await connect(N3LO, W6ABC);
-  check(N3LO.state.snr && N3LO.state.snr.rx === null && N3LO.state.snr.tx === null, `at connect: ${JSON.stringify(N3LO.state.snr)}`);
+  // RX: the connect bursts' reading (14.2 - 3), or none yet.
+  check(N3LO.state.snr && [null, 11.2].includes(N3LO.state.snr.rx) && N3LO.state.snr.tx === null, `at connect: ${JSON.stringify(N3LO.state.snr)}`);
   await api(W6ABC, 'POST', '/api/send', { text: 'data so N3LO gets a data-burst reading' });
   await waitFor(() => N3LO.state.snr && N3LO.state.snr.rx === 14.2, 5000, 'N3LO RX 14.2');
   check(true, 'data burst: N3LO RX 14.2');
@@ -586,6 +587,79 @@ scenario('non-ortoo', 'a peer that is not Ortoo never gets \\x01 anything (not e
     peer.cmd.destroy();
     peer.dat.destroy();
   }
+});
+
+const lineAfter = (logs, re) => { const i = logs.findIndex((l) => re.test(l.text)); return i === -1 ? null : logs[i + 1] || null; };
+
+scenario('ends', 'the S/N line on every session end: Stop (abort), link lost, and DISCONNECTED on the other side', async () => {
+  await ensureMock();
+  // Stop on N3LO, linked with W6ABC.
+  let l0 = [N3LO.logs.length, W6ABC.logs.length];
+  await connect(N3LO, W6ABC);
+  await waitFor(() => N3LO.state.snr && N3LO.state.snr.rx !== null, 5000, 'N3LO RX reading');
+  let r = await api(N3LO, 'POST', '/api/abort');
+  check(r.status === 200, `Stop -> ${r.status}`);
+  await waitFor(() => W6ABC.state.session === 'idle', 10000, 'W6ABC idle');
+  await sleep(500);
+  let next = lineAfter(N3LO.logs.slice(l0[0]), /^Link aborted$/);
+  check(next && /^S\/N with W6ABC: RX \(I heard them\) min /.test(next.text), `N3LO after "Link aborted": ${next && next.text}`);
+  check(N3LO.logs.slice(l0[0]).filter((l) => /^S\/N with/.test(l.text)).length === 1, 'exactly one S/N line on N3LO');
+  next = lineAfter(W6ABC.logs.slice(l0[1]), /^Disconnected from N3LO$/);
+  check(next && /^S\/N with N3LO: /.test(next.text), `W6ABC after "Disconnected from N3LO": ${next && next.text}`);
+  check(N3LO.state.snr === null, 'N3LO status bar S/N cleared');
+
+  // Link lost on K2OLD: something else takes over its modem command port.
+  l0 = [N3LO.logs.length, K2OLD.logs.length];
+  await sleep(1000);
+  await connect(N3LO, K2OLD);
+  await waitFor(() => K2OLD.state.snr && K2OLD.state.snr.rx !== null, 5000, 'K2OLD RX reading');
+  const intruder = net.createConnection({ host: '127.0.0.1', port: K2OLD.port });
+  intruder.on('error', () => {});
+  await waitFor(() => K2OLD.state.vara !== 'online', 5000, 'K2OLD to lose its modem link');
+  await sleep(500);
+  const k = K2OLD.logs.slice(l0[1]);
+  const sn = k.findIndex((l) => /^S\/N with N3LO: RX \(I heard them\) min /.test(l.text));
+  const problem = k.findIndex((l) => /closed the command connection/.test(l.text));
+  check(sn !== -1 && problem !== -1 && sn === problem + 1, `K2OLD: S/N line right after the link-lost line (${k.slice(-3).map((l) => l.text).join(' | ')})`);
+  await waitFor(() => N3LO.state.session === 'idle', 10000, 'N3LO idle');
+  await sleep(500);
+  next = lineAfter(N3LO.logs.slice(l0[0]), /^Disconnected from K2OLD$/);
+  check(next && /^S\/N with K2OLD: /.test(next.text), `N3LO after "Disconnected from K2OLD": ${next && next.text}`);
+  intruder.destroy();
+  await waitFor(() => K2OLD.state.vara === 'online', 20000, 'K2OLD back online');
+});
+
+scenario('first-quick', 'first contact, file then auto-disconnect: hello and S/N right away, both ways, before the hang-up', async () => {
+  await ensureMock();
+  check(!savedSettings(W6DEF).ortooPeers.includes('W6ABC') && !savedSettings(W6ABC).ortooPeers.includes('W6DEF'), 'W6DEF and W6ABC have never met');
+  let r = await api(W6DEF, 'POST', '/api/settings', { autoDisconnectAfterFile: true });
+  check(r.status === 200, 'W6DEF: disconnect automatically after a file');
+  const d0 = dataLog.length;
+  const m0 = mockLog.length;
+  const l0 = [W6DEF.logs.length, W6ABC.logs.length];
+  await connect(W6DEF, W6ABC);
+  const upAt = Date.now();
+  r = await api(W6DEF, 'POST', '/api/sendfile', Buffer.from('{"snr":"quick"}\n'), { 'Content-Type': 'application/octet-stream', 'X-Filename': 'snr-quick.json' });
+  check(r.status === 200, `file -> ${r.status}`);
+  await waitFor(() => W6DEF.state.session === 'idle' && W6ABC.state.session === 'idle', 20000, 'the automatic disconnect');
+  const secs = (Date.now() - upAt) / 1000;
+  check(secs < 8, `session over in ${secs.toFixed(1)} s, before any 10 s report timer`);
+  await sleep(500);
+  const ack = ctrlFrom(d0, 'W6ABC', /^ACK$/)[0];
+  const defHello = ctrlFrom(d0, 'W6DEF', /^ORTOO$/)[0];
+  const defSnr = ctrlFrom(d0, 'W6DEF', /^SNR$/)[0];
+  const abcHello = ctrlFrom(d0, 'W6ABC', /^ORTOO$/)[0];
+  const abcSnr = ctrlFrom(d0, 'W6ABC', /^SNR$/)[0];
+  const disc = mockLines(m0, / W6DEF\s+> DISCONNECT$/)[0];
+  check(ack && defHello && defSnr && defHello.at - ack.at < 300 && defSnr.at - ack.at < 300, `W6DEF: hello and SNR right after the ACK (+${defHello ? defHello.at - ack.at : '?'} / +${defSnr ? defSnr.at - ack.at : '?'} ms)`);
+  check(abcHello && abcSnr && abcSnr.at - defHello.at < 800, `W6ABC: hello and SNR as soon as W6DEF's hello arrived (+${abcSnr ? abcSnr.at - defHello.at : '?'} ms)`);
+  check(disc && disc.at >= abcSnr.at && disc.at - ack.at < 3000, `W6DEF hung up after W6ABC's report (+${disc ? disc.at - ack.at : '?'} ms after the ACK)`);
+  for (const [st, i, peer] of [[W6DEF, 0, 'W6ABC'], [W6ABC, 1, 'W6DEF']]) {
+    const line = st.logs.slice(l0[i]).filter((l) => /^S\/N with /.test(l.text));
+    check(line.length === 1 && new RegExp(`^S/N with ${peer}: RX \\(I heard them\\) min [\\d.]+ / avg [\\d.]+ / max [\\d.]+ dB; TX \\(they heard me\\) min [\\d.]+ `).test(line[0].text),
+      `${st.call}: ${line.map((l) => l.text).join(' | ')}`);
+  }
+  await api(W6DEF, 'POST', '/api/settings', { autoDisconnectAfterFile: false });
 });
 
 // ------------------------------------------------------------------- run --
