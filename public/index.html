@@ -78,14 +78,14 @@
           <select id="recent-path"></select>
         </label>
         <label>Call station
-          <input id="target" autocomplete="off" spellcheck="false" maxlength="10" placeholder="e.g. K1ABC">
+          <input id="target" data-callsign autocapitalize="characters" autocomplete="off" spellcheck="false" maxlength="10" placeholder="e.g. K1ABC">
         </label>
         <div class="pair">
           <label>Via 1
-            <input id="via1" autocomplete="off" spellcheck="false" maxlength="10" placeholder="e.g. W6XYZ">
+            <input id="via1" data-callsign autocapitalize="characters" autocomplete="off" spellcheck="false" maxlength="10" placeholder="e.g. W6XYZ">
           </label>
           <label>Via 2
-            <input id="via2" autocomplete="off" spellcheck="false" maxlength="10" placeholder="e.g. W6DEF">
+            <input id="via2" data-callsign autocapitalize="characters" autocomplete="off" spellcheck="false" maxlength="10" placeholder="e.g. W6DEF">
           </label>
         </div>
       </div>
@@ -124,7 +124,7 @@
 
       <fieldset>
         <legend>Station</legend>
-        <label>My callsign <input name="callsign" required spellcheck="false"></label>
+        <label>My callsign <input name="callsign" data-callsign autocapitalize="characters" autocomplete="off" required spellcheck="false"></label>
         <label class="check"><input name="listen" type="checkbox"> Accept incoming connections</label>
         <label class="check" title="Store files that other stations send through you (Send File with Via) and pass them on. Only on modems without Via (VardeFM)."><input name="relayFiles" type="checkbox"> Relay files for other stations</label>
         <label class="check" title="Repeat CQs and unconnected broadcasts whose next Via is your callsign (digipeating), after a random 1-3 s. Not while you are connected. Only on VardeFM with a KISS port."><input name="relayBroadcasts" type="checkbox"> Relay broadcasts for other stations</label>
@@ -205,10 +205,10 @@
       <textarea id="bc-text" rows="10" spellcheck="true" placeholder="One page per line. Empty lines are ignored."></textarea>
       <div class="pair" id="bc-via-row">
         <label>Via 1
-          <input id="bc-via1" autocomplete="off" spellcheck="false" maxlength="10">
+          <input id="bc-via1" data-callsign autocapitalize="characters" autocomplete="off" spellcheck="false" maxlength="10">
         </label>
         <label>Via 2
-          <input id="bc-via2" autocomplete="off" spellcheck="false" maxlength="10">
+          <input id="bc-via2" data-callsign autocapitalize="characters" autocomplete="off" spellcheck="false" maxlength="10">
         </label>
       </div>
       <p class="note" id="bc-count"></p>
@@ -233,14 +233,14 @@
           <select id="sf-recent"></select>
         </label>
         <label>To
-          <input id="sf-to" autocomplete="off" spellcheck="false" maxlength="10" placeholder="e.g. K1ABC">
+          <input id="sf-to" data-callsign autocapitalize="characters" autocomplete="off" spellcheck="false" maxlength="10" placeholder="e.g. K1ABC">
         </label>
         <div class="pair">
           <label>Via 1
-            <input id="sf-via1" autocomplete="off" spellcheck="false" maxlength="10" placeholder="relay (optional)">
+            <input id="sf-via1" data-callsign autocapitalize="characters" autocomplete="off" spellcheck="false" maxlength="10" placeholder="relay (optional)">
           </label>
           <label>Via 2
-            <input id="sf-via2" autocomplete="off" spellcheck="false" maxlength="10" placeholder="relay (optional)">
+            <input id="sf-via2" data-callsign autocapitalize="characters" autocomplete="off" spellcheck="false" maxlength="10" placeholder="relay (optional)">
           </label>
         </div>
         <p class="hint" id="sf-route-note"></p>

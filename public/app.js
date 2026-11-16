@@ -2,6 +2,26 @@
 
 const $ = (id) => document.getElementById(id);
 
+// Call-sign fields (marked data-callsign in index.html) hold CAPS: the value
+// itself is converted as the operator types or pastes, not only displayed in
+// caps, and the cursor / selection stays where it was. (A character can grow
+// when uppercased, e.g. ß → SS, so positions are mapped through the text
+// before them.) Not while an IME is composing; its end is handled instead.
+function upperCaseAsTyped(el) {
+  const apply = () => {
+    const v = el.value;
+    const u = v.toUpperCase();
+    if (u === v) return;
+    const focused = document.activeElement === el;
+    const { selectionStart: s, selectionEnd: e, selectionDirection: d } = el;
+    el.value = u;
+    if (focused && s !== null) el.setSelectionRange(v.slice(0, s).toUpperCase().length, v.slice(0, e).toUpperCase().length, d || 'none');
+  };
+  el.addEventListener('input', (ev) => { if (!ev.isComposing) apply(); });
+  el.addEventListener('compositionend', apply);
+}
+document.querySelectorAll('input[data-callsign]').forEach(upperCaseAsTyped);
+
 // Display name: productName from package.json, sent by the server in the
 // 'init' event. Until then, the name in index.html's <title> is used.
 let appName = document.title;

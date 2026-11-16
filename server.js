@@ -116,6 +116,14 @@ const HEX_COLOR_RE = /^#[0-9a-f]{6}$/i;
 const DISPLAY_KEYS = ['fontSize', 'colorTheme', 'customBg', 'customText'];
 // Defined here (not with the HTTP routes) because loadSettings() uses it at startup.
 const CALLSIGN_RE =/^[A-Z0-9]{3,7}(-\d{1,2})?$/i;
+// Call signs we store or send are CAPS (upperCall). Call signs other stations
+// send us are left as they came; where we match one against ours or a stored
+// one, sameCall compares them regardless of case.
+const upperCall = (c) => String(c ?? '').trim().toUpperCase();
+const sameCall = (a, b) => !!a && !!b && upperCall(a) === upperCall(b);
+const sameVias = (a, b) => a.length === b.length && a.every((v, i) => sameCall(v, b[i]));
+// First entry wins (the lists are newest first).
+const dedupe = (list, same) => list.filter((x, i) => list.findIndex((y) => same(x, y)) === i);
 // Settings saved without touching the modem (no MYCALL/LISTEN resend, no "Settings saved" line).
 const QUIET_KEYS = [...DISPLAY_KEYS, 'broadcastVias', 'showDeliveries', 'deliveriesWidthPct', 'relayFiles', 'relayBroadcasts'];
 const DELIVERIES_WIDTH_PCT = { min: 15, max: 70 };
@@ -143,14 +151,20 @@ function loadSettings() {
     // A BOM (Windows PowerShell 5.1's "Set-Content -Encoding utf8") would break JSON.parse.
     const raw = JSON.parse(fs.readFileSync(SETTINGS_PATH, 'utf8').replace(/^﻿/, ''));
     const s = { ...DEFAULT_SETTINGS, ...raw };
-    s.recentPaths = (Array.isArray(s.recentPaths) ? s.recentPaths : [])
-      .filter((p) => p && typeof p.target === 'string')
-      .map((p) => ({ target: p.target, vias: Array.isArray(p.vias) ? p.vias.map(String) : [] }));
-    s.recentSendTo = (Array.isArray(s.recentSendTo) ? s.recentSendTo : [])
-      .filter((p) => p && typeof p.to === 'string')
-      .map((p) => ({ to: p.to, vias: Array.isArray(p.vias) ? p.vias.map(String) : [] }));
+    // Call signs in CAPS, whatever an older file (or a hand edit) has; lists
+    // that then hold the same entry twice (k1abc / K1ABC) keep the first.
+    s.callsign = typeof s.callsign === 'string' ? upperCall(s.callsign) : DEFAULT_SETTINGS.callsign;
+    const vias = (v) => (Array.isArray(v) ? v.map(upperCall).filter(Boolean) : []);
+    s.recentPaths = dedupe((Array.isArray(s.recentPaths) ? s.recentPaths : [])
+      .filter((p) => p && typeof p.target === 'string' && upperCall(p.target))
+      .map((p) => ({ target: upperCall(p.target), vias: vias(p.vias) })),
+    (a, b) => a.target === b.target && sameVias(a.vias, b.vias));
+    s.recentSendTo = dedupe((Array.isArray(s.recentSendTo) ? s.recentSendTo : [])
+      .filter((p) => p && typeof p.to === 'string' && upperCall(p.to))
+      .map((p) => ({ to: upperCall(p.to), vias: vias(p.vias) })),
+    (a, b) => a.to === b.to && sameVias(a.vias, b.vias));
     s.broadcastVias = cleanVias(s.broadcastVias);
-    s.ortooPeers = (Array.isArray(s.ortooPeers) ? s.ortooPeers : []).map((c) => String(c).toUpperCase()).filter((c) => CALLSIGN_RE.test(c));
+    s.ortooPeers = dedupe((Array.isArray(s.ortooPeers) ? s.ortooPeers : []).map(upperCall).filter((c) => CALLSIGN_RE.test(c)), sameCall);
     if (!MODEM_CHOICES.includes(s.modem)) s.modem = 'auto';
     if (!Object.hasOwn(MODEM_CAPS, s.lastModem)) s.lastModem = null;
     delete s.varaMode; // old setting (status bar label); the modem's VERSION string replaces it
@@ -167,11 +181,11 @@ function loadSettings() {
   }
 }
 
-// Broadcast Vias: uppercased, trimmed, valid callsigns only, at most 2.
+// Broadcast Vias: uppercased, trimmed, valid callsigns only, no repeats, at most 2.
 function cleanVias(list) {
-  return (Array.isArray(list) ? list : [])
-    .map((v) => String(v || '').trim().toUpperCase())
-    .filter((v) => CALLSIGN_RE.test(v))
+  return dedupe((Array.isArray(list) ? list : [])
+    .map(upperCall)
+    .filter((v) => CALLSIGN_RE.test(v)), sameCall)
     .slice(0, MAX_BROADCAST_VIAS);
 }
 
@@ -921,9 +935,11 @@ let pendingConnect = null; // { target, vias }
 // link, the direct send's ACK, or a relayed file's receipt) is saved with the
 // relays it used. Failed, cancelled and undeliverable ones never are.
 const MAX_RECENT_SEND_TO = 10;
-function rememberSendTo(to, vias = []) {
+function rememberSendTo(rawTo, rawVias = []) {
+  const to = upperCall(rawTo);
+  const vias = rawVias.map(upperCall);
   if (!to) return;
-  const same = (p) => p.to === to && p.vias.length === vias.length && p.vias.every((v, i) => v === vias[i]);
+  const same = (p) => sameCall(p.to, to) && sameVias(p.vias, vias);
   const prev = settings.recentSendTo || [];
   if (prev.length && same(prev[0])) return;
   settings = { ...settings, recentSendTo: [{ to, vias: [...vias] }, ...prev.filter((p) => !same(p))].slice(0, MAX_RECENT_SEND_TO) };
@@ -931,8 +947,10 @@ function rememberSendTo(to, vias = []) {
   broadcast('settings', settings);
 }
 
-function rememberPath({ target, vias }) {
-  const same = (p) => p.target === target && p.vias.length === vias.length && p.vias.every((v, i) => v === vias[i]);
+function rememberPath({ target: rawTarget, vias: rawVias }) {
+  const target = upperCall(rawTarget);
+  const vias = rawVias.map(upperCall);
+  const same = (p) => sameCall(p.target, target) && sameVias(p.vias, vias);
   const prev = settings.recentPaths || [];
   if (prev.length && same(prev[0])) return; // already first: nothing changes
   settings = {
@@ -961,7 +979,7 @@ function onConnected(tokens) {
   // Outgoing: the digis are the path we called through, already usable to call
   // back. Incoming: they are the caller's path to us, so the return path is reversed.
   if (peer !== 'UNKNOWN') recordHeard(peer, outgoing ? digis : [...digis].reverse(), null);
-  if (outgoing && pendingConnect && pendingConnect.target === peer) rememberPath(pendingConnect);
+  if (outgoing && pendingConnect && sameCall(pendingConnect.target, peer)) rememberPath(pendingConnect);
   pendingConnect = null;
   const extra = [digis.length ? `via ${digis.join(' ')}` : '', bw ? `(${bw})` : ''].filter(Boolean).join(' ');
   const via = digis.length ? ` via ${digis.join(' ')}` : ''; // bandwidth goes to the debug log only
@@ -1626,7 +1644,7 @@ function startSnrSession(peer, { outgoing = false } = {}) {
   };
   setState({ snr: { rx: null, tx: null, txAt: null } });
   snrSess.tick = setInterval(snrTick, SNR_TICK_MS);
-  if ((settings.ortooPeers || []).includes(peer)) peerIsOrtoo('remembered from an earlier session', { remembered: true });
+  if ((settings.ortooPeers || []).some((c) => sameCall(c, peer))) peerIsOrtoo('remembered from an earlier session', { remembered: true });
   if (outgoing && !snrSess.helloSent && snrOn()) {
     debug(`S/N: hello to ${peer} (our call; not known to run Ortoo yet)`);
     snrSess.helloSent = true;
@@ -1779,8 +1797,8 @@ function peerIsOrtoo(why, { remembered = false } = {}) {
   s.provenNow = !remembered;
   debug(`S/N: ${s.peer} runs Ortoo (${why})`);
   const list = settings.ortooPeers || [];
-  if (list[0] !== s.peer) {
-    settings = { ...settings, ortooPeers: [s.peer, ...list.filter((c) => c !== s.peer)].slice(0, ORTOO_PEERS_MAX) };
+  if (!sameCall(list[0], s.peer)) {
+    settings = { ...settings, ortooPeers: [upperCall(s.peer), ...list.filter((c) => !sameCall(c, s.peer))].slice(0, ORTOO_PEERS_MAX) };
     try { saveSettings(settings); } catch (err) { debug(`settings: could not save ortooPeers: ${err.message}`); }
   }
   snrFlush();
@@ -2025,7 +2043,7 @@ function onFwd(msgid, origin, dest, pathTok) {
   const route = parsePath(pathTok);
   const env = { msgid, origin, dest, from: state.peer, via: (route || []).map((h) => h.call) };
   const i = route ? route.findIndex((h) => !h.done) : -1;
-  if (route && i !== -1 && route[i].call === me) {
+  if (route && i !== -1 && sameCall(route[i].call, me)) {
     if (!settings.relayFiles) {
       sendControl('NACK RELAY DISABLED');
       pendingFwd = { ...env, role: 'reject' };
@@ -2035,7 +2053,7 @@ function onFwd(msgid, origin, dest, pathTok) {
     const marked = route.map((h, k) => (k === i ? { ...h, done: true } : h));
     const next = marked.find((h) => !h.done);
     pendingFwd = { ...env, role: 'relay', route: marked, nextHop: next ? next.call : dest };
-  } else if (route && i === -1 && dest === me) {
+  } else if (route && i === -1 && sameCall(dest, me)) {
     pendingFwd = { ...env, role: 'dest' };
   } else {
     sendControl('NACK MISROUTED');
@@ -2184,7 +2202,7 @@ function pumpRelay() {
   if (state.session === 'connected') {
     // A link with the next hop is up (ours or theirs): use it.
     if (txFile || awaitingConfirm.length || rxFile) return;
-    const item = relay.items().find((i) => due(i) && i.nextHop === state.peer);
+    const item = relay.items().find((i) => due(i) && sameCall(i.nextHop, state.peer));
     if (item) startRelaySend(item);
     return;
   }
@@ -2215,7 +2233,7 @@ function relayOnConnected(peer) {
   const job = relayJob;
   if (job && job.phase === 'calling') {
     clearTimeout(job.timer);
-    if (peer === job.item.nextHop) { startRelaySend(job.item); return; }
+    if (sameCall(peer, job.item.nextHop)) { startRelaySend(job.item); return; }
     // Someone else's link came up instead: try again later, not counted as a failed attempt.
     relayJob = null;
     relayLinkOurs = null;
@@ -2230,7 +2248,7 @@ function relayOnConnected(peer) {
 function relayOnLinkEnded(peer) {
   // (A call that never connected was already handled by finishDrain → callFailed.)
   if (relayJob && relayJob.phase === 'calling') relayFail(callFailText({ target: relayJob.item.nextHop, clearSeen: true }));
-  if (!peer || peer === relayLinkOurs) relayLinkOurs = null;
+  if (!peer || sameCall(peer, relayLinkOurs)) relayLinkOurs = null;
   clearAt = 0;
   for (const [msgid, s] of relay.sent.all()) {
     if (s.status !== 'handed') continue;
@@ -2309,7 +2327,7 @@ function relayDone(item, { crcHex } = {}) {
     }
   } else if (item.kind === 'file') {
     relayRow(item, { status: 'rforwarded', at });
-    if (item.nextHop === item.dest) {
+    if (sameCall(item.nextHop, item.dest)) {
       // Last relay: the destination's matching ACK becomes the receipt.
       addLog('sys', `Relay: ${item.name} delivered to ${item.dest}`, { tone: 'ok' });
       queueNotice({ kind: 'dlv', msgid: item.msgid, dest: item.dest, crcHex, utc: utcStamp() },
@@ -2323,7 +2341,7 @@ function relayDone(item, { crcHex } = {}) {
   }
   relay.remove(item.id);
   // More for this station? Send it on the same link; else hang up if we called.
-  const more = relay.items().some((i) => i.status === 'queued' && i.nextHop === state.peer && (i.nextAt || 0) <= Date.now());
+  const more = relay.items().some((i) => i.status === 'queued' && sameCall(i.nextHop, state.peer) && (i.nextAt || 0) <= Date.now());
   if (more) setImmediate(pumpRelay);
   else relayHangUp();
 }
@@ -2335,13 +2353,13 @@ const HANGUP_QUIET_MS = 1500;
 let hangUpTimer = null;
 function relayHangUp() {
   clearTimeout(hangUpTimer);
-  if (!relayLinkOurs || state.session !== 'connected' || state.peer !== relayLinkOurs) return;
+  if (!relayLinkOurs || state.session !== 'connected' || !sameCall(state.peer, relayLinkOurs)) return;
   const quietFor = Date.now() - lastDataInAt;
   if (relayJob || txFile || awaitingConfirm.length || rxFile || quietFor < HANGUP_QUIET_MS) {
     hangUpTimer = setTimeout(relayHangUp, Math.max(250, HANGUP_QUIET_MS - quietFor));
     return;
   }
-  if (relay.items().some((i) => i.status === 'queued' && i.nextHop === state.peer && (i.nextAt || 0) <= Date.now())) {
+  if (relay.items().some((i) => i.status === 'queued' && sameCall(i.nextHop, state.peer) && (i.nextAt || 0) <= Date.now())) {
     setImmediate(pumpRelay); // something new for this station meanwhile
     return;
   }
@@ -2429,7 +2447,7 @@ function relayGiveUp(item, reason, attempts) {
 // Deliveries → Cancel on a queued item (ours or relayed). A relayed file's
 // origin is told with an undeliverable notice. Returns an error text, or null.
 // While we are calling for it, the call is aborted first.
-const linkedWith = (item) => state.session === 'connected' && state.peer === item.nextHop;
+const linkedWith = (item) => state.session === 'connected' && sameCall(state.peer, item.nextHop);
 function cancelQueued(deliveryId) {
   const item = relay.items().find((i) => i.deliveryId === deliveryId);
   if (!item) return 'Nothing queued for this entry';
@@ -2751,7 +2769,7 @@ const uiRelayDone = new Map();    // key → at, frames we repeated (UI_DEDUPE_M
 // Index of our slot if we are the next unused digipeater, else -1.
 function nextDigiIsMe(f) {
   const i = f.digiH.findIndex((h) => !h);
-  return i !== -1 && f.digis[i] === myCall() ? i : -1;
+  return i !== -1 && sameCall(f.digis[i], myCall()) ? i : -1;
 }
 
 function uiRelayBusy() { return state.session !== 'idle'; }
@@ -2771,7 +2789,7 @@ function kissWire(frame) {
 // Called for every UI frame from another station (before the receiver dedupe).
 function considerRelay(type, frame, f) {
   const key = uiKey(type, f);
-  const mine = f.digis.indexOf(myCall());
+  const mine = f.digis.findIndex((d) => sameCall(d, myCall()));
   // Someone (with our call) already used our slot: drop our pending copy.
   if (mine !== -1 && f.digiH[mine]) {
     const i = uiRelayPending.findIndex((p) => p.key === key);
@@ -2865,7 +2883,7 @@ function onKissData(chunk) {
     unprotoSnFrame(frame, f); // every copy, own and duplicate ones too: each was its own burst
     if (!f) continue;
     if (kissProbe() && f.ui) {
-      if (f.src === myCall()) { ownFrameHeard(f); continue; }
+      if (sameCall(f.src, myCall())) { ownFrameHeard(f); continue; }
       considerRelay(type, frame, f);
       if (uiDuplicate(type, f)) continue;
     }
@@ -2880,18 +2898,18 @@ function onKissData(chunk) {
     // Everything else on VARA FM's KISS port (APRS etc.) goes to the debug log only.
     const me = callBase(settings.callsign);
     const text = f.info.toString('utf8').replace(/[\r\n]+$/, '');
-    if (f.dest === 'CQ') {
+    if (sameCall(f.dest, 'CQ')) {
       logCq(f.src, f.digis, text);
       continue;
     }
-    if (f.dest !== 'ALL' && callBase(f.dest) !== me) {
+    if (!sameCall(f.dest, 'ALL') && callBase(f.dest) !== me) {
       debug(`KISS UI ${f.src}>${f.dest} not addressed to CQ/ALL/${settings.callsign}; not shown`);
       continue;
     }
     if (!text.trim()) continue;
     addLog('rx', text, {
       peer: f.src, via: 'broadcast',
-      to: f.dest === 'ALL' ? null : f.dest,
+      to: sameCall(f.dest, 'ALL') ? null : f.dest,
       digis: f.digis.length ? f.digis : undefined,
     });
   }
@@ -3304,7 +3322,7 @@ const routes = {
       })));
       let frames;
       try {
-        if (kissProbe() && vias.includes(myCall())) {
+        if (kissProbe() && vias.some((v) => sameCall(v, myCall()))) {
           throw new Error('Your own callsign can\'t be a Via');
         }
         frames = wire.map((w) => (kissProbe()
@@ -3351,16 +3369,16 @@ const routes = {
     const header = (k) => { try { return decodeURIComponent(req.headers[k] || '').trim().toUpperCase(); } catch { return ''; } };
     const to = header('x-to') || (state.session === 'connected' ? state.peer : '');
     const vias = [header('x-via1'), header('x-via2')].filter(Boolean);
-    const queued = storeForward() && !(linkReady() && !vias.length && to === state.peer);
+    const queued = storeForward() && !(linkReady() && !vias.length && sameCall(to, state.peer));
 
     if (queued) {
       if (!CALLSIGN_RE.test(to)) return sendJson(res, 400, { error: to ? `Invalid callsign: ${to}` : 'Enter the station to send to (To)' });
       const bad = vias.find((v) => !CALLSIGN_RE.test(v));
       if (bad) return sendJson(res, 400, { error: `Invalid Via callsign: ${bad}` });
       const hops = [...vias, to];
-      if (hops.includes(myCall())) return sendJson(res, 400, { error: 'Your own callsign can\'t be To or a Via' });
+      if (hops.some((h) => sameCall(h, myCall()))) return sendJson(res, 400, { error: 'Your own callsign can\'t be To or a Via' });
       if (new Set(hops).size !== hops.length) return sendJson(res, 400, { error: 'To, Via 1 and Via 2 must all be different stations' });
-      if (state.session !== 'idle' && state.peer !== hops[0]) {
+      if (state.session !== 'idle' && !sameCall(state.peer, hops[0])) {
         return sendJson(res, 409, { error: `Linked with ${state.peer}. Disconnect first, or send through ${state.peer} (Via 1).` });
       }
     } else {
