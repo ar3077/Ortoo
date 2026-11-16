@@ -694,6 +694,42 @@ scenario('first-quick', 'first contact, file then auto-disconnect: hello at conn
   await api(W6DEF, 'POST', '/api/settings', { autoDisconnectAfterFile: false });
 });
 
+scenario('relay-call', 'Send File while not connected (relay engine call and hang-up): our SNR reaches the peer before DISCONNECT, every run', async () => {
+  await ensureMock();
+  // N3LO -> W6ABC three times, K2OLD -> N3LO once (a station with no UNPROTO SN),
+  // then N3LO -> W6ABC twice with N3LO's BUFFER 0 coming 4 s late (as on air,
+  // after the peer's ACK): the report is still held back by the "buffer not
+  // empty" rule when the relay engine hangs up, so only the flush in
+  // relayHangUp() can send it.
+  const runs = [[N3LO, W6ABC], [N3LO, W6ABC], [N3LO, W6ABC], [K2OLD, N3LO], [N3LO, W6ABC, 4000], [N3LO, W6ABC, 4000]];
+  for (const [i, [from, to, lag]] of runs.entries()) {
+    await sleep(1000);
+    mock.setBufferLag(from.call, lag || 0);
+    const d0 = dataLog.length;
+    const m0 = mockLog.length;
+    const l0 = to.logs.length;
+    const name = `snr-relay-${i + 1}.json`;
+    const r = await api(from, 'POST', '/api/sendfile', Buffer.from(`{"snr":"relay ${i + 1}"}\n`), {
+      'Content-Type': 'application/octet-stream', 'X-Filename': name, 'X-To': to.call, 'X-Via1': '', 'X-Via2': '',
+    });
+    check(r.status === 200, `run ${i + 1}: ${from.call} Send File to ${to.call} while idle -> ${r.status}`);
+    await waitFor(() => mockLines(m0, new RegExp(` ${from.call}\\s+> CONNECT `)).length, 10000, `${from.call}'s call`);
+    await waitFor(() => mockLines(m0, new RegExp(` ${from.call}\\s+> DISCONNECT$`)).length, 30000, `${from.call}'s hang-up`);
+    await waitFor(() => from.state.session === 'idle' && to.state.session === 'idle', 10000, 'both idle');
+    await sleep(300);
+    const disc = mockLines(m0, new RegExp(` ${from.call}\\s+> DISCONNECT$`))[0];
+    const ours = ctrlFrom(d0, from.call, /^SNR$/).filter((x) => x.at <= disc.at);
+    const ack = ctrlFrom(d0, to.call, /^ACK$/)[0];
+    check(ack && ours.length >= 1, `run ${i + 1}${lag ? ` (BUFFER 0 ${lag / 1000} s late)` : ''}: ${to.call} got ${from.call}'s SNR before its DISCONNECT (${ours.map((x) => `${x.at - disc.at} ms`).join(', ') || 'none'})`);
+    if (lag) check(ours.length && disc.at - ours[ours.length - 1].at < 1000 && ours[ours.length - 1].at > ack.at + 1000, `run ${i + 1}: the report went at the hang-up, not with the ACK (${ours.length ? ours[ours.length - 1].at - ack.at : '?'} ms after the ACK)`);
+    const line = to.logs.slice(l0).filter((l) => new RegExp(`^S/N with ${from.call}: `).test(l.text));
+    check(line.length === 1 && /TX \(they heard me\) min [\d.]+ /.test(line[0].text), `run ${i + 1}: ${to.call}: ${line.map((l) => l.text).join(' | ')}`);
+    const fl = from.logs.filter((l) => l.text && l.text.includes(name));
+    check(fl.length, `run ${i + 1}: ${from.call} sent ${name}`);
+  }
+  mock.setBufferLag(N3LO.call, 0);
+});
+
 // ------------------------------------------------------------------- run --
 
 (async () => {

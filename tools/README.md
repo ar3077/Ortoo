@@ -60,6 +60,8 @@ The mock behaves like VardeFM:
   `setUnprotoSnOrder('before')` sends the line before the frames instead.
 - The S/N of each pair is `snr` in the config (`{"N3LO|W6ABC": 14.2}`), else
   `defaultSnr` (15). `/snr` or `setSnr()` changes it while running.
+- `setBufferLag(call, ms)` delays that station's `BUFFER 0` (as when a modem
+  reports it only after the peer's reply).
 - Every data-port write is also an `events` `'data'` event (`{ from, to, chunk }`).
 
 Other networks, from the command line or a file:
@@ -184,9 +186,10 @@ Scenarios:
 | `non-ortoo` | K1NON, a raw client like VARA Chat on VardeFM. We call it: exactly one `\x01` message (the hello, CR-terminated so our next chat line starts on its own line), then nothing. It calls us: not one `\x01` byte. Also session RX smoothing: highest of the last 10 s |
 | `ends` | The "S/N with …" line on every session end: Stop ("Link aborted"), the modem link lost (right after the problem line), DISCONNECTED on the other side |
 | `first-quick` | First contact with a file and auto-disconnect: the caller's hello at connect, before the file; the peer's SNR by its ACK; the caller's SNR before the hang-up, which waits for the peer's (at most 3 s); TX known on both summary lines |
+| `relay-call` | Send File while not connected (the relay engine calls and hangs up): the peer gets our `\x01SNR` before our DISCONNECT on every run, also when the modem's `BUFFER 0` comes 4 s late and only the flush at the hang-up can send it |
 
 Mock-net stations are on 8600-8640, Ortoo servers on HTTP 3191-3197. The
-whole run takes about 2 minutes.
+whole run takes about 3 minutes.
 
 ## acknack-test.js: in-session ACK/NACK scenarios
 

@@ -1566,6 +1566,7 @@ const SNR_HISTORY_MS = 60 * 1000;
 const SNR_REPORT_MS = 10 * 1000;
 const SNR_TICK_MS = 1000;
 const SNR_FIRST_WAIT_MS = 3000;
+const SNR_HANGUP_LEAD_MS = 250; // relayHangUp: our report's head start over DISCONNECT
 const UNPROTO_SN_WINDOW_MS = 2000;
 const ORTOO_PEERS_MAX = 200;
 const ORTOO_HELLO = 'ORTOO 1\r';
@@ -1681,11 +1682,16 @@ function snrTick() {
 // A newly known Ortoo peer: our hello and a first report, as soon as nothing
 // is in flight (snrBusy). Called when the peer is proven, after every control
 // message, every tick, and before an automatic DISCONNECT.
-function snrFlush() {
+// hangUp: just before our DISCONNECT (relayHangUp). Data still in the modem
+// buffer doesn't hold the report back then: DISCONNECT lets queued data go
+// first, so the report still reaches the peer before the link ends.
+function snrFlush({ hangUp = false } = {}) {
   const s = snrSess;
-  if (!s || !s.ortoo || !snrOn() || state.session !== 'connected' || snrBusy()) return;
-  if (!s.helloSent) { s.helloSent = true; sendControl(ORTOO_HELLO); }
-  if (s.reportDue) sendSnrReport('first');
+  if (!s || !s.ortoo || !snrOn() || state.session !== 'connected' || snrBusy({ ignoreBuffer: hangUp })) return false;
+  let sent = false;
+  if (!s.helloSent) { s.helloSent = true; sent = sendControl(ORTOO_HELLO); }
+  if (s.reportDue) sent = sendSnrReport(hangUp ? 'before hang-up' : 'first') || sent;
+  return sent;
 }
 
 // Auto-disconnect right after we first learned the peer runs Ortoo: it only
@@ -1703,22 +1709,22 @@ function snrHoldDisconnect(retry) {
   return true;
 }
 
-function snrBusy() {
+function snrBusy({ ignoreBuffer = false } = {}) {
   if (txFile) return 'a file is being sent';
   if (rxFile) return 'a file is being received';
   if (pendingFwd) return 'a relayed file is announced';
   if (awaitingConfirm.length) return 'a sent file awaits its ACK';
-  if (state.buffer > 0) return `${state.buffer} bytes waiting in the modem`;
+  if (state.buffer > 0 && !ignoreBuffer) return `${state.buffer} bytes waiting in the modem`;
   return '';
 }
 
-// Our smoothed RX S/N to an Ortoo peer. why: 'periodic' | 'first' | 'with the ACK'.
+// Our smoothed RX S/N to an Ortoo peer. why: 'periodic' | 'first' | 'with the ACK' | 'before hang-up'.
 function sendSnrReport(why) {
   const s = snrSess;
   if (!s || !s.ortoo || !snrOn() || state.session !== 'connected') return false;
   const rx = rxSmoothed();
   if (rx === null) return false; // a first report waits for a reading (reportDue stays set)
-  if (why !== 'with the ACK' && snrBusy()) return false; // tried again next tick
+  if (why !== 'with the ACK' && snrBusy({ ignoreBuffer: why === 'before hang-up' })) return false; // tried again next tick
   s.lastReportAt = Date.now();
   s.reportDue = false;
   return sendControl(`SNR ${fmtDb(rx)}`);
@@ -2316,6 +2322,10 @@ function relayHangUp() {
     setImmediate(pumpRelay); // something new for this station meanwhile
     return;
   }
+  // VardeFM, Ortoo peer: our first S/N report goes before DISCONNECT (nothing
+  // on VARA FM). DISCONNECT goes on the command port, the report on the data
+  // port: give the report a head start so the modem has it queued first.
+  if (snrFlush({ hangUp: true })) { hangUpTimer = setTimeout(relayHangUp, SNR_HANGUP_LEAD_MS); return; }
   debug(`relay: done with ${relayLinkOurs}; disconnecting`);
   varaSend('DISCONNECT');
   setState({ session: 'disconnecting' });

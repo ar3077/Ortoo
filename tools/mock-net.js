@@ -201,7 +201,10 @@ function startMockNet(config = DEFAULT_CONFIG, { quiet = false } = {}) {
           p.queued -= n;
           left -= n;
         }
-        cmdOut(sender, `BUFFER ${p.queued}`);
+        // bufferZeroLagMs (setBufferLag): BUFFER 0 comes late, as when the
+        // modem reports it only after the peer's reply.
+        if (!p.queued && sender.bufferZeroLagMs) setTimeout(() => { if (!p.queued) cmdOut(sender, 'BUFFER 0'); }, sender.bufferZeroLagMs);
+        else cmdOut(sender, `BUFFER ${p.queued}`);
       }
       if (link.ending === true && pipesEmpty(link)) {
         link.ending = 'done';
@@ -624,7 +627,14 @@ function startMockNet(config = DEFAULT_CONFIG, { quiet = false } = {}) {
     for (const srv of servers) srv.close();
   }
 
-  return { setHear, setKiss, drop, setSnr, setUnprotoSnOrder, status, stop, events, stations };
+  // A late BUFFER 0 for `call`'s sends (ms; 0 = at once).
+  function setBufferLag(call, ms) {
+    const st = stations.get(call);
+    if (!st) throw new Error(`no station ${call}`);
+    st.bufferZeroLagMs = Math.max(0, Number(ms) || 0);
+  }
+
+  return { setHear, setKiss, drop, setSnr, setUnprotoSnOrder, setBufferLag, status, stop, events, stations };
 }
 
 // --------------------------------------------------------------- command line --
