@@ -27,8 +27,9 @@
 // 7. fwd-dest   FWD to "n3lo": taken as the destination, saved, ACKed (the
 //               receipt is then the last relay's job, here K9RAW's).
 // 8. disk       settings.json as saved: CAPS only, no twins.
-// 9. forms      each form with a call-sign field (file://): typing / cursor /
-//               paste in CAPS; Check-In's To (calls or e-mails) left alone.
+// 9. forms      Check-In / Check-Out From (file://): typing / cursor / paste in
+//               CAPS; the five maintainer forms (left unchanged): their own
+//               uppercasing still works; Check-In's To (calls or e-mails) left alone.
 //
 // Scratch ports only; your settings.json is never touched.
 
@@ -450,15 +451,23 @@ let mock; let edge; let raw;
         && new Set(s.ortooPeers).size === s.ortooPeers.length, 'no twins in recentPaths / recentSendTo / ortooPeers');
     });
 
-    await scenario('forms', 'forms (opened as files): call-sign fields in CAPS, cursor kept', async () => {
-      const FORMS = [['CheckIn', '#from'], ['CheckOut', '#from'], ['ICS213', '#callsign'], ['ICS214', '#callsign'],
-        ['HAvBED', '#callsign'], ['EDCAPACITYPOLL', '#callsign'], ['ResourceRequest', '#callsign']];
-      for (const [f, sel] of FORMS) {
-        const url = pathToFileURL(path.join(REPO, 'forms', `LAXNORTHEAST_${f}.html`)).href;
-        await send('Page.navigate', { url });
+    await scenario('forms', 'forms (opened as files): call-sign fields in CAPS', async () => {
+      const open = async (f, sel) => {
+        await send('Page.navigate', { url: pathToFileURL(path.join(REPO, 'forms', `LAXNORTHEAST_${f}.html`)).href });
         await waitFor(() => evalIn(`document.readyState === 'complete' && !!document.querySelector(${J(sel)})`), 10000, `${f} loaded`);
         await sleep(300);
-        await typingChecks(sel, `${f} ${sel}`);
+      };
+      // Our own forms: CAPS with the cursor / selection kept.
+      for (const f of ['CheckIn', 'CheckOut']) { await open(f, '#from'); await typingChecks('#from', `${f} #from`); }
+      // The maintainer's forms are left as they are: their own uppercasing
+      // (the cursor moves to the end; not checked here).
+      for (const f of ['ICS213', 'ICS214', 'HAvBED', 'EDCAPACITYPOLL', 'ResourceRequest']) {
+        await open(f, '#callsign');
+        await prep('#callsign', '', 0);
+        await typeText('k1');
+        await paste('ab');
+        const v = (await fieldState('#callsign')).v;
+        check(v === 'K1AB', `${f} #callsign (form unchanged): typing "k1" and pasting "ab" -> "${v}"`);
       }
       // Check-In's To takes call signs or e-mail addresses: left as typed.
       await send('Page.navigate', { url: pathToFileURL(path.join(REPO, 'forms', 'LAXNORTHEAST_CheckIn.html')).href });

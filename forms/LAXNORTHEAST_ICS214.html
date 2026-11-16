@@ -558,7 +558,7 @@ textarea#csv-import-area {
             <label for="callsign" class="required">Callsign</label>
             <div class="input-action">
                 <input type="text" id="callsign" placeholder="e.g., K6OLI"
-                       oninput="if(!event.isComposing){var v=this.value,u=v.toUpperCase();if(u!==v){var s=this.selectionStart,e=this.selectionEnd,d=this.selectionDirection;this.value=u;if(document.activeElement===this)this.setSelectionRange(v.slice(0,s).toUpperCase().length,v.slice(0,e).toUpperCase().length,d)}}" oncompositionend="this.oninput(event)" autocapitalize="characters" autocomplete="off">
+                       oninput="this.value=this.value.toUpperCase()" autocomplete="off">
                 <button class="btn btn-secondary btn-sm" type="button" id="btn-hamdb" onclick="lookupHamDB()">🔍 HamDB</button>
             </div>
         </div>
