@@ -645,6 +645,28 @@ function openConnect({ callsign = '', via1 = '', via2 = '' } = {}) {
 
 $('m-connect').addEventListener('click', () => openConnect());
 
+// Send File → Recent (store-and-forward only, where To exists): the same
+// settings.recentPaths as Connect → Recent, newest first, one entry per
+// station. It fills To only: a recent path's Vias are digipeaters for a
+// connect, not relays for a file, so Via 1 / Via 2 are left as they are.
+function recentTargets() {
+  return [...new Set(recentPaths().map((p) => p.target))];
+}
+
+function buildSendFileRecent() {
+  const list = recentTargets();
+  $('sf-recent').replaceChildren(new Option('', ''), ...list.map((t) => new Option(t, t)));
+  $('sf-recent').value = '';
+  $('sf-recent-row').hidden = list.length === 0;
+}
+
+$('sf-recent').addEventListener('change', () => {
+  if (!$('sf-recent').value) return;
+  $('sf-to').value = $('sf-recent').value;
+  $('sf-error').hidden = true;
+  updateRouteNote();
+});
+
 // Heard stations (server keeps the list; live updates via the 'heard' event)
 let heard = [];
 let heardTimer = null;
@@ -691,6 +713,16 @@ function renderHeard() {
         : `Reading of ${h.callsign}'s ${h.snr.kind === 'session' ? 'session' : 'broadcast'} signal`)),
       snrCell(h.theyHearMe, h.theyHearMe && `${h.callsign} (Ortoo) reported hearing you at this S/N`),
     );
+    // "Send file…" (only where Send File has a To field): its own action, so a
+    // click on the row still fills Connect.
+    const act = td('', 'act');
+    if (storeForward()) {
+      const b = Object.assign(document.createElement('button'), { type: 'button', className: 'heard-sendfile', textContent: 'Send file…', title: `Send a file to ${h.callsign}` });
+      b.addEventListener('click', (e) => { e.stopPropagation(); dlgHeard.close(); openSendFile({ to: h.callsign }); });
+      b.addEventListener('keydown', (e) => e.stopPropagation()); // Enter / Space: the button's own click, not the row's
+      act.append(b);
+    }
+    tr.append(act);
     const pick = () => {
       dlgHeard.close();
       openConnect({ callsign: h.callsign, via1: h.path[0] || '', via2: h.path[1] || '' });
@@ -701,6 +733,9 @@ function renderHeard() {
   }));
   $('heard-empty').hidden = heard.length > 0;
   $('heard-hint').hidden = heard.length === 0;
+  $('heard-hint').textContent = storeForward()
+    ? 'Click a station to fill in the Connect dialog, or Send file… to send it a file.'
+    : 'Click a station to fill in the Connect dialog.';
   $('heard-body').closest('table').hidden = heard.length === 0;
 }
 
@@ -986,7 +1021,8 @@ function updateRouteNote() {
 }
 for (const id of ['sf-to', 'sf-via1', 'sf-via2']) $(id).addEventListener('input', updateRouteNote);
 
-$('m-sendfile').addEventListener('click', () => {
+// to: from Heard → "Send file…"; otherwise the linked station, if any.
+function openSendFile({ to = '' } = {}) {
   $('form-sendfile').reset();
   $('sf-info').textContent = '';
   $('sf-error').hidden = true;
@@ -994,11 +1030,14 @@ $('m-sendfile').addEventListener('click', () => {
   const sf = storeForward();
   $('sf-route').hidden = !sf;
   if (sf) {
-    $('sf-to').value = state.session === 'connected' ? state.peer : '';
+    buildSendFileRecent();
+    $('sf-to').value = to || (state.session === 'connected' ? state.peer : '');
     updateRouteNote();
   }
   $('dlg-sendfile').showModal();
-});
+}
+
+$('m-sendfile').addEventListener('click', () => openSendFile());
 
 $('form-sendfile').addEventListener('submit', async (e) => {
   e.preventDefault();

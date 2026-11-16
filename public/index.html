@@ -106,7 +106,7 @@
       <div class="heard-scroll">
         <table class="heard-table">
           <thead>
-            <tr><th>Callsign</th><th>Last heard</th><th>Heard via</th><th class="num">Count</th><th title="S/N of their signal here, last reading">I hear them</th><th title="S/N of my signal there, as their Ortoo last reported it">They hear me</th></tr>
+            <tr><th>Callsign</th><th>Last heard</th><th>Heard via</th><th class="num">Count</th><th title="S/N of their signal here, last reading">I hear them</th><th title="S/N of my signal there, as their Ortoo last reported it">They hear me</th><th class="act"></th></tr>
           </thead>
           <tbody id="heard-body"></tbody>
         </table>
@@ -229,6 +229,9 @@
       </label>
       <!-- Store-and-forward (modem without Via): app.js shows this row -->
       <div id="sf-route" hidden>
+        <label id="sf-recent-row" hidden>Recent
+          <select id="sf-recent"></select>
+        </label>
         <label>To
           <input id="sf-to" autocomplete="off" spellcheck="false" maxlength="10" placeholder="e.g. K1ABC">
         </label>
@@ -259,12 +262,12 @@
       <dl>
         <dt>Settings</dt><dd><em>Chat Setup</em> (<kbd>Ctrl+S</kbd>): your callsign and the modem's host and ports. <em>Font Size</em> and <em>Colour</em>: how the message display looks.</dd>
         <dt>Connect</dt><dd>Call a station, or disconnect the current link.</dd>
-        <dt>Heard</dt><dd>Stations heard recently, newest first, with the digipeaters they came through. Click one to fill in the Connect dialog. On VardeFM it also shows the S/N: <em>I hear them</em> is how strong their signal was here (for a repeated frame, the station that repeated it), <em>They hear me</em> is how strong yours was there, as reported by their Ortoo during a session. The status bar shows both while connected (RX / TX: green 10 dB or more, amber 5 to 10, red below 5).</dd>
+        <dt>Heard</dt><dd>Stations heard recently, newest first, with the digipeaters they came through. Click one to fill in the Connect dialog. On VardeFM, <em>Send file…</em> in its row opens Send File with that station as <em>To</em>. On VardeFM it also shows the S/N: <em>I hear them</em> is how strong their signal was here (for a repeated frame, the station that repeated it), <em>They hear me</em> is how strong yours was there, as reported by their Ortoo during a session. The status bar shows both while connected (RX / TX: green 10 dB or more, amber 5 to 10, red below 5).</dd>
         <dt>CQ</dt><dd>With no link: transmits an unconnected CQ frame carrying your callsign, which any listening station can decode. While connected: sends <code>CQ DE &lt;your call&gt; K</code> to that station.</dd>
         <dt>Broadcast</dt><dd>Each line you type is sent as its own packet (empty lines are ignored). With no link: sent to ALL as unconnected packets through the modem's KISS port (VARA FM; VardeFM only in a build with a KISS port) (up to 77 bytes each; a longer line is split between words; no delivery confirmation). While connected: sent to that station over the data link. Broadcasts from other stations show as <em>Broadcast from &lt;call&gt;</em>.</dd>
         <dt>Stop</dt><dd>Abort the current call or link immediately.</dd>
         <dt>Clear</dt><dd>Clear the message display.</dd>
-        <dt>Send File</dt><dd>Send a file (up to 1 MB). Received files are saved to the folder set in Settings. On VardeFM, enter <em>To</em> and up to two relays (<em>Via 1</em>, <em>Via 2</em>): <span data-app-name>Ortoo</span> calls the first station itself, hands the file over and hangs up; each relay stores it and passes it on when the channel is clear, and a receipt comes back the same way. Deliveries shows its progress.</dd>
+        <dt>Send File</dt><dd>Send a file (up to 1 MB). Received files are saved to the folder set in Settings. On VardeFM, enter <em>To</em> (or pick a station you called before from <em>Recent</em>) and up to two relays (<em>Via 1</em>, <em>Via 2</em>): <span data-app-name>Ortoo</span> calls the first station itself, hands the file over and hangs up; each relay stores it and passes it on when the channel is clear, and a receipt comes back the same way. Deliveries shows its progress.</dd>
       </dl>
       <p class="note">On VARA FM, Send File needs a connected station (connect via digipeaters in Connect).</p>
       <p>Type in the bar at the bottom and press <kbd>Enter</kbd> to send while connected.</p>

@@ -12,6 +12,7 @@ Plain Node, no dependencies. None of these touch your own `settings.json`.
 | `broadcast-test.js` | CQ / unconnected Broadcast over a VardeFM-fork-style KISS port: mock-net + Ortoo servers, plus a fake VARA FM for the byte-for-byte check |
 | `instances-test.js` | Two Ortoo instances side by side: every file each one writes stays in its own folders |
 | `snr-test.js` | S/N readings (VardeFM `CHAT ON` / `UNPROTO SN ON`): CRC matching of broadcast readings to KISS frames against a fake VardeFM, Heard and session S/N on mock-net, the Ortoo-to-Ortoo "they hear me" exchange, a non-Ortoo peer that must never get it, and a fake VARA FM that must never get any of it |
+| `sendfile-ui-test.js` | Send File's Recent stations and Heard's "Send file…" in Ortoo's page (headless Edge, CDP 9211): mock-net N3LO / W6ABC (8770 / 8780, HTTP 3201 / 3202) and a fake VARA FM (8790, HTTP 3203). Connect → Recent unchanged, Send File → Recent one entry per station filling To only, a Heard row click still opening Connect, "Send file…" filling To and the file arriving; on VARA FM no To / Recent / "Send file…" |
 | `forms-test.js` | Forms viewer and the Check-In / Check-Out forms: every sample in `test-files/forms` opened in Ortoo's viewer (headless Edge), hostile values, a V01 file, and the forms on their own (date picker, MGRS / grid, what3words, JSON and CSV save / load round trips, no network) |
 
 No test server is ever pointed at KISS port 8100, where the real modem's

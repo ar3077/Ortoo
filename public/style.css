@@ -467,6 +467,8 @@ code { font-family: var(--mono); color: var(--text); }
 .heard-table td.call { font-family: var(--mono); color: var(--text); }
 .heard-table td.via { font-family: var(--mono); color: var(--muted); }
 .heard-table td.snr { font-family: var(--mono); white-space: nowrap; }
+.heard-table td.act { padding: 2px 8px; text-align: right; white-space: nowrap; }
+.heard-table .heard-sendfile { padding: 2px 8px; font-size: 0.9em; }
 .heard-table tbody tr { cursor: pointer; }
 .heard-table tbody tr:hover, .heard-table tbody tr:focus { background: var(--chrome-hi); outline: none; }
 .heard-table tbody tr:focus-visible { box-shadow: inset 0 0 0 1px var(--accent); }
