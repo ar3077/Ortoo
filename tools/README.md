@@ -16,6 +16,8 @@ Plain Node, no dependencies. None of these touch your own `settings.json`.
 | `callsign-case-test.js` | Call signs in CAPS: mock-net N3LO / W6ABC (8900 / 8910, HTTP 3221 / 3222) plus K9RAW (8920), a raw client of the mock that sends lower-case FWD / DLV messages and KISS frames. A settings.json with a lower-case callsign and k1abc / K1ABC twins in recentPaths, recentSendTo, ortooPeers and Broadcast Vias (CAPS, one each after load; CAPS on disk once saved); lower case through the API (Settings, Connect, Send File, own call / twin Vias refused); lower-case received data matched regardless of case (relay "next Via is me", destination, receipt, Heard, CQ / ALL / our call); in headless Edge (CDP 9231) every `data-callsign` field and Check-In / Check-Out From: typing, a real Ctrl+V paste and ß in CAPS with the cursor / selection kept, free text left alone |
 | `forms-test.js` | Forms viewer and the Check-In / Check-Out forms: every sample in `test-files/forms` opened in Ortoo's viewer (headless Edge), hostile values, a V01 file, and the forms on their own (date picker, MGRS / grid, what3words, JSON and CSV save / load round trips, no network) |
 | `via-test.js` | Connect via other stations on VardeFM 0.3.2+ (`CONNECT … VIA`, middle stations running `vardefm modem --digi`): mock-net N3LO / N3LO-7 (digi) / N3LO-5 / W6DIG (digi) / K2OLD (0.3.1) / W6NOD / W6REL / K7MOK (9400-9470, HTTP 3261-3265), fake VardeFM modems (9500-9540, HTTP 3266-3270) and a fake VARA FM (9550, HTTP 3271 / 3272). nativeVia from VERSION (x.y.z as numbers, Auto and manual), the CONNECT text, a routed link both ways ("Connected to N3LO-5 via N3LO-7", Recent, no heard credit), ABORT at 24 / 47 / 71 s for 0 / 1 / 2 Vias, WRONG and no-answer wording, older VardeFM refused and disabled in the page (headless Edge, CDP 9251), Connect → Recent / Heard filling on VardeFM (Vias only from VardeFM connects; Heard: target only) and the Connect Via vs Send File Via notes, routed S/N labelled as the last hop (status bar, tooltips, "S/N with … via … (last hop)", Heard credit to the digipeater, the called side told the path by `VIA`), our own call sign refused at once (Connect with or without Via, Send File To; page and API), store-and-forward unchanged on 0.3.2, and VARA FM byte for byte against the server.js from before this feature |
+| `relay-air-test.js` | Multi-line Broadcast relayed by Ortoo stations on VardeFM, on mock-net with its air model on (sensing delay, busy hold, half duplex, collisions) and real air time, seeded (`--seed`, mock and each Ortoo via `seed-random.js`): mock-net ports 9600-9650, HTTP 3281-3284. Cases: one Via (10 rounds of 5 77-character lines), two Vias (5 rounds), `----` twice, and a far station that also hears the originator faintly while the relay is held about 45 s by a session. Prints overlapping bursts, bursts lost, lines missing and shown twice per case; checks marked "expected to fail until commit N" print `xfail` and don't fail the suite |
+| `seed-random.js` | Preload (`node -r tools/seed-random.js server.js`): with `ORTOO_RANDOM_SEED` set, Math.random is seeded so a test run repeats |
 
 No test server is ever pointed at KISS port 8100, where the real modem's
 KISS port may be: a test server connected there could transmit.
@@ -41,7 +43,14 @@ Each station listens on 127.0.0.1 at three ports:
 | `<port>+1` | data port: the ARQ link's bytes |
 | `<port>+2` | KISS port, like the VardeFM fork's: frames go out as Unproto bursts (held during a session, batched within 0.3 s, 291/729-byte bursts, carrier sense) to every station that can hear the sender |
 
-`airScale` in the config (or `--air-scale`) scales the bursts' air time. A
+`airScale` in the config (or `--air-scale`) scales the bursts' air time, and
+`seed` makes the clear-channel waits repeatable. `air` (off unless given)
+turns on the air model: `{ "senseMs": 150, "holdMs": 150, "halfDuplex": true,
+"collide": true, "captureDb": 10 }`. A burst is then sensed (and reported as
+`BUSY ON` / `BUSY OFF`) only `senseMs` after it starts until `holdMs` after it
+ends, a station transmitting during a burst doesn't get it, and bursts that
+overlap at a station are lost there unless one is `captureDb` stronger. See
+the comment at the top of mock-net.js. A
 second station with the same callsign gets its own name with a `~` suffix,
 e.g. `"W6ABC~2": 8440`, and its Ortoo uses callsign W6ABC.
 

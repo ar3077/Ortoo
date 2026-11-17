@@ -81,6 +81,27 @@
 // "~" suffix (e.g. "W6ABC~2": 8440) and run its Ortoo with callsign W6ABC. The
 // hear table uses the names; calls to W6ABC reach the first one.
 // airScale (default 1) scales the Unproto air time; 0.25 makes tests faster.
+// seed (a number, default none): the Unproto clear-channel waits come from a
+// seeded generator instead of Math.random, so a run can be repeated.
+//
+// Air model (opt-in: off unless config.air is given; then everything above
+// stays as it is except what is listed here):
+//   "air": { "senseMs": 150, "holdMs": 150, "halfDuplex": true, "collide": true, "captureDb": 10 }
+//   senseMs     an Unproto burst counts as busy for the stations that hear it only
+//               this long after it starts (key-up, squelch, detection), so two
+//               stations can start within this window and overlap
+//   holdMs      ... and stays busy this long after it ends (VardeFM busy.rs HOLD_S).
+//               Both also go to those stations as BUSY ON / BUSY OFF (together with
+//               any link they hear), as VardeFM reports its busy detector
+//   halfDuplex  a station that transmits at any time during a burst it would hear
+//               doesn't get that burst (VardeFM drops received audio while it
+//               transmits: vardefm-tnc station.rs rx_audio)
+//   collide     two bursts that overlap at a station that hears both are lost
+//               there, unless one is at least captureDb (default 10) dB stronger
+//               (config.snr): then only the weaker one is lost
+//   Losses are logged ("COLLIDE …", "LOST …") and emitted as 'collision' and
+//   'burstlost' events; the 'burst' event's `to` then lists only the stations
+//   that got it, and `lost` the ones that didn't, with why.
 //
 // Also usable as a module: require('./mock-net').startMockNet(config) → { setHear, setKiss, drop, setSnr, setUnprotoSnOrder, stop, events }.
 
@@ -133,6 +154,21 @@ function startMockNet(config = DEFAULT_CONFIG, { quiet = false } = {}) {
   };
   const CALL_RE = /^[A-Z0-9]{3,7}(-\d{1,2})?$/i;
   let unprotoSnOrder = 'after';
+  // Seeded generator (mulberry32) when config.seed is set, else Math.random.
+  const rand = config.seed === undefined || config.seed === null ? Math.random : (() => {
+    let a = Number(config.seed) >>> 0;
+    return () => {
+      a = (a + 0x6d2b79f5) >>> 0;
+      let t = a;
+      t = Math.imul(t ^ (t >>> 15), t | 1);
+      t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+  })();
+  const air = config.air ? {
+    senseMs: 150, holdMs: 150, halfDuplex: true, collide: true, captureDb: 10, ...config.air,
+  } : null;
+  const airBursts = []; // air model: { from, start, end, lost: Map(call -> why) }
   const snrOf = (a, b) => (snr.has(pairKey(a.call, b.call)) ? snr.get(pairKey(a.call, b.call)) : defaultSnr);
   const fmtDb = (v) => { const r = Math.round(v * 10) / 10; return (r === 0 ? 0 : r).toFixed(1); };
 
@@ -147,6 +183,7 @@ function startMockNet(config = DEFAULT_CONFIG, { quiet = false } = {}) {
       link: null,      // the link this station is in
       calling: null,   // { to, timer }
       busy: 0,         // links heard (not ours)
+      airBusy: 0,      // air model: Unproto bursts sensed (not ours)
       chat: false, unprotoSn: false, // CHAT ON / UNPROTO SN ON
       rxAt: 0,         // data last delivered to this station (SN reports)
       digi: digiCalls.has(call.toUpperCase()), // repeats routed sessions (`vardefm modem --digi`)
@@ -185,13 +222,18 @@ function startMockNet(config = DEFAULT_CONFIG, { quiet = false } = {}) {
     return [...stations.values()].filter((s) => s !== link.a && s !== link.b && path.some((p) => canHear(s, p)));
   }
 
+  // BUSY ON / OFF when the station's total (links heard + air-model bursts sensed)
+  // leaves or reaches 0. Without the air model airBusy stays 0: as before.
+  function busyChange(s, fn) {
+    const was = s.busy + s.airBusy > 0;
+    fn();
+    const now = s.busy + s.airBusy > 0;
+    if (!was && now) cmdOut(s, 'BUSY ON');
+    if (was && !now) cmdOut(s, 'BUSY OFF');
+  }
+
   function setBusy(link, on) {
-    for (const s of hearersOf(link)) {
-      const was = s.busy;
-      s.busy = Math.max(0, s.busy + (on ? 1 : -1));
-      if (!was && s.busy) cmdOut(s, 'BUSY ON');
-      if (was && !s.busy) cmdOut(s, 'BUSY OFF');
-    }
+    for (const s of hearersOf(link)) busyChange(s, () => { s.busy = Math.max(0, s.busy + (on ? 1 : -1)); });
   }
 
   function linkUp(a, b, route = []) {
@@ -468,8 +510,47 @@ function startMockNet(config = DEFAULT_CONFIG, { quiet = false } = {}) {
   }
 
   // The channel as `st` hears it: a link it hears, or a burst on the air from a station it hears.
-  const channelBusy = (st, now) => st.busy > 0
-    || [...stations.values()].some((x) => x !== st && x.airUntil > now && canHear(st, x));
+  // Air model: a burst is sensed senseMs after it starts, until holdMs after it ends.
+  const channelBusy = (st, now) => st.busy > 0 || (air
+    ? airBursts.some((b) => b.from !== st && canHear(st, b.from) && now >= b.start + air.senseMs && now < b.end + air.holdMs)
+    : [...stations.values()].some((x) => x !== st && x.airUntil > now && canHear(st, x)));
+
+  // Air model, at the start of burst `b`: what it and the bursts still on the air do to each other.
+  function airStart(b) {
+    const now = b.start;
+    for (let i = airBursts.length - 1; i >= 0; i--) if (airBursts[i].end + air.holdMs < now) airBursts.splice(i, 1);
+    const lose = (burst, call, why) => {
+      if (burst.lost.has(call)) return;
+      burst.lost.set(call, why);
+      out(`LOST    ${burst.from.call} -> ${call}: ${why}`);
+      events.emit('burstlost', { from: burst.from.call, at: call, why });
+    };
+    for (const o of airBursts) {
+      if (o.end <= now || o.from === b.from) continue;
+      if (air.halfDuplex) {
+        if (canHear(b.from, o.from)) lose(o, b.from.call, 'transmitting (half duplex)');
+        if (canHear(o.from, b.from)) lose(b, o.from.call, 'transmitting (half duplex)');
+      }
+      if (!air.collide) continue;
+      for (const r of stations.values()) {
+        if (r === b.from || r === o.from || !canHear(r, b.from) || !canHear(r, o.from)) continue;
+        const d = snrOf(b.from, r) - snrOf(o.from, r); // the new burst's margin over the old one at r
+        const lostHere = d >= air.captureDb ? [o] : d <= -air.captureDb ? [b] : [o, b];
+        out(`COLLIDE ${o.from.call} and ${b.from.call} at ${r.call}: ${lostHere.map((x) => x.from.call).join(' and ')} lost`);
+        events.emit('collision', { at: r.call, a: o.from.call, b: b.from.call, lost: lostHere.map((x) => x.from.call) });
+        for (const x of lostHere) lose(x, r.call, `collision with ${(x === o ? b : o).from.call}`);
+      }
+    }
+    airBursts.push(b);
+    // BUSY as each hearer's busy detector reports it.
+    for (const s of stations.values()) {
+      if (!canHear(s, b.from)) continue;
+      setTimeout(() => {
+        busyChange(s, () => { s.airBusy++; });
+        setTimeout(() => busyChange(s, () => { s.airBusy = Math.max(0, s.airBusy - 1); }), Math.max(0, b.end + air.holdMs - Date.now()));
+      }, air.senseMs);
+    }
+  }
 
   function sendBurst(st, now) {
     const level = 1 + 2 + st.uQueue[0].length <= U_CAP[0] ? 0 : 1;
@@ -484,9 +565,12 @@ function startMockNet(config = DEFAULT_CONFIG, { quiet = false } = {}) {
     const ncw = Math.ceil(size / 146);
     const ms = airMs(level, ncw);
     st.airUntil = now + ms;
-    const to = [...stations.values()].filter((s) => canHear(st, s));
-    out(`BURST   ${st.call} level ${level}, ${ncw} codeword(s), ${frames.length} frame(s), ${size} bytes, ${ms} ms -> ${to.map((s) => s.call).join(', ') || '(nobody hears it)'}`);
+    const hearers = [...stations.values()].filter((s) => canHear(st, s));
+    out(`BURST   ${st.call} level ${level}, ${ncw} codeword(s), ${frames.length} frame(s), ${size} bytes, ${ms} ms -> ${hearers.map((s) => s.call).join(', ') || '(nobody hears it)'}`);
+    const ab = air ? { from: st, start: now, end: now + ms, lost: new Map() } : null;
+    if (ab) airStart(ab);
     setTimeout(() => {
+      const to = ab ? hearers.filter((s) => !ab.lost.has(s.call)) : hearers;
       // UNPROTO SN: the burst's S/N at each receiver and the CRC-32 of each frame
       // (type byte first, unescaped, no FENDs), on the command port.
       const snLine = (s) => `UNPROTO SN ${fmtDb(snrOf(st, s))} ${frames.map((f) => zlib.crc32(f).toString(16).toUpperCase().padStart(8, '0')).join(' ')}`;
@@ -498,6 +582,7 @@ function startMockNet(config = DEFAULT_CONFIG, { quiet = false } = {}) {
       }
       if (unprotoSnOrder !== 'before') for (const s of to) if (s.unprotoSn) cmdOut(s, snLine(s));
       events.emit('burst', { from: st.call, to: to.map((s) => s.call), level, ncw, size,
+        ...(ab ? { start: ab.start, lost: [...ab.lost].map(([call, why]) => ({ call, why })) } : {}),
         frames: frames.map((f) => ({ hex: f.toString('hex'), text: describe(f) })) });
     }, ms);
   }
@@ -509,7 +594,7 @@ function startMockNet(config = DEFAULT_CONFIG, { quiet = false } = {}) {
       const ready = now - st.uLastAt >= U_BATCH_MS || now - st.uFirstAt >= U_BATCH_MAX_MS;
       if (!ready) continue;
       if (channelBusy(st, now)) { st.clearSince = null; continue; }
-      if (st.clearSince === null) { st.clearSince = now; st.clearWant = 500 + Math.random() * 500; }
+      if (st.clearSince === null) { st.clearSince = now; st.clearWant = 500 + rand() * 500; }
       if (now - st.clearSince < st.clearWant) continue;
       st.clearSince = null;
       sendBurst(st, now);
