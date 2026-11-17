@@ -1,5 +1,5 @@
 // calls-test.js — outgoing calls that don't connect, and the store-and-forward
-// queue around them: no-answer / channel-busy messages, the 20 s call timeout,
+// queue around them: no-answer / channel-busy messages, the 24 s call timeout (direct; 47 / 71 s via 1 / 2 digis, see via-test.js),
 // Stop while calling, busy attempts not counted, the 6 h cap, "next try at
 // HH:MM (in N min)", Deliveries → Cancel / Retry now (a Retry-now call with
 // no answer is not counted and keeps the schedule), and the Deliveries header
@@ -16,7 +16,7 @@
 // W6DEF and W6GHI are raw modem clients: their link is the "busy channel"
 // (BUSY ON at N3LO and N0CAP), and W6DEF never listens, so a call to it gets
 // no answer. N3LO, W6ABC and the fake-modem stations run at real time
-// (CALL_TIMEOUT_MS 20 s, retries 2, 5 … min); N0CAP at 1/2000 (6 h = 10.8 s).
+// (callTimeoutMs(0) 24 s, retries 2, 5 … min); N0CAP at 1/2000 (6 h = 10.8 s).
 
 'use strict';
 
@@ -318,21 +318,21 @@ async function run() {
     check(!(r.json.recentPaths || []).some((p) => p.target === 'W6DEF'), `no recent path to W6DEF (${JSON.stringify(r.json.recentPaths)})`);
   });
 
-  await scenario('timeout-manual', 'manual Connect, no answer: ABORT at 20 s on VardeFM; VARA FM is left alone (no ABORT)', async () => {
+  await scenario('timeout-manual', 'manual Connect, no answer: ABORT at 24 s on VardeFM; VARA FM is left alone (no ABORT)', async () => {
     const s0 = Date.now();
     await api(SIL, 'POST', '/api/connect', { callsign: 'K0XYZ' });
     await api(VAR, 'POST', '/api/connect', { callsign: 'K0XYZ' });
-    await waitFor(() => fakeSil.count(/^ABORT$/, s0) > 0, 26000, 'ABORT from N0SIL');
+    await waitFor(() => fakeSil.count(/^ABORT$/, s0) > 0, 30000, 'ABORT from N0SIL');
     const abortAt = fakeSil.lines.find((x) => x.at >= s0 && x.l === 'ABORT').at;
     const secs = (abortAt - s0) / 1000;
-    check(secs >= 19.5 && secs <= 21.5, `N0SIL (VardeFM) sent ABORT ${secs.toFixed(1)} s after CONNECT`);
+    check(secs >= 23.5 && secs <= 25.5, `N0SIL (VardeFM) sent ABORT ${secs.toFixed(1)} s after CONNECT`);
     await waitFor(() => idle(SIL), 3000, 'N0SIL idle');
     const lines = logsSince(SIL, s0).filter((l) => l.kind === 'sys');
     check(lines.filter((l) => /No answer from K0XYZ \(busy, out of range, or not listening\)/.test(l.text)).length === 1
       && !lines.some((l) => /Disconnected|Link aborted/.test(l.text)), `one line: ${fmtLines(lines)}`);
-    await sleep(Math.max(0, s0 + 24000 - Date.now()));
+    await sleep(Math.max(0, s0 + 28000 - Date.now()));
     check(VAR.state.session === 'connecting' && fakeVar.count(/^ABORT$/, s0) === 0,
-      `N0VAR (VARA FM) still calling after 24 s, no ABORT sent (lines: ${fakeVar.lines.filter((x) => x.at >= s0).map((x) => x.l).join(', ')})`);
+      `N0VAR (VARA FM) still calling after 28 s, no ABORT sent (lines: ${fakeVar.lines.filter((x) => x.at >= s0).map((x) => x.l).join(', ')})`);
     const st0 = Date.now();
     const r = await api(VAR, 'POST', '/api/abort', {});
     check(r.status === 200 && fakeVar.count(/^ABORT$/, st0) === 1, 'Stop on VARA FM: ABORT sent (the operator\'s, as before)');
@@ -353,22 +353,22 @@ async function run() {
     check(r.status === 200 && fakeSil.count(/^ABORT$/, s0) === 1, 'POST /api/abort -> ABORT on the command port');
     await waitFor(() => idle(SIL) && SIL.state.peer === null, 2000, 'idle');
     check(true, 'session idle, no peer');
-    await sleep(22000); // past CALL_TIMEOUT_MS: the stopped call's timer must be gone
+    await sleep(26000); // past callTimeoutMs(0): the stopped call's timer must be gone
     const lines = logsSince(SIL, s0).filter((l) => l.kind === 'sys' && !/^Calling /.test(l.text));
     check(lines.length === 1 && lines[0].text === 'Call to K0STP cancelled' && fakeSil.count(/^ABORT$/, s0) === 1,
       `only "Call to K0STP cancelled" (not "Link aborted"), no second ABORT or no-answer line (${fmtLines(lines)})`);
   });
 
-  await scenario('timeout-queued', 'queued call, no answer: ABORT at 20 s, one line with "(in 2 min)"; Retry now with no answer: not counted, schedule kept; Cancel mid-call survives a restart', async () => {
+  await scenario('timeout-queued', 'queued call, no answer: ABORT at 24 s, one line with "(in 2 min)"; Retry now with no answer: not counted, schedule kept; Cancel mid-call survives a restart', async () => {
     const s0 = Date.now();
     const name = await sendFile(SIL, 'silent', 'K0XYZ');
     await waitFor(() => fakeSil.count(/^CONNECT N0SIL K0XYZ$/, s0) === 1, 5000, 'N0SIL calls K0XYZ');
     await waitFor(() => (rowOf(SIL, name) || {}).status === 'calling', 3000, 'row "calling"');
     let r = await api(SIL, 'POST', '/api/relay/retry', { id: rowOf(SIL, name).id });
     check(r.status === 409, `Retry now while calling -> 409 "${r.json && r.json.error}"`);
-    await waitFor(() => fakeSil.count(/^ABORT$/, s0) === 1, 26000, 'ABORT');
+    await waitFor(() => fakeSil.count(/^ABORT$/, s0) === 1, 30000, 'ABORT');
     const secs = (fakeSil.lines.find((x) => x.at >= s0 && x.l === 'ABORT').at - fakeSil.lines.find((x) => x.at >= s0 && /^CONNECT/.test(x.l)).at) / 1000;
-    check(secs >= 19.5 && secs <= 21.5, `ABORT ${secs.toFixed(1)} s after the queued call's CONNECT`);
+    check(secs >= 23.5 && secs <= 25.5, `ABORT ${secs.toFixed(1)} s after the queued call's CONNECT`);
     await waitFor(async () => { const i = await queueItem(SIL, name); return i && i.status === 'queued' && i.attempts === 1; }, 3000, 'queued again, attempt 1');
     await sleep(1500);
     const lines = logsSince(SIL, s0).filter((l) => l.kind === 'sys' && !/queued for K0XYZ$/.test(l.text));
@@ -388,7 +388,7 @@ async function run() {
     await waitFor(() => fakeSil.count(/^CONNECT N0SIL K0XYZ$/, r0) === 1, 6000, 'call after Retry now');
     check((Date.now() - r0) < 6000, `called again ${((Date.now() - r0) / 1000).toFixed(1)} s after Retry now (next try was 2 min away)`);
     check(logsSince(SIL, r0, /: calling K0XYZ \(retry now\)…$/).length === 1, `announced as "(retry now)", not "attempt 2" (${fmtLines(logsSince(SIL, r0, /calling K0XYZ/))})`);
-    await waitFor(() => fakeSil.count(/^ABORT$/, r0) === 1, 26000, 'ABORT for the Retry-now call');
+    await waitFor(() => fakeSil.count(/^ABORT$/, r0) === 1, 30000, 'ABORT for the Retry-now call');
     await waitFor(async () => { const i = await queueItem(SIL, name); return i && i.status === 'queued'; }, 3000, 'queued again');
     await sleep(500);
     const item = await queueItem(SIL, name);
@@ -433,7 +433,7 @@ async function run() {
     await waitFor(() => SIL.state.busy, 3000, 'N0SIL busy');
     const s0 = Date.now();
     await api(SIL, 'POST', '/api/connect', { callsign: 'K0BSY' });
-    await waitFor(() => fakeSil.count(/^ABORT$/, s0) === 1, 26000, 'ABORT');
+    await waitFor(() => fakeSil.count(/^ABORT$/, s0) === 1, 30000, 'ABORT');
     await waitFor(() => idle(SIL), 3000, 'idle');
     const lines = logsSince(SIL, s0).filter((l) => l.kind === 'sys' && !/^Calling /.test(l.text));
     check(lines.length === 1 && lines[0].text === 'Channel busy, call to K0BSY cancelled', `one line: ${fmtLines(lines)}`);

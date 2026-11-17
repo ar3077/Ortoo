@@ -29,12 +29,27 @@
 // Start the mock first; Ortoo retries the modem every 5 s.
 //
 // The modem behaves like VardeFM:
-//   VERSION                  "OK", then "VERSION VardeFM mock-net"
+//   VERSION                  "OK", then "VERSION VardeFM mock-net", or the
+//                            station's config.versions entry (e.g. "VardeFM 0.3.2")
 //   MYCALL / LISTEN ON|OFF   OK (LISTEN CQ, CQFRAME: WRONG)
 //   CONNECT <me> <call>      OK; CONNECTED <me> <call> NARROW on both ends if
 //                            <call> is listening, can hear us and is free;
 //                            otherwise DISCONNECTED after CALL_FAIL_MS.
-//                            "CONNECT … VIA …": WRONG (VardeFM has no Via).
+//   CONNECT <me> <call> VIA <d1> [<d2>]   like VardeFM 0.3.2 (VIA in any case):
+//                            WRONG unless the station's version is 0.3.2 or later
+//                            (x.y.z compared as numbers; "mock-net" counts as older),
+//                            with 1-2 valid call signs after VIA, a valid <call>, idle.
+//                            Then OK, and the call goes caller → d1 [→ d2] → <call>:
+//                            each Via must be a digi station (config.digi, like
+//                            `vardefm modem --digi`; it needs no command client) and
+//                            each hop must hear the next. CONNECTED <me> <call> NARROW
+//                            on both ends (no path, as VardeFM sends it) after
+//                            CONNECT_DELAY_MS × (1 + hops), else DISCONNECTED after
+//                            CALL_FAIL_MS × (1 + hops). On a routed link data runs at
+//                            rate / (1 + hops), SN is the last hop's (d1 → caller, last
+//                            digi → called), BUSY goes to every station that hears any
+//                            station on the path, and cutting any hop drops the link.
+//                            Digi stations never repeat KISS frames (no Unproto digipeating).
 //   data                     passed to the other end at `rate` bytes/s, with
 //                            BUFFER <n> reports to the sender (… BUFFER 0)
 //   DISCONNECT               OK; queued data goes first, then DISCONNECTED on both ends
@@ -106,6 +121,17 @@ function startMockNet(config = DEFAULT_CONFIG, { quiet = false } = {}) {
   const snr = new Map(Object.entries(config.snr || {}).map(([k, v]) => [pairKey(...k.toUpperCase().split('|')), Number(v)]));
   const defaultSnr = config.defaultSnr === undefined ? 15 : Number(config.defaultSnr);
   const noUnprotoSn = new Set((config.noUnprotoSn || []).map((c) => c.toUpperCase()));
+  const versions = new Map(Object.entries(config.versions || {}).map(([k, v]) => [k.toUpperCase(), String(v)]));
+  const digiCalls = new Set((config.digi || []).map((c) => c.toUpperCase()));
+  const versionOf = (st) => versions.get(st.call) || 'VardeFM mock-net';
+  // VardeFM 0.3.2 and later take CONNECT … VIA (x.y.z as numbers; a suffix is ignored).
+  const hasVia = (st) => {
+    const m = /(\d+)\.(\d+)\.(\d+)/.exec(versionOf(st));
+    if (!m) return false;
+    const [x, y, z] = m.slice(1, 4).map(Number);
+    return x > 0 || y > 3 || (y === 3 && z >= 2);
+  };
+  const CALL_RE = /^[A-Z0-9]{3,7}(-\d{1,2})?$/i;
   let unprotoSnOrder = 'after';
   const snrOf = (a, b) => (snr.has(pairKey(a.call, b.call)) ? snr.get(pairKey(a.call, b.call)) : defaultSnr);
   const fmtDb = (v) => { const r = Math.round(v * 10) / 10; return (r === 0 ? 0 : r).toFixed(1); };
@@ -123,6 +149,7 @@ function startMockNet(config = DEFAULT_CONFIG, { quiet = false } = {}) {
       busy: 0,         // links heard (not ours)
       chat: false, unprotoSn: false, // CHAT ON / UNPROTO SN ON
       rxAt: 0,         // data last delivered to this station (SN reports)
+      digi: digiCalls.has(call.toUpperCase()), // repeats routed sessions (`vardefm modem --digi`)
       uQueue: [], uBytes: 0, uFirstAt: 0, uLastAt: 0, airUntil: 0, clearSince: null, clearWant: 0, // Unproto (KISS)
     };
     stations.set(st.call, st);
@@ -141,10 +168,21 @@ function startMockNet(config = DEFAULT_CONFIG, { quiet = false } = {}) {
   }
 
   // ---------------------------------------------------------------- links --
-  // link = { a, b, pipes: Map(sender → { to, queue: [Buffer], queued }), ending }
+  // link = { a, b, route: [digi stations, from a], pipes: Map(sender → { to, queue: [Buffer], queued }), ending }
+
+  // Stations on the air for a link: its ends and its digipeaters.
+  const onPath = (link) => [link.a, ...link.route, link.b];
+  // The station whose signal end `st` hears on its link: the peer, or the nearest digipeater.
+  const lastHop = (st, link) => {
+    if (!link.route.length) return link.a === st ? link.b : link.a;
+    return link.a === st ? link.route[0] : link.route[link.route.length - 1];
+  };
+  // Every station of [caller, …digis, called] hears the next one.
+  const pathHears = (path) => path.every((s, i) => i === 0 || canHear(path[i - 1], s));
 
   function hearersOf(link) {
-    return [...stations.values()].filter((s) => s !== link.a && s !== link.b && (canHear(s, link.a) || canHear(s, link.b)));
+    const path = onPath(link);
+    return [...stations.values()].filter((s) => s !== link.a && s !== link.b && path.some((p) => canHear(s, p)));
   }
 
   function setBusy(link, on) {
@@ -156,18 +194,19 @@ function startMockNet(config = DEFAULT_CONFIG, { quiet = false } = {}) {
     }
   }
 
-  function linkUp(a, b) {
-    const link = { a, b, pipes: new Map([[a, { to: b, queue: [], queued: 0 }], [b, { to: a, queue: [], queued: 0 }]]), ending: false };
+  function linkUp(a, b, route = []) {
+    const link = { a, b, route, pipes: new Map([[a, { to: b, queue: [], queued: 0 }], [b, { to: a, queue: [], queued: 0 }]]), ending: false };
     a.link = link;
     b.link = link;
-    const line = `CONNECTED ${a.mycall || a.call} ${b.mycall || b.call} NARROW`;
+    const line = `CONNECTED ${a.mycall || a.call} ${b.mycall || b.call} NARROW`; // no path at either end, as VardeFM
     cmdOut(a, line);
     cmdOut(b, line);
-    // The connect request / answer bursts: one (control-burst) reading each way.
-    for (const [x, y] of [[a, b], [b, a]]) if (x.chat) cmdOut(x, `SN ${fmtDb(snrOf(x, y) - SNR_POLL_DROP)}`);
+    // The connect request / answer bursts: one (control-burst) reading each way, of the last hop.
+    for (const x of [a, b]) if (x.chat) cmdOut(x, `SN ${fmtDb(snrOf(x, lastHop(x, link)) - SNR_POLL_DROP)}`);
     setBusy(link, true);
-    events.emit('connected', { from: a.call, to: b.call });
-    out(`LINK    ${a.call} <-> ${b.call} up`);
+    const via = route.map((d) => d.call);
+    events.emit('connected', { from: a.call, to: b.call, via });
+    out(`LINK    ${a.call} <-> ${b.call}${via.length ? ` via ${via.join(',')}` : ''} up`);
   }
 
   function linkDown(link, why) {
@@ -185,10 +224,11 @@ function startMockNet(config = DEFAULT_CONFIG, { quiet = false } = {}) {
 
   // Data flows at `rate` bytes/s per direction; the sender gets BUFFER reports.
   const pump = setInterval(() => {
-    const budget = Math.max(1, Math.round((rate * TICK_MS) / 1000));
     for (const st of stations.values()) {
       const link = st.link;
       if (!link || link.a !== st) continue; // each link once
+      // Each digipeater sends every burst again: 1 / (1 + hops) of the rate.
+      const budget = Math.max(1, Math.round((rate * TICK_MS) / 1000 / (1 + link.route.length)));
       for (const [sender, p] of link.pipes) {
         if (!p.queued) continue;
         let left = budget;
@@ -221,8 +261,7 @@ function startMockNet(config = DEFAULT_CONFIG, { quiet = false } = {}) {
     const now = Date.now();
     for (const st of stations.values()) {
       if (!st.link || !st.chat) continue;
-      const peer = st.link.a === st ? st.link.b : st.link.a;
-      const db = snrOf(st, peer);
+      const db = snrOf(st, lastHop(st, st.link)); // routed: the last hop, as VardeFM reports it
       if (now - st.rxAt < 1000) cmdOut(st, `SN ${fmtDb(db)}`);
       else if (snTicks % 3 === 0) cmdOut(st, `SN ${fmtDb(db - SNR_POLL_DROP)}`);
     }
@@ -256,7 +295,7 @@ function startMockNet(config = DEFAULT_CONFIG, { quiet = false } = {}) {
     out(`${st.call.padEnd(7)} >`, line);
     const [word, ...rest] = line.split(/\s+/);
     switch (word.toUpperCase()) {
-      case 'VERSION': cmdOut(st, 'OK'); return cmdOut(st, 'VERSION VardeFM mock-net');
+      case 'VERSION': cmdOut(st, 'OK'); return cmdOut(st, `VERSION ${versionOf(st)}`);
       case 'MYCALL':
         st.mycall = (rest[0] || '').toUpperCase();
         if (st.mycall !== st.call) out(`NOTE    station ${st.call} says MYCALL ${st.mycall}`);
@@ -268,24 +307,32 @@ function startMockNet(config = DEFAULT_CONFIG, { quiet = false } = {}) {
         return cmdOut(st, 'OK');
       }
       case 'CONNECT': {
-        if (rest.some((t) => t.toUpperCase() === 'VIA')) return cmdOut(st, 'WRONG');
+        const viaAt = rest.findIndex((t) => t.toUpperCase() === 'VIA');
+        const vias = viaAt === -1 ? [] : rest.slice(viaAt + 1);
+        // VardeFM 0.3.2: CONNECT <me> <call> VIA <d1> [<d2>]; older builds answer WRONG to any VIA.
+        if (viaAt !== -1 && (!hasVia(st) || viaAt !== 2 || vias.length < 1 || vias.length > 2)) return cmdOut(st, 'WRONG');
+        if (viaAt !== -1 && ![rest[0], rest[1], ...vias].every((c) => CALL_RE.test(c))) return cmdOut(st, 'WRONG');
         if (st.link || st.calling || rest.length < 2) return cmdOut(st, 'WRONG');
         cmdOut(st, 'OK');
         const target = byCall(rest[1]);
-        events.emit('call', { from: st.call, to: target ? target.call : rest[1].toUpperCase() });
-        const answer = () => target && target.cmd && target.listen && canHear(st, target) && !target.link && !target.calling;
+        const digis = vias.map((v) => byCall(v));
+        const hops = vias.length;
+        const viaCalls = vias.map((v) => v.toUpperCase());
+        events.emit('call', { from: st.call, to: target ? target.call : rest[1].toUpperCase(), via: viaCalls });
+        const answer = () => target && target.cmd && target.listen && !target.link && !target.calling
+          && digis.every((d) => d && d.digi && d !== st && d !== target) && pathHears([st, ...digis, target]);
         const timer = setTimeout(() => {
           if (st.calling !== call) return;
-          if (answer()) { st.calling = null; linkUp(st, target); return; }
+          if (answer()) { st.calling = null; linkUp(st, target, digis); return; }
           call.timer = setTimeout(() => {
             if (st.calling !== call) return;
             st.calling = null;
-            out(`CALL    ${st.call} -> ${rest[1]}: no answer`);
-            events.emit('nocall', { from: st.call, to: rest[1].toUpperCase() });
+            out(`CALL    ${st.call} -> ${rest[1]}${hops ? ` via ${viaCalls.join(',')}` : ''}: no answer`);
+            events.emit('nocall', { from: st.call, to: rest[1].toUpperCase(), via: viaCalls });
             cmdOut(st, 'DISCONNECTED');
-          }, CALL_FAIL_MS - CONNECT_DELAY_MS);
-        }, CONNECT_DELAY_MS);
-        const call = { to: rest[1], timer };
+          }, (CALL_FAIL_MS - CONNECT_DELAY_MS) * (1 + hops));
+        }, CONNECT_DELAY_MS * (1 + hops));
+        const call = { to: rest[1], via: viaCalls, timer };
         st.calling = call;
         return undefined;
       }
@@ -558,9 +605,13 @@ function startMockNet(config = DEFAULT_CONFIG, { quiet = false } = {}) {
     if (!A || !B) throw new Error(`unknown station ${!A ? a : b}`);
     if (up) hear.add(pairKey(A.call, B.call)); else hear.delete(pairKey(A.call, B.call));
     out(`HEAR    ${A.call} <-> ${B.call} ${up ? 'restored' : 'cut'}`);
-    if (!up && A.link && (A.link.b === B || A.link.a === B)) {
-      const link = A.link;
-      setTimeout(() => { if (A.link === link) linkDown(link, 'path cut'); }, 1000);
+    // Any link with A and B next to each other on its path (ends or digipeaters).
+    for (const st of up ? [] : [...stations.values()]) {
+      const link = st.link;
+      if (!link || link.a !== st) continue;
+      const path = onPath(link);
+      if (!path.some((s, i) => i > 0 && ((path[i - 1] === A && s === B) || (path[i - 1] === B && s === A)))) continue;
+      setTimeout(() => { if (link.a.link === link) linkDown(link, 'path cut'); }, 1000);
     }
   }
 
@@ -585,6 +636,7 @@ function startMockNet(config = DEFAULT_CONFIG, { quiet = false } = {}) {
       stations: [...stations.values()].map((s) => ({
         call: s.call, port: s.port, mycall: s.mycall, online: !!s.cmd, listen: s.listen, busy: s.busy > 0,
         link: s.link ? (s.link.a === s ? s.link.b.call : s.link.a.call) : null, calling: s.calling ? s.calling.to : null,
+        via: s.link ? s.link.route.map((d) => d.call) : [], digi: s.digi, version: versionOf(s),
         kissClients: s.kiss.size, unprotoQueued: s.uQueue.length,
       })),
       hear: [...hear].map((k) => k.split('|')),

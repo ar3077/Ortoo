@@ -91,7 +91,7 @@ function statusText() {
 // Connected modem's capabilities (server: MODEM_CAPS). Until it is known,
 // assume everything is available; most controls are disabled offline anyway.
 function caps() {
-  return (state.modem && state.modem.caps) || { kiss: true, listenCq: true, cqframe: true, via: true, ackInSession: false };
+  return (state.modem && state.modem.caps) || { kiss: true, listenCq: true, cqframe: true, via: true, nativeVia: true, ackInSession: false };
 }
 function modemLabel() {
   return state.modem ? state.modem.name : 'this modem';
@@ -110,11 +110,11 @@ function storeForward() {
   return !c.via && !!c.ackInSession;
 }
 
-// Via 1 / Via 2 (Broadcast and Connect dialogs) follow caps().via: disabled
-// and cleared on a modem without Via (VardeFM), enabled while no modem has
-// been detected yet. On VardeFM files are relayed with Send File → Via, and
-// the Broadcast Vias (digipeaters for Broadcast and CQ) work while its KISS
-// port is up.
+// Via 1 / Via 2: Broadcast's follow caps().via (or VardeFM's KISS port, where
+// they are digipeaters for Broadcast and CQ); Connect's follow
+// caps().nativeVia (VARA FM, VardeFM 0.3.2+). Disabled and cleared where
+// there is no Via, enabled while no modem has been detected yet. On VardeFM
+// files are relayed with Send File → Via either way.
 function broadcastViaOk() {
   const c = caps();
   return c.via || (c.kiss === 'probe' && state.kiss === 'online');
@@ -123,7 +123,7 @@ function applyViaCaps() {
   const c = caps();
   const bcWhy = c.kiss === 'probe' ? noKissNote(c) : notAvailable();
   const fields = [['bc-via1', bcWhy, broadcastViaOk()], ['bc-via2', bcWhy, broadcastViaOk()],
-    ['via1', connectViaNote(), c.via], ['via2', connectViaNote(), c.via]];
+    ['via1', connectViaNote(), !!c.nativeVia], ['via2', connectViaNote(), !!c.nativeVia]];
   for (const [id, why, ok] of fields) {
     const input = $(id);
     input.disabled = !ok;
@@ -134,8 +134,15 @@ function applyViaCaps() {
     input.title = input.closest('label').title = ok ? '' : why;
   }
 }
+// Must match VARDEFM_NATIVE_VIA in server.js.
+const VARDEFM_NATIVE_VIA = '0.3.2';
 function connectViaNote() {
-  return `Not available on ${modemLabel()}${storeForward() ? ': to relay a file, use Send File → Via' : ''}`;
+  const m = state.modem;
+  const relay = storeForward() ? '. To relay a file, use Send File → Via' : '';
+  if (m && m.name === 'VardeFM') {
+    return `Needs VardeFM ${VARDEFM_NATIVE_VIA}+${m.version ? ` (this is ${m.version})` : ''}${relay}`;
+  }
+  return `Not available on ${modemLabel()}${relay ? `: ${relay.slice(2)}` : ''}`;
 }
 
 // S/N colours: green >= 10 dB, amber 5-10, red < 5, grey when unknown.
@@ -644,7 +651,7 @@ $('recent-path').addEventListener('change', () => {
 // A Recent path or Heard entry with a Via fills the fields only where Via
 // exists (applyViaCaps() has disabled them otherwise).
 function setConnectVias(via1, via2) {
-  const ok = caps().via;
+  const ok = !!caps().nativeVia;
   $('via1').value = ok ? via1 : '';
   $('via2').value = ok ? via2 : '';
 }

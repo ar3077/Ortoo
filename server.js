@@ -90,8 +90,14 @@ try {
 // Settings → Modem. "auto" detects the modem from its VERSION reply at connect.
 const MODEM_CHOICES = ['auto', 'VARA FM', 'VardeFM'];
 // What each modem's host interface supports. VardeFM answers WRONG to
-// LISTEN CQ and CONNECT … VIA and doesn't implement CQFRAME. Stock VardeFM has
-// no KISS port; the unproto-kiss fork has one (unconnected "Unproto" bursts).
+// LISTEN CQ and doesn't implement CQFRAME; before 0.3.2 it also answers WRONG
+// to CONNECT … VIA. Stock VardeFM has no KISS port; the unproto-kiss fork has
+// one (unconnected "Unproto" bursts).
+// via: VARA FM-style digipeating of everything (CQFRAME and Broadcast Vias
+// included); false means files are relayed store-and-forward (storeForward()).
+// nativeVia: the Connect dialog's CONNECT … VIA works. VARA FM always;
+// VardeFM from 0.3.2 (finishDetection(), from the VERSION reply), whose
+// middle stations run `vardefm modem --digi`. Unproto is never digipeated.
 // kiss: true = the modem has a KISS port; 'probe' = try to connect quietly,
 // and CQ / unconnected Broadcast are available only while it answers.
 // ackInSession: received files are confirmed over the ARQ link itself
@@ -100,9 +106,16 @@ const MODEM_CHOICES = ['auto', 'VARA FM', 'VardeFM'];
 // snr: the modem reports S/N after CHAT ON ("SN <dB>") and UNPROTO SN ON
 // ("UNPROTO SN <dB> <crc> …"); see "S/N reports". Never sent to VARA FM.
 const MODEM_CAPS = {
-  'VARA FM': { kiss: true, listenCq: true, cqframe: true, via: true, ackInSession: false, snr: false },
-  VardeFM: { kiss: 'probe', listenCq: false, cqframe: false, via: false, ackInSession: true, snr: true },
+  'VARA FM': { kiss: true, listenCq: true, cqframe: true, via: true, nativeVia: true, ackInSession: false, snr: false },
+  VardeFM: { kiss: 'probe', listenCq: false, cqframe: false, via: false, nativeVia: false, ackInSession: true, snr: true },
 };
+// First VardeFM with CONNECT … VIA. Only x.y.z is compared, as numbers: semver
+// would sort "0.3.2-ortoo.1" below 0.3.2, and the fork has all of 0.3.2.
+const VARDEFM_NATIVE_VIA = [0, 3, 2];
+function versionAtLeast(v, min) {
+  for (let i = 0; i < 3; i++) if (v[i] !== min[i]) return v[i] > min[i];
+  return true;
+}
 // In-session confirmation (VardeFM): how long a sender waits for the
 // receiver's \x01ACK/\x01NACK after the file has left the modem buffer, and how
 // long a receiver with auto-disconnect on waits after its ACK before
@@ -203,6 +216,7 @@ const state = {
   mycall: settings.callsign,
   session: 'idle',        // idle | connecting | connected | disconnecting
   peer: null,
+  route: [],              // digipeaters of the current session, from us ([] = direct); cleared when idle
   ptt: false,
   busy: false,
   buffer: 0,
@@ -252,6 +266,7 @@ function broadcast(event, data) {
 
 function setState(patch) {
   Object.assign(state, patch);
+  if (patch.session === 'idle' && !('route' in patch)) state.route = []; // a session's path ends with it
   broadcast('state', state);
 }
 
@@ -635,10 +650,15 @@ function onLinkUp(host, cmdPort) {
   }, DETECT_TIMEOUT_MS);
 }
 
-// "VERSION VardeFM 0.3.1" / "VERSION VARA FM v4.4.0" → { name, label }; null if unrecognised.
+// "VERSION VardeFM 0.3.1" / "VERSION VARA FM v4.4.0" → { name, label, version };
+// null if unrecognised. version: VardeFM's numeric x.y.z ("0.3.2" from
+// "0.3.2-ortoo.1"), or null when it has none (e.g. "VardeFM mock-net").
 function classifyVersion(line) {
   const label = line.replace(/^VERSION\s+/i, '').trim();
-  if (/^VardeFM\b/i.test(label)) return { name: 'VardeFM', label };
+  if (/^VardeFM\b/i.test(label)) {
+    const m = /^VardeFM\s+v?(\d+)\.(\d+)\.(\d+)/i.exec(label);
+    return { name: 'VardeFM', label, version: m ? m.slice(1, 4).map(Number).join('.') : null };
+  }
   if (/^VARA\b/i.test(label)) return { name: 'VARA FM', label };
   return null;
 }
@@ -652,14 +672,18 @@ function finishDetection(found) {
   let modem;
   if (settings.modem !== 'auto') {
     // Manual choice in Settings wins; the reply is only logged.
-    modem = { name: settings.modem, label: found && found.name === settings.modem ? found.label : settings.modem, how: 'manual' };
+    const same = found && found.name === settings.modem;
+    modem = { name: settings.modem, label: same ? found.label : settings.modem, version: same ? found.version || null : null, how: 'manual' };
     debug(`modem: ${settings.modem} chosen in Settings (VERSION reply: ${found ? found.label : 'none'})`);
   } else if (found) {
     modem = { ...found, how: 'detected' };
   } else {
     modem = { name: 'VARA FM', label: 'VARA FM', how: 'assumed' };
   }
+  if (modem.version === undefined) modem.version = null;
   modem.caps = { ...MODEM_CAPS[modem.name] };
+  // VardeFM: CONNECT … VIA from 0.3.2 on. Never probed with a CONNECT.
+  if (modem.name === 'VardeFM') modem.caps.nativeVia = !!modem.version && versionAtLeast(modem.version.split('.').map(Number), VARDEFM_NATIVE_VIA);
   debug(`modem: ${modem.name} (${modem.how}) "${modem.label}", capabilities ${JSON.stringify(modem.caps)}`);
   // Remember what answered VERSION, for the wording of errors while it's down.
   if (found && found.name !== settings.lastModem) {
@@ -785,8 +809,20 @@ function handleVaraLine(line) {
       }
       if (/^CONNECT /i.test(lastCmd) && state.session === 'connecting') {
         // Don't stay stuck on "connecting": no CONNECTED/DISCONNECTED will follow.
-        endCall();
+        const c = endCall();
         ownTxPending = false;
+        if (c && c.vias.length && modemName() === 'VardeFM') {
+          // Our own checks (call signs, at most 2 Vias, idle) passed, so this
+          // VardeFM can't connect via other stations whatever its VERSION said:
+          // the Via fields are off until the modem connects again.
+          state.modem.caps = { ...state.modem.caps, nativeVia: false };
+          debug(`connect: WRONG to "${lastCmd}"; nativeVia off until the modem reconnects`);
+          setState({ session: 'idle', peer: null, modem: state.modem });
+          addLog('sys', `${modemName()} rejected the call to ${c.target} via ${c.vias.join(', ')}. `
+            + `Check the Via call signs (Via needs VardeFM ${VARDEFM_NATIVE_VIA.join('.')}+). Connect via other stations is off until the modem reconnects.`,
+          { tone: 'fail' });
+          break;
+        }
         setState({ session: 'idle', peer: null });
         addLog('sys', 'Modem rejected the connect request');
         if (relayJob && relayJob.phase === 'calling') relayFail('the modem rejected the call');
@@ -974,13 +1010,25 @@ function onConnected(tokens) {
   pendingFwd = null;
   abortTransfers('new link', { sendNack: false });
 
-  setState({ session: 'connected', peer, buffer: 0 });
+  // VardeFM's CONNECTED never names the path (vardefm-tnc station.rs), so a
+  // routed call we placed takes it from the Connect dialog's Vias.
+  const asked = outgoing && pendingConnect && sameCall(pendingConnect.target, peer) ? pendingConnect : null;
+  const routedVarde = !modemCaps().via && !digis.length && !!asked && asked.vias.length > 0;
+  const route = routedVarde ? asked.vias.map(upperCall) : (outgoing ? digis : [...digis].reverse());
+  setState({ session: 'connected', peer, buffer: 0, route });
   startSnrSession(peer, { outgoing });
   // Outgoing: the digis are the path we called through, already usable to call
   // back. Incoming: they are the caller's path to us, so the return path is reversed.
-  if (peer !== 'UNKNOWN') recordHeard(peer, outgoing ? digis : [...digis].reverse(), null);
-  if (outgoing && pendingConnect && sameCall(pendingConnect.target, peer)) rememberPath(pendingConnect);
+  // A VardeFM routed peer was not heard here at all (only the digipeater was).
+  if (peer !== 'UNKNOWN' && !routedVarde) recordHeard(peer, outgoing ? digis : [...digis].reverse(), null);
+  if (asked) rememberPath(asked);
   pendingConnect = null;
+  if (routedVarde) {
+    addLog('sys', `Connected to ${peer} via ${route.join(', ')}${bw ? ` (${bw})` : ''}`);
+    debug(`link up: outgoing peer=${peer} calls=[${calls}] route=[${route}] (from CONNECT … VIA; VardeFM doesn't echo it) bw=${bw}`);
+    relayOnConnected(peer);
+    return;
+  }
   const extra = [digis.length ? `via ${digis.join(' ')}` : '', bw ? `(${bw})` : ''].filter(Boolean).join(' ');
   const via = digis.length ? ` via ${digis.join(' ')}` : ''; // bandwidth goes to the debug log only
   addLog('sys', outgoing
@@ -1903,18 +1951,30 @@ const MAX_VIAS = 2;
 //
 // A call is CONNECT sent, CONNECTED not yet seen. It ends connected
 // (onConnected), or not: the modem's DISCONNECTED (finishDrain), WRONG,
-// Stop (ABORT), Cancel, or CALL_TIMEOUT_MS. VARA FM keeps its own call timing
+// Stop (ABORT), Cancel, or callTimeoutMs(). VARA FM keeps its own call timing
 // (no ABORT from us), so its traffic on the wire is unchanged.
-const CALL_TIMEOUT_MS = 20000;
+//
+// VardeFM gives up by itself (DISCONNECTED) after 5 ConnectReqs
+// (vardefm-link LinkConfig::connect_attempts). Each one is a connect burst
+// (level 0, one codeword: 1.896 s in narrow mode with the default 0.15 s
+// txdelay; 0.852 s wide), then txtail 0.05 s, then a wait of
+//   1.2 s + hops · (2 · burst + 2 · 0.2 s + hop margin 0.5 s)
+// plus a random 0-0.5 s (lib.rs tx_done / relay_s). Narrow, at most:
+//   direct 5 · 3.646 s = 18.2 s; +4.692 s per attempt per hop: 41.7 s, 65.2 s.
+// Our ABORT comes 5 s after that, so the modem's own DISCONNECTED always
+// comes first: 24 / 47 / 71 s. (A larger --hop-margin or --txdelay, or a
+// channel busy when a ConnectReq is due, makes the modem's window longer.)
+const CALL_WINDOW_S = { base: 5 * (1.896 + 0.05 + 1.2 + 0.5), perHop: 5 * (2 * 1.896 + 2 * 0.2 + 0.5) };
+const callTimeoutMs = (hops = 0) => Math.ceil(CALL_WINDOW_S.base + CALL_WINDOW_S.perHop * hops + 5) * 1000;
 const ABORT_SETTLE_MS = 2000; // the modem's DISCONNECTED for an aborted call arrives just after
-let call = null;   // { target, startedAt, clearSeen, timer }
+let call = null;   // { target, vias, startedAt, clearSeen, timer, timeoutMs }
 let lastBusyAt = 0; // last BUSY ON/OFF report: the channel was busy then
 let abortedAt = 0;
 
-function startCall(target) {
+function startCall(target, vias = []) {
   endCall(); // the caller sets pendingConnect afterwards (Connect dialog only)
-  call = { target, startedAt: Date.now(), clearSeen: !state.busy, timer: null };
-  if (!modemCaps().via) call.timer = setTimeout(callTimedOut, CALL_TIMEOUT_MS); // VardeFM
+  call = { target, vias: [...vias], startedAt: Date.now(), clearSeen: !state.busy, timer: null, timeoutMs: callTimeoutMs(vias.length) };
+  if (!modemCaps().via) call.timer = setTimeout(callTimedOut, call.timeoutMs); // VardeFM
 }
 // Clears the call and the Connect dialog's path, so neither outlives it.
 function endCall() {
@@ -1932,9 +1992,16 @@ function abortCall() {
   setState({ session: 'idle', peer: null });
   return endCall();
 }
-const callFailText = (c) => (c.clearSeen
-  ? `No answer from ${c.target} (busy, out of range, or not listening)`
-  : `Channel busy, call to ${c.target} cancelled`);
+const viaText = (vias) => vias.join(', ');
+const callFailText = (c) => {
+  const vias = c.vias || [];
+  if (!c.clearSeen) return `Channel busy, call to ${c.target}${vias.length ? ` via ${viaText(vias)}` : ''} cancelled`;
+  if (!vias.length) return `No answer from ${c.target} (busy, out of range, or not listening)`;
+  // A Via call: the far station, or a middle one whose modem isn't a digipeater.
+  const all = [c.target, ...vias];
+  const modems = vias.length > 1 ? 'their modems aren\'t' : 'its modem isn\'t';
+  return `No answer from ${c.target} via ${viaText(vias)} (${all.slice(0, -1).join(', ')} or ${all[all.length - 1]} not reachable, or ${modems} running --digi)`;
+};
 // One line for a call that did not connect; the queue's line also says what happens next.
 function callFailed(c) {
   const text = callFailText(c);
@@ -1944,7 +2011,7 @@ function callFailed(c) {
 }
 function callTimedOut() {
   if (!call || state.session !== 'connecting') return;
-  debug(`call to ${call.target}: no CONNECTED within ${CALL_TIMEOUT_MS / 1000} s; ABORT`);
+  debug(`call to ${call.target}${call.vias.length ? ` via ${call.vias.join(' ')}` : ''}: no CONNECTED within ${call.timeoutMs / 1000} s; ABORT`);
   callFailed(abortCall());
 }
 
@@ -2226,7 +2293,7 @@ function callForRelay(item) {
   pendingConnect = null;
   if (!varaSend(`CONNECT ${settings.callsign} ${item.nextHop}`)) { relayFail('modem not connected'); return; }
   setState({ session: 'connecting', peer: item.nextHop });
-  startCall(item.nextHop); // CALL_TIMEOUT_MS, then ABORT and callFailed()
+  startCall(item.nextHop); // callTimeoutMs(0), then ABORT and callFailed()
 }
 
 function relayOnConnected(peer) {
@@ -3158,12 +3225,15 @@ const routes = {
     if (state.vara !== 'online') return sendJson(res, 409, { error: 'Modem not connected' });
     if (state.session !== 'idle') return sendJson(res, 409, { error: 'Already in a session' });
     const vias = [via1, via2].map((v) => String(v || '').trim().toUpperCase()).filter((v) => CALLSIGN_RE.test(v));
-    // No CONNECT … VIA on this modem (VardeFM). The dialog disables the fields;
-    // this catches an older page (stale browser tab) that still sends one.
-    if (vias.length && !modemCaps().via) {
-      const why = `Not calling ${target} via ${vias.join(', ')}: ${modemName()} can't connect via other stations.`
+    // No CONNECT … VIA on this modem (VardeFM before 0.3.2). The dialog disables
+    // the fields; this catches an older page (stale browser tab) that still sends one.
+    if (vias.length && !modemCaps().nativeVia) {
+      const m = state.modem;
+      const which = m && m.name === 'VardeFM' && m.version ? `VardeFM ${m.version}` : modemName();
+      const needs = m && m.name === 'VardeFM' ? ` (needs VardeFM ${VARDEFM_NATIVE_VIA.join('.')}+)` : '';
+      const why = `Not calling ${target} via ${vias.join(', ')}: ${which} can't connect via other stations${needs}.`
         + `${storeForward() ? ' To relay a file, use Send File → Via; for chat, connect directly.' : ''}`;
-      debug(`connect: refused, Via ${vias.join(' ')} on ${modemName()} (no Via support); no CONNECT sent`);
+      debug(`connect: refused, Via ${vias.join(' ')} on ${which} (no Via support); no CONNECT sent`);
       addLog('sys', why, { tone: 'fail' });
       return sendJson(res, 409, { error: why });
     }
@@ -3171,7 +3241,7 @@ const routes = {
       ? `CONNECT ${settings.callsign} ${target} VIA ${vias.join(' ')}`
       : `CONNECT ${settings.callsign} ${target}`);
     setState({ session: 'connecting', peer: target });
-    startCall(target);
+    startCall(target, vias);
     pendingConnect = { target, vias }; // remembered only if this link comes up (onConnected)
     addLog('sys', `Calling ${target}${vias.length ? ` via ${vias.join(', ')}` : ''}…`);
     sendJson(res, 200, { ok: true });

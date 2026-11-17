@@ -15,6 +15,7 @@ Plain Node, no dependencies. None of these touch your own `settings.json`.
 | `sendfile-ui-test.js` | Send File's Recent stations and Heard's "Send file…" in Ortoo's page (headless Edge, CDP 9211): mock-net N3LO / W6ABC / W6DEF (8770 / 8780 / 8740, HTTP 3201 / 3202 / 3204) and a fake VARA FM (8790, HTTP 3203). Connect → Recent unchanged; Send File → Recent lists delivered Send Files first (direct, and relayed via W6ABC once the receipt is back; filling To and Vias), never a failed or cancelled one, then Connect's stations (To only); a Heard row click still opening Connect, "Send file…" filling To and the file arriving; on VARA FM no To / Recent / "Send file…" |
 | `callsign-case-test.js` | Call signs in CAPS: mock-net N3LO / W6ABC (8900 / 8910, HTTP 3221 / 3222) plus K9RAW (8920), a raw client of the mock that sends lower-case FWD / DLV messages and KISS frames. A settings.json with a lower-case callsign and k1abc / K1ABC twins in recentPaths, recentSendTo, ortooPeers and Broadcast Vias (CAPS, one each after load; CAPS on disk once saved); lower case through the API (Settings, Connect, Send File, own call / twin Vias refused); lower-case received data matched regardless of case (relay "next Via is me", destination, receipt, Heard, CQ / ALL / our call); in headless Edge (CDP 9231) every `data-callsign` field and Check-In / Check-Out From: typing, a real Ctrl+V paste and ß in CAPS with the cursor / selection kept, free text left alone |
 | `forms-test.js` | Forms viewer and the Check-In / Check-Out forms: every sample in `test-files/forms` opened in Ortoo's viewer (headless Edge), hostile values, a V01 file, and the forms on their own (date picker, MGRS / grid, what3words, JSON and CSV save / load round trips, no network) |
+| `via-test.js` | Connect via other stations on VardeFM 0.3.2+ (`CONNECT … VIA`, middle stations running `vardefm modem --digi`): mock-net N3LO / N3LO-7 (digi) / N3LO-5 / W6DIG (digi) / K2OLD (0.3.1) / W6NOD / W6REL / K7MOK (9400-9470, HTTP 3261-3265), fake VardeFM modems (9500-9540, HTTP 3266-3270) and a fake VARA FM (9550, HTTP 3271 / 3272). nativeVia from VERSION (x.y.z as numbers, Auto and manual), the CONNECT text, a routed link both ways ("Connected to N3LO-5 via N3LO-7", Recent, no heard credit), ABORT at 24 / 47 / 71 s for 0 / 1 / 2 Vias, WRONG and no-answer wording, older VardeFM refused and disabled in the page (headless Edge, CDP 9251), store-and-forward unchanged on 0.3.2, and VARA FM byte for byte against the server.js from before this feature |
 
 No test server is ever pointed at KISS port 8100, where the real modem's
 KISS port may be: a test server connected there could transmit.
@@ -46,8 +47,16 @@ e.g. `"W6ABC~2": 8440`, and its Ortoo uses callsign W6ABC.
 
 The mock behaves like VardeFM:
 
-- It answers `VERSION` with `VERSION VardeFM mock-net`.
-- It answers `WRONG` to `CONNECT … VIA`, `LISTEN CQ` and `CQFRAME`.
+- It answers `VERSION` with `VERSION VardeFM mock-net`, or the station's entry in
+  `versions` (`{"N3LO": "VardeFM 0.3.2-ortoo.1"}`).
+- It answers `WRONG` to `LISTEN CQ` and `CQFRAME`, and to `CONNECT … VIA` on a
+  station older than 0.3.2 (x.y.z as numbers; `mock-net` counts as older).
+- `CONNECT <me> <call> VIA <d1> [<d2>]` (0.3.2+) goes through the stations listed in
+  `digi` (like `vardefm modem --digi`, no command client needed), each hop hearing the
+  next. `CONNECTED` names no path, at either end, as VardeFM. The routed link runs at
+  rate / (1 + hops), `SN` is the last hop's, `BUSY` reaches everyone who hears any
+  station on the path, and cutting any hop drops it. A failed one takes
+  2.5 s × (1 + hops). Digi stations never repeat KISS frames.
 - A call connects only if the target is listening, can hear the caller and is
   free. Otherwise the caller gets `DISCONNECTED` after 2.5 s.
 - Data flows at 4000 B/s (`--rate`), with `BUFFER` reports to the sender.
