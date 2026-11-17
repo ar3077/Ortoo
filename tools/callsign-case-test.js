@@ -339,7 +339,7 @@ let mock; let edge; let raw;
       await waitFor(() => online(N3LO), 15000, 'N3LO back online');
 
       r = await sendFile(N3LO, { name: 'own.txt', data: Buffer.from('x'), to: 'n3lo' });
-      check(r.status === 400 && /own callsign/.test(r.json.error), `Send File To "n3lo" (our own call) refused: ${r.status} ${r.json && r.json.error}`);
+      check(r.status === 400 && r.json.error === "That's your own call sign (N3LO).", `Send File To "n3lo" (our own call) refused: ${r.status} ${r.json && r.json.error}`);
       r = await sendFile(N3LO, { name: 'twin.txt', data: Buffer.from('x'), to: 'W6ABC', via1: 'w6abc' });
       check(r.status === 400 && /different/.test(r.json.error), `To W6ABC via "w6abc" refused as the same station: ${r.status} ${r.json && r.json.error}`);
 

@@ -30,6 +30,8 @@
 //                  ends, Heard's reading credited to the digipeater (repeatedFrom),
 //                  the called side told the path by \x01VIA and its CONNECTED
 //                  credit taken back; also with two digipeaters
+//   own-call       N3LO-5 calling N3LO-5 (with or without Via) / Send File To N3LO-5:
+//                  refused in the page and the API, nothing on the air (VARA FM: vara-same)
 //   relay-032      Send File via an Ortoo relay with every station on 0.3.2:
 //                  delivered with its receipt, no CONNECT … VIA on the air
 //   vara-same      a fake VARA FM gets exactly the same command and data bytes,
@@ -338,7 +340,7 @@ async function run() {
   // Fakes and servers needed by the selected scenarios.
   const need = new Set();
   const use = (names, sts) => { if (names.some(want)) sts.forEach((s) => need.add(s)); };
-  use(['routed', 'no-answer-via', 'older', 'relay-032', 'heard-recent', 'snr-labels'], [N3LO, N5]);
+  use(['routed', 'no-answer-via', 'older', 'relay-032', 'heard-recent', 'snr-labels', 'own-call'], [N3LO, N5]);
   use(['older'], [OLD, MOK]);
   use(['relay-032'], [REL]);
   use(['command-text', 'timeout-hops'], [FV0, FV1, FV2]);
@@ -349,7 +351,7 @@ async function run() {
   if (need.has(FC)) fakes[FC.call] = fakeModem(FC.port, { version: 'VardeFM 0.3.1', via: 'silent' });
   for (const st of need) startOrtoo(st);
   await waitFor(() => [...need].every(online), 30000, 'Ortoo servers online');
-  if (['older', 'heard-recent', 'snr-labels'].some(want)) await startEdge();
+  if (['older', 'heard-recent', 'snr-labels', 'own-call'].some(want)) await startEdge();
 
   await scenario('caps-version', 'nativeVia from the VERSION reply (x.y.z >= 0.3.2, as numbers), Auto and manual VardeFM, no reply', async () => {
     const f = fakes[FC.call];
@@ -631,7 +633,33 @@ async function run() {
     check(b2.length === 1 && /^S\/N with N3LO via W6DIG, N3LO-7 \(last hop\): RX \(I heard W6DIG\) .*; TX \(N3LO heard N3LO-7\) .* dB$/.test(b2[0].text) && lastHop(b2[0].text, 7, 12), `N3LO-5: ${fmtLines(b2)}`);
   });
 
-  await scenario('relay-032','Send File via an Ortoo relay, every station on 0.3.2: delivered with its receipt, no CONNECT … VIA', async () => {
+  await scenario('own-call', 'N3LO-5 calling N3LO-5 (any case, with or without Via) and Send File To N3LO-5: refused at once, in the page and the API, nothing on the air', async () => {
+    const own = "That's your own call sign (N3LO-5).";
+    const s0 = Date.now();
+    for (const body of [{ callsign: 'N3LO-5' }, { callsign: 'n3lo-5', via1: 'N3LO-7' }, { callsign: 'N3LO-5', via1: 'N3LO-7', via2: 'W6DIG' }]) {
+      const r = await api(N5, 'POST', '/api/connect', body);
+      check(r.status === 400 && r.json.error === own, `API Connect ${JSON.stringify(body)} -> ${r.status} "${r.json && r.json.error}"`);
+    }
+    const r = await api(N5, 'POST', '/api/sendfile', Buffer.from('x'), { 'Content-Type': 'application/octet-stream', 'X-Filename': 'own.txt', 'X-To': 'n3lo-5' });
+    check(r.status === 400 && r.json.error === own, `API Send File To "n3lo-5" -> ${r.status} "${r.json && r.json.error}"`);
+    await openPage(N5);
+    const ui = await evalIn(`(async () => { document.querySelectorAll('dialog').forEach((d) => { if (d.open) d.close(); }); openConnect();
+      document.getElementById('target').value = 'n3lo-5'; document.getElementById('via1').value = 'N3LO-7';
+      document.getElementById('form-connect').requestSubmit(); await new Promise((r) => setTimeout(r, 300));
+      const e = document.getElementById('connect-error'); const c = { open: document.getElementById('dlg-connect').open, error: e.hidden ? '' : e.textContent };
+      document.getElementById('dlg-connect').close();
+      openSendFile(); const dt = new DataTransfer(); dt.items.add(new File(['x'], 'own.txt')); const fi = document.getElementById('sf-file'); fi.files = dt.files; fi.dispatchEvent(new Event('change'));
+      document.getElementById('sf-to').value = 'N3LO-5'; document.getElementById('form-sendfile').requestSubmit(); await new Promise((r) => setTimeout(r, 300));
+      const f = document.getElementById('sf-error'); const s = { open: document.getElementById('dlg-sendfile').open, error: f.hidden ? '' : f.textContent };
+      document.getElementById('dlg-sendfile').close(); return { c, s }; })()`);
+    check(ui.c.open && ui.c.error === own, `page Connect to "n3lo-5" via N3LO-7: ${JSON.stringify(ui.c)}`);
+    check(ui.s.open && ui.s.error === own, `page Send File To N3LO-5: ${JSON.stringify(ui.s)}`);
+    await sleep(500);
+    check(!airCalls.some((c) => c.at >= s0 && c.from === 'N3LO-5') && idle(N5), 'nothing on the air from N3LO-5, still idle');
+    check(![...N5.rows.values()].some((e) => e.name === 'own.txt'), 'nothing queued or listed in Deliveries');
+  });
+
+  await scenario('relay-032', 'Send File via an Ortoo relay, every station on 0.3.2: delivered with its receipt, no CONNECT … VIA', async () => {
     const s0 = Date.now();
     const name = 'via-test-relay.txt';
     const r = await api(N3LO, 'POST', '/api/sendfile', Buffer.from('relayed on 0.3.2\n'), {
@@ -704,6 +732,16 @@ async function run() {
         const same = JSON.stringify(a[k]) === JSON.stringify(b[k]);
         check(same, `${k}: ${same ? `identical (${Array.isArray(a[k]) ? `${a[k].length} entries` : `${a[k].length} chars`})` : `differ\n      before: ${JSON.stringify(a[k])}\n      now:    ${JSON.stringify(b[k])}`}`);
       }
+      // Own call on VARA FM: refused the same way, nothing sent (not part of the comparison above).
+      f.reset();
+      startOrtoo(VNEW, SERVER_JS);
+      await waitFor(() => online(VNEW), 20000, 'V0ARA online');
+      await sleep(500);
+      const own = await api(VNEW, 'POST', '/api/connect', { callsign: 'v0ara', via1: 'W6XYZ' });
+      await sleep(500);
+      check(own.status === 400 && own.json.error === "That's your own call sign (V0ARA)." && f.count(/^CONNECT/) === 0,
+        `VARA FM, Connect to "v0ara": ${own.status} "${own.json && own.json.error}", ${f.count(/^CONNECT/)} CONNECT sent`);
+      await stopOrtoo(VNEW);
       check(b.recentModems.length === 2 && b.recentModems.every((m) => m === 'VARA FM'), `Recent entries tagged ${JSON.stringify(b.recentModems)}`);
       check(b.cmd.includes('CONNECT V0ARA K1ABC VIA W6XYZ W6UVW') && b.cmd.filter((l) => l === 'ABORT').length === 1,
         'the Via CONNECT went out, and the only ABORT is the operator\'s Stop');

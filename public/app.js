@@ -142,6 +142,11 @@ function applyViaCaps() {
     ? 'Via: stations whose modem runs vardefm modem --digi (no Ortoo needed there), up to 2, for a live link. To relay a file through Ortoo stations, use Send File → Via.'
     : '';
 }
+// Our own call sign, SSID included (N3LO may call N3LO-5), in any case.
+const myCallsign = () => String(settings.callsign || state.mycall || '').trim().toUpperCase();
+const isOwnCall = (c) => !!myCallsign() && String(c || '').trim().toUpperCase() === myCallsign();
+const ownCallText = () => `That's your own call sign (${myCallsign()}).`;
+
 // Must match VARDEFM_NATIVE_VIA in server.js.
 const VARDEFM_NATIVE_VIA = '0.3.2';
 function connectViaNote() {
@@ -833,6 +838,11 @@ $('form-connect').addEventListener('submit', async (e) => {
   e.preventDefault();
   const callsign = $('target').value.trim().toUpperCase();
   if (!callsign) return $('target').focus();
+  if (isOwnCall(callsign)) { // server.js refuses it too; nothing goes to the modem
+    $('connect-error').textContent = ownCallText();
+    $('connect-error').hidden = false;
+    return $('target').focus();
+  }
   // Disabled fields (no Via on this modem) are empty; the server refuses a Via there anyway.
   const via1 = $('via1').disabled ? '' : $('via1').value.trim().toUpperCase();
   const via2 = $('via2').disabled ? '' : $('via2').value.trim().toUpperCase();
@@ -1120,6 +1130,11 @@ $('form-sendfile').addEventListener('submit', async (e) => {
   e.preventDefault();
   const file = $('sf-file').files[0];
   if (!file) return;
+  if (storeForward() && isOwnCall($('sf-to').value)) {
+    $('sf-error').textContent = ownCallText();
+    $('sf-error').hidden = false;
+    return $('sf-to').focus();
+  }
   $('sf-send').disabled = true;
   try {
     // Under Electron the preload reveals the file's path, so the Deliveries

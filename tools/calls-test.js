@@ -1,5 +1,5 @@
 // calls-test.js — outgoing calls that don't connect, and the store-and-forward
-// queue around them: no-answer / channel-busy messages, the 24 s call timeout (direct; 47 / 71 s via 1 / 2 digis, see via-test.js),
+// queue around them (and our own call sign, refused): no-answer / channel-busy messages, the 24 s call timeout (direct; 47 / 71 s via 1 / 2 digis, see via-test.js),
 // Stop while calling, busy attempts not counted, the 6 h cap, "next try at
 // HH:MM (in N min)", Deliveries → Cancel / Retry now (a Retry-now call with
 // no answer is not counted and keeps the schedule), and the Deliveries header
@@ -213,6 +213,7 @@ const rowOf = (st, name) => [...st.rows.values()].find((e) => e.name === name &&
 const queueItem = async (st, name) => ((await api(st, 'GET', '/api/relay')).json.items || []).find((i) => i.name === name) || null;
 const logsSince = (st, since, re = /./) => st.logs.filter((l) => l.at >= since && re.test(l.text));
 const idle = (st) => st.state && st.state.session === 'idle';
+const online = (st) => !!st.state && st.state.vara === 'online' && !!st.state.modem;
 const fmtLines = (ls) => ls.map((l) => `"${l.text}"`).join(' | ');
 const NEXT_TRY_RE = /next try at \d\d:\d\d \(in (\d+) min\)/;
 
@@ -522,6 +523,36 @@ async function run() {
     check(!airCalls.slice(a0).some((c) => c.from === 'N0CAP'), 'never called (channel busy throughout)');
     check(!(await queueItem(CAP, name)), 'gone from the queue');
     await busyLink(false);
+  });
+
+  await scenario('own-call', 'own call sign: Connect refused at once (any case, with or without Via, SSID counts), and a queued call to what is now our call is not placed', async () => {
+    let s0 = Date.now();
+    for (const body of [{ callsign: 'N0SIL' }, { callsign: 'n0sil', via1: 'W6ABC' }]) {
+      const r = await api(SIL, 'POST', '/api/connect', body);
+      check(r.status === 400 && r.json.error === "That's your own call sign (N0SIL).", `Connect ${JSON.stringify(body)} -> ${r.status} "${r.json && r.json.error}"`);
+    }
+    const r2 = await api(A, 'POST', '/api/connect', { callsign: 'N3LO-5' });
+    check(r2.status === 200, `N3LO calling N3LO-5 (another SSID) is fine -> ${r2.status}`);
+    await api(A, 'POST', '/api/abort', {});
+    await sleep(500);
+    check(fakeSil.count(/^CONNECT/, s0) === 0 && idle(SIL), 'nothing sent to the modem, still idle');
+    // Queued while the channel is busy, then our call sign becomes the To.
+    await sleep(1000);
+    fakeSil.busy(true);
+    await waitFor(() => SIL.state.busy, 3000, 'N0SIL busy');
+    s0 = Date.now();
+    const name = await sendFile(SIL, 'own', 'K0OWN');
+    let r = await api(SIL, 'POST', '/api/settings', { callsign: 'K0OWN' });
+    check(r.status === 200, `callsign -> K0OWN: ${r.status}`);
+    await waitFor(() => online(SIL) && SIL.state.mycall === 'K0OWN', 15000, 'K0OWN online');
+    fakeSil.busy(false);
+    await waitFor(() => ['undeliverable', 'delivered'].includes((rowOf(SIL, name) || {}).status), 15000, 'the queued file to give up');
+    const lines = logsSince(SIL, s0, /own call sign/);
+    check(rowOf(SIL, name).status === 'undeliverable' && lines.length >= 1 && lines.every((l) => l.text.includes("That's your own call sign (K0OWN).")),
+      `row ${rowOf(SIL, name).status} "${rowOf(SIL, name).text}"; ${fmtLines(lines)}`);
+    check(fakeSil.count(/^CONNECT/, s0) === 0, 'no CONNECT to ourselves');
+    r = await api(SIL, 'POST', '/api/settings', { callsign: 'N0SIL' });
+    await waitFor(() => online(SIL) && SIL.state.mycall === 'N0SIL', 15000, 'N0SIL again');
   });
 }
 

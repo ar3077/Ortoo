@@ -2062,6 +2062,8 @@ function relayQueueChanged() {
 }
 
 const myCall = () => settings.callsign.toUpperCase();
+// Connect / Send File To / a queued call naming our own call sign (SSID included).
+const ownCallText = () => `That's your own call sign (${myCall()}).`;
 const clockOf = (ts) => { const d = new Date(ts); return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`; };
 const utcStamp = () => new Date().toISOString().replace(/[-:]/g, '').replace(/\.\d+Z$/, 'Z'); // 20261113T204512Z
 function utcToClock(utc) {
@@ -2315,6 +2317,8 @@ function callForRelay(item) {
   relayLinkOurs = item.nextHop;
   relay.update(item.id, { status: 'sending' });
   relayRow(item, { status: 'calling' });
+  // Queued before our call sign changed to the next hop's: never call ourselves.
+  if (sameCall(item.nextHop, myCall())) { relayLinkOurs = null; relayFail(ownCallText(), { final: true }); return; }
   const which = item.retryAt != null ? ' (retry now)' : item.attempts ? ` (attempt ${item.attempts + 1})` : '';
   addLog('sys', `${relayLabel(item)}: calling ${item.nextHop}${which}…`);
   pendingConnect = null;
@@ -3281,6 +3285,11 @@ const routes = {
     const { callsign, via1, via2 } = await readBody(req);
     const target = String(callsign || '').trim().toUpperCase();
     if (!CALLSIGN_RE.test(target)) return sendJson(res, 400, { error: 'Invalid callsign' });
+    // Our own call, SSID included (N3LO may call N3LO-5): nothing goes to the modem.
+    if (sameCall(target, myCall())) {
+      debug(`connect: refused, ${target} is our own call sign; no CONNECT sent`);
+      return sendJson(res, 400, { error: ownCallText() });
+    }
     if (state.vara !== 'online') return sendJson(res, 409, { error: 'Modem not connected' });
     if (state.session !== 'idle') return sendJson(res, 409, { error: 'Already in a session' });
     const vias = [via1, via2].map((v) => String(v || '').trim().toUpperCase()).filter((v) => CALLSIGN_RE.test(v));
@@ -3505,7 +3514,8 @@ const routes = {
       const bad = vias.find((v) => !CALLSIGN_RE.test(v));
       if (bad) return sendJson(res, 400, { error: `Invalid Via callsign: ${bad}` });
       const hops = [...vias, to];
-      if (hops.some((h) => sameCall(h, myCall()))) return sendJson(res, 400, { error: 'Your own callsign can\'t be To or a Via' });
+      if (sameCall(to, myCall())) return sendJson(res, 400, { error: ownCallText() });
+      if (vias.some((h) => sameCall(h, myCall()))) return sendJson(res, 400, { error: 'Your own callsign can\'t be a Via' });
       if (new Set(hops).size !== hops.length) return sendJson(res, 400, { error: 'To, Via 1 and Via 2 must all be different stations' });
       if (state.session !== 'idle' && !sameCall(state.peer, hops[0])) {
         return sendJson(res, 409, { error: `Linked with ${state.peer}. Disconnect first, or send through ${state.peer} (Via 1).` });
