@@ -265,7 +265,12 @@ function broadcast(event, data) {
 }
 
 function setState(patch) {
+  const sessionEnded = patch.session === 'idle' && state.session !== 'idle';
+  const sessionStarted = !!patch.session && patch.session !== 'idle' && state.session === 'idle';
   Object.assign(state, patch);
+  // Held broadcast repeats: held through a session, then wait for the channel to be quiet after it.
+  if (sessionStarted) uiRelaySessionStarted();
+  if (sessionEnded) uiRelaySessionEnded();
   if (patch.session === 'idle' && !('route' in patch)) state.route = []; // a session's path ends with it
   broadcast('state', state);
 }
@@ -777,6 +782,7 @@ function handleVaraLine(line) {
       lastBusyAt = Date.now(); // ON or OFF: the channel was busy up to now
       if (call && !on) call.clearSeen = true;
       setState({ busy: on });
+      uiRelayChannelChanged(on);
       break;
     }
     case 'BUFFER':
@@ -2836,13 +2842,33 @@ function recordHeard(src, path, info) {
 // VardeFM: one UI frame can arrive more than once, directly and repeated by
 // one or more digipeaters (or by two stations with the same call). Copies
 // are recognised by a key over everything but the H bits: KISS type, dest,
-// source, digipeater calls, text. A copy whose key was seen in the last
-// UI_DEDUPE_MS is dropped, with a debug line.
-// 30 s: copies through digipeaters arrive within seconds, and a station that
-// calls CQ again a minute later (same key: a CQ has no text) must be heard.
+// source, digipeater calls, text. Which H bits are set (the copy's path)
+// tells copies of one transmission apart from a new transmission:
+//   - a copy by another path than every copy seen so far of the latest
+//     transmission (direct after repeated, repeated after direct, or by
+//     another digipeater) is dropped for UI_PATH_DEDUPE_MS after that
+//     transmission was first heard: a relay may be held that long;
+//   - a copy by a path already seen is dropped for UI_DEDUPE_MS after that
+//     path was last heard (a station with the same call repeating it too);
+//     later it is a new transmission (the same CQ called again a minute later
+//     must be heard), shown, and its copies are counted from there.
+// A dropped copy gets a debug line.
+//
+// UI_PATH_DEDUPE_MS: the longest a repeat can come after the copy it repeats,
+// two hops (Ortoo sends at most 2 Vias), each at most:
+//   RELAY_SEND_ANYWAY_MS (30 s from the first line held; a line held by a
+//   session or a closed KISS port is dropped after RELAY_HOLD_MAX_MS, 30 s)
+//   + the modem's 0.3 s batching and 0.5-1.0 s clear wait
+//   + the digipeater's own train ahead of the line: up to MAX_UI_PACKETS (10)
+//     full packets, 2 per 3.3 s narrow burst, 4 gaps of up to 1.15 s: 21.3 s
+//   = 52.6 s; two hops 105 s, so 120 s. Only a modem that finds the channel
+//   busy for long after Ortoo hands it the lines can go past that.
 const UI_DEDUPE_MS = 30 * 1000;
+const UI_PATH_DEDUPE_MS = 120 * 1000;
 const UI_DEDUPE_MAX = 256;
-const uiSeen = new Map(); // key → { at, by }  (by: digipeater that repeated the first copy, or null)
+// key → { at, paths: Map(path → last heard), by }: the latest transmission of that frame
+// (at: first heard; path: the digipeaters with the H bit set, '' = direct; by: who repeated the first copy)
+const uiSeen = new Map();
 
 function uiKey(type, f) {
   return crypto.createHash('sha1').update(`${type}|${f.dest}|${f.src}|${f.digis.join(',')}|`).update(f.info).digest('hex').slice(0, 12);
@@ -2857,16 +2883,23 @@ const repeatedBy = (f) => (f.repeated.length ? f.repeated[f.repeated.length - 1]
 // True if this copy was already received (and is dropped).
 function uiDuplicate(type, f) {
   const now = Date.now();
-  for (const [k, v] of uiSeen) { if (now - v.at < UI_DEDUPE_MS && uiSeen.size <= UI_DEDUPE_MAX) break; uiSeen.delete(k); }
+  for (const [k, v] of uiSeen) { if (now - v.at < UI_PATH_DEDUPE_MS && uiSeen.size <= UI_DEDUPE_MAX) break; uiSeen.delete(k); }
   const key = uiKey(type, f);
-  const first = uiSeen.get(key);
+  const seen = uiSeen.get(key);
   const by = repeatedBy(f);
-  if (first && now - first.at < UI_DEDUPE_MS) {
-    debug(`KISS: duplicate dropped, key ${key} ${uiSummary(f)}, this copy ${by ? `repeated by ${by}` : 'direct'}; `
-      + `first copy ${now - first.at} ms ago, ${first.by ? `repeated by ${first.by}` : 'direct'}`);
-    return true;
+  const p = f.repeated.join(',');
+  if (seen) {
+    const samePath = seen.paths.has(p);
+    if (samePath ? now - seen.paths.get(p) < UI_DEDUPE_MS : now - seen.at < UI_PATH_DEDUPE_MS) {
+      seen.paths.set(p, now);
+      debug(`KISS: duplicate dropped, key ${key} ${uiSummary(f)}, this copy ${by ? `repeated by ${by}` : 'direct'}; `
+        + `first copy ${now - seen.at} ms ago, ${seen.by ? `repeated by ${seen.by}` : 'direct'}`
+        + `${samePath ? '' : ' (another path: a relayed copy is dropped for 120 s)'}`);
+      return true;
+    }
   }
-  uiSeen.set(key, { at: now, by });
+  uiSeen.delete(key); // re-inserted last: the map stays in order of first hearing
+  uiSeen.set(key, { at: now, paths: new Map([[p, now]]), by });
   return false;
 }
 
@@ -2876,24 +2909,40 @@ function uiDuplicate(type, f) {
 // for VARA). A received frame is repeated when its next unused digipeater
 // (the first without the H bit) is this station's exact call (N3LO ≠ N3LO-5)
 // and Settings → "Relay broadcasts" is on. The copy is the frame byte for
-// byte with that digipeater's H bit set. Frames wait a random 1–3 s, as a
-// batch in arrival order (a 10-line broadcast arrives a few frames per
-// burst), then go to the KISS port together, so the modem keeps them in one
-// burst where they fit.
-//   - No repeat while a session is active or being set up (the modem would
-//     hold the frame until it ends): checked on arrival and when sent.
+// byte with that digipeater's H bit set.
+//
+// When: the station that sent it may still be sending (a multi-line
+// broadcast goes out as several bursts with 0.5-1.0 s gaps), and a station
+// that keys up in such a gap misses the next burst while it transmits. So
+// the frames held here go out together, in arrival order, in one KISS write
+// (the modem packs them into as few bursts as fit), once
+//   - the random 1-3 s drawn when the first one arrived has passed since the
+//     last one arrived, and
+//   - the channel has been quiet RELAY_QUIET_MS (no BUSY since the last
+//     BUSY OFF; longer than the sender's gaps), and RELAY_QUIET_MS since our
+//     own last session ended;
+// or, if the channel never goes quiet, RELAY_SEND_ANYWAY_MS after the first
+// one arrived (the modem still waits for a clear channel itself).
+//   - Never during a session (or while one is set up): frames that arrive
+//     then, or are waiting when one starts, are held until it ends. A frame
+//     held that way, or while the KISS port is down, that is older than
+//     RELAY_HOLD_MAX_MS by the time it could go is dropped: repeated later,
+//     it would come past what receivers drop as a copy (UI_PATH_DEDUPE_MS).
 //   - A frame waiting here is cancelled if a copy with our slot already used
 //     arrives (another station with our call repeated it first).
 //   - Each frame (key without H bits, see uiKey) is repeated at most once.
-//   - KISS port down when they're due: kept up to RELAY_HOLD_MAX_MS and sent
-//     once it's back; older ones are dropped.
 // Loops can't form: H bits are only ever set, each station acts only on the
 // first unused slot and only once per frame, and the path has at most a few
 // slots (Ortoo sends at most 2).
 const RELAY_DELAY_MS = [1000, 3000];
+const RELAY_QUIET_MS = 2000;
+const RELAY_SEND_ANYWAY_MS = 30 * 1000;
 const RELAY_HOLD_MAX_MS = 30 * 1000;
-const uiRelayPending = [];        // { key, frame, f, at }
+const uiRelayPending = [];        // { key, frame, f, at, blocked }  (blocked: held by a session or a closed KISS port)
 let uiRelayTimer = null;
+let uiRelayDelayMs = 0;           // the random 1-3 s, drawn when the first frame of a batch arrives
+let busyOffAt = 0;                // last BUSY OFF from the modem
+let uiRelaySessionEndAt = 0;      // our own last session ended
 const uiRelayDone = new Map();    // key → at, frames we repeated (UI_DEDUPE_MS)
 
 // Index of our slot if we are the next unused digipeater, else -1.
@@ -2926,6 +2975,7 @@ function considerRelay(type, frame, f) {
     if (i !== -1) {
       uiRelayPending.splice(i, 1);
       debug(`relay: cancelled ${uiSummary(f)}, key ${key}: already repeated by ${repeatedBy(f)} (our slot is used)`);
+      scheduleUiRelays();
     }
     return;
   }
@@ -2938,46 +2988,98 @@ function considerRelay(type, frame, f) {
     return;
   }
   if (settings.relayBroadcasts === false) { debug(`relay: not repeated (Relay broadcasts is off): ${uiSummary(f)}`); return; }
-  if (uiRelayBusy()) { debug(`relay: not repeated (session ${state.session}): ${uiSummary(f)}`); return; }
   const width = type === 1 ? 7 : 6;
   const copy = Buffer.from(frame); // type byte first
   copy[1 + (width + 1) * (2 + slot) + width] |= 0x80;
-  uiRelayPending.push({ key, frame: copy, f, at: now });
-  if (!uiRelayTimer) {
-    const ms = RELAY_DELAY_MS[0] + Math.random() * (RELAY_DELAY_MS[1] - RELAY_DELAY_MS[0]);
-    debug(`relay: ${uiSummary(f)}, key ${key}: repeating in ${Math.round(ms)} ms`);
-    uiRelayTimer = setTimeout(sendUiRelays, ms);
-  } else {
-    debug(`relay: ${uiSummary(f)}, key ${key}: joins the batch waiting to go out`);
+  const first = !uiRelayPending.length;
+  if (first) uiRelayDelayMs = RELAY_DELAY_MS[0] + Math.random() * (RELAY_DELAY_MS[1] - RELAY_DELAY_MS[0]);
+  uiRelayPending.push({ key, frame: copy, f, at: now, blocked: uiRelayBusy() });
+  if (uiRelayBusy()) debug(`relay: ${uiSummary(f)}, key ${key}: held until the session (${state.session}) ends`);
+  else if (first) debug(`relay: ${uiSummary(f)}, key ${key}: repeating in ${Math.round(uiRelayDelayMs)} ms, once the channel has been quiet ${RELAY_QUIET_MS / 1000} s`);
+  else debug(`relay: ${uiSummary(f)}, key ${key}: joins the batch waiting to go out`);
+  scheduleUiRelays();
+}
+
+// When the held frames may go: see "When" above. null: not before something changes
+// (a session ends, BUSY goes off), which calls scheduleUiRelays() again.
+function uiRelayDueAt() {
+  if (!uiRelayPending.length || uiRelayBusy()) return null;
+  const anyway = uiRelayPending[0].at + RELAY_SEND_ANYWAY_MS;
+  if (state.busy) return anyway;
+  const last = uiRelayPending[uiRelayPending.length - 1].at;
+  return Math.min(anyway, Math.max(last + uiRelayDelayMs, busyOffAt + RELAY_QUIET_MS, uiRelaySessionEndAt + RELAY_QUIET_MS));
+}
+
+function scheduleUiRelays() {
+  clearTimeout(uiRelayTimer);
+  uiRelayTimer = null;
+  const at = uiRelayDueAt();
+  if (at !== null) uiRelayTimer = setTimeout(sendUiRelays, Math.max(0, at - Date.now()));
+}
+
+// From the modem's BUSY ON / OFF, and when our own session ends.
+function uiRelayChannelChanged(on) {
+  if (!on) busyOffAt = Date.now();
+  if (uiRelayPending.length) scheduleUiRelays();
+}
+function uiRelaySessionStarted() {
+  if (!uiRelayPending.length) return;
+  for (const p of uiRelayPending) p.blocked = true;
+  clearTimeout(uiRelayTimer);
+  uiRelayTimer = null;
+  debug(`relay: ${uiRelayPending.length} frame(s) held until the session (${state.session}) ends`);
+}
+function uiRelaySessionEnded() {
+  uiRelaySessionEndAt = Date.now();
+  if (uiRelayPending.length) scheduleUiRelays();
+}
+
+// Drops held frames (session / closed KISS port) older than RELAY_HOLD_MAX_MS.
+function dropStaleRelays(now, why) {
+  for (let i = uiRelayPending.length - 1; i >= 0; i--) {
+    const p = uiRelayPending[i];
+    if (!p.blocked || now - p.at <= RELAY_HOLD_MAX_MS) continue;
+    uiRelayPending.splice(i, 1);
+    debug(`relay: dropped ${uiSummary(p.f)}: held ${Math.round((now - p.at) / 1000)} s (${why}), more than ${RELAY_HOLD_MAX_MS / 1000} s`);
   }
 }
 
 function sendUiRelays() {
+  clearTimeout(uiRelayTimer);
   uiRelayTimer = null;
   if (!uiRelayPending.length) return;
   const now = Date.now();
-  if (settings.relayBroadcasts === false || uiRelayBusy()) {
-    for (const p of uiRelayPending.splice(0)) {
-      debug(`relay: dropped ${uiSummary(p.f)}: ${settings.relayBroadcasts === false ? 'Relay broadcasts was turned off' : `a session started (${state.session})`}`);
-    }
+  if (settings.relayBroadcasts === false) {
+    for (const p of uiRelayPending.splice(0)) debug(`relay: dropped ${uiSummary(p.f)}: Relay broadcasts was turned off`);
     return;
   }
+  if (uiRelayBusy()) {
+    for (const p of uiRelayPending) p.blocked = true;
+    debug(`relay: ${uiRelayPending.length} frame(s) held until the session (${state.session}) ends`);
+    return; // uiRelaySessionEnded() schedules them again
+  }
+  dropStaleRelays(now, 'by a session');
   if (!kissReady()) {
-    while (uiRelayPending.length && now - uiRelayPending[0].at > RELAY_HOLD_MAX_MS) {
-      debug(`relay: dropped ${uiSummary(uiRelayPending.shift().f)}: KISS port down for more than ${RELAY_HOLD_MAX_MS / 1000} s`);
-    }
+    for (const p of uiRelayPending) p.blocked = true;
+    dropStaleRelays(now, 'KISS port down');
     if (uiRelayPending.length) debug(`relay: KISS port down; ${uiRelayPending.length} frame(s) held until it is back`);
     return; // connectKiss() calls sendUiRelays() again on connect
   }
+  if (!uiRelayPending.length) return;
+  const anyway = now >= uiRelayPending[0].at + RELAY_SEND_ANYWAY_MS;
+  const due = uiRelayDueAt();
+  if (!anyway && (state.busy || due === null || now < due)) { scheduleUiRelays(); return; }
   const sent = uiRelayPending.splice(0);
+  debug(`relay: ${sent.length} frame(s) to the KISS port in one write, `
+    + `${anyway && (state.busy || now < due) ? `sent anyway: the channel wasn't quiet ${RELAY_QUIET_MS / 1000} s within ${RELAY_SEND_ANYWAY_MS / 1000} s` : `the channel quiet ${((now - Math.max(busyOffAt, uiRelaySessionEndAt)) / 1000).toFixed(1)} s`}`);
   const counts = new Map(); // "Broadcast from N3LO" → frames
   for (const p of sent) {
     debug(`relay: KISS > ${p.frame.length} bytes, ${uiSummary(p.f)}: ${p.frame.toString('hex')}`);
-    kissSock.write(kissWire(p.frame)); // the whole type byte too, port nibble included
     uiRelayDone.set(p.key, now);
     const what = `${p.f.dest === 'CQ' ? 'CQ' : 'broadcast'} from ${p.f.src}`;
     counts.set(what, (counts.get(what) || 0) + 1);
   }
+  kissSock.write(Buffer.concat(sent.map((p) => kissWire(p.frame)))); // the whole type byte too, port nibble included
   for (const [what, n] of counts) addLog('sys', `Repeated ${what}${n > 1 ? ` (${n} packets)` : ''}`);
 }
 

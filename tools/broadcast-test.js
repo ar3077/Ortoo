@@ -648,10 +648,11 @@ scenario('relay-off', 'Relay broadcasts off at W6ABC: shown there, not repeated'
   check(r.status === 200 && saved.relayBroadcasts === true, 'back on, saved in its settings.json');
 });
 
-scenario('relay-session', 'a session starts while a repeat waits: dropped, not sent after the session either', async () => {
+scenario('relay-session', 'a session starts while a repeat waits: held, repeated once after it (channel quiet 2 s)', async () => {
   await ensureOrtoos();
   const text = `R${runId} session`;
   const b0 = bursts.length;
+  const k0 = kissIn.length;
   await api(A, 'POST', '/api/broadcast', { text, via1: 'W6ABC', via2: 'W6DEF' });
   await waitFor(() => rxCount(R1, text) === 1, 10000, 'W6ABC to show it');
   const r = await api(R1, 'POST', '/api/connect', { callsign: 'W6DEF' });
@@ -660,9 +661,14 @@ scenario('relay-session', 'a session starts while a repeat waits: dropped, not s
   await sleep(3000);
   await api(R1, 'POST', '/api/disconnect', {});
   await waitFor(() => R1.state.session === 'idle' && R2.state.session === 'idle', 15000, 'link down');
+  const downAt = Date.now();
+  check(!kissIn.slice(k0).some((k) => k.from === 'W6ABC'), 'nothing written to W6ABC\'s KISS port during the session');
+  await waitFor(() => rxCount(R2, text) >= 1, 15000, 'W6DEF to get the held repeat');
   await sleep(5000);
-  check(textFrom('W6ABC', b0, new RegExp(text)).length === 0 && rxCount(R2, text) === 0, 'never repeated: not during the session, not after it');
-  check(new RegExp(`relay: dropped N3LO>ALL,W6ABC,W6DEF "${text}": a session started`).test(debugLog(R1)), 'W6ABC debug: "relay: dropped … a session started"');
+  const wrote = kissIn.slice(k0).filter((k) => k.from === 'W6ABC');
+  check(wrote.length === 1 && wrote[0].at - downAt >= 1500, `W6ABC wrote it once, ${wrote[0] && ((wrote[0].at - downAt) / 1000).toFixed(1)} s after the session ended (channel quiet 2 s)`);
+  check(textFrom('W6ABC', b0, new RegExp(text)).length === 1 && rxCount(R2, text) === 1, 'repeated once after the session; W6DEF shows it once');
+  check(new RegExp(`relay: 1 frame\\(s\\) held until the session \\(\\w+\\) ends`).test(debugLog(R1)), 'W6ABC debug: "relay: 1 frame(s) held until the session … ends"');
 });
 
 scenario('relay-cancel', 'a copy with our slot already used arrives while ours waits: ours is cancelled', async () => {

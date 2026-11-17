@@ -20,12 +20,15 @@
 //   identical   one-via path, one round of 5 short lines (one burst) with "----" twice
 //   faint-held  one-via path, and N3LO-5 hears N3LO faintly (3 dB); a K1AAA-K1BBB
 //               session that W6ABC hears holds W6ABC's repeat for about 45 s
+//   session-hold  one-via path (W6ABC also hears K6XYZ): W6ABC starts a session
+//               with K6XYZ while it holds lines; a short one (6 s: all lines
+//               repeated after it) and a long one (35 s: the lines held longer
+//               than 30 s are dropped, the ones that arrive after it repeated)
 // Reported per case: overlapping bursts, bursts lost (and why), lines missing at
 // N3LO-5, lines shown there more than once.
 //
-// Checks marked "expected to fail until commit N" describe the fix still to come
-// (2: the relay waits until the channel is quiet, and a longer receiver dedupe;
-// 3: identical lines). They print "xfail" while they fail and "XPASS" if one
+// Checks marked "expected to fail until commit N" describe a fix still to come
+// (3: identical lines). They print "xfail" while they fail and "XPASS" if one
 // passes, and neither counts against the suite. Every other check must pass.
 
 'use strict';
@@ -234,6 +237,20 @@ function overlapsSince(b0) {
   return n;
 }
 
+// How long after `before`'s last burst ended `after`'s first burst started, in ms
+// (negative: they were interleaved), or null if either sent nothing.
+function gapAfter(r, before, after) {
+  const bs = bursts.slice(r.b0, r.b1);
+  const starts = bs.filter((b) => b.from === after).map((b) => b.start);
+  const ends = bs.filter((b) => b.from === before).map((b) => b.at);
+  return starts.length && ends.length ? Math.min(...starts) - Math.max(...ends) : null;
+}
+function gapCheck(rounds, before, after) {
+  const gaps = rounds.map((r) => gapAfter(r, before, after));
+  check(gaps.every((g) => g !== null && g >= 2000),
+    `${after}'s first repeat started at least 2 s after ${before}'s last burst ended, every round (gaps ${gaps.map((g) => (g === null ? '-' : (g / 1000).toFixed(1))).join(', ')} s)`);
+}
+
 // One broadcast and what N3LO-5 made of it.
 async function round({ lines, vias, hold }) {
   const since = Date.now();
@@ -258,7 +275,7 @@ async function round({ lines, vias, hold }) {
   const overlaps = overlapsSince(b0);
   out(`     round: ${bursts.slice(b0).length} bursts (${bursts.slice(b0).map((b) => `${b.from}:${b.frames.length}`).join(' ')}), ${overlaps} overlapping, `
     + `${lost.length} lost (${lost.map((x) => `${x.from}->${x.at} ${x.why}`).join('; ') || 'none'}); N3LO-5: ${missing} missing, ${dups} shown twice${order ? '' : ', OUT OF ORDER'}`);
-  return { since, b0, lines, shown, missing, dups, order, overlaps, lost };
+  return { since, b0, b1: bursts.length, lines, shown, missing, dups, order, overlaps, lost };
 }
 
 function summarize(name, rounds) {
@@ -290,9 +307,10 @@ scenario('one-via', 'N3LO -> W6ABC -> N3LO-5: 10 rounds of 5 distinct 77-charact
     rounds.push(await round({ lines: [1, 2, 3, 4, 5].map((i) => longLine('1V', n, i)), vias: [D1.call] }));
   }
   const row = summarize('one-via', rounds);
-  check(row.overlaps === 0, `no overlapping bursts (${row.overlaps}; lost: ${row.lostWhy})`, 2);
+  check(row.overlaps === 0, `no overlapping bursts (${row.overlaps}; lost: ${row.lostWhy})`);
   check(row.missing === 0 && row.dups === 0 && row.outOfOrder === 0,
-    `N3LO-5 shows all ${row.linesSent} lines once, in order (${row.missing} missing, ${row.dups} twice, ${row.outOfOrder} rounds out of order)`, 2);
+    `N3LO-5 shows all ${row.linesSent} lines once, in order (${row.missing} missing, ${row.dups} twice, ${row.outOfOrder} rounds out of order)`);
+  gapCheck(rounds, A.call, D1.call);
 });
 
 scenario('two-via', 'N3LO -> W6ABC -> K6XYZ -> N3LO-5 (each hears only its neighbours): 5 rounds of 5 lines', async () => {
@@ -306,9 +324,11 @@ scenario('two-via', 'N3LO -> W6ABC -> K6XYZ -> N3LO-5 (each hears only its neigh
   const row = summarize('two-via', rounds);
   check(rounds.every((r) => rxAt(B, r.since).filter((l) => r.lines.includes(l.text)).every((l) => JSON.stringify(l.digis) === JSON.stringify([D1.call, D2.call]))),
     'what N3LO-5 shows came via W6ABC, K6XYZ');
-  check(row.overlaps === 0, `no overlapping bursts (${row.overlaps}; lost: ${row.lostWhy})`, 2);
+  check(row.overlaps === 0, `no overlapping bursts (${row.overlaps}; lost: ${row.lostWhy})`);
   check(row.missing === 0 && row.dups === 0 && row.outOfOrder === 0,
-    `N3LO-5 shows all ${row.linesSent} lines once, in order (${row.missing} missing, ${row.dups} twice, ${row.outOfOrder} rounds out of order)`, 2);
+    `N3LO-5 shows all ${row.linesSent} lines once, in order (${row.missing} missing, ${row.dups} twice, ${row.outOfOrder} rounds out of order)`);
+  gapCheck(rounds, A.call, D1.call);
+  gapCheck(rounds, D1.call, D2.call);
 });
 
 scenario('identical', 'one round with "----" twice (5 short lines, one burst each way): both shown at N3LO-5', async () => {
@@ -353,8 +373,54 @@ scenario('faint-held', 'N3LO-5 also hears N3LO faintly; W6ABC\'s repeat held abo
   const lateBy = firstDirect && relayed.length ? Math.round((relayed[0].at - firstDirect.t) / 1000) : null;
   check(lines.every((t) => r.shown.includes(t)), 'N3LO-5 shows all 5 lines (the direct copies)');
   check(relayed.length > 0 && relayed[0].start >= downAt - 1000, `W6ABC's repeat went out only after the session ended, ${lateBy} s after N3LO-5 showed the first direct copy`);
-  check(r.dups === 0, `no line shown twice at N3LO-5 (${r.dups} shown twice: the relayed copies came ${lateBy} s later, past the 30 s receiver dedupe)`, 2);
+  check(r.dups === 0 && r.order, `no line shown twice at N3LO-5, in order (${r.dups} shown twice; the relayed copies came ${lateBy} s later, a relayed copy is dropped for 120 s)`);
   [ca, cb].forEach((c) => c.close());
+});
+
+const debugLog = (st) => { try { return fs.readFileSync(path.join(st.dir, 'ortoo-debug.log'), 'utf8'); } catch { return ''; } };
+const kissFromSince = [];
+mock.events.on('kiss', (k) => kissFromSince.push({ ...k, at: Date.now() }));
+
+scenario('session-hold', 'W6ABC starts a session while it holds lines: held, then repeated after it (6 s) or dropped past 30 s (35 s)', async () => {
+  await ensureOrtoos();
+  topology([...ONE_VIA, [D1.call, D2.call]]);
+  const rounds = [];
+  for (const [tag, ms] of [['SH', 6000], ['SL', 35000]]) {
+    const lines = [1, 2, 3, 4, 5].map((i) => longLine(tag, 1, i));
+    let up = 0;
+    let down = 0;
+    const r = await round({
+      lines, vias: [D1.call],
+      hold: async () => {
+        await waitFor(() => D1.logs.some((l) => l.kind === 'rx' && l.text === lines[0]), 15000, 'W6ABC to show line 1');
+        const c = await api(D1, 'POST', '/api/connect', { callsign: D2.call });
+        check(c.status === 200, `W6ABC holds line 1 and calls K6XYZ -> ${c.status}`);
+        await waitFor(() => D1.state.session === 'connected', 10000, 'W6ABC-K6XYZ session');
+        up = Date.now();
+        await sleep(ms);
+        await api(D1, 'POST', '/api/disconnect', {});
+        await waitFor(() => D1.state.session === 'idle' && D2.state.session === 'idle', 15000, 'the session to end');
+        down = Date.now();
+      },
+    });
+    rounds.push(r);
+    const during = kissFromSince.filter((k) => k.from === D1.call && k.at >= up && k.at <= down).length;
+    const reps = bursts.slice(r.b0).filter((b) => b.from === D1.call);
+    check(during === 0 && !reps.some((b) => b.start < down), `${ms / 1000} s session: W6ABC wrote nothing to its KISS port during it (${during}), and sent no repeat before it ended`);
+    const firstRep = reps.length ? Math.min(...reps.map((b) => b.start)) : null;
+    check(firstRep !== null && firstRep - down >= 2000, `its first repeat started ${firstRep === null ? '-' : ((firstRep - down) / 1000).toFixed(1)} s after the session ended (at least 2 s)`);
+    gapCheck([r], A.call, D1.call);
+    if (ms < 30000) {
+      check(r.missing === 0 && r.dups === 0 && r.order, `N3LO-5 shows all 5 lines once, in order (${r.missing} missing, ${r.dups} twice)`);
+    } else {
+      const dropped = (debugLog(D1).match(new RegExp(`relay: dropped N3LO>ALL,W6ABC "${tag} r01 line \\d[^"]*": held \\d+ s \\(by a session\\), more than 30 s`, 'g')) || []).length;
+      const relayed = reps.flatMap((b) => b.frames.map((f) => f.text.replace(/^[^:]*: /, '')));
+      check(dropped >= 1 && relayed.length === 5 - dropped && relayed.every((t) => lines.slice(dropped).includes(t)),
+        `the ${dropped} line(s) held more than 30 s were dropped (W6ABC debug), the ${relayed.length} that came after the session were repeated`);
+      check(r.dups === 0 && r.order && r.missing === dropped, `N3LO-5 shows the repeated ones once, in order (${r.missing} missing = the dropped ones)`);
+    }
+  }
+  summarize('session-hold', rounds);
 });
 
 // ------------------------------------------------------------------- run --
