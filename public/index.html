@@ -88,6 +88,8 @@
             <input id="via2" data-callsign autocapitalize="characters" autocomplete="off" spellcheck="false" maxlength="10" placeholder="e.g. W6DEF">
           </label>
         </div>
+        <!-- VardeFM 0.3.2+ only (app.js applyViaCaps) -->
+        <p class="hint" id="connect-via-note" hidden></p>
       </div>
       <p id="connect-busy" class="note" hidden></p>
       <p class="error" id="connect-error" hidden></p>
@@ -243,6 +245,7 @@
             <input id="sf-via2" data-callsign autocapitalize="characters" autocomplete="off" spellcheck="false" maxlength="10" placeholder="relay (optional)">
           </label>
         </div>
+        <p class="hint" id="sf-via-note">Via: Ortoo stations with relaying on. The file is stored and forwarded; nothing special is needed on their modem.</p>
         <p class="hint" id="sf-route-note"></p>
       </div>
       <p class="note" id="sf-info"></p>

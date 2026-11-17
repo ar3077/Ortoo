@@ -21,6 +21,15 @@
 //                  the air) with "needs VardeFM 0.3.2+"; in the page (headless
 //                  Edge) Connect's Via 1 / 2 are disabled with that hint, and
 //                  enabled on 0.3.2
+//   heard-recent   in N3LO's page: Connect → Recent fills Vias only from VardeFM
+//                  connects ("(digipeated)"; a VARA FM-era path: "(target only)"),
+//                  a Heard row with a relay path fills the target only, and the
+//                  Connect Via / Send File Via notes say which is which
+//   snr-labels     routed S/N is the last hop's: "RX 12.0 dB (N3LO-7) / TX 9.0 dB
+//                  (last hop)" with tooltips, "S/N with … via … (last hop)" at both
+//                  ends, Heard's reading credited to the digipeater (repeatedFrom),
+//                  the called side told the path by \x01VIA and its CONNECTED
+//                  credit taken back; also with two digipeaters
 //   relay-032      Send File via an Ortoo relay with every station on 0.3.2:
 //                  delivered with its receipt, no CONNECT … VIA on the air
 //   vara-same      a fake VARA FM gets exactly the same command and data bytes,
@@ -63,7 +72,8 @@ const sleep = (ms) => new Promise((r) => { setTimeout(r, ms); });
 // ------------------------------------------------------------- stations --
 
 // mock-net stations with an Ortoo
-const N3LO = { call: 'N3LO', port: 9400, http: 3261 };
+// N3LO's settings start with a Recent path from VARA FM days (untagged, Vias = VARA digipeaters).
+const N3LO = { call: 'N3LO', port: 9400, http: 3261, extra: { recentPaths: [{ target: 'K1VAR', vias: ['W6VAR'] }] } };
 const N5 = { call: 'N3LO-5', port: 9420, http: 3262 };
 const OLD = { call: 'K2OLD', port: 9440, http: 3263 };
 const REL = { call: 'W6REL', port: 9460, http: 3264 };
@@ -328,7 +338,7 @@ async function run() {
   // Fakes and servers needed by the selected scenarios.
   const need = new Set();
   const use = (names, sts) => { if (names.some(want)) sts.forEach((s) => need.add(s)); };
-  use(['routed', 'no-answer-via', 'older', 'relay-032'], [N3LO, N5]);
+  use(['routed', 'no-answer-via', 'older', 'relay-032', 'heard-recent', 'snr-labels'], [N3LO, N5]);
   use(['older'], [OLD, MOK]);
   use(['relay-032'], [REL]);
   use(['command-text', 'timeout-hops'], [FV0, FV1, FV2]);
@@ -339,7 +349,7 @@ async function run() {
   if (need.has(FC)) fakes[FC.call] = fakeModem(FC.port, { version: 'VardeFM 0.3.1', via: 'silent' });
   for (const st of need) startOrtoo(st);
   await waitFor(() => [...need].every(online), 30000, 'Ortoo servers online');
-  if (want('older')) await startEdge();
+  if (['older', 'heard-recent', 'snr-labels'].some(want)) await startEdge();
 
   await scenario('caps-version', 'nativeVia from the VERSION reply (x.y.z >= 0.3.2, as numbers), Auto and manual VardeFM, no reply', async () => {
     const f = fakes[FC.call];
@@ -419,7 +429,7 @@ async function run() {
       check(logsSince(N3LO, s0, /^Connected to /).some((l) => l.text === want1), `N3LO: "${want1}" (${fmtLines(logsSince(N3LO, s0, /^Connected/))})`);
       check(JSON.stringify(N3LO.state.route) === JSON.stringify(vias), `N3LO state.route ${JSON.stringify(N3LO.state.route)}`);
       const p = (N3LO.settings.recentPaths || [])[0];
-      check(p && p.target === 'N3LO-5' && p.vias.join(',') === vias.join(','), `Recent: ${JSON.stringify(p)}`);
+      check(p && p.target === 'N3LO-5' && p.vias.join(',') === vias.join(',') && p.modem === 'VardeFM', `Recent: ${JSON.stringify(p)}`);
       // Chat both ways over the routed link.
       await api(N3LO, 'POST', '/api/send', { text: `hello via ${vias.join(' ')}` });
       await waitFor(() => logsSince(N5, s0).some((l) => l.kind === 'rx' && l.text.includes(`hello via ${vias.join(' ')}`)), 10000, 'N3LO-5 gets the line');
@@ -518,7 +528,110 @@ async function run() {
     check(v.every((x) => !x.disabled && x.title === ''), `N3LO page (0.3.2-ortoo.1): Via 1 / 2 enabled ${JSON.stringify(v)}`);
   });
 
-  await scenario('relay-032', 'Send File via an Ortoo relay, every station on 0.3.2: delivered with its receipt, no CONNECT … VIA', async () => {
+  // N3LO calls N3LO-5 through `vias`; resolves once both ends are connected.
+  const routedCall = async (vias) => {
+    const r = await api(N3LO, 'POST', '/api/connect', { callsign: 'N3LO-5', via1: vias[0], via2: vias[1] || '' });
+    if (r.status !== 200) throw new Error(`connect via ${vias}: ${r.status} ${r.json && r.json.error}`);
+    await waitFor(() => N3LO.state.session === 'connected' && N5.state.session === 'connected', 10000, 'both connected');
+  };
+  const hangUp = async () => {
+    await api(N3LO, 'POST', '/api/disconnect', {});
+    await waitFor(() => idle(N3LO) && idle(N5), 15000, 'link down');
+    await sleep(1000);
+  };
+  // "… RX (…) min a / avg b / max c dB; TX (…) min d / avg e / max f dB": the maxima,
+  // which must be the last hop's S/N (a reading is that, or 3 dB lower on an idle poll).
+  const maxima = (t) => [...t.matchAll(/max (-?[\d.]+) dB/g)].map((m) => Number(m[1]));
+  const lastHop = (t, rx, tx) => { const [a, b] = maxima(t); return a <= rx && a >= rx - 3 && b <= tx && b >= tx - 3; };
+  const recentLabels = () => evalIn("[...document.querySelectorAll('#recent-path option')].map((o) => o.textContent)");
+  const pickRecent = (label) => evalIn(`(() => { const s = document.getElementById('recent-path'); const o = [...s.options].find((x) => x.textContent === ${JSON.stringify(label)}); s.value = o.value; s.dispatchEvent(new Event('change'));
+    return ['target', 'via1', 'via2'].map((id) => document.getElementById(id).value); })()`);
+
+  await scenario('heard-recent', 'VardeFM 0.3.2: Heard fills the target only, Recent fills Vias only from VardeFM connects, Connect Via vs Send File Via wording', async () => {
+    for (const vias of [['N3LO-7'], ['N3LO-7', 'W6DIG']]) { await routedCall(vias); await hangUp(); }
+    await openPage(N3LO);
+    await evalIn("document.querySelectorAll('dialog').forEach((d) => { if (d.open) d.close(); }); document.getElementById('m-connect').click()");
+    const labels = await recentLabels();
+    check(JSON.stringify(labels) === JSON.stringify(['', 'N3LO-5 via N3LO-7, W6DIG (digipeated)', 'N3LO-5 via N3LO-7 (digipeated)', 'K1VAR (target only)']), `Connect → Recent: ${JSON.stringify(labels)}`);
+    let got = await pickRecent('N3LO-5 via N3LO-7, W6DIG (digipeated)');
+    check(JSON.stringify(got) === '["N3LO-5","N3LO-7","W6DIG"]', `a VardeFM connect fills target and Vias: ${JSON.stringify(got)}`);
+    got = await pickRecent('K1VAR (target only)');
+    check(JSON.stringify(got) === '["K1VAR","",""]', `a VARA FM-era path fills the target only: ${JSON.stringify(got)}`);
+    const note = await evalIn("(() => { const n = document.getElementById('connect-via-note'); return { hidden: n.hidden, text: n.textContent }; })()");
+    check(!note.hidden && /vardefm modem --digi/.test(note.text) && /no Ortoo needed/.test(note.text) && /Send File → Via/.test(note.text), `Connect Via note: ${JSON.stringify(note)}`);
+    await evalIn("document.getElementById('dlg-connect').close(); document.getElementById('m-sendfile').click()");
+    const sf = await evalIn("(() => { const n = document.getElementById('sf-via-note'); return { shown: !document.getElementById('sf-route').hidden, text: n.textContent }; })()");
+    check(sf.shown && /Ortoo stations with relaying on/.test(sf.text) && /stored and forwarded/.test(sf.text) && /nothing special is needed on their modem/.test(sf.text), `Send File Via note: ${JSON.stringify(sf)}`);
+    await evalIn("document.getElementById('dlg-sendfile').close()");
+    // A station heard through an Ortoo relay ("Relay broadcasts"): Heard's row fills the target only.
+    await evalIn("document.getElementById('m-heard').click()");
+    await sleep(1000); // the dialog's own reload of the list first
+    await evalIn(`(() => { const now = new Date().toISOString();
+      heard = [{ callsign: 'W6FAR', firstHeard: now, lastHeard: now, count: 1, lastInfo: 'CQ', path: ['W6REL'], snr: null, theyHearMe: null }]; renderHeard(); })()`);
+    const hint = await evalIn("document.getElementById('heard-hint').textContent");
+    check(/target only: paths heard here are Ortoo relays, not digipeaters/.test(hint), `Heard hint: "${hint}"`);
+    await evalIn("document.querySelector('#heard-body tr .when').click()");
+    got = await evalIn("[document.getElementById('dlg-connect').open, ...['target', 'via1', 'via2'].map((id) => document.getElementById(id).value)]");
+    check(JSON.stringify(got) === '[true,"W6FAR","",""]', `Heard row W6FAR (path W6REL): Connect ${JSON.stringify(got)}`);
+    await evalIn("document.querySelectorAll('dialog').forEach((d) => { if (d.open) d.close(); })");
+  });
+
+  await scenario('snr-labels', 'routed S/N is the last hop\'s: status bar, tooltips, summary lines, Heard credit to the digipeater; the called side learns the path (\\x01VIA)', async () => {
+    mock.setSnr('N3LO', 'N3LO-7', 12);
+    mock.setSnr('N3LO-7', 'N3LO-5', 9);
+    mock.setSnr('N3LO', 'N3LO-5', 20); // they don't hear each other; a wrong pairing would show 20
+    const h0 = await heardOf(N5, 'N3LO');
+    const p0 = await heardOf(N3LO, 'N3LO-5');
+    const s0 = Date.now();
+    await openPage(N3LO);
+    await routedCall(['N3LO-7']);
+    await waitFor(() => JSON.stringify(N5.state.route) === '["N3LO-7"]', 5000, 'N3LO-5 to learn the path');
+    check(logsSince(N5, s0).some((l) => l.text === 'N3LO is connected via N3LO-7 (S/N shown is the last hop)'), `N3LO-5: ${fmtLines(logsSince(N5, s0).filter((l) => l.kind === 'sys'))}`);
+    for (let i = 0; i < 3; i++) {
+      await api(N3LO, 'POST', '/api/send', { text: `ping ${i}` });
+      await api(N5, 'POST', '/api/send', { text: `pong ${i}` });
+      await sleep(700);
+    }
+    await waitFor(() => N3LO.state.snr && N3LO.state.snr.tx !== null && N3LO.state.snr.rx !== null && N5.state.snr && N5.state.snr.tx !== null, 20000, 'S/N both ways');
+    const bar = await evalIn("['snr-rx', 'snr-tx'].map((id) => ({ text: document.getElementById(id).textContent, title: document.getElementById(id).title }))");
+    // Values: the last hop's (a reading, or 3 dB lower on an idle poll), never the 20 dB direct pairing.
+    const dbOf = (t) => Number((/(-?[\d.]+) dB/.exec(t) || [])[1]);
+    const near = (t, v) => dbOf(t) <= v && dbOf(t) >= v - 3;
+    check(/^RX [\d.]+ dB \(N3LO-7\)$/.test(bar[0].text) && near(bar[0].text, 12) && /N3LO-7 \(digipeater\) repeating N3LO-5/.test(bar[0].title), `N3LO status bar RX: ${JSON.stringify(bar[0])}`);
+    check(/^TX [\d.]+ dB \(last hop\)$/.test(bar[1].text) && near(bar[1].text, 9) && /How well N3LO-5 hears N3LO-7's repeat of you \(last hop\)/.test(bar[1].title), `N3LO status bar TX: ${JSON.stringify(bar[1])}`);
+    const d1 = await heardOf(N3LO, 'N3LO-7');
+    check(d1 && d1.snr && d1.snr.kind === 'session' && d1.snr.repeatedFrom === 'N3LO-5' && d1.snr.db <= 12 && d1.snr.db >= 9, `N3LO Heard: N3LO-7 ${JSON.stringify(d1 && d1.snr)}`);
+    const p = await heardOf(N3LO, 'N3LO-5');
+    check(JSON.stringify(p) === JSON.stringify(p0) || (p && (!p0 || p.count === p0.count) && !p.theyHearMe), `N3LO Heard: N3LO-5 not credited (${JSON.stringify(p)})`);
+    const d5 = await heardOf(N5, 'N3LO-7');
+    check(d5 && d5.snr && d5.snr.repeatedFrom === 'N3LO' && d5.snr.db <= 9 && d5.snr.db >= 6, `N3LO-5 Heard: N3LO-7 ${JSON.stringify(d5 && d5.snr)}`);
+    const h = await heardOf(N5, 'N3LO');
+    check(JSON.stringify(h && { c: h.count, p: h.path }) === JSON.stringify(h0 && { c: h0.count, p: h0.path }) && (!h || !h.theyHearMe || JSON.stringify(h.theyHearMe) === JSON.stringify(h0.theyHearMe)),
+      `N3LO-5 Heard: N3LO's CONNECTED credit taken back (${h ? `count ${h.count}` : 'not listed'}, before ${h0 ? `count ${h0.count}` : 'not listed'})`);
+    const l0 = Date.now();
+    await hangUp();
+    const a = logsSince(N3LO, l0, /^S\/N with /);
+    const b = logsSince(N5, l0, /^S\/N with /);
+    check(a.length === 1 && /^S\/N with N3LO-5 via N3LO-7 \(last hop\): RX \(I heard N3LO-7\) min .* dB; TX \(N3LO-5 heard N3LO-7\) min .* dB$/.test(a[0].text) && lastHop(a[0].text, 12, 9), `N3LO: ${fmtLines(a)}`);
+    check(b.length === 1 && /^S\/N with N3LO via N3LO-7 \(last hop\): RX \(I heard N3LO-7\) min .* dB; TX \(N3LO heard N3LO-7\) min .* dB$/.test(b[0].text) && lastHop(b[0].text, 9, 12), `N3LO-5: ${fmtLines(b)}`);
+    // Two digipeaters: RX names the one next to us, TX the peer's neighbour.
+    mock.setSnr('N3LO-7', 'W6DIG', 6);
+    mock.setSnr('W6DIG', 'N3LO-5', 7);
+    const m0 = Date.now();
+    await routedCall(['N3LO-7', 'W6DIG']);
+    await waitFor(() => JSON.stringify(N5.state.route) === '["W6DIG","N3LO-7"]', 5000, 'N3LO-5 to learn the path');
+    await api(N3LO, 'POST', '/api/send', { text: 'two hops' });
+    await waitFor(() => N3LO.state.snr && N3LO.state.snr.tx !== null && N5.state.snr && N5.state.snr.tx !== null, 20000, 'S/N both ways');
+    const bar2 = await evalIn("['snr-rx', 'snr-tx'].map((id) => document.getElementById(id).textContent)");
+    check(/^RX [\d.]+ dB \(N3LO-7\)$/.test(bar2[0]) && /^TX [\d.]+ dB \(last hop\)$/.test(bar2[1]), `N3LO status bar, two digis: ${JSON.stringify(bar2)}`);
+    await hangUp();
+    const a2 = logsSince(N3LO, m0, /^S\/N with /);
+    const b2 = logsSince(N5, m0, /^S\/N with /);
+    check(a2.length === 1 && /^S\/N with N3LO-5 via N3LO-7, W6DIG \(last hop\): RX \(I heard N3LO-7\) .*; TX \(N3LO-5 heard W6DIG\) .* dB$/.test(a2[0].text) && lastHop(a2[0].text, 12, 7), `N3LO: ${fmtLines(a2)}`);
+    check(b2.length === 1 && /^S\/N with N3LO via W6DIG, N3LO-7 \(last hop\): RX \(I heard W6DIG\) .*; TX \(N3LO heard N3LO-7\) .* dB$/.test(b2[0].text) && lastHop(b2[0].text, 7, 12), `N3LO-5: ${fmtLines(b2)}`);
+  });
+
+  await scenario('relay-032','Send File via an Ortoo relay, every station on 0.3.2: delivered with its receipt, no CONNECT … VIA', async () => {
     const s0 = Date.now();
     const name = 'via-test-relay.txt';
     const r = await api(N3LO, 'POST', '/api/sendfile', Buffer.from('relayed on 0.3.2\n'), {
@@ -576,7 +689,9 @@ async function run() {
         data: Buffer.concat(f.data).toString('hex'),
         log: st.logs.filter((l) => l.kind !== 'sys' || !/KISS/.test(l.text)).map((l) => `${l.kind}${l.tone ? `/${l.tone}` : ''}: ${l.text}`),
         answers,
-        recent: JSON.stringify(st.settings.recentPaths || []),
+        // Recent entries now carry the modem they were made on (compared apart).
+        recent: JSON.stringify((st.settings.recentPaths || []).map(({ target, vias }) => ({ target, vias }))),
+        recentModems: (st.settings.recentPaths || []).map((p) => p.modem || null),
       };
       await stopOrtoo(st);
       f.kick();
@@ -589,6 +704,7 @@ async function run() {
         const same = JSON.stringify(a[k]) === JSON.stringify(b[k]);
         check(same, `${k}: ${same ? `identical (${Array.isArray(a[k]) ? `${a[k].length} entries` : `${a[k].length} chars`})` : `differ\n      before: ${JSON.stringify(a[k])}\n      now:    ${JSON.stringify(b[k])}`}`);
       }
+      check(b.recentModems.length === 2 && b.recentModems.every((m) => m === 'VARA FM'), `Recent entries tagged ${JSON.stringify(b.recentModems)}`);
       check(b.cmd.includes('CONNECT V0ARA K1ABC VIA W6XYZ W6UVW') && b.cmd.filter((l) => l === 'ABORT').length === 1,
         'the Via CONNECT went out, and the only ABORT is the operator\'s Stop');
     } finally { f.stop(); }

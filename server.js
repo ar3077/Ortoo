@@ -170,7 +170,7 @@ function loadSettings() {
     const vias = (v) => (Array.isArray(v) ? v.map(upperCall).filter(Boolean) : []);
     s.recentPaths = dedupe((Array.isArray(s.recentPaths) ? s.recentPaths : [])
       .filter((p) => p && typeof p.target === 'string' && upperCall(p.target))
-      .map((p) => ({ target: upperCall(p.target), vias: vias(p.vias) })),
+      .map((p) => ({ target: upperCall(p.target), vias: vias(p.vias), ...(Object.hasOwn(MODEM_CAPS, p.modem) ? { modem: p.modem } : {}) })),
     (a, b) => a.target === b.target && sameVias(a.vias, b.vias));
     s.recentSendTo = dedupe((Array.isArray(s.recentSendTo) ? s.recentSendTo : [])
       .filter((p) => p && typeof p.to === 'string' && upperCall(p.to))
@@ -986,12 +986,17 @@ function rememberSendTo(rawTo, rawVias = []) {
 function rememberPath({ target: rawTarget, vias: rawVias }) {
   const target = upperCall(rawTarget);
   const vias = rawVias.map(upperCall);
+  // modem: which modem's Vias these are. VARA FM digipeaters and VardeFM
+  // --digi stations are not interchangeable (not even on-air compatible), so
+  // Connect → Recent fills the Vias only on the same modem (entries saved
+  // before the tag were VARA FM's: VardeFM could not connect via anyone then).
+  const modem = state.modem ? state.modem.name : null;
   const same = (p) => sameCall(p.target, target) && sameVias(p.vias, vias);
   const prev = settings.recentPaths || [];
-  if (prev.length && same(prev[0])) return; // already first: nothing changes
+  if (prev.length && same(prev[0]) && prev[0].modem === modem) return; // already first: nothing changes
   settings = {
     ...settings,
-    recentPaths: [{ target, vias: [...vias] }, ...prev.filter((p) => !same(p))].slice(0, MAX_RECENT_PATHS),
+    recentPaths: [{ target, vias: [...vias], ...(modem ? { modem } : {}) }, ...prev.filter((p) => !same(p))].slice(0, MAX_RECENT_PATHS),
   };
   try { saveSettings(settings); } catch (err) { debug(`recent paths: could not save settings: ${err.message}`); }
   broadcast('settings', settings);
@@ -1016,7 +1021,11 @@ function onConnected(tokens) {
   const routedVarde = !modemCaps().via && !digis.length && !!asked && asked.vias.length > 0;
   const route = routedVarde ? asked.vias.map(upperCall) : (outgoing ? digis : [...digis].reverse());
   setState({ session: 'connected', peer, buffer: 0, route });
-  startSnrSession(peer, { outgoing });
+  // Incoming on VardeFM: the caller may be routed without our knowing yet
+  // (its \x01VIA follows the hello), so what CONNECTED credits in Heard is
+  // kept for onPeerVia() to take back.
+  heardUndo = !outgoing && !modemCaps().via && peer !== 'UNKNOWN' ? { call: heardCall(peer), snap: heardSnapshot(peer) } : null;
+  startSnrSession(peer, { outgoing, route });
   // Outgoing: the digis are the path we called through, already usable to call
   // back. Incoming: they are the caller's path to us, so the return path is reversed.
   // A VardeFM routed peer was not heard here at all (only the digipeater was).
@@ -1026,6 +1035,11 @@ function onConnected(tokens) {
   if (routedVarde) {
     addLog('sys', `Connected to ${peer} via ${route.join(', ')}${bw ? ` (${bw})` : ''}`);
     debug(`link up: outgoing peer=${peer} calls=[${calls}] route=[${route}] (from CONNECT … VIA; VardeFM doesn't echo it) bw=${bw}`);
+    // The called station's VardeFM doesn't tell it the path either: say it.
+    if (snrOn()) {
+      debug(`VIA: telling ${peer} the path (${route.join(',')})`);
+      sendControl(`VIA ${route.join(',')}`);
+    }
     relayOnConnected(peer);
     return;
   }
@@ -1525,6 +1539,9 @@ function handleControlMessage(text) {
   const sn = /^SNR (-?\d{1,3}(?:\.\d)?)$/.exec(text);
   if (sn) return onPeerSnr(Number(sn[1]));
   if (/^ORTOO(?: |$)/.test(text)) return undefined; // hello: peerIsOrtoo() above did the work
+  // The caller's path to us on a VardeFM routed session (see onPeerVia).
+  const via = /^VIA ([A-Z0-9-]{3,10}(?:,[A-Z0-9-]{3,10})?)$/i.exec(text);
+  if (via) return onPeerVia(via[1].split(',').map(upperCall));
 
   // Store-and-forward envelope and notices (relay engine below).
   let m = /^FWD (\S+) (\S+) (\S+) (\S+)$/.exec(text);
@@ -1682,11 +1699,15 @@ function enableSnrReports() {
 
 // outgoing: we placed the call, so an unknown peer gets our hello right away
 // (see "Ortoo peers" above); it stays unproven until its own \x01 arrives.
-function startSnrSession(peer, { outgoing = false } = {}) {
+// route: the session's digipeaters from us ([] = direct). On a routed
+// session VardeFM's SN is the last hop's (PROTOCOL.md: SN), so RX is how well
+// we hear route[0], the digipeater next to us, and the peer's report is how
+// well it hears the one next to it, route[route.length - 1].
+function startSnrSession(peer, { outgoing = false, route = [] } = {}) {
   endSnrSession(null);
   if (!modemCaps().snr || peer === 'UNKNOWN') return; // VARA FM: no SN reports asked for
   snrSess = {
-    peer, rx: [], tx: [], lastTx: null, rxStats: newStats(), txStats: newStats(),
+    peer, route: [...route], rx: [], tx: [], lastTx: null, rxStats: newStats(), txStats: newStats(),
     ortoo: false, helloSent: false, reportDue: false, provenNow: false, lastReportAt: 0, tick: null,
     holdTimer: null, holdRetry: null, holdDone: false,
   };
@@ -1714,7 +1735,10 @@ function endSnrSession(peer, { later = false } = {}) {
   const part = (st, what) => (st.n
     ? `${what} min ${fmtDb(st.min)} / avg ${fmtDb(st.sum / st.n)} / max ${fmtDb(st.max)} dB`
     : `${what} not known`);
-  const line = `S/N with ${peer}: ${part(s.rxStats, 'RX (I heard them)')}; ${part(s.txStats, 'TX (they heard me)')}`;
+  const r = s.route;
+  const line = r.length
+    ? `S/N with ${peer} via ${r.join(', ')} (last hop): ${part(s.rxStats, `RX (I heard ${r[0]})`)}; ${part(s.txStats, `TX (${peer} heard ${r[r.length - 1]})`)}`
+    : `S/N with ${peer}: ${part(s.rxStats, 'RX (I heard them)')}; ${part(s.txStats, 'TX (they heard me)')}`;
   if (later) setImmediate(() => addLog('sys', line));
   else addLog('sys', line);
 }
@@ -1756,7 +1780,9 @@ function onSessionSn(arg) {
   const rx = rxSmoothed(now);
   addStat(s.rxStats, rx);
   updateSnrState();
-  heardSnr(s.peer, rx, { kind: 'session' });
+  // Routed: the signal heard is the nearest digipeater's, repeating the peer.
+  if (s.route.length) heardSnr(s.route[0], rx, { kind: 'session', repeatedFrom: s.peer });
+  else heardSnr(s.peer, rx, { kind: 'session' });
   return undefined;
 }
 
@@ -1826,7 +1852,8 @@ function onPeerSnr(db) {
   s.tx.push(s.lastTx);
   addStat(s.txStats, db);
   updateSnrState();
-  const e = heard.get(heardCall(s.peer));
+  // Routed: the peer heard a digipeater, not us; nothing for Heard's "they hear me".
+  const e = s.route.length ? null : heard.get(heardCall(s.peer));
   if (e) { e.theyHearMe = { db, at: new Date(now).toISOString() }; heardChanged(); }
   if (s.holdTimer) { // an automatic DISCONNECT was waiting for this
     clearTimeout(s.holdTimer);
@@ -2736,6 +2763,38 @@ function heardEntry(call, now) {
     heard.set(call, e);
   }
   return e;
+}
+
+// A copy of `call`'s entry (null: not listed), to put back with heardRestore().
+function heardSnapshot(call) {
+  const e = heard.get(heardCall(call));
+  return e ? JSON.parse(JSON.stringify(e)) : null;
+}
+function heardRestore(call, snap) {
+  if (snap) heard.set(heardCall(call), snap);
+  else heard.delete(heardCall(call));
+  broadcast('heard', heardList());
+}
+// Called side of a VardeFM routed session: what CONNECTED credited (see onConnected).
+let heardUndo = null; // { call, snap }
+
+// \x01VIA <d1>[,<d2>] from the station that called us: on VardeFM our CONNECTED
+// names no path, so this is how we learn the session is routed. The path comes
+// in the caller's order; ours (from us) is the reverse. From now on the S/N is
+// labelled as the last hop's, our readings go to the digipeater next to us in
+// Heard, and the peer, which we never heard, gets back what CONNECTED credited.
+function onPeerVia(path) {
+  if (state.session !== 'connected' || !snrSess || modemCaps().via) return debug(`VIA ${path.join(',')}: not on a VardeFM session; ignored`);
+  if (state.route.length) return debug(`VIA ${path.join(',')}: route already known (${state.route.join(',')}); ignored`);
+  const route = [...path].reverse();
+  const peer = state.peer;
+  snrSess.route = route;
+  setState({ route });
+  if (heardUndo && heardUndo.call === heardCall(peer)) heardRestore(peer, heardUndo.snap);
+  heardUndo = null;
+  debug(`VIA: ${peer} called us via ${path.join(',')}; S/N is the last hop's (${route[0]} here)`);
+  addLog('sys', `${peer} is connected via ${path.join(', ')} (S/N shown is the last hop)`);
+  return undefined;
 }
 
 // S/N changes come with every burst: the list goes to the browser at most once a second.

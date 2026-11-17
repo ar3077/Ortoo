@@ -349,7 +349,8 @@ let mock; let edge; let raw;
       check((await getState(N3LO)).peer === 'W6ABC', 'peer W6ABC');
       await sleep(1500);
       const s = await getSettings(N3LO);
-      check(J(s.recentPaths) === J([{ target: 'W6ABC', vias: [] }, { target: 'K1XYZ', vias: ['W6DEF'] }]), `Connect → Recent: still one W6ABC ${J(s.recentPaths)}`);
+      // The connect re-saves W6ABC with the modem it was made on.
+      check(J(s.recentPaths) === J([{ target: 'W6ABC', vias: [], modem: 'VardeFM' }, { target: 'K1XYZ', vias: ['W6DEF'] }]), `Connect → Recent: still one W6ABC ${J(s.recentPaths)}`);
       const log = debugLog(N3LO);
       check(/S\/N: W6ABC runs Ortoo \(remembered from an earlier session\)/.test(log), 'W6ABC known from ortooPeers ("w6abc" in the file)');
       check(!/hello to W6ABC/.test(log), 'so no hello sent to it');

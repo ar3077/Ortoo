@@ -133,6 +133,14 @@ function applyViaCaps() {
     // Title on the label too: a disabled input may not show its own tooltip.
     input.title = input.closest('label').title = ok ? '' : why;
   }
+  // VardeFM's Connect Via (live link through --digi modems) is not Send File's
+  // Via (store-and-forward through Ortoo stations): say so under the fields.
+  const note = $('connect-via-note');
+  const varde = !!state.modem && state.modem.name === 'VardeFM' && !!c.nativeVia;
+  note.hidden = !varde;
+  note.textContent = varde
+    ? 'Via: stations whose modem runs vardefm modem --digi (no Ortoo needed there), up to 2, for a live link. To relay a file through Ortoo stations, use Send File → Via.'
+    : '';
 }
 // Must match VARDEFM_NATIVE_VIA in server.js.
 const VARDEFM_NATIVE_VIA = '0.3.2';
@@ -154,17 +162,30 @@ const fmtSnr = (db) => (db === null || db === undefined ? '-' : `${db.toFixed(1)
 
 // Status bar while connected on VardeFM: "RX 14.2 dB / TX 9.8 dB".
 // RX = how well I hear the peer; TX = how well the peer hears me, as its Ortoo reports it.
+// Routed (state.route): both are the last hop's, "RX 14.2 dB (N3LO-7) / TX 9.8 dB (last hop)":
+// RX is the digipeater next to us, TX how well the peer hears the one next to it.
 function renderSnr(connected) {
   const sn = connected ? state.snr : null;
   $('snr').hidden = !sn;
   if (!sn) return;
   const rx = $('snr-rx');
   const tx = $('snr-tx');
-  rx.textContent = `RX ${fmtSnr(sn.rx)}`;
+  const route = Array.isArray(state.route) ? state.route : [];
+  const near = route[0];
+  const far = route[route.length - 1];
+  rx.textContent = `RX ${fmtSnr(sn.rx)}${near ? ` (${near})` : ''}`;
   rx.className = snrClass(sn.rx);
-  rx.title = sn.rx === null ? `No S/N reading of ${state.peer} yet` : `S/N of ${state.peer}'s signal here (highest of the last 10 s)`;
-  tx.textContent = `TX ${fmtSnr(sn.tx)}`;
+  tx.textContent = `TX ${fmtSnr(sn.tx)}${near ? ' (last hop)' : ''}`;
   tx.className = snrClass(sn.tx);
+  if (near) {
+    rx.title = sn.rx === null ? `No S/N reading of ${near} yet`
+      : `S/N of ${near} (digipeater) repeating ${state.peer}, here (highest of the last 10 s); hops further along are not measured`;
+    tx.title = sn.tx === null
+      ? `${state.peer} has not reported how well it hears ${far} (only Ortoo stations report it)`
+      : `How well ${state.peer} hears ${far}'s repeat of you (last hop), reported ${ago(sn.txAt)}`;
+    return;
+  }
+  rx.title = sn.rx === null ? `No S/N reading of ${state.peer} yet` : `S/N of ${state.peer}'s signal here (highest of the last 10 s)`;
   tx.title = sn.tx === null
     ? `${state.peer} has not reported how well it hears you (only Ortoo stations report it)`
     : `S/N of your signal at ${state.peer}, reported ${ago(sn.txAt)}`;
@@ -627,15 +648,26 @@ function recentPaths() {
   return Array.isArray(settings.recentPaths) ? settings.recentPaths : [];
 }
 
+// A Recent path's Vias are usable only on the modem that connected through
+// them (p.modem; untagged entries are VARA FM's, from before VardeFM had
+// Via) and where Connect has Via. Otherwise the entry fills the target only.
+function recentViasUsable(p) {
+  if (!p.vias.length || !caps().nativeVia) return false;
+  if (!state.modem) return true;
+  return (p.modem || 'VARA FM') === state.modem.name;
+}
+function recentLabel(p) {
+  if (!p.vias.length) return `${p.target} (direct)`;
+  if (!recentViasUsable(p)) return `${p.target} (target only)`;
+  // VardeFM: digipeated by --digi modems, unlike Send File's (relay) entries.
+  return `${p.target} via ${p.vias.join(', ')}${p.modem === 'VardeFM' ? ' (digipeated)' : ''}`;
+}
+
 function buildRecentPaths() {
   const list = recentPaths();
   const sel = $('recent-path');
   const keep = sel.value;
-  sel.replaceChildren(
-    new Option('', ''),
-    ...list.map((p, i) => new Option(
-      p.vias.length ? `${p.target} via ${p.vias.join(', ')}` : `${p.target} (direct)`, String(i))),
-  );
+  sel.replaceChildren(new Option('', ''), ...list.map((p, i) => new Option(recentLabel(p), String(i))));
   sel.value = keep && Number(keep) < list.length ? keep : '';
   $('recent-row').hidden = list.length === 0;
 }
@@ -644,7 +676,8 @@ $('recent-path').addEventListener('change', () => {
   const p = recentPaths()[Number($('recent-path').value)];
   if (!$('recent-path').value || !p) return;
   $('target').value = p.target;
-  setConnectVias(p.vias[0] || '', p.vias[1] || '');
+  if (recentViasUsable(p)) setConnectVias(p.vias[0] || '', p.vias[1] || '');
+  else setConnectVias('', '');
   $('connect-error').hidden = true;
 });
 
@@ -750,7 +783,7 @@ function renderHeard() {
       td(h.path.length ? [...h.path].reverse().join(' → ') : 'direct', 'via'),
       td(h.count ? String(h.count) : '-', 'num'), // 0: heard only repeating others' frames
       snrCell(h.snr, h.snr && (h.snr.repeatedFrom
-        ? `Reading of ${h.callsign} repeating ${h.snr.repeatedFrom}'s frame`
+        ? `Reading of ${h.callsign} repeating ${h.snr.repeatedFrom}'s ${h.snr.kind === 'session' ? 'session (digipeated, last hop)' : 'frame'}`
         : `Reading of ${h.callsign}'s ${h.snr.kind === 'session' ? 'session' : 'broadcast'} signal`)),
       snrCell(h.theyHearMe, h.theyHearMe && `${h.callsign} (Ortoo) reported hearing you at this S/N`),
     );
@@ -764,9 +797,12 @@ function renderHeard() {
       act.append(b);
     }
     tr.append(act);
+    // VardeFM: a Heard path is the Ortoo stations that relayed a broadcast
+    // ("Relay broadcasts"), not necessarily --digi modems: the target only.
+    const viaFromPath = caps().via;
     const pick = () => {
       dlgHeard.close();
-      openConnect({ callsign: h.callsign, via1: h.path[0] || '', via2: h.path[1] || '' });
+      openConnect(viaFromPath ? { callsign: h.callsign, via1: h.path[0] || '', via2: h.path[1] || '' } : { callsign: h.callsign });
     };
     tr.addEventListener('click', pick);
     tr.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); pick(); } });
@@ -775,7 +811,7 @@ function renderHeard() {
   $('heard-empty').hidden = heard.length > 0;
   $('heard-hint').hidden = heard.length === 0;
   $('heard-hint').textContent = storeForward()
-    ? 'Click a station to fill in the Connect dialog, or Send file… to send it a file.'
+    ? 'Click a station to fill in the Connect dialog (target only: paths heard here are Ortoo relays, not digipeaters), or Send file… to send it a file.'
     : 'Click a station to fill in the Connect dialog.';
   $('heard-body').closest('table').hidden = heard.length === 0;
 }

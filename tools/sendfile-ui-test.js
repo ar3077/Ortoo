@@ -172,10 +172,11 @@ let mock; let vara; let edge;
 
     await openPage(N3LO.http, 'VardeFM');
 
-    await scenario('connect-recent', 'VardeFM: Connect → Recent unchanged (all three paths)', async () => {
+    await scenario('connect-recent', 'VardeFM: Connect → Recent lists all three paths (VARA FM-era Vias: target only)', async () => {
       await evalIn("document.getElementById('m-connect').click()");
       const opts = await evalIn("[...document.querySelectorAll('#recent-path option')].map((o) => o.textContent)");
-      check(JSON.stringify(opts) === JSON.stringify(['', 'W6ABC (direct)', 'K1XYZ via W6DEF', 'W6ABC via W6DEF']), `Connect → Recent: ${JSON.stringify(opts)}`);
+      // Untagged entries are VARA FM's, and this VardeFM ("mock-net") has no Via anyway.
+      check(JSON.stringify(opts) === JSON.stringify(['', 'W6ABC (direct)', 'K1XYZ (target only)', 'W6ABC (target only)']), `Connect → Recent: ${JSON.stringify(opts)}`);
       check(!(await $v('#recent-row', 'hidden')), 'Recent row shown');
       await closeDialogs();
     });
