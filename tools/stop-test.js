@@ -11,10 +11,10 @@
 //                     "Link aborted (no reply to disconnect)"
 //   no-reply-busy     ... with the channel BUSY at that point: ABORT just after BUSY OFF
 //   no-reply-stuck    ... BUSY never clears: ABORT at STOP_DISCONNECT_MAX_MS + STOP_ABORT_BUSY_WAIT_MS
-//   sending-file      sending a file: no DISCONNECT; ABORT just after BUSY OFF
+//   sending-file      sending a file: no DISCONNECT; ABORT on the first SN line after
+//                     Stop (a burst from the peer just decoded), BUSY or not
 //   data-queued       text still in the modem buffer: the same
-//   receiving-file    receiving a file, the peer keeps the channel BUSY: ABORT at
-//                     STOP_ABORT_BUSY_WAIT_MS anyway
+//   receiving-file    receiving a file, the channel BUSY throughout: the same
 //   second-stop       Stop again while disconnecting: ABORT just after BUSY OFF
 //   second-stop-stuck ... BUSY never clears: ABORT STOP_ABORT_BUSY_WAIT_MS after the 2nd Stop
 //   disconnect-button Stop while the Disconnect button's DISCONNECT is going: as second-stop
@@ -22,6 +22,23 @@
 //                     (the hang-up sends its one DISCONNECT, unchanged)
 //   calling           Stop before CONNECTED: ABORT at once, as before
 //   defaults          a server with no ORTOO_STOP_* overrides: 10 s, then 3 s
+// VardeFM (scripted fake modem, timing from the on-air logs; Go Box N0GBX reports
+// BUSY for its own transmissions: ON ~185 ms before PTT ON, OFF ~9 ms after PTT OFF,
+// then a blip ~50 ms after; Beelink N0BLK doesn't):
+//   rx-slot-gobox     receiving a file, Stop during our ACK: ABORT on the next SN, in
+//                     the ACK slot (after the peer's burst is decoded, before our ACK keys)
+//   rx-slot-beelink   the same on the Beelink
+//   tx-slot-gobox     sending a file, Stop during our data burst: ABORT on the SN of the
+//                     peer's ACK, before our next burst keys
+//   tx-slot-beelink   the same on the Beelink
+//   rx-quiet          receiving, the peer gone quiet (no SN): DISCONNECT at
+//                     STOP_SN_WAIT_MS (default 6 s), "Disconnecting from X…", no ABORT
+//   tx-quiet          our data queued, the peer quiet, the channel BUSY: no DISCONNECT;
+//                     after STOP_SN_WAIT_MS, ABORT just after BUSY OFF
+//   own-busy-pre-ptt  BUSY wait (2nd Stop): a BUSY ON followed by our PTT ON within 300 ms
+//                     is ours: ABORT at that PTT ON, not at BUSY OFF or the wait's end
+//   own-busy-post-ptt BUSY wait: a BUSY ON within 300 ms after our PTT OFF is ours: ABORT at once
+//   peer-busy-cap     ... still on 400 ms after PTT OFF: the peer's: ABORT just after BUSY OFF
 // VARA FM (fake modem):
 //   vara-same         Stop while calling, connected idle, data queued, sending a file,
 //                     receiving a file, and during Disconnect: the same command / data
@@ -31,13 +48,15 @@
 //   node tools/stop-test.js [workdir] [--only name,name]
 //
 // Scratch ports only: mock-net 9700 / 9710 / 9720 (+1 data, +2 KISS), fake VARA FM
-// 9750/9751, dead KISS port 9759, Ortoo HTTP 3311-3315. Your settings.json is never
+// 9750/9751, fake VardeFM 9760/9761 (Go Box) and 9770/9771 (Beelink), dead KISS port
+// 9759, Ortoo HTTP 3311-3317. Your settings.json is never
 // touched and no server is pointed at KISS port 8100.
 //
 // mock-net: N3LO hears W6ABC, W6ABC hears K6DEF. N3LO and W6ABC run with
 // ORTOO_STOP_DISCONNECT_MAX_MS=4000 and ORTOO_STOP_ABORT_BUSY_WAIT_MS=1500; K6DEF
 // with neither (10000 / 3000). The mock's opt-in switches: setIgnoreDisconnect (a
 // peer that missed the Disc) and setForcedBusy (BUSY ON while the peer transmits).
+// N0GBX runs with those two and ORTOO_STOP_SN_WAIT_MS=2000; N0BLK with none (6 s).
 
 'use strict';
 
@@ -46,6 +65,7 @@ const os = require('os');
 const net = require('net');
 const path = require('path');
 const http = require('http');
+const zlib = require('zlib');
 const { spawn, execFileSync } = require('child_process');
 const { startMockNet } = require('./mock-net');
 
@@ -59,6 +79,9 @@ const STOP_ENV = { ORTOO_STOP_DISCONNECT_MAX_MS: String(MAX_MS), ORTOO_STOP_ABOR
 const A = { call: 'N3LO', port: 9700, http: 3311, env: STOP_ENV };
 const B = { call: 'W6ABC', port: 9710, http: 3312, env: STOP_ENV };
 const D = { call: 'K6DEF', port: 9720, http: 3315 }; // defaults
+const SN_MS = 2000;   // ORTOO_STOP_SN_WAIT_MS for N0GBX
+const GB = { call: 'N0GBX', port: 9760, http: 3316, kissPort: DEAD_KISS, goBox: true, env: { ...STOP_ENV, ORTOO_STOP_SN_WAIT_MS: String(SN_MS) } };
+const BL = { call: 'N0BLK', port: 9770, http: 3317, kissPort: DEAD_KISS, goBox: false }; // defaults
 const VNEW = { call: 'V0ARA', name: 'V0ARA-now', port: 9750, http: 3313, kissPort: DEAD_KISS };
 const VOLD = { call: 'V0ARA', name: 'V0ARA-before', port: 9750, http: 3314, kissPort: DEAD_KISS };
 
@@ -91,6 +114,7 @@ function noise(n, seed = 1) {
 
 const mockLog = [];
 const cmdLog = []; // { at, call, l }: commands the Ortoo servers sent their mock modem
+const inLog = [];  // { at, call, l }: lines the mock modem sent them
 const mock = startMockNet({
   control: 0,
   rate: 4000,
@@ -100,11 +124,12 @@ const mock = startMockNet({
 }, { quiet: true });
 mock.events.on('log', (line) => {
   mockLog.push(line);
-  const m = /^\+\s*[\d.]+ s {2}(\S+)\s+> (.*)$/.exec(line);
-  if (m) cmdLog.push({ at: Date.now(), call: m[1], l: m[2].trim() });
+  const m = /^\+\s*[\d.]+ s {2}(\S+)\s+([<>]) (.*)$/.exec(line);
+  if (m) (m[2] === '>' ? cmdLog : inLog).push({ at: Date.now(), call: m[1], l: m[3].trim() });
 });
 const cmds = (st, re, since = 0) => cmdLog.filter((c) => c.call === st.call && c.at >= since && re.test(c.l));
 const firstAt = (st, re, since) => { const c = cmds(st, re, since)[0]; return c ? c.at : null; };
+const firstIn = (st, re, since) => { const c = inLog.find((x) => x.call === st.call && x.at >= since && re.test(x.l)); return c ? c.at : null; };
 
 // Fake VARA FM: no OK before VERSION; CONNECT -> calling; the test says
 // CONNECTED; ABORT / DISCONNECT -> DISCONNECTED (unless ignoreDisconnect).
@@ -152,9 +177,151 @@ function fakeVara(port) {
   return f;
 }
 
+// Scripted fake VardeFM: plays a session's bursts with the on-air timing and
+// says whether an ABORT's Disc would reach the peer. VardeFM sends the ABORT's
+// one Disc at its next turn (vardefm-link lib.rs abort / poll): in the ACK
+// slot (a peer burst decoded, our answer not keyed yet) the peer is listening;
+// during or after our own burst it is about to transmit, and misses it.
+//   goBox: BUSY ON ~185 ms before each PTT ON, OFF 9 ms after PTT OFF, and a blip
+//   from 50 to 120 ms after PTT OFF (the Go Box logs); else no BUSY of our own.
+const TURN_MS = 200;      // decode -> our answer keys (VardeFM turnaround 0.2 s)
+const PEER_TURN_MS = 250; // our PTT OFF -> the peer's burst starts
+const PEER_DATA_MS = 1000; const PEER_ACK_MS = 450; const OUR_ACK_MS = 450; const OUR_DATA_MS = 1000;
+function fakeVarde(port, { goBox }) {
+  const f = { lines: [], data: [], sock: null, dataSock: null, calling: false, linked: false, servers: [], events: [] };
+  const srv = (p, onConn) => { const s = net.createServer(onConn).listen(p, '127.0.0.1'); f.servers.push(s); };
+  f.say = (l) => { if (f.sock && !f.sock.destroyed) f.sock.write(`${l}\r`); };
+  f.mark = (kind) => f.events.push({ kind, at: Date.now() });
+  f.reset = () => {
+    Object.assign(f, { lines: [], data: [], events: [], ended: false, abort: null, disconnects: [], answerDisconnect: true,
+      holdBuffer: false, pending: 0, lastDecode: 0, slotEnd: 0, ptt: false, busy: false });
+  };
+  f.reset();
+  f.busyOn = () => { if (!f.busy) { f.busy = true; f.say('BUSY ON'); f.mark('busyOn'); } };
+  f.busyOff = () => { if (f.busy) { f.busy = false; f.say('BUSY OFF'); f.mark('busyOff'); } };
+  f.pttOn = () => { f.ptt = true; f.say('PTT ON'); f.mark('pttOn'); };
+  f.pttOff = () => { f.ptt = false; f.say('PTT OFF'); f.mark('pttOff'); };
+  // End of the link as VardeFM reports it; any burst of ours ends with it.
+  f.down = () => {
+    f.ended = true;
+    if (f.ptt) f.pttOff();
+    f.busyOff();
+    if (f.linked) { f.linked = false; f.say('DISCONNECTED'); }
+  };
+  srv(port, (sock) => {
+    if (f.sock) f.sock.destroy();
+    f.sock = sock;
+    let buf = '';
+    sock.setEncoding('latin1');
+    sock.on('error', () => {});
+    sock.on('data', (d) => {
+      buf += d;
+      let i;
+      while ((i = buf.search(/[\r\n]/)) !== -1) {
+        const l = buf.slice(0, i).trim();
+        buf = buf.slice(i + 1);
+        if (!l) continue;
+        const at = Date.now();
+        f.lines.push({ l, at });
+        const w = l.split(/\s+/)[0].toUpperCase();
+        f.say('OK');
+        if (w === 'VERSION') { f.say('VERSION VardeFM 0.3.2-ortoo.1'); continue; }
+        if (w === 'CONNECT') f.calling = true;
+        if (w === 'ABORT') {
+          if (!f.abort && f.linked) {
+            // Where the Disc lands: in the ACK slot only if no burst of ours started since the last decode.
+            const ours = f.events.filter((e) => e.kind === 'pttOn' && e.at >= f.lastDecode).length;
+            const inSlot = f.lastDecode > 0 && at >= f.lastDecode && at < f.slotEnd && ours === 0 && !f.ptt;
+            f.abort = { at, inSlot, sinceDecode: at - f.lastDecode, ptt: f.ptt };
+          }
+          f.calling = false;
+          f.down();
+        }
+        if (w === 'DISCONNECT') {
+          f.disconnects.push(at);
+          if (f.calling) { f.calling = false; f.say('DISCONNECTED'); } else if (f.linked && f.answerDisconnect) setTimeout(() => f.down(), 300);
+        }
+      }
+    });
+  });
+  srv(port + 1, (sock) => {
+    if (f.dataSock) f.dataSock.destroy();
+    f.dataSock = sock;
+    sock.on('error', () => {});
+    sock.on('data', (d) => {
+      f.data.push(Buffer.from(d));
+      f.pending += d.length;
+      f.say(`BUFFER ${f.pending}`);
+      // Not a file transfer: Ortoo's own short messages go out at once.
+      if (!f.holdBuffer) setTimeout(() => { if (!f.holdBuffer) { f.pending = 0; f.say('BUFFER 0'); } }, 150);
+    });
+  });
+  f.sendData = (b) => { if (f.dataSock && !f.dataSock.destroyed) f.dataSock.write(b); };
+  f.connected = (me, peer) => { f.calling = false; f.linked = true; f.say(`CONNECTED ${me} ${peer} NARROW`); };
+  // The peer sends us `chunks` (one per burst); we ACK each. Runs until the link
+  // ends, the chunks run out, or `quietAfter` bursts (then the peer goes quiet).
+  f.rxScript = async (chunks, { quietAfter = Infinity } = {}) => {
+    let n = 0;
+    while (!f.ended && n < chunks.length && n < quietAfter) {
+      f.busyOn();                                   // the peer's data burst
+      await sleep(PEER_DATA_MS);
+      if (f.ended) return;
+      f.sendData(chunks[n++]);
+      f.lastDecode = Date.now(); f.slotEnd = f.lastDecode + TURN_MS;
+      f.say('SN 15.0'); f.mark('decode');
+      f.busyOff();
+      if (goBox) { await sleep(20); if (f.ended) return; f.busyOn(); }
+      await sleepUntil(f.slotEnd);
+      if (f.ended) return;
+      f.pttOn();                                    // our ACK
+      await sleep(OUR_ACK_MS);
+      if (f.ended) return;
+      f.pttOff();
+      await f.ownTail();
+      await sleep(PEER_TURN_MS - (goBox ? 120 : 0)); // the peer keys its next burst
+    }
+  };
+  // We send: our data burst, the peer's ACK (decoded: SN, BUFFER down), our next burst.
+  f.txScript = async ({ quietAfter = Infinity, per = 2000 } = {}) => {
+    let n = 0;
+    while (!f.ended && f.pending > 0 && n < quietAfter) {
+      if (goBox) { f.busyOn(); await sleep(185); if (f.ended) return; }
+      f.pttOn();                                    // our data burst
+      await sleep(OUR_DATA_MS);
+      if (f.ended) return;
+      f.pttOff();
+      await f.ownTail();
+      await sleep(PEER_TURN_MS - (goBox ? 120 : 0));
+      if (f.ended) return;
+      f.busyOn();                                   // the peer's ACK
+      await sleep(PEER_ACK_MS);
+      if (f.ended) return;
+      n++;
+      f.pending = Math.max(1, f.pending - per);     // never 0: the file isn't finished here
+      f.lastDecode = Date.now(); f.slotEnd = f.lastDecode + TURN_MS;
+      f.say('SN 15.0'); f.mark('decode');
+      f.say(`BUFFER ${f.pending}`);
+      f.busyOff();
+      await sleepUntil(f.slotEnd - (goBox ? 185 : 0));
+    }
+  };
+  // Go Box: BUSY OFF 9 ms after PTT OFF, then a blip from 50 to 120 ms.
+  f.ownTail = async () => {
+    if (!goBox) return;
+    await sleep(9); f.busyOff();
+    await sleep(41); if (f.ended) return; f.busyOn();
+    await sleep(70); f.busyOff();
+  };
+  f.count = (re, since = 0) => f.lines.filter((x) => x.at >= since && re.test(x.l)).length;
+  f.find = (re, since = 0) => f.lines.find((x) => x.at >= since && re.test(x.l)) || null;
+  f.stop = () => { if (f.sock) f.sock.destroy(); if (f.dataSock) f.dataSock.destroy(); f.servers.forEach((s) => s.close()); };
+  return f;
+}
+
 // ----------------------------------------------------------------- Ortoo --
 
 let finished = false;
+const fakeVardes = {}; // call -> fakeVarde, started on first use
 function startOrtoo(st, serverJs = SERVER_JS) {
   st.dir = path.join(workdir, st.name || st.call);
   st.files = path.join(st.dir, 'files');
@@ -397,60 +564,49 @@ async function run() {
       `ABORT ${secs(at && at - s0)} after Stop (wanted ${secs(MAX_MS + BUSY_MS)})`);
   });
 
-  await scenario('sending-file', 'sending a file: no DISCONNECT; ABORT just after BUSY OFF', async () => {
+  // A file going either way, or our data queued: ABORT on the first SN after
+  // Stop (a burst from the peer just decoded), BUSY or not; nothing before it.
+  const abortOnSn = async (label, wait) => {
+    mock.setForcedBusy('N3LO', true);
+    await sleep(200);
+    const s0 = Date.now();
+    await stop(A);
+    await sleep(50);
+    const early = cmds(A, /^(DISCONNECT|ABORT)$/, s0);
+    const snBy = firstIn(A, /^SN /, s0);
+    check(early.length === 0 && (snBy !== null || A.state.session === 'disconnecting'),
+      `just after Stop: ${early.map((c) => c.l).join(', ') || 'nothing sent'}, session ${A.state.session}`);
+    await waitFor(() => idle(A), wait, 'N3LO idle');
+    const sn = firstIn(A, /^SN /, s0);
+    const at = firstAt(A, /^ABORT$/, s0);
+    check(sn !== null && at !== null && at >= sn && at - sn <= 150,
+      `${label}: first SN ${secs(sn && sn - s0)} after Stop, ABORT ${secs(at && at - s0)} (wanted on the SN; BUSY on throughout)`);
+    check(cmds(A, /^DISCONNECT$/, s0).length === 0, 'no DISCONNECT');
+    return s0;
+  };
+
+  await scenario('sending-file', 'sending a file: no DISCONNECT; ABORT on the first SN after Stop, BUSY or not', async () => {
     await link();
     const r = await sendFileRaw(A, 'big-out.bin', noise(200000, 7));
     check(r.status === 200, `sendfile: ${r.status}`);
     await waitFor(() => A.state.buffer > 0 && A.state.transfer, 5000, 'N3LO sending');
-    mock.setForcedBusy('N3LO', true);
-    await sleep(200);
-    const s0 = Date.now();
-    await stop(A);
-    await sleep(1000);
-    check(cmds(A, /^(DISCONNECT|ABORT)$/, s0).length === 0 && A.state.session === 'disconnecting',
-      `while BUSY: ${cmds(A, /^(DISCONNECT|ABORT)$/, s0).map((c) => c.l).join(', ') || 'nothing sent'}, session ${A.state.session}`);
-    const offAt = Date.now();
-    mock.setForcedBusy('N3LO', false);
-    await waitFor(() => idle(A), 5000, 'N3LO idle');
-    checkAbortAfterBusyOff(A, s0, offAt, 'sending a file');
-    check(cmds(A, /^DISCONNECT$/, s0).length === 0, 'no DISCONNECT');
+    await abortOnSn('sending a file', 5000); // mock-net: the sender gets an SN every 3 s
   });
 
-  await scenario('data-queued', 'text still in the modem buffer: no DISCONNECT; ABORT just after BUSY OFF', async () => {
+  await scenario('data-queued', 'text still in the modem buffer: no DISCONNECT; ABORT on the first SN after Stop', async () => {
     await link();
     const r = await api(A, 'POST', '/api/send', { text: 'q'.repeat(40000) });
     check(r.status === 200, `send: ${r.status}`);
     await waitFor(() => A.state.buffer > 0, 5000, 'BUFFER > 0');
-    mock.setForcedBusy('N3LO', true);
-    await sleep(200);
-    const s0 = Date.now();
-    await stop(A);
-    await sleep(1000);
-    check(A.state.buffer > 0 && cmds(A, /^(DISCONNECT|ABORT)$/, s0).length === 0 && A.state.session === 'disconnecting',
-      `while BUSY (BUFFER ${A.state.buffer}): ${cmds(A, /^(DISCONNECT|ABORT)$/, s0).map((c) => c.l).join(', ') || 'nothing sent'}, session ${A.state.session}`);
-    const offAt = Date.now();
-    mock.setForcedBusy('N3LO', false);
-    await waitFor(() => idle(A), 5000, 'N3LO idle');
-    checkAbortAfterBusyOff(A, s0, offAt, 'data queued');
-    check(cmds(A, /^DISCONNECT$/, s0).length === 0, 'no DISCONNECT');
+    await abortOnSn('data queued', 5000);
   });
 
-  await scenario('receiving-file', 'receiving a file, the channel BUSY throughout: ABORT at STOP_ABORT_BUSY_WAIT_MS', async () => {
+  await scenario('receiving-file', 'receiving a file, the channel BUSY throughout: ABORT on the first SN after Stop', async () => {
     await link();
     const r = await sendFileRaw(B, 'big-in.bin', noise(300000, 9));
     check(r.status === 200, `W6ABC sendfile: ${r.status}`);
     await waitFor(() => A.state.transfer && A.state.transfer.direction === 'rx' && A.state.transfer.done > 0, 8000, 'N3LO receiving');
-    mock.setForcedBusy('N3LO', true);
-    await sleep(200);
-    const s0 = Date.now();
-    await stop(A);
-    await sleep(BUSY_MS - 400);
-    check(cmds(A, /^(DISCONNECT|ABORT)$/, s0).length === 0 && A.state.session === 'disconnecting',
-      `${secs(Date.now() - s0)}: ${cmds(A, /^(DISCONNECT|ABORT)$/, s0).map((c) => c.l).join(', ') || 'nothing sent'}, session ${A.state.session}`);
-    await waitFor(() => idle(A), BUSY_MS + 5000, 'N3LO idle');
-    const at = firstAt(A, /^ABORT$/, s0);
-    check(at !== null && at - s0 >= BUSY_MS - 100 && at - s0 <= BUSY_MS + 700, `ABORT ${secs(at && at - s0)} after Stop (wanted ${secs(BUSY_MS)}, BUSY all along)`);
-    check(cmds(A, /^DISCONNECT$/, s0).length === 0, 'no DISCONNECT');
+    const s0 = await abortOnSn('receiving a file', 4000); // the receiver gets an SN every second
     // Logged when the drain after DISCONNECTED ends (~0.5 s after the ABORT), as before.
     await waitFor(() => logsSince(A, s0, /incomplete/).length, 3000, 'the incomplete-file line').catch(() => null);
     check(logsSince(A, s0, /incomplete/).length >= 1, `the incoming file: ${fmtLines(logsSince(A, s0, /big-in|incoming|incomplete/i))}`);
@@ -574,7 +730,208 @@ async function run() {
     check(at !== null && at - s1 >= 2900 && at - s1 <= 3700, `2nd Stop, BUSY: ABORT ${secs(at && at - s1)} after it (wanted 3 s)`);
   });
 
-  await scenario('vara-same', 'VARA FM: Stop in every state sends what it sent at 69643fb, ABORT at once', async () => {
+  // ---- scripted fake VardeFM (Go Box N0GBX / Beelink N0BLK), peer K1PER ----
+  const fakeStation = async (st) => {
+    if (!fakeVardes[st.call]) {
+      fakeVardes[st.call] = fakeVarde(st.port, { goBox: st.goBox });
+      startOrtoo(st);
+      await waitFor(() => online(st) && st.state.modem.name === 'VardeFM', 20000, `${st.call} online on VardeFM`);
+      await sleep(1500);
+    }
+    return fakeVardes[st.call];
+  };
+  const fakeLink = async (st, f) => {
+    await waitFor(() => idle(st), 15000, `${st.call} idle`);
+    f.reset();
+    const r = await api(st, 'POST', '/api/connect', { callsign: 'K1PER' });
+    if (r.status !== 200) throw new Error(`connect: ${r.status} ${r.json && r.json.error}`);
+    await waitFor(() => f.calling, 3000, 'CONNECT');
+    f.connected(st.call, 'K1PER');
+    await waitFor(() => connectedTo(st, 'K1PER'), 3000, `${st.call} connected`);
+    await sleep(800); // link-up chatter out of the way
+  };
+  const fakeDone = async (st, f) => {
+    f.ended = true;
+    f.down();
+    await waitFor(() => idle(st), 15000, `${st.call} idle`).catch(() => null);
+  };
+  // A VARA Chat file frame, cut into one chunk per burst.
+  const frameChunks = (name, size, per, seed) => {
+    const payload = zlib.deflateRawSync(Buffer.concat([Buffer.from(`${name}#`, 'utf8'), noise(size, seed)]));
+    const frame = Buffer.concat([Buffer.from(`${payload.length}#`, 'latin1'), payload]);
+    const out = [];
+    for (let i = 0; i < frame.length; i += per) out.push(frame.subarray(i, i + per));
+    return out;
+  };
+  const pttOns = (f) => f.events.filter((e) => e.kind === 'pttOn').length;
+  const slotText = (a) => (a ? `${a.sinceDecode} ms after the peer's burst was decoded, ${a.inSlot ? 'in the ACK slot' : `not in the ACK slot${a.ptt ? ' (our PTT on)' : ''}`}` : 'no ABORT');
+
+  for (const st of [GB, BL]) {
+    const kind = st.goBox ? 'gobox' : 'beelink';
+    await scenario(`rx-slot-${kind}`, `receiving a file (${st.goBox ? 'Go Box' : 'Beelink'}), Stop during our ACK: ABORT on the next SN, in the ACK slot`, async () => {
+      const f = await fakeStation(st);
+      await fakeLink(st, f);
+      const script = f.rxScript(frameChunks(`rx-${kind}.bin`, 40000, 1500, 11));
+      try {
+        await waitFor(() => pttOns(f) >= 2 && f.ptt, 15000, 'our 2nd ACK on the air');
+        await sleep(100);
+        check(st.state.transfer && st.state.transfer.direction === 'rx', `receiving: ${JSON.stringify(st.state.transfer)}`);
+        const s0 = Date.now();
+        await stop(st);
+        await waitFor(() => f.abort || f.disconnects.some((t) => t >= s0), 8000, 'ABORT or DISCONNECT');
+        check(f.abort && f.abort.inSlot && f.abort.sinceDecode <= 100, `ABORT ${secs(f.abort && f.abort.at - s0)} after Stop: ${slotText(f.abort)}`);
+        check(!f.disconnects.some((t) => t >= s0), 'no DISCONNECT');
+        await waitFor(() => idle(st), 5000, `${st.call} idle`);
+      } finally { await fakeDone(st, f); await script; }
+    });
+  }
+
+  for (const st of [GB, BL]) {
+    const kind = st.goBox ? 'gobox' : 'beelink';
+    await scenario(`tx-slot-${kind}`, `sending a file (${st.goBox ? 'Go Box' : 'Beelink'}), Stop during our data burst: ABORT on the SN of the peer's ACK`, async () => {
+      const f = await fakeStation(st);
+      await fakeLink(st, f);
+      f.holdBuffer = true;
+      const r = await sendFileRaw(st, `tx-${kind}.bin`, noise(60000, 13));
+      check(r.status === 200, `sendfile: ${r.status}`);
+      await waitFor(() => f.pending > 20000 && st.state.buffer > 0, 5000, 'the file in the modem buffer');
+      const script = f.txScript();
+      try {
+        await waitFor(() => pttOns(f) >= 2 && f.ptt, 15000, 'our 2nd data burst on the air');
+        await sleep(300);
+        const s0 = Date.now();
+        await stop(st);
+        await waitFor(() => f.abort || f.disconnects.some((t) => t >= s0), 8000, 'ABORT or DISCONNECT');
+        check(f.abort && f.abort.inSlot && f.abort.sinceDecode <= 100, `ABORT ${secs(f.abort && f.abort.at - s0)} after Stop: ${slotText(f.abort)}`);
+        check(!f.disconnects.some((t) => t >= s0), 'no DISCONNECT');
+        await waitFor(() => idle(st), 5000, `${st.call} idle`);
+      } finally { await fakeDone(st, f); await script; }
+    });
+  }
+
+  await scenario('rx-quiet', 'receiving, the peer quiet (no SN): DISCONNECT at STOP_SN_WAIT_MS (default 6 s), no ABORT', async () => {
+    const st = BL; // no ORTOO_STOP_* overrides
+    const f = await fakeStation(st);
+    await fakeLink(st, f);
+    try {
+      await f.rxScript(frameChunks('rx-quiet.bin', 40000, 1500, 17), { quietAfter: 2 });
+      check(st.state.transfer && st.state.transfer.direction === 'rx', `receiving, then the peer quiet: ${JSON.stringify(st.state.transfer)}`);
+      await sleep(300);
+      const s0 = Date.now();
+      await stop(st);
+      await sleep(5500);
+      check(!f.abort && !f.disconnects.some((t) => t >= s0) && showsDisconnecting(st, 'K1PER'),
+        `${secs(Date.now() - s0)}: ${f.abort ? 'ABORT' : 'no ABORT'}, ${f.disconnects.filter((t) => t >= s0).length} DISCONNECT, session ${st.state.session}`);
+      await waitFor(() => f.abort || f.disconnects.some((t) => t >= s0), 3000, 'DISCONNECT');
+      const dAt = f.disconnects.find((t) => t >= s0);
+      check(dAt && dAt - s0 >= 5900 && dAt - s0 <= 6600 && !f.abort, `DISCONNECT ${secs(dAt && dAt - s0)} after Stop (wanted 6 s), ${f.abort ? 'and an ABORT' : 'no ABORT'}`);
+      await waitFor(() => idle(st), 5000, `${st.call} idle`);
+      check(logsSince(st, s0, DISC_LINE('K1PER')).length === 1 && logsSince(st, s0, /^Disconnected from K1PER$/).length === 1 && !logsSince(st, s0, /Link aborted/).length,
+        `log: ${fmtLines(logsSince(st, s0))}`);
+    } finally { await fakeDone(st, f); }
+  });
+
+  await scenario('tx-quiet', 'our data queued, the peer quiet, BUSY: no DISCONNECT; ABORT just after BUSY OFF, past STOP_SN_WAIT_MS', async () => {
+    const st = GB;
+    const f = await fakeStation(st);
+    await fakeLink(st, f);
+    try {
+      f.holdBuffer = true;
+      const r = await sendFileRaw(st, 'tx-quiet.bin', noise(60000, 19));
+      check(r.status === 200, `sendfile: ${r.status}`);
+      await waitFor(() => f.pending > 20000 && st.state.buffer > 0, 5000, 'the file in the modem buffer');
+      await f.txScript({ quietAfter: 1 }); // one burst and its ACK, then the peer is quiet
+      f.busyOn(); // someone else's signal (no PTT of ours)
+      await sleep(200);
+      const s0 = Date.now();
+      await stop(st);
+      const offAt = s0 + SN_MS + 500;
+      await sleepUntil(offAt);
+      check(!f.abort && !f.disconnects.some((t) => t >= s0) && st.state.session === 'disconnecting',
+        `${secs(Date.now() - s0)}, BUSY: ${f.abort ? 'ABORT' : 'no ABORT'}, ${f.disconnects.filter((t) => t >= s0).length} DISCONNECT, session ${st.state.session}`);
+      const off = Date.now();
+      f.busyOff();
+      await waitFor(() => f.abort, 3000, 'ABORT');
+      check(f.abort.at >= off && f.abort.at - off <= 150, `ABORT ${secs(f.abort.at - s0)} after Stop; BUSY OFF at ${secs(off - s0)} (wanted just after it)`);
+      check(!f.disconnects.some((t) => t >= s0), 'no DISCONNECT');
+    } finally { await fakeDone(st, f); }
+  });
+
+  // B: the BUSY waits ignore BUSY of our own transmission (Go Box). Each uses a
+  // second Stop while disconnecting (the modem doesn't answer DISCONNECT).
+  const secondStopSetup = async (st, f) => {
+    await fakeLink(st, f);
+    f.answerDisconnect = false;
+    const s0 = Date.now();
+    await stop(st);
+    await sleep(300);
+    check(f.disconnects.some((t) => t >= s0) && !f.abort && showsDisconnecting(st, 'K1PER'), `first Stop: DISCONNECT, session ${st.state.session}`);
+  };
+
+  await scenario('own-busy-pre-ptt', 'BUSY ON, then our PTT ON 185 ms later: ours; ABORT at that PTT ON', async () => {
+    const st = GB;
+    const f = await fakeStation(st);
+    try {
+      await secondStopSetup(st, f);
+      const t1 = Date.now();
+      f.busyOn();
+      await sleep(50);
+      await stop(st); // the second Stop, BUSY on
+      await sleepUntil(t1 + 185);
+      const pttAt = Date.now();
+      if (!f.ended) f.pttOn();
+      await sleep(2000);
+      if (!f.ended) { f.pttOff(); await sleep(9); f.busyOff(); }
+      await waitFor(() => f.abort, 3000, 'ABORT');
+      check(f.abort.at >= pttAt && f.abort.at - pttAt <= 100,
+        `ABORT ${f.abort.at - pttAt} ms after our PTT ON (wanted at it: the BUSY was ours), ${f.abort.at - t1} ms after BUSY ON`);
+    } finally { await fakeDone(st, f); }
+  });
+
+  await scenario('own-busy-post-ptt', 'BUSY ON 50 ms after our PTT OFF: ours; ABORT at once', async () => {
+    const st = GB;
+    const f = await fakeStation(st);
+    try {
+      await secondStopSetup(st, f);
+      f.pttOn();
+      await sleep(500);
+      f.pttOff();
+      const off = Date.now();
+      await sleepUntil(off + 50);
+      f.busyOn();
+      await sleepUntil(off + 70);
+      const s1 = Date.now();
+      await stop(st); // the second Stop, BUSY on
+      await sleepUntil(off + 350);
+      if (!f.ended) f.busyOff();
+      await waitFor(() => f.abort, 3000, 'ABORT');
+      check(f.abort.at - s1 <= 100, `ABORT ${f.abort.at - s1} ms after the 2nd Stop (wanted at once: the BUSY was ours; it ended ${off + 350 - s1} ms after)`);
+    } finally { await fakeDone(st, f); }
+  });
+
+  await scenario('peer-busy-cap', 'BUSY ON 50 ms after our PTT OFF, still on 400 ms after: the peer\'s; ABORT just after BUSY OFF', async () => {
+    const st = GB;
+    const f = await fakeStation(st);
+    try {
+      await secondStopSetup(st, f);
+      f.pttOn();
+      await sleep(500);
+      f.pttOff();
+      const off = Date.now();
+      await sleepUntil(off + 50);
+      f.busyOn();
+      await sleepUntil(off + 450);
+      await stop(st); // the second Stop, BUSY on for 400 ms
+      await sleepUntil(off + 1300);
+      check(!f.abort, `no ABORT while that BUSY lasts (${f.abort ? `ABORT at ${f.abort.at - off} ms after PTT OFF` : 'none'})`);
+      const busyOffAt = Date.now();
+      f.busyOff();
+      await waitFor(() => f.abort, 3000, 'ABORT');
+      check(f.abort.at >= busyOffAt && f.abort.at - busyOffAt <= 150, `ABORT ${f.abort.at - busyOffAt} ms after BUSY OFF (wanted just after it)`);
+    } finally { await fakeDone(st, f); }
+  });
+
+  await scenario('vara-same','VARA FM: Stop in every state sends what it sent at 69643fb, ABORT at once', async () => {
     const git = (...a) => execFileSync('git', a, { cwd: REPO, encoding: 'utf8' }).trim();
     const dir = path.join(workdir, `baseline-${BASELINE_REV}`);
     for (const f of git('ls-tree', '-r', '--name-only', BASELINE_REV).split('\n').filter(Boolean)) {
@@ -680,8 +1037,9 @@ async function main() {
   let fatal = null;
   try { await run(); } catch (err) { fatal = err; }
   finished = true;
-  await Promise.all([A, B, D, VNEW, VOLD].map(stopOrtoo));
+  await Promise.all([A, B, D, GB, BL, VNEW, VOLD].map(stopOrtoo));
   mock.stop();
+  Object.values(fakeVardes).forEach((x) => x.stop());
   fs.writeFileSync(path.join(workdir, 'mock-net.log'), `${mockLog.join('\n')}\n`);
   console.log('');
   for (const r of results) console.log(`${r.ok ? 'PASS' : 'FAIL'}  ${r.name.padEnd(18)} ${r.title}  (${r.secs} s)`);
