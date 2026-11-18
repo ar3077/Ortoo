@@ -103,7 +103,12 @@
 //   'burstlost' events; the 'burst' event's `to` then lists only the stations
 //   that got it, and `lost` the ones that didn't, with why.
 //
-// Also usable as a module: require('./mock-net').startMockNet(config) → { setHear, setKiss, drop, setSnr, setUnprotoSnOrder, stop, events }.
+// Test switches (opt-in, off by default): config.ignoreDisconnect ["CALL", …]
+// or setIgnoreDisconnect(call, on): that station's DISCONNECT gets OK and
+// nothing else (a peer that missed the Disc); setForcedBusy(call, on): the
+// station gets BUSY ON until turned off, even in a link (its peer transmitting).
+//
+// Also usable as a module: require('./mock-net').startMockNet(config) → { setHear, setKiss, drop, setSnr, setUnprotoSnOrder, setBufferLag, setForcedBusy, setIgnoreDisconnect, stop, events }.
 
 'use strict';
 
@@ -144,6 +149,7 @@ function startMockNet(config = DEFAULT_CONFIG, { quiet = false } = {}) {
   const noUnprotoSn = new Set((config.noUnprotoSn || []).map((c) => c.toUpperCase()));
   const versions = new Map(Object.entries(config.versions || {}).map(([k, v]) => [k.toUpperCase(), String(v)]));
   const digiCalls = new Set((config.digi || []).map((c) => c.toUpperCase()));
+  const ignoreDisc = new Set((config.ignoreDisconnect || []).map((c) => c.toUpperCase()));
   const versionOf = (st) => versions.get(st.call) || 'VardeFM mock-net';
   // VardeFM 0.3.2 and later take CONNECT … VIA (x.y.z as numbers; a suffix is ignored).
   const hasVia = (st) => {
@@ -184,6 +190,8 @@ function startMockNet(config = DEFAULT_CONFIG, { quiet = false } = {}) {
       calling: null,   // { to, timer }
       busy: 0,         // links heard (not ours)
       airBusy: 0,      // air model: Unproto bursts sensed (not ours)
+      forcedBusy: false, // setForcedBusy: BUSY ON held by the test (e.g. the peer transmitting)
+      ignoreDisconnect: ignoreDisc.has(call.toUpperCase()), // DISCONNECT: OK, then nothing (the peer missed the Disc)
       chat: false, unprotoSn: false, // CHAT ON / UNPROTO SN ON
       rxAt: 0,         // data last delivered to this station (SN reports)
       digi: digiCalls.has(call.toUpperCase()), // repeats routed sessions (`vardefm modem --digi`)
@@ -225,9 +233,9 @@ function startMockNet(config = DEFAULT_CONFIG, { quiet = false } = {}) {
   // BUSY ON / OFF when the station's total (links heard + air-model bursts sensed)
   // leaves or reaches 0. Without the air model airBusy stays 0: as before.
   function busyChange(s, fn) {
-    const was = s.busy + s.airBusy > 0;
+    const was = s.busy + s.airBusy + (s.forcedBusy ? 1 : 0) > 0;
     fn();
-    const now = s.busy + s.airBusy > 0;
+    const now = s.busy + s.airBusy + (s.forcedBusy ? 1 : 0) > 0;
     if (!was && now) cmdOut(s, 'BUSY ON');
     if (was && !now) cmdOut(s, 'BUSY OFF');
   }
@@ -380,6 +388,7 @@ function startMockNet(config = DEFAULT_CONFIG, { quiet = false } = {}) {
       }
       case 'DISCONNECT':
         cmdOut(st, 'OK');
+        if (st.ignoreDisconnect && st.link) { out(`NOTE    ${st.call}: DISCONNECT ignored (ignoreDisconnect)`); return undefined; }
         if (st.calling) { clearTimeout(st.calling.timer); st.calling = null; return cmdOut(st, 'DISCONNECTED'); }
         if (st.link && !st.link.ending) {
           st.link.ending = true;
@@ -511,7 +520,7 @@ function startMockNet(config = DEFAULT_CONFIG, { quiet = false } = {}) {
 
   // The channel as `st` hears it: a link it hears, or a burst on the air from a station it hears.
   // Air model: a burst is sensed senseMs after it starts, until holdMs after it ends.
-  const channelBusy = (st, now) => st.busy > 0 || (air
+  const channelBusy = (st, now) => st.busy > 0 || st.forcedBusy || (air
     ? airBursts.some((b) => b.from !== st && canHear(st, b.from) && now >= b.start + air.senseMs && now < b.end + air.holdMs)
     : [...stations.values()].some((x) => x !== st && x.airUntil > now && canHear(st, x)));
 
@@ -771,7 +780,23 @@ function startMockNet(config = DEFAULT_CONFIG, { quiet = false } = {}) {
     st.bufferZeroLagMs = Math.max(0, Number(ms) || 0);
   }
 
-  return { setHear, setKiss, drop, setSnr, setUnprotoSnOrder, setBufferLag, status, stop, events, stations };
+  // Opt-in, off by default. setForcedBusy: the station's modem reports BUSY ON
+  // until turned off (whatever else it hears), as VardeFM does while its peer
+  // transmits; mock-net itself never reports BUSY to a link's own ends.
+  // setIgnoreDisconnect: DISCONNECT from that station answers OK and then
+  // nothing (no DISCONNECTED, no 10 s timeout), as when the peer misses the Disc.
+  function setForcedBusy(call, on) {
+    const st = stations.get(call);
+    if (!st) throw new Error(`no station ${call}`);
+    busyChange(st, () => { st.forcedBusy = !!on; });
+  }
+  function setIgnoreDisconnect(call, on) {
+    const st = stations.get(call);
+    if (!st) throw new Error(`no station ${call}`);
+    st.ignoreDisconnect = !!on;
+  }
+
+  return { setHear, setKiss, drop, setSnr, setUnprotoSnOrder, setBufferLag, setForcedBusy, setIgnoreDisconnect, status, stop, events, stations };
 }
 
 // --------------------------------------------------------------- command line --
