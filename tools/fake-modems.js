@@ -118,7 +118,7 @@ function fakeVarde(port, { goBox }) {
         if (w === 'CONNECT') {
           f.calling = true;
           const [, me, peer] = l.split(/\s+/);
-          f.connects.push({ at, peer });
+          f.connects.push({ at, peer, l });
           if (f.autoAnswer && f.autoAnswer.has(peer)) setTimeout(() => { if (f.calling) { f.reset2(); f.connected(me, peer); } }, 300);
         }
         if (w === 'ABORT' && f.calling && !f.linked) { f.calling = false; f.say('DISCONNECTED'); continue; }

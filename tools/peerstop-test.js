@@ -33,6 +33,17 @@
 //                     call K1ORG), K1PER isn't called again
 //   max-age           a parked (Stopped by) file still goes undeliverable after
 //                     QUEUE_MAX_AGE_MS (ORTOO_TIME_SCALE 0.0005: 10.8 s)
+//   parked-restart    a Cancelled (our Stop, queued) and two Stopped by (queued, on
+//                     the link) rows, then Ortoo restarted on the same
+//                     relay-queue.json: no call by itself, the rows unchanged, Retry
+//                     now on all three (Cancel too on the Stopped ones), Retry works
+//   parked-cancel     Cancel on a Stopped by row (queued, on the link): taken out,
+//                     "✗ Cancelled", log "<file>: cancelled", no call, Retry now 409
+//   peer-stop-via     Send File Via R1VIA, stopped by R1VIA: "Stopped by R1VIA";
+//                     Retry now calls R1VIA, the same FWD (msgid, path) and frame
+//   peer-stop-digi    Connect Via R1DIG (CONNECT … VIA, nativeVia), the file on that
+//                     link stopped by K1PER: "Stopped by K1PER"; Retry now calls
+//                     "CONNECT … K1PER VIA R1DIG" and re-sends the frame
 //   ui                the page: header "… · Cancelled 1 · Stopped 1 · …", neither
 //                     counted under ✗ or ?, Retry now on both rows (headless Edge)
 // VARA FM (fake modem):
@@ -45,7 +56,7 @@
 //
 // Scratch ports only: fake VardeFM 9780/9781 (N0PST, Beelink), 9790/9791 (N0GST,
 // Go Box), 9800/9801 (N0MAX); fake VARA FM 9810/9811; dead KISS port 9759; Ortoo
-// HTTP 3318-3322; CDP 9212. Each scenario runs on a fresh Ortoo (its own
+// HTTP 3318-3322; CDP 9212, 9222, … (one per page opened). Each scenario runs on a fresh Ortoo (its own
 // settings, Deliveries and queue). Your settings.json is never touched.
 
 'use strict';
@@ -186,8 +197,9 @@ async function waitFor(fn, ms, what) {
     await sleep(50);
   }
 }
-const sendFileRaw = (st, name, data, to) => api(st, 'POST', '/api/sendfile', data, {
+const sendFileRaw = (st, name, data, to, vias = []) => api(st, 'POST', '/api/sendfile', data, {
   'Content-Type': 'application/octet-stream', 'X-Filename': encodeURIComponent(name), ...(to ? { 'X-To': to } : {}),
+  ...Object.fromEntries(vias.map((v, i) => [`X-Via${i + 1}`, v])),
 });
 const stop = (st) => api(st, 'POST', '/api/abort', {});
 const retryNow = (st, row) => api(st, 'POST', '/api/relay/retry', { id: row.id });
@@ -232,18 +244,20 @@ async function fresh(st, sub) {
 
 // A file queued for K1PER while idle: Ortoo calls, the fake answers, the file
 // sits in the modem buffer.
-async function queueTo(st, f, name, data) {
+// vias: Send File's Via (store-and-forward): the call goes to the first one.
+async function queueTo(st, f, name, data, { vias = [] } = {}) {
+  const hop = vias[0] || PEER;
   f.holdBuffer = true;
-  f.autoAnswer = new Set([PEER]);
-  const r = await sendFileRaw(st, name, data, PEER);
-  check(r.status === 200 && r.json && r.json.queued, `queued for ${PEER}: ${r.status} ${JSON.stringify(r.json)}`);
-  await waitFor(() => connectedTo(st, PEER), 15000, `${st.call} calls ${PEER} and is connected`);
+  f.autoAnswer = new Set([hop]);
+  const r = await sendFileRaw(st, name, data, PEER, vias);
+  check(r.status === 200 && r.json && r.json.queued, `queued for ${PEER}${vias.length ? ` via ${vias.join(', ')}` : ''}: ${r.status} ${JSON.stringify(r.json)}`);
+  await waitFor(() => connectedTo(st, hop), 15000, `${st.call} calls ${hop} and is connected`);
   f.autoAnswer = null;
   await waitFor(() => f.pending > 20000 && st.state.buffer > 0 && st.state.transfer, 8000, 'the file in the modem buffer');
 }
-// We call K1PER, then send a file on that link.
-async function directTo(st, f, name, data) {
-  const r0 = await api(st, 'POST', '/api/connect', { callsign: PEER });
+// We call K1PER (vias: Connect's Via, CONNECT … VIA), then send a file on that link.
+async function directTo(st, f, name, data, { vias = [] } = {}) {
+  const r0 = await api(st, 'POST', '/api/connect', { callsign: PEER, via1: vias[0], via2: vias[1] });
   if (r0.status !== 200) throw new Error(`connect: ${r0.status} ${r0.json && r0.json.error}`);
   await waitFor(() => f.calling, 3000, 'CONNECT');
   f.connected(st.call, PEER);
@@ -283,23 +297,25 @@ async function checkParked(st, f, since, ms = 7000) {
   check(!logsSince(st, since, /next try at/).length, `no "next try" line: ${fmtLines(logsSince(st, since, /next try at/)) || 'none'}`);
 }
 // Retry now on the row: Ortoo calls K1PER; with `frame`, it sends that frame again.
-async function checkRetryNow(st, f, name, frame) {
+// hop: the station called; line: what its CONNECT must look like.
+async function checkRetryNow(st, f, name, frame, { hop = PEER, line = null } = {}) {
   const row = rowOf(st, name);
   if (!row) { check(false, 'Retry now: no row'); return; }
   const s1 = Date.now();
-  if (frame) { f.autoAnswer = new Set([PEER]); f.holdBuffer = true; }
+  if (frame) { f.autoAnswer = new Set([hop]); f.holdBuffer = true; }
   const dataFrom = f.data.length;
   const r = await retryNow(st, row);
   check(r.status === 200, `Retry now: ${r.status} ${JSON.stringify(r.json)}`);
-  const called = await waitFor(() => f.connects.some((c) => c.at >= s1 && c.peer === PEER), 8000, `CONNECT ${PEER}`).catch(() => false);
-  check(called, `Retry now calls ${PEER}: ${called ? 'yes' : 'no CONNECT'}`);
+  const called = await waitFor(() => f.connects.find((c) => c.at >= s1), 8000, 'CONNECT').catch(() => null);
+  const ok = called && called.peer === hop && (!line || line.test(called.l));
+  check(ok, `Retry now calls ${hop}${line ? ` (${line.source})` : ''}: ${called ? `"${called.l}"` : 'no CONNECT'}`);
   if (!frame || !called) return;
   const sent = await waitFor(() => Buffer.concat(f.data.slice(dataFrom)).includes(frame), 8000, 'the frame again').catch(() => false);
   check(sent, `the same file frame (${frame.length} bytes) sent again: ${sent ? 'yes' : 'no'}`);
 }
 
 async function run() {
-  const STOPPED = (name) => new RegExp(`^${esc(name)}: stopped by ${PEER} \\(about [\\d.]+ of [\\d.]+ KB acknowledged\\); not retried\\. Retry now is in Deliveries\\.$`);
+  const STOPPED = (name, by = PEER) => new RegExp(`^${esc(name)}: stopped by ${by} \\(about [\\d.]+ of [\\d.]+ KB acknowledged\\); not retried\\. Retry now is in Deliveries\\.$`);
 
   await scenario('stop-queued', 'our Stop while sending a queued file: Cancelled, parked, Retry now', async () => {
     const st = P; const f = await fresh(st, 'stop-queued');
@@ -485,6 +501,118 @@ async function run() {
     check(!f.connects.some((c) => c.at >= s0), `no call meanwhile: ${f.connects.filter((c) => c.at >= s0).length}`);
   });
 
+  // Restart this station's Ortoo on the same settings dir (relay-queue.json, Deliveries kept).
+  const restart = async (st, sub) => {
+    await stopOrtoo(st);
+    startOrtoo(st, sub);
+    await waitFor(() => online(st) && st.state.modem.name === 'VardeFM', 20000, `${st.call} online again`);
+  };
+  // What a row shows in the page: status class and text, and its buttons.
+  const pageRow = (page, st, name) => {
+    const r = rowOf(st, name);
+    return page.eval(`(() => { const li = document.querySelector('li[data-id="${r ? r.id : ''}"]'); if (!li) return 'no row';
+      const s = li.querySelector('.status'); const btn = (c) => { const b = li.querySelector(c); return b ? (b.disabled ? 'disabled' : 'enabled') : 'none'; };
+      return s.className + ' "' + s.textContent + '" retry ' + btn('.dl-retry') + ' cancel ' + btn('.dl-cancel'); })()`);
+  };
+  const PARKED3 = 'pr-cancel.bin cancelled, pr-stopq.bin stopped, pr-stopd.bin stopped';
+
+  await scenario('parked-restart', 'parked rows survive a restart: no call by itself, still Retry now', async () => {
+    const st = P; const f = await fresh(st, 'parked-restart');
+    await queueTo(st, f, 'pr-cancel.bin', noise(60000, 71));
+    await ourStop(st, f);
+    await sleep(1500);
+    await queueTo(st, f, 'pr-stopq.bin', noise(60000, 72));
+    await f.txScript({ quietAfter: 1 });
+    await f.peerDisc();
+    await afterEnd(st);
+    await sleep(1500);
+    await directTo(st, f, 'pr-stopd.bin', noise(60000, 73));
+    await f.txScript({ quietAfter: 1 });
+    await f.peerDisc();
+    await afterEnd(st);
+    const statuses = () => ['pr-cancel.bin', 'pr-stopq.bin', 'pr-stopd.bin'].map((n) => `${n} ${(rowOf(st, n) || {}).status}`).join(', ');
+    check(statuses() === PARKED3, `before the restart: ${statuses()}`);
+    const s0 = Date.now();
+    await restart(st, 'parked-restart');
+    await sleep(8000);
+    const calls = f.connects.filter((c) => c.at >= s0);
+    check(!calls.length, `no call within 8 s of the restart: ${calls.map((c) => `"${c.l}"`).join(', ') || 'none'}`);
+    check(statuses() === PARKED3, `after the restart: ${statuses()}`);
+    const page = await openEdge(st.http, 3);
+    try {
+      const c = await pageRow(page, st, 'pr-cancel.bin');
+      check(/status tone-fail "✗ Cancelled" retry enabled cancel none$/.test(c), `pr-cancel.bin: ${c}`);
+      for (const n of ['pr-stopq.bin', 'pr-stopd.bin']) {
+        const t = await pageRow(page, st, n);
+        check(/status tone-warn "Stopped by K1PER" retry enabled cancel enabled$/.test(t), `${n}: ${t}`);
+      }
+    } finally { page.close(); }
+    await checkRetryNow(st, f, 'pr-stopq.bin');
+  });
+
+  await scenario('parked-cancel', 'Cancel on a parked (Stopped by) row: taken out, row Cancelled, no call', async () => {
+    const st = P; const f = await fresh(st, 'parked-cancel');
+    for (const [name, how] of [['pc-q.bin', 'queued'], ['pc-d.bin', 'direct']]) {
+      if (how === 'queued') await queueTo(st, f, name, noise(60000, 74)); else await directTo(st, f, name, noise(60000, 75));
+      await f.txScript({ quietAfter: 1 });
+      await f.peerDisc();
+      await afterEnd(st);
+      const row0 = rowOf(st, name);
+      check(row0 && row0.status === 'stopped', `${name} (${how}) before Cancel: ${fmtRow(st, row0)}`);
+      const s0 = Date.now();
+      const r = await api(st, 'POST', '/api/relay/cancel', { id: row0 && row0.id });
+      check(r.status === 200, `Cancel: ${r.status} ${JSON.stringify(r.json)}`);
+      await sleep(300);
+      const row = rowOf(st, name);
+      check(row && row.status === 'cancelled' && row.text === '✗ Cancelled', `${name} after Cancel: ${fmtRow(st, row)}`);
+      check(logsSince(st, s0, new RegExp(`^${esc(name)}: cancelled$`)).length === 1, `log: ${fmtLines(logsSince(st, s0))}`);
+      const again = await retryNow(st, row || { id: '' });
+      check(again.status === 409, `Retry now after Cancel: ${again.status} ${JSON.stringify(again.json)} (wanted 409: nothing queued)`);
+      await checkParked(st, f, s0, 5000);
+      await sleep(1000);
+    }
+  });
+
+  await scenario('peer-stop-via', 'Send File Via R1VIA, stopped by R1VIA: Retry now calls R1VIA, the same FWD (msgid, path) and frame', async () => {
+    const st = P; const f = await fresh(st, 'peer-stop-via');
+    const name = 'via-q.bin'; const data = noise(60000, 76);
+    const d0 = f.data.length;
+    await queueTo(st, f, name, data, { vias: ['R1VIA'] });
+    const fwdRe = new RegExp(`\\x01FWD (\\S+) ${st.call} ${PEER} R1VIA`);
+    const m1 = fwdRe.exec(Buffer.concat(f.data.slice(d0)).toString('latin1'));
+    check(m1, `first FWD: ${m1 ? `msgid ${m1[1]}, path R1VIA` : 'none'}`);
+    await f.txScript({ quietAfter: 2 });
+    const s0 = Date.now();
+    await f.peerDisc();
+    await afterEnd(st);
+    const row = rowOf(st, name);
+    check(row && row.status === 'stopped' && row.text === 'Stopped by R1VIA', `row: ${fmtRow(st, row)} (wanted "Stopped by R1VIA")`);
+    check(logsSince(st, s0, STOPPED(name, 'R1VIA')).length === 1, `log: ${fmtLines(logsSince(st, s0))}`);
+    await checkParked(st, f, Date.now(), 5000);
+    const d1 = f.data.length;
+    await checkRetryNow(st, f, name, fileFrame(name, data), { hop: 'R1VIA', line: new RegExp(`^CONNECT ${st.call} R1VIA$`) });
+    const m2 = fwdRe.exec(Buffer.concat(f.data.slice(d1)).toString('latin1'));
+    check(m1 && m2 && m2[1] === m1[1], `FWD again: ${m2 ? `msgid ${m2[1]}${m1 && m2[1] === m1[1] ? ' (the same)' : ' (different)'}, path R1VIA` : 'none'}`);
+  });
+
+  await scenario('peer-stop-digi', 'Connect Via R1DIG (CONNECT … VIA), the file on that link stopped by K1PER: "Stopped by K1PER"; Retry now calls via R1DIG', async () => {
+    const st = P; const f = await fresh(st, 'peer-stop-digi');
+    const name = 'digi-d.bin'; const data = noise(60000, 77);
+    await directTo(st, f, name, data, { vias: ['R1DIG'] });
+    const c1 = f.connects[f.connects.length - 1];
+    check(c1 && c1.l === `CONNECT ${st.call} ${PEER} VIA R1DIG` && JSON.stringify(st.state.route) === '["R1DIG"]',
+      `the call: "${c1 && c1.l}", route ${JSON.stringify(st.state.route)}`);
+    await f.txScript({ quietAfter: 2 });
+    const s0 = Date.now();
+    await f.peerDisc();
+    await afterEnd(st);
+    const row = rowOf(st, name);
+    check(row && row.status === 'stopped' && row.text === `Stopped by ${PEER}`, `row: ${fmtRow(st, row)} (wanted "Stopped by ${PEER}")`);
+    check(logsSince(st, s0, STOPPED(name)).length === 1, `log: ${fmtLines(logsSince(st, s0))}`);
+    await checkParked(st, f, Date.now(), 5000);
+    await checkRetryNow(st, f, name, fileFrame(name, data), { line: new RegExp(`^CONNECT ${st.call} ${PEER} VIA R1DIG$`) });
+  });
+
   await scenario('ui', 'the page: "Cancelled 1 · Stopped 1" in the header (not under ✗ or ?), Retry now on both rows', async () => {
     if (!fs.existsSync(EDGE)) { check(false, `Edge not found at ${EDGE}`); return; }
     const st = P; const f = await fresh(st, 'ui');
@@ -588,12 +716,14 @@ async function run() {
 }
 
 // Headless Edge on this station's page (as sendfile-ui-test.js).
-async function openEdge(httpPort) {
-  const edge = spawn(EDGE, ['--headless=new', '--disable-gpu', `--remote-debugging-port=${CDP}`, `--user-data-dir=${path.join(workdir, 'edge')}`, 'about:blank'], { stdio: 'ignore' });
+let edgeRuns = 0;
+async function openEdge(httpPort, minRows = 2) {
+  const cdp = CDP + 10 * edgeRuns; // a fresh port and profile each time
+  const edge = spawn(EDGE, ['--headless=new', '--disable-gpu', `--remote-debugging-port=${cdp}`, `--user-data-dir=${path.join(workdir, `edge-${edgeRuns++}`)}`, 'about:blank'], { stdio: 'ignore' });
   let ws; let id = 0;
   const pend = new Map();
   await waitFor(async () => {
-    const p = (await (await fetch(`http://127.0.0.1:${CDP}/json/list`)).json()).find((t) => t.type === 'page');
+    const p = (await (await fetch(`http://127.0.0.1:${cdp}/json/list`)).json()).find((t) => t.type === 'page');
     if (!p) return false;
     ws = new WebSocket(p.webSocketDebuggerUrl);
     await new Promise((r, j) => { ws.onopen = r; ws.onerror = j; });
@@ -612,7 +742,7 @@ async function openEdge(httpPort) {
   await send('Page.enable');
   await send('Runtime.enable');
   await send('Page.navigate', { url: `http://127.0.0.1:${httpPort}/` });
-  await waitFor(() => evalIn("typeof deliveries !== 'undefined' && deliveries.size >= 2 && !!document.getElementById('dl-summary').textContent"), 20000, 'the page with its Deliveries');
+  await waitFor(() => evalIn(`typeof deliveries !== 'undefined' && deliveries.size >= ${minRows} && !!document.getElementById('dl-summary').textContent`), 20000, 'the page with its Deliveries');
   await sleep(500);
   return { eval: evalIn, close: () => { try { ws.close(); } catch { /* gone */ } edge.kill(); } };
 }
