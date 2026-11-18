@@ -784,13 +784,18 @@ function handleVaraLine(line) {
       clearStop('DISCONNECTED'); // the link is down: no ABORT for it
       startDrain(); // finalized by finishDrain() once the data port goes quiet
       break;
-    case 'PTT':
-      setState({ ptt: (rest[0] || '').toUpperCase() === 'ON' });
+    case 'PTT': {
+      const on = (rest[0] || '').toUpperCase() === 'ON';
+      ownBusyPtt(on);
+      setState({ ptt: on });
+      if (on) stopOnOwnBusy();
       break;
+    }
     case 'BUSY': {
       const on = (rest[0] || '').toUpperCase() === 'ON';
       lastBusyAt = Date.now(); // ON or OFF: the channel was busy up to now
       if (call && !on) call.clearSeen = true;
+      ownBusyBusy(on);
       setState({ busy: on });
       uiRelayChannelChanged(on);
       if (!on) stopOnBusyOff();
@@ -861,6 +866,7 @@ function handleVaraLine(line) {
       break;
     }
     case 'SN':
+      stopOnSn(); // first: the ACK slot is short
       onSessionSn(rest[0]);
       break;
     case 'UNPROTO':
@@ -2044,26 +2050,66 @@ function abortCall() {
 // misses it and keeps resending for 18-30 s. Its DISCONNECT waits for a clear
 // channel and for queued data to be acked, then repeats Disc until DiscAck
 // (4 tries: ~2 s with the peer there, ~8.7 s without), but sends all queued
-// data first. So Stop:
+// data first, and while the peer keeps sending we keep ACKing: its Disc goes
+// only once the peer has sent everything. The peer is listening only between
+// the end of its burst and our answer (turnaround 0.2 s), and the modem's
+// "SN <dB>" marks that moment: it comes for every burst of our session it
+// decodes (vardefm-link lib.rs:687, CHAT ON). So Stop:
 //   nothing queued -> DISCONNECT ("Disconnecting from X…"); no DISCONNECTED
 //     within STOP_DISCONNECT_MAX_MS -> ABORT once the channel is clear
-//   data queued, a file going either way, or a disconnect already going (a
-//     second Stop, the Disconnect button, the queue's hang-up, auto-disconnect)
+//   a file going either way, or our data queued -> "Stopping: waiting for a
+//     gap from X…", ABORT on the next SN line: the modem drops the answer it
+//     was about to send and its one Disc goes in that slot. No SN within
+//     STOP_SN_WAIT_MS (the peer quiet): DISCONNECT as above if nothing of ours
+//     is queued, else ABORT once the channel is clear
+//   a disconnect already going (a second Stop, also while waiting for the SN;
+//     the Disconnect button, the queue's hang-up, auto-disconnect)
 //     -> ABORT once the channel is clear
-// "Clear": BUSY OFF, or at most STOP_ABORT_BUSY_WAIT_MS. Meanwhile the session
-// is "disconnecting": Stop stays enabled, sends are refused and the queue
-// doesn't call. Stop before CONNECTED, Stop during the drain after
-// DISCONNECTED, and every Stop on VARA FM send ABORT at once, as before.
-// ORTOO_STOP_DISCONNECT_MAX_MS / ORTOO_STOP_ABORT_BUSY_WAIT_MS (read at
-// startup) override the two for tests.
+// "Clear": no BUSY but our own (peerBusy), or at most STOP_ABORT_BUSY_WAIT_MS.
+// Meanwhile the session is "disconnecting": Stop stays enabled, sends are
+// refused and the queue doesn't call. Stop before CONNECTED, Stop during the
+// drain after DISCONNECTED, and every Stop on VARA FM send ABORT at once, as before.
+// ORTOO_STOP_DISCONNECT_MAX_MS / ORTOO_STOP_ABORT_BUSY_WAIT_MS /
+// ORTOO_STOP_SN_WAIT_MS (read at startup) override the three for tests.
 const envMs = (name, dflt) => { const n = Number(process.env[name]); return Number.isFinite(n) && n > 0 ? n : dflt; };
 const STOP_DISCONNECT_MAX_MS = envMs('ORTOO_STOP_DISCONNECT_MAX_MS', 10000);
 const STOP_ABORT_BUSY_WAIT_MS = envMs('ORTOO_STOP_ABORT_BUSY_WAIT_MS', 3000);
-let stopping = null; // { peer, phase: 'disconnect'|'busy', why, noReply, timer, startedAt }
+const STOP_SN_WAIT_MS = envMs('ORTOO_STOP_SN_WAIT_MS', 6000);
+let stopping = null; // { peer, phase: 'disconnect'|'sn'|'busy', why, noReply, timer, startedAt }
 
 // Something still to go over the air, or coming in: DISCONNECT would send
 // (or wait for) it first. A file only waiting for its ACK doesn't count.
-const stopDataQueued = () => state.buffer > 0 || !!txFile || !!rxFile;
+const stopOursQueued = () => state.buffer > 0 || !!txFile;
+const stopDataQueued = () => stopOursQueued() || !!rxFile;
+
+// BUSY of our own transmission (a radio that feeds its keying back, as the
+// Go Box: BUSY ON ~185 ms before our PTT ON, OFF just after PTT OFF, and a
+// blip ~50 ms after it). Ours: a BUSY ON followed by our PTT ON within
+// OWN_BUSY_MS (counted from that PTT ON, back), or starting within
+// OWN_BUSY_MS after our PTT OFF; but still on OWN_BUSY_CAP_MS after PTT OFF,
+// it is the peer's. Only the Stop waits use it.
+const OWN_BUSY_MS = 300;
+const OWN_BUSY_CAP_MS = 400;
+const ownBusy = { busyOnAt: 0, own: false, pttOffAt: 0 };
+function ownBusyPtt(on) {
+  const now = Date.now();
+  if (on && state.busy && now - ownBusy.busyOnAt <= OWN_BUSY_MS) ownBusy.own = true; // the BUSY just before it was ours
+  if (!on) ownBusy.pttOffAt = now;
+}
+function ownBusyBusy(on) {
+  const now = Date.now();
+  if (on && !state.busy) {
+    ownBusy.busyOnAt = now;
+    ownBusy.own = state.ptt || (ownBusy.pttOffAt > 0 && now - ownBusy.pttOffAt <= OWN_BUSY_MS);
+  }
+  if (!on) ownBusy.own = false;
+}
+// BUSY from someone else (the peer): what the Stop waits wait out.
+function peerBusy() {
+  if (!state.busy) return false;
+  if (!ownBusy.own) return true;
+  return !state.ptt && Date.now() - ownBusy.pttOffAt >= OWN_BUSY_CAP_MS;
+}
 
 // Ends a Stop wait and its timer: DISCONNECTED, ABORT sent (abortCall), or
 // the modem connection closed (teardownVara).
@@ -2079,7 +2125,8 @@ function gentleStop() {
   if (stopping && stopping.phase === 'busy') { debug('Stop: already waiting for a clear channel to ABORT'); return; }
   const peer = state.peer;
   if (state.session === 'disconnecting') {
-    const why = stopping ? 'second Stop while disconnecting' : 'Stop while a disconnect was going';
+    const why = !stopping ? 'Stop while a disconnect was going'
+      : stopping.phase === 'sn' ? 'second Stop while waiting for a gap' : 'second Stop while disconnecting';
     const startedAt = stopping ? stopping.startedAt : Date.now();
     if (stopping) clearTimeout(stopping.timer);
     stopping = { peer, phase: 'busy', why, noReply: false, timer: null, startedAt };
@@ -2088,13 +2135,21 @@ function gentleStop() {
   }
   if (stopDataQueued()) {
     const what = [state.buffer > 0 && `buffer ${state.buffer}`, txFile && 'sending a file', rxFile && 'receiving a file'].filter(Boolean).join(', ');
-    stopping = { peer, phase: 'busy', why: `data queued (${what})`, noReply: false, timer: null, startedAt: Date.now() };
+    stopping = { peer, phase: 'sn', why: `data queued (${what})`, noReply: false, timer: null, startedAt: Date.now() };
+    debug(`Stop (${stopping.why}): ABORT on the next SN line (the ACK slot), at most ${STOP_SN_WAIT_MS} ms`);
     setState({ session: 'disconnecting' });
-    stopAbortWhenClear();
+    addLog('sys', `Stopping: waiting for a gap from ${peer}…`);
+    stopping.timer = setTimeout(stopSnTimedOut, STOP_SN_WAIT_MS);
     return;
   }
-  stopping = { peer, phase: 'disconnect', why: 'nothing queued', noReply: false, timer: null, startedAt: Date.now() };
-  debug(`Stop: nothing queued; DISCONNECT, ABORT if no DISCONNECTED within ${STOP_DISCONNECT_MAX_MS} ms`);
+  stopDisconnect(peer, 'nothing queued');
+}
+
+// DISCONNECT; ABORT once the channel is clear if no DISCONNECTED comes within STOP_DISCONNECT_MAX_MS.
+function stopDisconnect(peer, why) {
+  const startedAt = stopping ? stopping.startedAt : Date.now();
+  stopping = { peer, phase: 'disconnect', why, noReply: false, timer: null, startedAt };
+  debug(`Stop (${why}): DISCONNECT, ABORT if no DISCONNECTED within ${STOP_DISCONNECT_MAX_MS} ms`);
   varaSend('DISCONNECT');
   setState({ session: 'disconnecting' });
   addLog('sys', `Disconnecting from ${peer}…`);
@@ -2106,10 +2161,32 @@ function gentleStop() {
   }, STOP_DISCONNECT_MAX_MS);
 }
 
-// ABORT now if the channel is clear, else at BUSY OFF (stopOnBusyOff) or
+// No SN within STOP_SN_WAIT_MS: the peer has gone quiet.
+function stopSnTimedOut() {
+  if (!stopping || stopping.phase !== 'sn') return;
+  debug(`Stop: the SN wait timed out (no SN line within ${STOP_SN_WAIT_MS} ms)`);
+  if (!stopOursQueued()) { stopDisconnect(stopping.peer, 'the peer quiet, nothing of ours queued'); return; }
+  Object.assign(stopping, { phase: 'busy', why: 'the peer quiet, our data queued', timer: null });
+  stopAbortWhenClear();
+}
+// A burst of the peer's was just decoded: ABORT now, in the slot of our answer.
+function stopOnSn() {
+  if (!stopping || stopping.phase !== 'sn') return;
+  const snAt = Date.now();
+  const s = stopping;
+  abortCall(); // clears stopping
+  debug(`Stop (${s.why}): ABORT ${Date.now() - snAt} ms after the SN line (the ACK slot), ${snAt - s.startedAt} ms after Stop`);
+  addLog('sys', 'Link aborted');
+}
+// Our PTT ON just showed that the BUSY before it was ours.
+function stopOnOwnBusy() {
+  if (stopping && stopping.phase === 'busy' && stopping.timer && !peerBusy()) stopAbort('the BUSY was our own');
+}
+
+// ABORT now if the channel is clear (no BUSY but our own), else at BUSY OFF (stopOnBusyOff) or
 // after STOP_ABORT_BUSY_WAIT_MS, whichever comes first.
 function stopAbortWhenClear() {
-  if (!state.busy) { stopAbort('channel clear'); return; }
+  if (!peerBusy()) { stopAbort(state.busy ? 'channel clear but for our own BUSY' : 'channel clear'); return; }
   debug(`Stop (${stopping.why}): channel BUSY; ABORT at BUSY OFF, at most ${STOP_ABORT_BUSY_WAIT_MS} ms`);
   stopping.timer = setTimeout(() => {
     debug(`Stop: the BUSY wait timed out (still BUSY after ${STOP_ABORT_BUSY_WAIT_MS} ms)`);

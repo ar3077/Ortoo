@@ -25,12 +25,15 @@
 // VardeFM (scripted fake modem, timing from the on-air logs; Go Box N0GBX reports
 // BUSY for its own transmissions: ON ~185 ms before PTT ON, OFF ~9 ms after PTT OFF,
 // then a blip ~50 ms after; Beelink N0BLK doesn't):
-//   rx-slot-gobox     receiving a file, Stop during our ACK: ABORT on the next SN, in
-//                     the ACK slot (after the peer's burst is decoded, before our ACK keys)
+//   rx-slot-gobox     receiving a file, Stop during our ACK: "Stopping: waiting for a gap
+//                     from X…", ABORT on the next SN, in the ACK slot (after the peer's
+//                     burst is decoded, before our ACK keys); the debug log has the ms
 //   rx-slot-beelink   the same on the Beelink
 //   tx-slot-gobox     sending a file, Stop during our data burst: ABORT on the SN of the
 //                     peer's ACK, before our next burst keys
 //   tx-slot-beelink   the same on the Beelink
+//   second-stop-sn    a second Stop while waiting for that SN: forced, ABORT at once on a
+//                     clear channel (else after the BUSY wait)
 //   rx-quiet          receiving, the peer gone quiet (no SN): DISCONNECT at
 //                     STOP_SN_WAIT_MS (default 6 s), "Disconnecting from X…", no ABORT
 //   tx-quiet          our data queued, the peer quiet, the channel BUSY: no DISCONNECT;
@@ -572,12 +575,13 @@ async function run() {
     const s0 = Date.now();
     await stop(A);
     await sleep(50);
-    const early = cmds(A, /^(DISCONNECT|ABORT)$/, s0);
+    // Before the first SN after Stop: nothing sent, and "disconnecting" (an SN may come at once).
     const snBy = firstIn(A, /^SN /, s0);
-    check(early.length === 0 && (snBy !== null || A.state.session === 'disconnecting'),
-      `just after Stop: ${early.map((c) => c.l).join(', ') || 'nothing sent'}, session ${A.state.session}`);
+    check(snBy !== null || A.state.session === 'disconnecting', `just after Stop: session ${A.state.session}${snBy !== null ? ' (an SN came already)' : ''}`);
     await waitFor(() => idle(A), wait, 'N3LO idle');
     const sn = firstIn(A, /^SN /, s0);
+    const early = cmds(A, /^(DISCONNECT|ABORT)$/, s0).filter((c) => sn === null || c.at < sn);
+    check(early.length === 0, `before that SN: ${early.map((c) => c.l).join(', ') || 'nothing sent'}`);
     const at = firstAt(A, /^ABORT$/, s0);
     check(sn !== null && at !== null && at >= sn && at - sn <= 150,
       `${label}: first SN ${secs(sn && sn - s0)} after Stop, ABORT ${secs(at && at - s0)} (wanted on the SN; BUSY on throughout)`);
@@ -764,6 +768,12 @@ async function run() {
     return out;
   };
   const pttOns = (f) => f.events.filter((e) => e.kind === 'pttOn').length;
+  // The message area shows the wait; the debug log has the ms from the SN line to the ABORT.
+  const checkSlotLines = (st, s0) => {
+    check(logsSince(st, s0, /^Stopping: waiting for a gap from K1PER(…|\.\.\.)$/).length === 1, `log: ${fmtLines(logsSince(st, s0))}`);
+    const dbg = fs.readFileSync(path.join(st.dir, 'server.out'), 'utf8').split(/\r?\n/).filter((l) => /ABORT \d+ ms after the SN line/.test(l)).pop() || '';
+    check(/ABORT \d+ ms after the SN line/.test(dbg), `debug: ${dbg.replace(/^\[[^\]]+\] /, '') || 'no "ms after the SN line" line'}`);
+  };
   const slotText = (a) => (a ? `${a.sinceDecode} ms after the peer's burst was decoded, ${a.inSlot ? 'in the ACK slot' : `not in the ACK slot${a.ptt ? ' (our PTT on)' : ''}`}` : 'no ABORT');
 
   for (const st of [GB, BL]) {
@@ -782,6 +792,7 @@ async function run() {
         check(f.abort && f.abort.inSlot && f.abort.sinceDecode <= 100, `ABORT ${secs(f.abort && f.abort.at - s0)} after Stop: ${slotText(f.abort)}`);
         check(!f.disconnects.some((t) => t >= s0), 'no DISCONNECT');
         await waitFor(() => idle(st), 5000, `${st.call} idle`);
+        checkSlotLines(st, s0);
       } finally { await fakeDone(st, f); await script; }
     });
   }
@@ -805,9 +816,33 @@ async function run() {
         check(f.abort && f.abort.inSlot && f.abort.sinceDecode <= 100, `ABORT ${secs(f.abort && f.abort.at - s0)} after Stop: ${slotText(f.abort)}`);
         check(!f.disconnects.some((t) => t >= s0), 'no DISCONNECT');
         await waitFor(() => idle(st), 5000, `${st.call} idle`);
+        checkSlotLines(st, s0);
       } finally { await fakeDone(st, f); await script; }
     });
   }
+
+  await scenario('second-stop-sn', 'receiving (Beelink), a second Stop while waiting for the gap: forced, ABORT at once on a clear channel', async () => {
+    const st = BL;
+    const f = await fakeStation(st);
+    await fakeLink(st, f);
+    const script = f.rxScript(frameChunks('rx-2nd.bin', 40000, 1500, 23));
+    try {
+      await waitFor(() => pttOns(f) >= 2 && f.ptt, 15000, 'our 2nd ACK on the air');
+      await sleep(50);
+      const s0 = Date.now();
+      await stop(st);
+      await sleep(100);
+      check(!f.abort && !f.disconnects.some((t) => t >= s0) && showsDisconnecting(st, 'K1PER')
+        && logsSince(st, s0, /^Stopping: waiting for a gap from K1PER(…|\.\.\.)$/).length === 1,
+      `first Stop: ${f.abort ? 'ABORT' : 'nothing sent'}, session ${st.state.session}, log: ${fmtLines(logsSince(st, s0))}`);
+      const s1 = Date.now();
+      await stop(st); // our ACK still on the air; no BUSY (Beelink)
+      await waitFor(() => f.abort, 3000, 'ABORT');
+      check(f.abort.at - s1 <= 100 && f.abort.ptt, `ABORT ${f.abort.at - s1} ms after the 2nd Stop (wanted at once; forced, so not in the ACK slot: ${slotText(f.abort)})`);
+      check(!f.disconnects.some((t) => t >= s0), 'no DISCONNECT');
+      await waitFor(() => idle(st), 5000, `${st.call} idle`);
+    } finally { await fakeDone(st, f); await script; }
+  });
 
   await scenario('rx-quiet', 'receiving, the peer quiet (no SN): DISCONNECT at STOP_SN_WAIT_MS (default 6 s), no ABORT', async () => {
     const st = BL; // no ORTOO_STOP_* overrides
