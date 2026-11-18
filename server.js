@@ -105,9 +105,11 @@ const MODEM_CHOICES = ['auto', 'VARA FM', 'VardeFM'];
 // broadcast. Only on VardeFM, where every peer runs this app.
 // snr: the modem reports S/N after CHAT ON ("SN <dB>") and UNPROTO SN ON
 // ("UNPROTO SN <dB> <crc> …"); see "S/N reports". Never sent to VARA FM.
+// gentleStop: Stop on a live link disconnects first, or waits for a clear
+// channel before its ABORT (see "Stop on a live link"). VARA FM: ABORT at once.
 const MODEM_CAPS = {
-  'VARA FM': { kiss: true, listenCq: true, cqframe: true, via: true, nativeVia: true, ackInSession: false, snr: false },
-  VardeFM: { kiss: 'probe', listenCq: false, cqframe: false, via: false, nativeVia: false, ackInSession: true, snr: true },
+  'VARA FM': { kiss: true, listenCq: true, cqframe: true, via: true, nativeVia: true, ackInSession: false, snr: false, gentleStop: false },
+  VardeFM: { kiss: 'probe', listenCq: false, cqframe: false, via: false, nativeVia: false, ackInSession: true, snr: true, gentleStop: true },
 };
 // First VardeFM with CONNECT … VIA. Only x.y.z is compared, as numbers: semver
 // would sort "0.3.2-ortoo.1" below 0.3.2, and the fork has all of 0.3.2.
@@ -521,6 +523,7 @@ function scheduleReconnect() {
 }
 
 function teardownVara() {
+  clearStop('modem connection closed'); // no late ABORT into the next connection
   if (drain) finishDrain('VARA link closed'); // no waiting: the data socket is going away
   if (endCall() && relayJob && relayJob.phase === 'calling') relayFail('the modem connection was lost');
   endSnrSession(snrSess && snrSess.peer, { later: true }); // link lost: after the problem line
@@ -778,6 +781,7 @@ function handleVaraLine(line) {
       break;
     case 'DISCONNECTED':
       ownTxPending = false;
+      clearStop('DISCONNECTED'); // the link is down: no ABORT for it
       startDrain(); // finalized by finishDrain() once the data port goes quiet
       break;
     case 'PTT':
@@ -789,6 +793,7 @@ function handleVaraLine(line) {
       if (call && !on) call.clearSeen = true;
       setState({ busy: on });
       uiRelayChannelChanged(on);
+      if (!on) stopOnBusyOff();
       break;
     }
     case 'BUFFER':
@@ -2024,6 +2029,7 @@ function endCall() {
   return c;
 }
 function abortCall() {
+  clearStop('ABORT sent');
   varaSend('ABORT');
   abortedAt = Date.now();
   // Stop on a live link: its S/N line, after the caller's "Link aborted".
@@ -2031,6 +2037,96 @@ function abortCall() {
   setState({ session: 'idle', peer: null });
   return endCall();
 }
+// ---- Stop on a live link (VardeFM: modemCaps gentleStop) ------------------
+//
+// VardeFM's ABORT sends one Disc burst at once, whatever the channel, never
+// repeats it, and reports DISCONNECTED at once: a peer still transmitting
+// misses it and keeps resending for 18-30 s. Its DISCONNECT waits for a clear
+// channel and for queued data to be acked, then repeats Disc until DiscAck
+// (4 tries: ~2 s with the peer there, ~8.7 s without), but sends all queued
+// data first. So Stop:
+//   nothing queued -> DISCONNECT ("Disconnecting from X…"); no DISCONNECTED
+//     within STOP_DISCONNECT_MAX_MS -> ABORT once the channel is clear
+//   data queued, a file going either way, or a disconnect already going (a
+//     second Stop, the Disconnect button, the queue's hang-up, auto-disconnect)
+//     -> ABORT once the channel is clear
+// "Clear": BUSY OFF, or at most STOP_ABORT_BUSY_WAIT_MS. Meanwhile the session
+// is "disconnecting": Stop stays enabled, sends are refused and the queue
+// doesn't call. Stop before CONNECTED, Stop during the drain after
+// DISCONNECTED, and every Stop on VARA FM send ABORT at once, as before.
+// ORTOO_STOP_DISCONNECT_MAX_MS / ORTOO_STOP_ABORT_BUSY_WAIT_MS (read at
+// startup) override the two for tests.
+const envMs = (name, dflt) => { const n = Number(process.env[name]); return Number.isFinite(n) && n > 0 ? n : dflt; };
+const STOP_DISCONNECT_MAX_MS = envMs('ORTOO_STOP_DISCONNECT_MAX_MS', 10000);
+const STOP_ABORT_BUSY_WAIT_MS = envMs('ORTOO_STOP_ABORT_BUSY_WAIT_MS', 3000);
+let stopping = null; // { peer, phase: 'disconnect'|'busy', why, noReply, timer, startedAt }
+
+// Something still to go over the air, or coming in: DISCONNECT would send
+// (or wait for) it first. A file only waiting for its ACK doesn't count.
+const stopDataQueued = () => state.buffer > 0 || !!txFile || !!rxFile;
+
+// Ends a Stop wait and its timer: DISCONNECTED, ABORT sent (abortCall), or
+// the modem connection closed (teardownVara).
+function clearStop(why) {
+  if (!stopping) return;
+  clearTimeout(stopping.timer);
+  debug(`Stop: wait for ${stopping.peer} ended (${why}) after ${Date.now() - stopping.startedAt} ms, phase ${stopping.phase}`);
+  stopping = null;
+}
+
+// The Stop button on a live VardeFM link (session connected or disconnecting, no drain).
+function gentleStop() {
+  if (stopping && stopping.phase === 'busy') { debug('Stop: already waiting for a clear channel to ABORT'); return; }
+  const peer = state.peer;
+  if (state.session === 'disconnecting') {
+    const why = stopping ? 'second Stop while disconnecting' : 'Stop while a disconnect was going';
+    const startedAt = stopping ? stopping.startedAt : Date.now();
+    if (stopping) clearTimeout(stopping.timer);
+    stopping = { peer, phase: 'busy', why, noReply: false, timer: null, startedAt };
+    stopAbortWhenClear();
+    return;
+  }
+  if (stopDataQueued()) {
+    const what = [state.buffer > 0 && `buffer ${state.buffer}`, txFile && 'sending a file', rxFile && 'receiving a file'].filter(Boolean).join(', ');
+    stopping = { peer, phase: 'busy', why: `data queued (${what})`, noReply: false, timer: null, startedAt: Date.now() };
+    setState({ session: 'disconnecting' });
+    stopAbortWhenClear();
+    return;
+  }
+  stopping = { peer, phase: 'disconnect', why: 'nothing queued', noReply: false, timer: null, startedAt: Date.now() };
+  debug(`Stop: nothing queued; DISCONNECT, ABORT if no DISCONNECTED within ${STOP_DISCONNECT_MAX_MS} ms`);
+  varaSend('DISCONNECT');
+  setState({ session: 'disconnecting' });
+  addLog('sys', `Disconnecting from ${peer}…`);
+  stopping.timer = setTimeout(() => {
+    if (!stopping || stopping.phase !== 'disconnect') return;
+    debug(`Stop: the disconnect wait timed out (no DISCONNECTED within ${STOP_DISCONNECT_MAX_MS} ms)`);
+    Object.assign(stopping, { phase: 'busy', noReply: true, why: 'no reply to disconnect', timer: null });
+    stopAbortWhenClear();
+  }, STOP_DISCONNECT_MAX_MS);
+}
+
+// ABORT now if the channel is clear, else at BUSY OFF (stopOnBusyOff) or
+// after STOP_ABORT_BUSY_WAIT_MS, whichever comes first.
+function stopAbortWhenClear() {
+  if (!state.busy) { stopAbort('channel clear'); return; }
+  debug(`Stop (${stopping.why}): channel BUSY; ABORT at BUSY OFF, at most ${STOP_ABORT_BUSY_WAIT_MS} ms`);
+  stopping.timer = setTimeout(() => {
+    debug(`Stop: the BUSY wait timed out (still BUSY after ${STOP_ABORT_BUSY_WAIT_MS} ms)`);
+    stopAbort('BUSY wait timed out');
+  }, STOP_ABORT_BUSY_WAIT_MS);
+}
+function stopOnBusyOff() {
+  if (stopping && stopping.phase === 'busy') stopAbort('BUSY OFF');
+}
+function stopAbort(when) {
+  const s = stopping;
+  if (!s) return;
+  debug(`Stop (${s.why}): ABORT (${when}) ${Date.now() - s.startedAt} ms after Stop`);
+  abortCall(); // clears stopping; idle
+  addLog('sys', s.noReply ? 'Link aborted (no reply to disconnect)' : 'Link aborted');
+}
+
 const viaText = (vias) => vias.join(', ');
 const callFailText = (c) => {
   const vias = c.vias || [];
@@ -3499,6 +3595,11 @@ const routes = {
   },
 
   'POST /api/abort': (req, res) => {
+    // VardeFM, a live link: disconnect first, or ABORT on a clear channel (gentleStop).
+    if (!drain && state.modem && state.modem.caps.gentleStop && ['connected', 'disconnecting'].includes(state.session)) {
+      gentleStop();
+      return sendJson(res, 200, { ok: true });
+    }
     if (drain) finishDrain('abort');
     const c = abortCall(); // ABORT; idle; no call or Connect path left over
     addLog('sys', c ? `Call to ${c.target} cancelled` : 'Link aborted'); // c: Stop before it connected

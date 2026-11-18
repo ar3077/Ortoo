@@ -451,6 +451,8 @@ async function run() {
     const at = firstAt(A, /^ABORT$/, s0);
     check(at !== null && at - s0 >= BUSY_MS - 100 && at - s0 <= BUSY_MS + 700, `ABORT ${secs(at && at - s0)} after Stop (wanted ${secs(BUSY_MS)}, BUSY all along)`);
     check(cmds(A, /^DISCONNECT$/, s0).length === 0, 'no DISCONNECT');
+    // Logged when the drain after DISCONNECTED ends (~0.5 s after the ABORT), as before.
+    await waitFor(() => logsSince(A, s0, /incomplete/).length, 3000, 'the incomplete-file line').catch(() => null);
     check(logsSince(A, s0, /incomplete/).length >= 1, `the incoming file: ${fmtLines(logsSince(A, s0, /big-in|incoming|incomplete/i))}`);
   });
 
