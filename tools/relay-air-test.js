@@ -27,9 +27,11 @@
 // Reported per case: overlapping bursts, bursts lost (and why), lines missing at
 // N3LO-5, lines shown there more than once.
 //
-// Checks marked "expected to fail until commit N" describe a fix still to come
-// (3: identical lines). They print "xfail" while they fail and "XPASS" if one
-// passes, and neither counts against the suite. Every other check must pass.
+// The originator's count ("Broadcast repeated by W6ABC: n of m packets", updated
+// in place) is checked in every case: n is what it heard W6ABC repeat.
+//
+// check(ok, what, N) marks a check "expected to fail until commit N" (prints
+// "xfail" / "XPASS", doesn't count against the suite). None are left.
 
 'use strict';
 
@@ -169,6 +171,7 @@ function watch(st) {
         if (ev[1] === 'init') { st.state = d.state; st.logs = d.log.slice(); }
         if (ev[1] === 'state') st.state = d;
         if (ev[1] === 'log') st.logs.push({ ...d, t: Date.now() });
+        if (ev[1] === 'logupdate') { const l = st.logs.find((x) => x.id === d.id); if (l) Object.assign(l, d, { updatedAt: Date.now() }); }
       }
     });
     res.on('end', retry);
@@ -272,10 +275,12 @@ async function round({ lines, vias, hold }) {
   for (const t of shown) if (!firstShown.includes(t)) firstShown.push(t);
   const order = JSON.stringify(firstShown) === JSON.stringify([...new Set(lines)].filter((t) => firstShown.includes(t)));
   const lost = losses.slice(l0);
+  const countLines = A.logs.filter((l) => l.kind === 'sys' && l.t >= since && /^Broadcast repeated by /.test(l.text)).map((l) => l.text);
   const overlaps = overlapsSince(b0);
   out(`     round: ${bursts.slice(b0).length} bursts (${bursts.slice(b0).map((b) => `${b.from}:${b.frames.length}`).join(' ')}), ${overlaps} overlapping, `
     + `${lost.length} lost (${lost.map((x) => `${x.from}->${x.at} ${x.why}`).join('; ') || 'none'}); N3LO-5: ${missing} missing, ${dups} shown twice${order ? '' : ', OUT OF ORDER'}`);
-  return { since, b0, b1: bursts.length, lines, shown, missing, dups, order, overlaps, lost };
+  out(`     N3LO: ${JSON.stringify(countLines)}`);
+  return { since, b0, b1: bursts.length, lines, shown, missing, dups, order, overlaps, lost, counts: countLines };
 }
 
 function summarize(name, rounds) {
@@ -297,6 +302,12 @@ function summarize(name, rounds) {
 
 const ONE_VIA = [[A.call, D1.call], [D1.call, B.call]];
 
+// The originator's count lines for each round are exactly `want` (one per digipeater it heard).
+function countCheck(rounds, want) {
+  const got = rounds.map((r) => JSON.stringify(r.counts));
+  check(got.every((g) => g === JSON.stringify(want)), `N3LO shows ${JSON.stringify(want)} after every round (${[...new Set(got)].join(' / ')})`);
+}
+
 scenario('one-via', 'N3LO -> W6ABC -> N3LO-5: 10 rounds of 5 distinct 77-character lines', async () => {
   await ensureOrtoos();
   topology(ONE_VIA);
@@ -307,6 +318,7 @@ scenario('one-via', 'N3LO -> W6ABC -> N3LO-5: 10 rounds of 5 distinct 77-charact
     rounds.push(await round({ lines: [1, 2, 3, 4, 5].map((i) => longLine('1V', n, i)), vias: [D1.call] }));
   }
   const row = summarize('one-via', rounds);
+  countCheck(rounds, ['Broadcast repeated by W6ABC: 5 of 5 packets']);
   check(row.overlaps === 0, `no overlapping bursts (${row.overlaps}; lost: ${row.lostWhy})`);
   check(row.missing === 0 && row.dups === 0 && row.outOfOrder === 0,
     `N3LO-5 shows all ${row.linesSent} lines once, in order (${row.missing} missing, ${row.dups} twice, ${row.outOfOrder} rounds out of order)`);
@@ -322,6 +334,7 @@ scenario('two-via', 'N3LO -> W6ABC -> K6XYZ -> N3LO-5 (each hears only its neigh
     rounds.push(await round({ lines: [1, 2, 3, 4, 5].map((i) => longLine('2V', n, i)), vias: [D1.call, D2.call] }));
   }
   const row = summarize('two-via', rounds);
+  countCheck(rounds, ['Broadcast repeated by W6ABC: 5 of 5 packets']); // N3LO doesn't hear K6XYZ
   check(rounds.every((r) => rxAt(B, r.since).filter((l) => r.lines.includes(l.text)).every((l) => JSON.stringify(l.digis) === JSON.stringify([D1.call, D2.call]))),
     'what N3LO-5 shows came via W6ABC, K6XYZ');
   check(row.overlaps === 0, `no overlapping bursts (${row.overlaps}; lost: ${row.lostWhy})`);
@@ -341,8 +354,11 @@ scenario('identical', 'one round with "----" twice (5 short lines, one burst eac
   const fromD1 = bursts.slice(r.b0).filter((b) => b.from === D1.call).flatMap((b) => b.frames);
   check(fromA.filter((f) => /: ----$/.test(f.text)).length === 2, `N3LO sent "----" twice (${fromA.length} frames in ${bursts.slice(r.b0).filter((b) => b.from === A.call).length} burst(s))`);
   check(r.overlaps === 0, 'nothing overlapped (one burst each way), so only the dedupe is tested here');
-  check(fromD1.filter((f) => /: ----$/.test(f.text)).length === 2, `W6ABC repeated "----" twice (${fromD1.filter((f) => /: ----$/.test(f.text)).length})`, 3);
-  check(r.missing === 0 && r.dups === 0, `N3LO-5 shows all 5 lines, "----" twice (shown: ${JSON.stringify(r.shown)})`, 3);
+  check(fromD1.filter((f) => /: ----$/.test(f.text)).length === 2, `W6ABC repeated "----" twice (${fromD1.filter((f) => /: ----$/.test(f.text)).length})`);
+  check(r.missing === 0 && r.dups === 0 && JSON.stringify(r.shown) === JSON.stringify(lines), `N3LO-5 shows all 5 lines in order, "----" twice (shown: ${JSON.stringify(r.shown)})`);
+  const atD1 = rxAt(D1, r.since).filter((l) => lines.includes(l.text)).map((l) => l.text);
+  check(JSON.stringify(atD1) === JSON.stringify(lines), `W6ABC shows them the same way (${atD1.length} lines)`);
+  countCheck([r], ['Broadcast repeated by W6ABC: 5 of 5 packets']);
 });
 
 scenario('faint-held', 'N3LO-5 also hears N3LO faintly; W6ABC\'s repeat held about 45 s by a session it hears', async () => {
@@ -368,6 +384,7 @@ scenario('faint-held', 'N3LO-5 also hears N3LO faintly; W6ABC\'s repeat held abo
     },
   });
   summarize('faint-held', [r]);
+  countCheck([r], ['Broadcast repeated by W6ABC: 5 of 5 packets']);
   const firstDirect = rxAt(B, r.since).find((l) => lines.includes(l.text));
   const relayed = bursts.slice(r.b0).filter((b) => b.from === D1.call && b.to.includes(B.call));
   const lateBy = firstDirect && relayed.length ? Math.round((relayed[0].at - firstDirect.t) / 1000) : null;
@@ -412,12 +429,16 @@ scenario('session-hold', 'W6ABC starts a session while it holds lines: held, the
     gapCheck([r], A.call, D1.call);
     if (ms < 30000) {
       check(r.missing === 0 && r.dups === 0 && r.order, `N3LO-5 shows all 5 lines once, in order (${r.missing} missing, ${r.dups} twice)`);
+      countCheck([r], ['Broadcast repeated by W6ABC: 5 of 5 packets']);
     } else {
       const dropped = (debugLog(D1).match(new RegExp(`relay: dropped N3LO>ALL,W6ABC "${tag} r01 line \\d[^"]*": held \\d+ s \\(by a session\\), more than 30 s`, 'g')) || []).length;
       const relayed = reps.flatMap((b) => b.frames.map((f) => f.text.replace(/^[^:]*: /, '')));
       check(dropped >= 1 && relayed.length === 5 - dropped && relayed.every((t) => lines.slice(dropped).includes(t)),
         `the ${dropped} line(s) held more than 30 s were dropped (W6ABC debug), the ${relayed.length} that came after the session were repeated`);
       check(r.dups === 0 && r.order && r.missing === dropped, `N3LO-5 shows the repeated ones once, in order (${r.missing} missing = the dropped ones)`);
+      countCheck([r], [`Broadcast repeated by W6ABC: ${5 - dropped} of 5 packets`]);
+      const line = A.logs.find((l) => r.counts.length && l.text === r.counts[0]);
+      check(line && line.updatedAt, 'that line was updated in place as the copies came in (one line, not one per copy)');
     }
   }
   summarize('session-hold', rounds);

@@ -275,13 +275,19 @@ function setState(patch) {
   broadcast('state', state);
 }
 
-function addLog(kind, text, extra = {}) {
+function addLog(kind, text, extra = {}, { file = true } = {}) {
   const entry = { id: ++logId, ts: Date.now(), kind, text, ...extra };
   log.push(entry);
   if (log.length > MAX_LOG) log.shift();
   broadcast('log', entry);
-  writeLogFile(entry);
+  if (file) writeLogFile(entry); // else the caller writes it once it is final
   return entry;
+}
+
+// A line already shown, changed in place (its id stays): the page re-renders it.
+function updateLog(entry, patch) {
+  Object.assign(entry, patch);
+  broadcast('logupdate', entry);
 }
 
 // "Save Log File": append each entry to <downloadDir>\Logs\<productName>-YYYY-MM-DD.log
@@ -2840,19 +2846,22 @@ function recordHeard(src, path, info) {
 }
 
 // VardeFM: one UI frame can arrive more than once, directly and repeated by
-// one or more digipeaters (or by two stations with the same call). Copies
-// are recognised by a key over everything but the H bits: KISS type, dest,
-// source, digipeater calls, text. Which H bits are set (the copy's path)
-// tells copies of one transmission apart from a new transmission:
-//   - a copy by another path than every copy seen so far of the latest
-//     transmission (direct after repeated, repeated after direct, or by
-//     another digipeater) is dropped for UI_PATH_DEDUPE_MS after that
-//     transmission was first heard: a relay may be held that long;
-//   - a copy by a path already seen is dropped for UI_DEDUPE_MS after that
-//     path was last heard (a station with the same call repeating it too);
-//     later it is a new transmission (the same CQ called again a minute later
-//     must be heard), shown, and its copies are counted from there.
-// A dropped copy gets a debug line.
+// one or more digipeaters (or by two stations with the same call), and a
+// broadcast can hold the same line more than once ("----", "73"). Copies are
+// recognised by a key over everything but the H bits: KISS type, dest,
+// source, digipeater calls, text; their path is which H bits are set ('' =
+// direct, "W6ABC" = repeated by W6ABC, …).
+//
+// Per key, copies are counted per path. A copy is shown when its path has now
+// brought more copies than have been shown: two direct "----" are shown
+// twice; W6ABC's two repeats of them are the 1st and 2nd copies by that path,
+// not more than the 2 shown, so they are dropped. The same frame sent again
+// later (a CQ called again) is one more copy by the paths it comes by, so it
+// is shown again. A record is kept UI_PATH_DEDUPE_MS after its last copy, so
+// a relay held that long still counts as a copy of what came direct.
+// Trade-off: two stations with the same call that both repeat a frame give
+// two copies by the same path, which can't be told from two identical lines:
+// a station that hears only them shows the frame twice.
 //
 // UI_PATH_DEDUPE_MS: the longest a repeat can come after the copy it repeats,
 // two hops (Ortoo sends at most 2 Vias), each at most:
@@ -2863,12 +2872,24 @@ function recordHeard(src, path, info) {
 //     full packets, 2 per 3.3 s narrow burst, 4 gaps of up to 1.15 s: 21.3 s
 //   = 52.6 s; two hops 105 s, so 120 s. Only a modem that finds the channel
 //   busy for long after Ortoo hands it the lines can go past that.
-const UI_DEDUPE_MS = 30 * 1000;
 const UI_PATH_DEDUPE_MS = 120 * 1000;
 const UI_DEDUPE_MAX = 256;
-// key → { at, paths: Map(path → last heard), by }: the latest transmission of that frame
-// (at: first heard; path: the digipeaters with the H bit set, '' = direct; by: who repeated the first copy)
+// key → { first, last, paths: Map(path → copies), shown, by }   (by: who repeated the first copy shown)
 const uiSeen = new Map();
+
+// Per-key, per-path copy counter (receiver dedupe, relay): the record for this
+// copy after counting it, its path's count n, and the map kept in order of last copy.
+function countCopy(map, key, f, now) {
+  for (const [k, v] of map) { if (now - v.last < UI_PATH_DEDUPE_MS && map.size <= UI_DEDUPE_MAX) break; map.delete(k); }
+  const path = f.repeated.join(',');
+  const rec = map.get(key) || { first: now, last: now, paths: new Map(), shown: 0, by: null };
+  const n = (rec.paths.get(path) || 0) + 1;
+  rec.paths.set(path, n);
+  rec.last = now;
+  map.delete(key); // re-inserted last: the map stays in order of last copy
+  map.set(key, rec);
+  return { rec, n };
+}
 
 function uiKey(type, f) {
   return crypto.createHash('sha1').update(`${type}|${f.dest}|${f.src}|${f.digis.join(',')}|`).update(f.info).digest('hex').slice(0, 12);
@@ -2883,23 +2904,17 @@ const repeatedBy = (f) => (f.repeated.length ? f.repeated[f.repeated.length - 1]
 // True if this copy was already received (and is dropped).
 function uiDuplicate(type, f) {
   const now = Date.now();
-  for (const [k, v] of uiSeen) { if (now - v.at < UI_PATH_DEDUPE_MS && uiSeen.size <= UI_DEDUPE_MAX) break; uiSeen.delete(k); }
   const key = uiKey(type, f);
-  const seen = uiSeen.get(key);
   const by = repeatedBy(f);
-  const p = f.repeated.join(',');
-  if (seen) {
-    const samePath = seen.paths.has(p);
-    if (samePath ? now - seen.paths.get(p) < UI_DEDUPE_MS : now - seen.at < UI_PATH_DEDUPE_MS) {
-      seen.paths.set(p, now);
-      debug(`KISS: duplicate dropped, key ${key} ${uiSummary(f)}, this copy ${by ? `repeated by ${by}` : 'direct'}; `
-        + `first copy ${now - seen.at} ms ago, ${seen.by ? `repeated by ${seen.by}` : 'direct'}`
-        + `${samePath ? '' : ' (another path: a relayed copy is dropped for 120 s)'}`);
-      return true;
-    }
+  const { rec, n } = countCopy(uiSeen, key, f, now);
+  if (n <= rec.shown) {
+    debug(`KISS: duplicate dropped, key ${key} ${uiSummary(f)}, this copy ${by ? `repeated by ${by}` : 'direct'}; `
+      + `first copy ${now - rec.first} ms ago, ${rec.by ? `repeated by ${rec.by}` : 'direct'} (copy ${n} by this path, ${rec.shown} shown)`);
+    return true;
   }
-  uiSeen.delete(key); // re-inserted last: the map stays in order of first hearing
-  uiSeen.set(key, { at: now, paths: new Map([[p, now]]), by });
+  if (!rec.shown) rec.by = by;
+  rec.shown++;
+  if (rec.shown > 1) debug(`KISS: ${uiSummary(f)}, key ${key}: copy ${n} by this path, shown again (${rec.shown} times: the same line more than once)`);
   return false;
 }
 
@@ -2928,9 +2943,13 @@ function uiDuplicate(type, f) {
 //     held that way, or while the KISS port is down, that is older than
 //     RELAY_HOLD_MAX_MS by the time it could go is dropped: repeated later,
 //     it would come past what receivers drop as a copy (UI_PATH_DEDUPE_MS).
-//   - A frame waiting here is cancelled if a copy with our slot already used
-//     arrives (another station with our call repeated it first).
-//   - Each frame (key without H bits, see uiKey) is repeated at most once.
+//   - Each copy received is repeated once: copies are counted per key and
+//     path as for the receiver dedupe (countCopy), so a line that is twice in
+//     a broadcast is repeated twice, and a copy of it by another path (the
+//     sender heard direct and through the digipeater before us) isn't.
+//   - A copy waiting here is cancelled if a copy with our slot already used
+//     arrives (another station with our call repeated it first): one waiting
+//     copy per such copy heard.
 // Loops can't form: H bits are only ever set, each station acts only on the
 // first unused slot and only once per frame, and the path has at most a few
 // slots (Ortoo sends at most 2).
@@ -2943,7 +2962,7 @@ let uiRelayTimer = null;
 let uiRelayDelayMs = 0;           // the random 1-3 s, drawn when the first frame of a batch arrives
 let busyOffAt = 0;                // last BUSY OFF from the modem
 let uiRelaySessionEndAt = 0;      // our own last session ended
-const uiRelayDone = new Map();    // key → at, frames we repeated (UI_DEDUPE_MS)
+const uiRelaySeen = new Map();    // countCopy records: copies with our slot unused; .shown = copies held or repeated
 
 // Index of our slot if we are the next unused digipeater, else -1.
 function nextDigiIsMe(f) {
@@ -2969,12 +2988,13 @@ function kissWire(frame) {
 function considerRelay(type, frame, f) {
   const key = uiKey(type, f);
   const mine = f.digis.findIndex((d) => sameCall(d, myCall()));
-  // Someone (with our call) already used our slot: drop our pending copy.
+  // Someone (with our call) already used our slot: drop one of our waiting copies.
   if (mine !== -1 && f.digiH[mine]) {
     const i = uiRelayPending.findIndex((p) => p.key === key);
     if (i !== -1) {
       uiRelayPending.splice(i, 1);
-      debug(`relay: cancelled ${uiSummary(f)}, key ${key}: already repeated by ${repeatedBy(f)} (our slot is used)`);
+      const left = uiRelayPending.filter((p) => p.key === key).length;
+      debug(`relay: cancelled ${uiSummary(f)}, key ${key}: already repeated by ${repeatedBy(f)} (our slot is used)${left ? `; ${left} more cop${left === 1 ? 'y' : 'ies'} of it still waiting` : ''}`);
       scheduleUiRelays();
     }
     return;
@@ -2982,12 +3002,13 @@ function considerRelay(type, frame, f) {
   const slot = nextDigiIsMe(f);
   if (slot === -1) return;
   const now = Date.now();
-  for (const [k, at] of uiRelayDone) { if (now - at < UI_DEDUPE_MS) break; uiRelayDone.delete(k); }
-  if (uiRelayDone.has(key) || uiRelayPending.some((p) => p.key === key)) {
-    debug(`relay: ${uiSummary(f)}, key ${key}: already repeated or waiting; not again`);
+  const { rec, n } = countCopy(uiRelaySeen, key, f, now);
+  if (n <= rec.shown) {
+    debug(`relay: ${uiSummary(f)}, key ${key}: already repeated or waiting; not again (copy ${n} by this path, ${rec.shown} taken)`);
     return;
   }
   if (settings.relayBroadcasts === false) { debug(`relay: not repeated (Relay broadcasts is off): ${uiSummary(f)}`); return; }
+  rec.shown++;
   const width = type === 1 ? 7 : 6;
   const copy = Buffer.from(frame); // type byte first
   copy[1 + (width + 1) * (2 + slot) + width] |= 0x80;
@@ -3075,7 +3096,6 @@ function sendUiRelays() {
   const counts = new Map(); // "Broadcast from N3LO" → frames
   for (const p of sent) {
     debug(`relay: KISS > ${p.frame.length} bytes, ${uiSummary(p.f)}: ${p.frame.toString('hex')}`);
-    uiRelayDone.set(p.key, now);
     const what = `${p.f.dest === 'CQ' ? 'CQ' : 'broadcast'} from ${p.f.src}`;
     counts.set(what, (counts.get(what) || 0) + 1);
   }
@@ -3084,14 +3104,68 @@ function sendUiRelays() {
 }
 
 // VardeFM never echoes our own frames, so one we hear came back through a
-// digipeater: shown as "Broadcast repeated by W6ABC" (or "CQ repeated by"),
-// once per digipeater per OWN_REPEAT_QUIET_MS (a 10-line broadcast is 10 frames).
+// digipeater.
+//   - A copy of a broadcast we sent with Vias in the last OWN_COUNT_MS counts
+//     for that broadcast: "Broadcast repeated by W6ABC: n of m packets", one
+//     line per digipeater, updated in place as copies come in (m: the KISS
+//     frames we sent; n: copies of them W6ABC repeated, a line that is twice
+//     in the broadcast counting up to twice), final after OWN_COUNT_MS (then
+//     written to the saved log file). With 2 Vias we usually hear only the
+//     first one, so its line says what reached it; the second only shows if
+//     we hear it too.
+//   - Anything else (a CQ, an older frame) is shown as before: "Broadcast
+//     repeated by W6ABC" (or "CQ repeated by"), once per digipeater per
+//     OWN_REPEAT_QUIET_MS (a 10-line broadcast is 10 frames).
 const OWN_REPEAT_QUIET_MS = 30 * 1000;
+const OWN_COUNT_MS = UI_PATH_DEDUPE_MS; // as long as its repeats can take
 const ownRepeatShown = new Map(); // "Broadcast|W6ABC" → at
+const ownBroadcasts = [];         // { at, sent: Map(key → frames), m, byDigi: Map(digi → { heard: Map(key → n), entry }) }
 
-function ownFrameHeard(f) {
+// After sending a broadcast with Vias: `frames` as written (KISS, escaped).
+function countOwnBroadcast(frames) {
+  const sent = new Map();
+  for (const fr of frames) {
+    const raw = kissUnescape(fr.subarray(1, fr.length - 1)); // type byte first
+    const type = raw[0] & 0x0f;
+    const f = decodeAX25(raw.subarray(1), type === 1 ? 7 : 6);
+    if (!f) continue;
+    const key = uiKey(type, f);
+    sent.set(key, (sent.get(key) || 0) + 1);
+  }
+  const rec = { at: Date.now(), sent, m: frames.length, byDigi: new Map() };
+  ownBroadcasts.push(rec);
+  setTimeout(() => {
+    ownBroadcasts.splice(ownBroadcasts.indexOf(rec), 1);
+    for (const [by, d] of rec.byDigi) {
+      debug(`KISS: own broadcast repeated by ${by}: ${d.entry.text.replace(/^.*: /, '')} (final)`);
+      writeLogFile(d.entry);
+    }
+  }, OWN_COUNT_MS);
+}
+
+// A copy of one of our broadcasts in its count: true if it was counted.
+function countOwnRepeat(type, f, by) {
+  const key = uiKey(type, f);
+  const heard = (rec) => (rec.byDigi.get(by) ? rec.byDigi.get(by).heard.get(key) || 0 : 0);
+  const recs = ownBroadcasts.filter((r) => r.sent.has(key));
+  if (!recs.length) return false;
+  const rec = recs.find((r) => heard(r) < r.sent.get(key)) || recs[recs.length - 1]; // oldest still missing one
+  let d = rec.byDigi.get(by);
+  if (!d) { d = { heard: new Map(), entry: null }; rec.byDigi.set(by, d); }
+  d.heard.set(key, (d.heard.get(key) || 0) + 1);
+  let n = 0;
+  for (const [k, c] of rec.sent) n += Math.min(c, d.heard.get(k) || 0);
+  const text = `Broadcast repeated by ${by}: ${n} of ${rec.m} packet${rec.m === 1 ? '' : 's'}`;
+  debug(`KISS: own broadcast repeated by ${by}: ${uiSummary(f)}; ${n} of ${rec.m}`);
+  if (!d.entry) d.entry = addLog('sys', text, {}, { file: false }); // the saved log gets the final count
+  else if (d.entry.text !== text) updateLog(d.entry, { text });
+  return true;
+}
+
+function ownFrameHeard(type, f) {
   const by = repeatedBy(f);
   if (!by) { debug(`KISS: own frame heard with no digipeater marked (${uiSummary(f)}); ignored`); return; }
+  if (f.dest !== 'CQ' && countOwnRepeat(type, f, by)) return;
   const what = f.dest === 'CQ' ? 'CQ' : 'Broadcast';
   const k = `${what}|${by}`;
   const now = Date.now();
@@ -3115,7 +3189,7 @@ function onKissData(chunk) {
     unprotoSnFrame(frame, f); // every copy, own and duplicate ones too: each was its own burst
     if (!f) continue;
     if (kissProbe() && f.ui) {
-      if (sameCall(f.src, myCall())) { ownFrameHeard(f); continue; }
+      if (sameCall(f.src, myCall())) { ownFrameHeard(type, f); continue; }
       considerRelay(type, frame, f);
       if (uiDuplicate(type, f)) continue;
     }
@@ -3578,6 +3652,7 @@ const routes = {
         debug(`KISS > ${fr.length} bytes: ${fr.toString('hex')}`);
         kissSock.write(fr);
       });
+      if (kissProbe() && vias.length) countOwnBroadcast(frames); // "Broadcast repeated by …: n of m packets"
       // The Vias sent are the Broadcast Vias from now on (CQ's digipeater path
       // too), saved here so they don't depend on the page's separate save.
       if (JSON.stringify(vias) !== JSON.stringify(settings.broadcastVias)) {

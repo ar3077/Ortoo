@@ -532,23 +532,28 @@ function withH(frame, digiIdx) {
   return f;
 }
 
-scenario('dedupe', 'receiver dedupe: a direct copy and two repeated copies are shown once, each drop in the debug log', async () => {
+scenario('dedupe', 'receiver dedupe: a copy by another path is dropped; a 2nd copy by the same path is a 2nd identical line', async () => {
   await ensureOrtoos();
   // W6DEF hears W6ABC and N3LO-5. Stand-ins on their KISS ports play K1XYZ's
   // frame: as repeated by W6ABC, then by N3LO-5 (W6ABC* N3LO-5*), then W6ABC again.
+  // Copies are counted per path: the N3LO-5 copy is the 1st by its path (1
+  // shown: dropped); the second W6ABC copy is the 2nd by W6ABC's path, which
+  // can't be told from the same line sent twice, so it is shown (the same-call
+  // twin trade-off, see relay-twins).
   const [kr1, kb] = [await kissClient(R1), await kissClient(B)];
   const base = uiFrame('ALL', 'K1XYZ', 'dedupe test 1', { digis: ['W6ABC', 'N3LO-5'] });
   kr1.send(withH(base, [0]));
   await waitFor(() => logHas(R2, /^dedupe test 1$/), 10000, 'W6DEF to show the first copy');
   kb.send(withH(base, [0, 1]));
+  await waitFor(() => /duplicate dropped, key \w+ K1XYZ>ALL,W6ABC\*,N3LO-5\*.*dedupe test 1/.test(debugLog(R2)), 15000, 'the N3LO-5 copy dropped in W6DEF\'s debug log');
   kr1.send(withH(base, [0]));
-  await waitFor(() => (debugLog(R2).match(/duplicate dropped, key \w+ K1XYZ>ALL,W6ABC\*.*dedupe test 1/g) || []).length >= 2, 15000, 'two duplicates in W6DEF\'s debug log');
+  await waitFor(() => R2.logs.filter((l) => l.text === 'dedupe test 1').length >= 2, 15000, 'W6DEF to show the second W6ABC copy');
   await sleep(500);
   const shown = R2.logs.filter((l) => l.text === 'dedupe test 1');
-  check(shown.length === 1, `W6DEF shows it once (${shown.length})`);
+  check(shown.length === 2, `W6DEF shows it twice: the W6ABC copies (${shown.length}), not the N3LO-5 one`);
   const lines = debugLog(R2).split('\n').filter((l) => /duplicate dropped/.test(l) && /dedupe test 1/.test(l));
-  check(lines.some((l) => /this copy repeated by N3LO-5; first copy \d+ ms ago, repeated by W6ABC/.test(l)), `debug: ${(lines[0] || '').replace(/^\[[^\]]+\] /, '')}`);
-  check(lines.some((l) => /this copy repeated by W6ABC; first copy/.test(l)), 'debug: the second W6ABC copy dropped too (same call twice)');
+  check(lines.length === 1 && /this copy repeated by N3LO-5; first copy \d+ ms ago, repeated by W6ABC/.test(lines[0]), `debug: ${(lines[0] || '').replace(/^\[[^\]]+\] /, '')}`);
+  check(/K1XYZ>ALL,W6ABC\*,N3LO-5 "dedupe test 1", key \w+: copy 2 by this path, shown again/.test(debugLog(R2)), 'debug: the second W6ABC copy "shown again"');
   // A different text is not a duplicate.
   kr1.send(withH(uiFrame('ALL', 'K1XYZ', 'dedupe test 2', { digis: ['W6ABC', 'N3LO-5'] }), [0]));
   await waitFor(() => logHas(R2, /^dedupe test 2$/), 10000, 'W6DEF to show a different line');
@@ -691,7 +696,7 @@ scenario('relay-cancel', 'a copy with our slot already used arrives while ours w
   ka.close();
 });
 
-scenario('relay-twins', 'two stations named W6ABC: W6DEF shows each line once (both may repeat)', async () => {
+scenario('relay-twins', 'two stations named W6ABC: W6DEF shows each line once per repeat (both usually repeat: known trade-off)', async () => {
   await ensureOrtoos();
   for (const [a, b] of [['N3LO', 'W6ABC~2'], ['W6ABC~2', 'W6DEF'], ['W6ABC', 'W6ABC~2']]) mock.setHear(a, b, true);
   let cancels = 0;
@@ -700,15 +705,16 @@ scenario('relay-twins', 'two stations named W6ABC: W6DEF shows each line once (b
     const text = `R${runId} twin ${i}`;
     const b0 = bursts.length;
     await api(A, 'POST', '/api/broadcast', { text, via1: 'W6ABC' });
-    await waitFor(() => rxCount(R2, text) === 1, 15000, `W6DEF to show twin ${i}`);
+    await waitFor(() => rxCount(R2, text) >= 1, 15000, `W6DEF to show twin ${i}`);
     await sleep(5000);
     const reps = textFrom('W6ABC', b0, new RegExp(text)).length + textFrom('W6ABC~2', b0, new RegExp(text)).length;
     const c = (`${debugLog(R1)}${debugLog(TWIN)}`.match(new RegExp(`relay: cancelled N3LO>ALL,W6ABC\\* "${text}"`, 'g')) || []).length;
     cancels += c;
     if (reps === 2) both++;
-    check(rxCount(R2, text) === 1 && reps >= 1 && reps <= 2, `twin ${i}: W6DEF shows it once; repeated ${reps} time(s), ${c} cancel(s)`);
+    // Two copies by the same path (W6ABC*) look like the same line sent twice: shown once per repeat.
+    check(reps >= 1 && reps <= 2 && rxCount(R2, text) === reps, `twin ${i}: repeated ${reps} time(s), ${c} cancel(s); W6DEF shows it ${rxCount(R2, text)} time(s), once per repeat`);
   }
-  check(true, `over 3 broadcasts: ${cancels} cancelled, ${both} repeated by both (a cancel needs the delays 1+ s apart, so both usually repeat; receivers drop the second copy)`);
+  check(true, `over 3 broadcasts: ${cancels} cancelled, ${both} repeated by both (a cancel needs the delays 1+ s apart, so both usually repeat; then receivers that hear only the twins show it twice)`);
   for (const [a, b] of [['N3LO', 'W6ABC~2'], ['W6ABC~2', 'W6DEF'], ['W6ABC', 'W6ABC~2']]) mock.setHear(a, b, false);
 });
 

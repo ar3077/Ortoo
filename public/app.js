@@ -286,16 +286,30 @@ function pageBreak() {
 
 function appendLine(entry) {
   const nearBottom = ui.screen.scrollHeight - ui.screen.scrollTop - ui.screen.clientHeight < 40;
+  const el = renderLine(entry);
+  ui.screen.appendChild(el);
+  while (ui.screen.children.length > 1000) ui.screen.firstChild.remove();
+  if (nearBottom || (el.classList.contains('line') && entry.kind === 'tx')) ui.screen.scrollTop = ui.screen.scrollHeight;
+}
 
+// A line changed in place by server.js (e.g. "Broadcast repeated by W6ABC: 3 of 5 packets").
+function updateLine(entry) {
+  const old = ui.screen.querySelector(`[data-log-id="${Number(entry.id)}"]`);
+  if (old) old.replaceWith(renderLine(entry));
+}
+
+// The element for one log entry (data-log-id = its id).
+function renderLine(entry) {
   // A marker that arrived as a message/packet of its own (KISS broadcast or
   // data link): just the divider, no timestamp or callsign.
   if (entry.kind !== 'sys' && PAGE_MARK_RE.test(entry.text.trim())) {
-    ui.screen.appendChild(pageBreak());
-    if (nearBottom) ui.screen.scrollTop = ui.screen.scrollHeight;
-    return;
+    const br = pageBreak();
+    br.dataset.logId = entry.id;
+    return br;
   }
 
   const p = document.createElement('div');
+  p.dataset.logId = entry.id;
   p.className = `line ${entry.kind}`;
   // Delivery results (server.js): ok = ✓ Delivered, fail = ✗ …, warn = ? no confirmation
   if (['ok', 'fail', 'warn'].includes(entry.tone)) p.classList.add(`tone-${entry.tone}`);
@@ -335,9 +349,7 @@ function appendLine(entry) {
     });
   }
 
-  ui.screen.appendChild(p);
-  while (ui.screen.children.length > 1000) ui.screen.firstChild.remove();
-  if (nearBottom || entry.kind === 'tx') ui.screen.scrollTop = ui.screen.scrollHeight;
+  return p;
 }
 
 // ----------------------------------------------- message display look --
@@ -609,6 +621,7 @@ function connectEvents() {
     }
   });
   es.addEventListener('log', (e) => appendLine(JSON.parse(e.data)));
+  es.addEventListener('logupdate', (e) => updateLine(JSON.parse(e.data)));
   es.addEventListener('settings', (e) => {
     settings = JSON.parse(e.data);
     applyDisplay();
