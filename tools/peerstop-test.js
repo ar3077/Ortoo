@@ -33,7 +33,10 @@
 //                     call K1ORG), K1PER isn't called again
 //   max-age           a parked (Stopped by) file still goes undeliverable after
 //                     QUEUE_MAX_AGE_MS (ORTOO_TIME_SCALE 0.0005: 10.8 s)
-//   parked-restart    a Cancelled (our Stop, queued) and two Stopped by (queued, on
+//   max-age-cancelled a parked Cancelled file (our Stop) at QUEUE_MAX_AGE_MS: only
+//                     taken out of the queue; the row stays "✗ Cancelled" (no Retry
+//                     now), no undeliverable line, nothing over the air
+//   parked-restart   a Cancelled (our Stop, queued) and two Stopped by (queued, on
 //                     the link) rows, then Ortoo restarted on the same
 //                     relay-queue.json: no call by itself, the rows unchanged, Retry
 //                     now on all three (Cancel too on the Stopped ones), Retry works
@@ -45,7 +48,9 @@
 //                     link stopped by K1PER: "Stopped by K1PER"; Retry now calls
 //                     "CONNECT … K1PER VIA R1DIG" and re-sends the frame
 //   ui                the page: header "… · Cancelled 1 · Stopped 1 · …", neither
-//                     counted under ✗ or ?, Retry now on both rows (headless Edge)
+//                     counted under ✗ or ?, Retry now on both rows (headless Edge;
+//                     each Edge is ended with all its child processes, and
+//                     checked gone; no other Edge is touched)
 // VARA FM (fake modem):
 //   vara-same         a file on the link ended by our Stop, by the Disc pattern,
 //                     by the retries-out pattern, and after its BUFFER 0: the same
@@ -475,7 +480,10 @@ async function run() {
     await f.peerDisc();
     await afterEnd(st);
     const row = rowOf(st, name, 'relay');
-    check(row && row.status === 'rfailed' && /stopped by K1PER/.test(row.reason || row.text), `row: ${fmtRow(st, row)}, reason ${row && JSON.stringify(row.reason)}`);
+    // As any relayed undeliverable (relay-test unreachable): rfailed, then the same row carries the notice back.
+    const h = histOf(st, row);
+    check(row && h.includes('rfailed') && !h.slice(h.indexOf('rfailed')).includes('rsending') && /stopped by K1PER/.test(row.reason || '')
+      && row.notice === 'und' && row.hop === 'K1ORG', `row: ${fmtRow(st, row)}, reason ${row && JSON.stringify(row.reason)}, notice ${row && row.notice} for ${row && row.hop}`);
     check(logsSince(st, s0, new RegExp(`^Relay: ${esc(name)} undeliverable \\(stopped by ${PEER}\\); notice goes back to K1ORG$`)).length === 1,
       `log: ${fmtLines(logsSince(st, s0))}`);
     const back = await waitFor(() => f.connects.some((c) => c.at >= s0 && c.peer === 'K1ORG'), 10000, 'CONNECT K1ORG').catch(() => false);
@@ -546,7 +554,7 @@ async function run() {
         const t = await pageRow(page, st, n);
         check(/status tone-warn "Stopped by K1PER" retry enabled cancel enabled$/.test(t), `${n}: ${t}`);
       }
-    } finally { page.close(); }
+    } finally { checkEdgeGone(await page.close()); }
     await checkRetryNow(st, f, 'pr-stopq.bin');
   });
 
@@ -613,7 +621,26 @@ async function run() {
     await checkRetryNow(st, f, name, fileFrame(name, data), { line: new RegExp(`^CONNECT ${st.call} ${PEER} VIA R1DIG$`) });
   });
 
-  await scenario('ui', 'the page: "Cancelled 1 · Stopped 1" in the header (not under ✗ or ?), Retry now on both rows', async () => {
+  await scenario('max-age-cancelled', 'a parked Cancelled file (our Stop) at QUEUE_MAX_AGE_MS: only taken out of the queue, row stays "✗ Cancelled"', async () => {
+    const st = M; const f = await fresh(st, 'max-age-cancelled');
+    const name = 'max-age-c.bin';
+    const q0 = Date.now();
+    await queueTo(st, f, name, noise(60000, 78));
+    await ourStop(st, f);
+    const s0 = Date.now();
+    const row1 = rowOf(st, name);
+    check(row1 && row1.status === 'cancelled' && row1.parked, `${((s0 - q0) / 1000).toFixed(1)} s after queueing: ${fmtRow(st, row1)}, parked ${row1 && row1.parked}`);
+    await sleep(Math.max(1000, q0 + 16000 - Date.now()));
+    const row = rowOf(st, name);
+    check(row && row.status === 'cancelled' && row.text === '✗ Cancelled' && !row.parked,
+      `${((Date.now() - q0) / 1000).toFixed(1)} s after queueing: ${fmtRow(st, row)}, parked ${row && row.parked} (wanted Cancelled, no longer parked)`);
+    check(!logsSince(st, s0, /undeliverable|not delivered/i).length, `no undeliverable line: ${fmtLines(logsSince(st, s0, /undeliverable|not delivered/i)) || 'none'}`);
+    check(!f.connects.some((c) => c.at >= s0), `nothing over the air (no call): ${f.connects.filter((c) => c.at >= s0).map((c) => `"${c.l}"`).join(', ') || 'none'}`);
+    const again = await retryNow(st, row || { id: '' });
+    check(again.status === 409, `out of the queue: Retry now ${again.status} ${JSON.stringify(again.json)} (wanted 409)`);
+  });
+
+  await scenario('ui','the page: "Cancelled 1 · Stopped 1" in the header (not under ✗ or ?), Retry now on both rows', async () => {
     if (!fs.existsSync(EDGE)) { check(false, `Edge not found at ${EDGE}`); return; }
     const st = P; const f = await fresh(st, 'ui');
     await queueTo(st, f, 'ui-cancel.bin', noise(60000, 58));
@@ -634,7 +661,7 @@ async function run() {
           return s.className + ' "' + s.textContent + '" retry ' + (b ? (b.disabled ? 'disabled' : 'enabled') : 'none'); })()`);
         check(wanted.test(b), `${n}: ${b}`);
       }
-    } finally { page.close(); }
+    } finally { checkEdgeGone(await page.close()); }
   });
 
   await scenario('vara-same', 'VARA FM: a file on the link ended four ways: the same as server.js at c798c10', async () => {
@@ -744,7 +771,41 @@ async function openEdge(httpPort, minRows = 2) {
   await send('Page.navigate', { url: `http://127.0.0.1:${httpPort}/` });
   await waitFor(() => evalIn(`typeof deliveries !== 'undefined' && deliveries.size >= ${minRows} && !!document.getElementById('dl-summary').textContent`), 20000, 'the page with its Deliveries');
   await sleep(500);
-  return { eval: evalIn, close: () => { try { ws.close(); } catch { /* gone */ } edge.kill(); } };
+  // Ends this Edge and every process it started (Windows: edge.kill() ends only
+  // the first one); never any other Edge. Resolves to { tree, left }: the pids
+  // it ended and those still running after.
+  const close = async () => {
+    try { ws.close(); } catch { /* gone */ }
+    if (process.platform !== 'win32') { edge.kill(); return { tree: [edge.pid], left: [] }; }
+    const tree = processTree(edge.pid);
+    try { execFileSync('taskkill', ['/PID', String(edge.pid), '/T', '/F'], { stdio: 'ignore' }); } catch { /* already gone */ }
+    let left = tree;
+    for (let i = 0; i < 20 && left.length; i++) {
+      await sleep(250);
+      const alive = new Set(processList().map((p) => p.pid));
+      left = tree.filter((pid) => alive.has(pid));
+    }
+    return { tree, left };
+  };
+  openEdges.add(close);
+  return { eval: evalIn, close: async () => { openEdges.delete(close); return close(); } };
+}
+const openEdges = new Set(); // closes of pages still open (main ends them if a scenario didn't)
+// Every process: { pid, ppid } (PowerShell; the command lines aren't needed).
+function processList() {
+  const csv = execFileSync('powershell', ['-NoProfile', '-Command',
+    'Get-CimInstance Win32_Process | ForEach-Object { "$($_.ProcessId),$($_.ParentProcessId)" }'], { encoding: 'utf8' });
+  return csv.split(/\r?\n/).filter(Boolean).map((l) => { const [pid, ppid] = l.split(',').map(Number); return { pid, ppid }; });
+}
+// pid and all its descendants.
+function processTree(pid) {
+  const all = processList();
+  const tree = [pid];
+  for (let i = 0; i < tree.length; i++) for (const p of all) if (p.ppid === tree[i] && !tree.includes(p.pid)) tree.push(p.pid);
+  return tree;
+}
+function checkEdgeGone({ tree, left }) {
+  check(!left.length, `Edge ended with its child processes: ${tree.length} started, ${left.length ? `still running: ${left.join(', ')}` : 'none left'}`);
 }
 
 async function main() {
@@ -752,6 +813,7 @@ async function main() {
   let fatal = null;
   try { await run(); } catch (err) { fatal = err; }
   finished = true;
+  for (const close of [...openEdges]) await close().catch(() => null);
   await Promise.all([P, G, M, VNEW, VOLD].map(stopOrtoo));
   Object.values(fakes).forEach((x) => x.stop());
   console.log('');

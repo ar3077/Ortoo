@@ -10,6 +10,8 @@
 // dir: 'tx' sent, 'rx' received, 'relay' passed on for other stations
 // (store-and-forward, see server.js). Relayed and queued entries carry hop
 // (the station it goes to next), nextAt (next retry, ms), via (relays).
+// parked: true while a Cancelled / Stopped by entry waits in the queue for
+// Retry now (server.js parkTxFile); any later status change clears it.
 //
 // The display text and colour of a status come from STATUS below, so every
 // caller (and the panel) agrees on them. tone: ok = green, fail = red,
@@ -47,6 +49,8 @@ const STATUS = {
   undeliverable: (e) => [`✗ Undeliverable: ${e.reason}`, 'fail'],
   noreceipt: () => ['? No receipt yet', 'warn'],
   cancelled: () => ['✗ Cancelled', 'fail'],
+  // VardeFM: the receiving station stopped the transfer (server.js parkTxFile)
+  stopped: (e) => [`Stopped by ${e.by}`, 'warn'],
   // relayed for other stations (dir 'relay')
   rqueued: (e) => [e.notice ? `${noticeName(e)} queued for ${e.hop}${nextTry(e)}` : `Queued for ${e.hop}${nextTry(e)}`, 'pending'],
   rcalling: (e) => [`Calling ${e.hop}…`, 'pending'],
@@ -130,7 +134,7 @@ function createDeliveries({ dir, onChange = () => {}, log = () => {} }) {
     const e = { id: `${ts.toString(36)}-${++seq}`, ts, day: localDay(ts), ...fields };
     applyStatus(e);
     // A new day starts a new file and list; entries still in flight stay until they finish.
-    entries = entries.filter((x) => x.day === e.day || LIVE.has(x.status));
+    entries = entries.filter((x) => x.day === e.day || LIVE.has(x.status) || x.parked);
     entries.push(e);
     save(e.day);
     onChange(e);
@@ -140,7 +144,9 @@ function createDeliveries({ dir, onChange = () => {}, log = () => {} }) {
   function update(id, patch) {
     const e = id && entries.find((x) => x.id === id);
     if (!e) return null;
+    if (patch.status !== undefined && !('parked' in patch)) delete e.parked; // no longer waiting for Retry now
     Object.assign(e, patch);
+    if (!e.parked) delete e.parked;
     applyStatus(e);
     save(e.day);
     onChange(e);

@@ -509,6 +509,7 @@ function varaSend(cmd) {
   }
   lastCmd = cmd;
   if (/^(CQFRAME|CONNECT) /i.test(cmd)) { lastOwnTxAt = Date.now(); ownTxPending = true; }
+  if (linkEnd && (cmd === 'ABORT' || cmd === 'DISCONNECT')) linkEnd.ours = true; // VardeFM session (see linkEndClassify)
   debug(`CMD > ${cmd.length > 200 ? cmd.slice(0, 200) + '…' : cmd}`);
   cmdSock.write(cmd + '\r', 'utf8');
   return true;
@@ -782,11 +783,13 @@ function handleVaraLine(line) {
     case 'DISCONNECTED':
       ownTxPending = false;
       clearStop('DISCONNECTED'); // the link is down: no ABORT for it
+      linkEndClassify(); // VardeFM: ours / the peer's / lost, from the lines before it
       startDrain(); // finalized by finishDrain() once the data port goes quiet
       break;
     case 'PTT': {
       const on = (rest[0] || '').toUpperCase() === 'ON';
       ownBusyPtt(on);
+      linkEndPtt(on);
       setState({ ptt: on });
       if (on) stopOnOwnBusy();
       break;
@@ -867,6 +870,7 @@ function handleVaraLine(line) {
     }
     case 'SN':
       stopOnSn(); // first: the ACK slot is short
+      linkEndSn();
       onSessionSn(rest[0]);
       break;
     case 'UNPROTO':
@@ -1037,6 +1041,7 @@ function onConnected(tokens) {
   dataBuf = Buffer.alloc(0);
   pendingFwd = null;
   abortTransfers('new link', { sendNack: false });
+  linkEndStart();
 
   // VardeFM's CONNECTED never names the path (vardefm-tnc station.rs), so a
   // routed call we placed takes it from the Connect dialog's Vias.
@@ -1053,7 +1058,7 @@ function onConnected(tokens) {
   // back. Incoming: they are the caller's path to us, so the return path is reversed.
   // A VardeFM routed peer was not heard here at all (only the digipeater was).
   if (peer !== 'UNKNOWN' && !routedVarde) recordHeard(peer, outgoing ? digis : [...digis].reverse(), null);
-  if (asked) rememberPath(asked);
+  if (asked && !asked.queued) rememberPath(asked); // Connect dialog only, not a queued call
   pendingConnect = null;
   if (routedVarde) {
     addLog('sys', `Connected to ${peer} via ${route.join(', ')}${bw ? ` (${bw})` : ''}`);
@@ -1144,7 +1149,9 @@ function finishDrain(why) {
   clearTimeout(partialTimer);
   if (dataBuf.length) flushPartial(); // shown with the peer still attached
 
-  abortTransfers('link disconnected');
+  const end = linkEnd && linkEnd.cause ? linkEnd : null; // VardeFM: how it ended
+  linkEnd = null;
+  abortTransfers('link disconnected', { end });
   dataBuf = Buffer.alloc(0);
   pendingFwd = null;
   const c = d.calling ? endCall() : null;
@@ -1626,7 +1633,8 @@ function handleControlMessage(text) {
   return debug('CTRL: unknown control message; ignored');
 }
 
-function abortTransfers(reason, { sendNack = true } = {}) {
+// end: how a VardeFM link ended (linkEndClassify; null otherwise).
+function abortTransfers(reason, { sendNack = true, end = null } = {}) {
   clearTimeout(rxAutoDisconnectTimer);
   let relayLost = false; // a queued item was in flight: it goes back in the queue
   for (const e of awaitingConfirm) {
@@ -1637,13 +1645,17 @@ function abortTransfers(reason, { sendNack = true } = {}) {
   }
   awaitingConfirm = [];
   if (txFile) {
-    clearTimeout(txFile.fallback);
-    if (txFile.relayItem) relayLost = true;
-    else {
-      addLog('sys', `File ${txFile.name} not completed: ${reason}`, sentRef(txFile.deliveryId, txFile.name));
-      deliveries.update(txFile.deliveryId, { status: 'notcompleted', reason });
-    }
+    const f = txFile;
+    clearTimeout(f.fallback);
     txFile = null;
+    if (end && (end.cause === 'stop' || end.cause === 'peer') && parkTxFile(f, end.cause, end.by)) {
+      // parked (or, relayed for another station, given up)
+    } else if (f.relayItem) relayLost = true;
+    else {
+      const why = end && end.cause === 'lost' ? 'link lost' : reason; // VardeFM: the link really lost
+      addLog('sys', `File ${f.name} not completed: ${why}`, sentRef(f.deliveryId, f.name));
+      deliveries.update(f.deliveryId, { status: 'notcompleted', reason: why });
+    }
   }
   if (relayJob && relayJob.phase !== 'calling' && (relayLost || relayJob.item.kind !== 'file')) relayFail(reason);
   if (rxFile) {
@@ -1654,6 +1666,43 @@ function abortTransfers(reason, { sendNack = true } = {}) {
   }
   if (state.transfer) setState({ transfer: null });
 }
+
+// A file of ours cut off by our Stop (cause 'stop': "Cancelled") or by the
+// peer's (cause 'peer', by: "Stopped by <call>"): parked in the queue, never
+// tried by itself; Deliveries offers Retry now (and Cancel when stopped by the
+// peer). A file sent on the link gets a queue item here, so Retry now calls
+// that station again (through the same digipeaters) and sends it the same way.
+// A file relayed for another station: our Stop leaves it to the queue as
+// before (false); stopped by the next station, it is undeliverable at once and
+// the notice goes back. Returns false when nothing was done.
+function parkTxFile(f, cause, by) {
+  const item = f.relayItem ? relay.get(f.relayItem) : null;
+  if (f.relayItem && (!item || (!item.own && cause === 'stop'))) return false;
+  if (relayJob && f.relayItem && relayJob.item.id === f.relayItem) { clearTimeout(relayJob.timer); relayJob = null; }
+  if (item && !item.own) { relayGiveUp(item, `stopped by ${by}`, 1); return true; }
+  const parked = cause === 'stop' ? 'cancelled' : 'stopped';
+  const fields = { status: 'parked', parked, stoppedBy: by || null, nextAt: 0 };
+  let it = item;
+  if (it) relay.update(it.id, fields);
+  else if (f.data) {
+    it = relay.add({
+      kind: 'file', own: true, msgid: newMsgId(), origin: myCall(), dest: f.peer, route: [], digis: f.digis || [],
+      nextHop: f.peer, prevHop: null, name: f.name, size: f.origSize, crc: f.crc, deliveryId: f.deliveryId, ...fields,
+    }, f.data);
+    debug(`relay: "${f.name}" sent on the link to ${f.peer}${it.digis.length ? ` via ${it.digis.join(',')}` : ''} parked as item ${it.id} (Retry now)`);
+  }
+  deliveries.update(f.deliveryId, { status: parked, by: by || undefined, parked: !!it, hop: it ? it.nextHop : undefined, nextAt: null });
+  if (cause === 'stop') {
+    addLog('sys', `${f.name}: cancelled (Stop)`, sentRef(f.deliveryId, f.name));
+  } else {
+    const kb = (n) => (Math.max(0, n) / 1024).toFixed(1);
+    addLog('sys', `${f.name}: stopped by ${by} (about ${kb(f.size - f.lastBuffer)} of ${kb(f.size)} KB acknowledged); not retried.`
+      + `${it ? ' Retry now is in Deliveries.' : ''}`, { tone: 'warn', ...sentRef(f.deliveryId, f.name) });
+  }
+  return true;
+}
+// A parked item's row status ("Cancelled" / "Stopped by").
+const parkedRowStatus = (item) => (item.parked === 'stopped' ? 'stopped' : 'cancelled');
 
 // ------------------------------------------------------------- S/N reports --
 //
@@ -2120,6 +2169,65 @@ function peerBusy() {
   return !state.ptt && Date.now() - ownBusy.pttOffAt >= OWN_BUSY_CAP_MS;
 }
 
+// ---- How a VardeFM link ended, with a file of ours going -----------------
+//
+// VardeFM's DISCONNECTED is the same bare line however the link ended
+// (vardefm-tnc station.rs:241); what came just before it tells:
+//   stop  our Stop (/api/abort) on the live link, a file of ours going
+//   ours  we sent ABORT or DISCONNECT otherwise (Cancel, the queue's hang-up,
+//         the Disconnect button …)
+//   peer  the peer's Disc, a file of ours in flight (the last BUFFER while
+//         connected > 0): decoded (SN), our DiscAck keys after the 0.2 s
+//         turnaround and the link closes as that burst ends (vardefm-link
+//         lib.rs:818-819, 1080-1081). An SN line, our PTT ON
+//         PEER_DISC_TURN_MIN_MS..PEER_DISC_TURN_MAX_MS later, a burst of at most
+//         PEER_DISC_BURST_MAX_MS, DISCONNECTED within PEER_DISC_CLOSE_MAX_MS of
+//         its PTT OFF (Go Box 13 Nov: 203-214 ms, 623-626 ms, 2-5 ms). The
+//         peer's DISCONNECT sends its Disc only once our data is all
+//         acknowledged, so mid-transfer this is the peer's Stop.
+//   lost  anything else, e.g. our retries ran out: DISCONNECTED ~1.2 s after
+//         our last PTT OFF, no SN (lib.rs:914-919)
+// stop: "Cancelled"; peer: "Stopped by <call>" (a file relayed for another
+// station: undeliverable at once). Both parked (parkTxFile): never retried by
+// themselves; Retry now / Cancel in Deliveries. lost and ours: as before.
+// VARA FM: never (linkEnd stays null). ORTOO_PEER_DISC_* (read at startup)
+// override the four.
+const PEER_DISC_TURN_MIN_MS = envMs('ORTOO_PEER_DISC_TURN_MIN_MS', 150);
+const PEER_DISC_TURN_MAX_MS = envMs('ORTOO_PEER_DISC_TURN_MAX_MS', 400);
+const PEER_DISC_BURST_MAX_MS = envMs('ORTOO_PEER_DISC_BURST_MAX_MS', 1000);
+const PEER_DISC_CLOSE_MAX_MS = envMs('ORTOO_PEER_DISC_CLOSE_MAX_MS', 100);
+let linkEnd = null; // this VardeFM session: { stop, ours, snAt, burst: { gap, onAt, offAt }, cause, by }
+
+function linkEndStart() { linkEnd = inSessionAck() ? { stop: false, ours: false, snAt: 0, burst: null, cause: null, by: null } : null; }
+function linkEndSn() { if (linkEnd) linkEnd.snAt = Date.now(); }
+// Our PTT: a burst keyed in the turnaround after an SN line may be a DiscAck.
+function linkEndPtt(on) {
+  if (!linkEnd) return;
+  const now = Date.now();
+  if (on) {
+    const gap = now - linkEnd.snAt;
+    linkEnd.burst = linkEnd.snAt && gap >= PEER_DISC_TURN_MIN_MS && gap <= PEER_DISC_TURN_MAX_MS ? { gap, onAt: now, offAt: 0 } : null;
+  } else if (linkEnd.burst && !linkEnd.burst.offAt) {
+    linkEnd.burst.offAt = now;
+  }
+}
+// DISCONNECTED: decide the cause once, before the drain.
+function linkEndClassify() {
+  const e = linkEnd;
+  if (!e || e.cause) return;
+  const now = Date.now();
+  const b = e.burst;
+  const inFlight = !!txFile && txFile.lastBuffer > 0;
+  const discAck = !!b && b.offAt > 0 && !state.ptt && b.offAt - b.onAt <= PEER_DISC_BURST_MAX_MS && now - b.offAt <= PEER_DISC_CLOSE_MAX_MS;
+  if (e.stop && txFile) e.cause = 'stop';
+  else if (e.ours) e.cause = 'ours';
+  else if (inFlight && discAck) { e.cause = 'peer'; e.by = state.peer; }
+  else e.cause = 'lost';
+  debug(`link end: ${e.cause}${e.by ? ` (${e.by})` : ''}; ${txFile ? `file "${txFile.name}" going, last BUFFER ${txFile.lastBuffer ?? 'none'}` : 'no file going'}; `
+    + (b ? `SN -> PTT ON ${b.gap} ms, burst ${b.offAt ? `${b.offAt - b.onAt} ms, PTT OFF -> DISCONNECTED ${now - b.offAt} ms` : 'still on'}` : 'no burst keyed just after an SN line')
+    + `${e.stop ? '; Stop pressed' : ''}${e.ours ? '; ABORT/DISCONNECT sent' : ''}`);
+}
+
 // Ends a Stop wait and its timer: DISCONNECTED, ABORT sent (abortCall), or
 // the modem connection closed (teardownVara).
 function clearStop(why) {
@@ -2249,8 +2357,10 @@ function storeForward() {
   return !c.via && !!c.ackInSession;
 }
 
+// Items still to go: a parked one (Cancelled / Stopped by) waits for Retry now, so it doesn't count.
+const relayQueueCount = () => relay.items().filter((i) => i.status !== 'parked').length;
 function relayQueueChanged() {
-  const n = relay ? relay.items().length : 0;
+  const n = relay ? relayQueueCount() : 0;
   if (state.relayQueue !== n) setState({ relayQueue: n });
   if (process.send) { try { process.send({ type: 'relayQueue', n }); } catch { /* parent gone */ } }
 }
@@ -2300,8 +2410,9 @@ function relayRow(item, patch) {
 // day) gets a new one.
 function ensureRow(item) {
   if (deliveries.get(item.deliveryId)) return;
+  const parked = item.status === 'parked' ? { status: parkedRowStatus(item), parked: true, by: item.stoppedBy || undefined } : { status: 'queued' };
   const e = item.own
-    ? deliveries.add({ dir: 'tx', peer: item.dest, via: item.route.map((h) => h.call), name: item.name, size: item.size, status: 'queued', hop: item.nextHop })
+    ? deliveries.add({ dir: 'tx', peer: item.dest, via: item.route.map((h) => h.call), name: item.name, size: item.size, hop: item.nextHop, ...parked })
     : deliveries.add({ dir: 'relay', peer: item.origin || '?', to: item.dest || '?', name: item.name || item.msgid, size: item.size ?? null, status: 'rqueued', hop: item.nextHop });
   relay.update(item.id, { deliveryId: e.id });
   if (item.own && item.route.length) relay.sent.set(item.msgid, { deliveryId: e.id });
@@ -2480,7 +2591,14 @@ function pumpRelay() {
   const now = Date.now();
   // Overall cap: anything queued QUEUE_MAX_AGE_MS ago gives up, called or not (e.g. a channel that never cleared).
   for (const i of relay.items()) {
-    if (i.status === 'queued' && now - (i.createdAt || now) >= QUEUE_MAX_AGE_MS) {
+    // Parked "Cancelled" (our own Stop): only taken out of the queue; the row stays as it is.
+    if (i.status === 'parked' && i.parked === 'cancelled' && now - (i.createdAt || now) >= QUEUE_MAX_AGE_MS) {
+      relay.remove(i.id);
+      deliveries.update(i.deliveryId, { parked: false });
+      debug(`relay: cancelled "${i.name}" (item ${i.id}) out of the queue: ${QUEUE_MAX_AGE_MS / (60 * MINUTE_MS)} h since it was queued`);
+      continue;
+    }
+    if ((i.status === 'queued' || i.status === 'parked') && now - (i.createdAt || now) >= QUEUE_MAX_AGE_MS) {
       relay.remove(i.id); // relayGiveUp removes it too; first, so it isn't picked below
       const n = i.attempts || 0;
       relayGiveUp(i, `not delivered within ${QUEUE_MAX_AGE_MS / (60 * MINUTE_MS)} h of being queued`
@@ -2514,11 +2632,14 @@ function callForRelay(item) {
   // Queued before our call sign changed to the next hop's: never call ourselves.
   if (sameCall(item.nextHop, myCall())) { relayLinkOurs = null; relayFail(ownCallText(), { final: true }); return; }
   const which = item.retryAt != null ? ' (retry now)' : item.attempts ? ` (attempt ${item.attempts + 1})` : '';
-  addLog('sys', `${relayLabel(item)}: calling ${item.nextHop}${which}…`);
+  // digis: a file first sent on a link through digipeaters (Connect Via): called the same way.
+  const digis = item.digis || [];
+  addLog('sys', `${relayLabel(item)}: calling ${item.nextHop}${digis.length ? ` via ${digis.join(', ')}` : ''}${which}…`);
   pendingConnect = null;
-  if (!varaSend(`CONNECT ${settings.callsign} ${item.nextHop}`)) { relayFail('modem not connected'); return; }
+  if (!varaSend(`CONNECT ${settings.callsign} ${item.nextHop}${digis.length ? ` VIA ${digis.join(' ')}` : ''}`)) { relayFail('modem not connected'); return; }
   setState({ session: 'connecting', peer: item.nextHop });
-  startCall(item.nextHop); // callTimeoutMs(0), then ABORT and callFailed()
+  startCall(item.nextHop, digis); // callTimeoutMs(hops), then ABORT and callFailed()
+  if (digis.length) pendingConnect = { target: item.nextHop, vias: digis, queued: true }; // the route on CONNECTED (onConnected)
 }
 
 function relayOnConnected(peer) {
@@ -2743,9 +2864,10 @@ const linkedWith = (item) => state.session === 'connected' && sameCall(state.pee
 function cancelQueued(deliveryId) {
   const item = relay.items().find((i) => i.deliveryId === deliveryId);
   if (!item) return 'Nothing queued for this entry';
-  if (linkedWith(item)) return `Connected to ${item.nextHop}: it is being handled on this link`;
+  const parked = item.status === 'parked'; // Cancelled / Stopped by: never on a link
+  if (!parked && linkedWith(item)) return `Connected to ${item.nextHop}: it is being handled on this link`;
   const calling = relayJob && relayJob.item.id === item.id && relayJob.phase === 'calling';
-  if (!calling && (item.status !== 'queued' || (relayJob && relayJob.item.id === item.id))) return 'It is being sent right now';
+  if (!calling && !parked && (item.status !== 'queued' || (relayJob && relayJob.item.id === item.id))) return 'It is being sent right now';
   if (calling) {
     relayJob = null;
     relayLinkOurs = null;
@@ -2775,6 +2897,14 @@ function cancelQueued(deliveryId) {
 function retryQueued(deliveryId) {
   const item = relay.items().find((i) => i.deliveryId === deliveryId);
   if (!item) return 'Nothing queued for this entry';
+  if (item.status === 'parked') {
+    // Cancelled / Stopped by: back in the queue, due at once (on a link with that station: on it).
+    relay.update(item.id, { status: 'queued', nextAt: 0, parked: null, stoppedBy: null });
+    relayRow(relay.get(item.id), { status: 'queued' });
+    addLog('sys', `${relayLabel(item)}: retry now; calls ${item.nextHop}${item.digis && item.digis.length ? ` via ${item.digis.join(', ')}` : ''} when the channel is clear`);
+    setImmediate(pumpRelay);
+    return null;
+  }
   if (linkedWith(item)) return `Connected to ${item.nextHop}: it is being handled on this link`;
   if (item.status !== 'queued' || (relayJob && relayJob.item.id === item.id)) return `Calling ${item.nextHop} right now`;
   // retryAt: the scheduled time, put back if this call gets no answer (relayFail).
@@ -2789,6 +2919,7 @@ function retryQueued(deliveryId) {
 // queue (to be tried at once); every queued item has a row in today's list.
 relay = createRelayStore({ dir: path.dirname(DEBUG_LOG), log: debug, onChange: relayQueueChanged });
 for (const item of relay.items()) {
+  if (item.status === 'parked') { ensureRow(item); continue; } // stays parked: Retry now / Cancel only
   if (item.status !== 'queued') relay.update(item.id, { status: 'queued', nextAt: Math.min(item.nextAt || 0, Date.now()) });
   ensureRow(item);
   relayRow(relay.get(item.id), { status: 'queued' });
@@ -2798,7 +2929,7 @@ for (const [msgid, s] of relay.sent.all()) {
   relay.sent.set(msgid, { status: 'relaying' });
   deliveries.update(s.deliveryId, { status: 'relaying' });
 }
-state.relayQueue = relay.items().length;
+state.relayQueue = relayQueueCount();
 debug(`relay: time scale ${TIME_SCALE}; retries after ${RETRY_DELAYS_MS.map((ms) => `${Math.round(ms / 1000)} s`).join(', ')}; `
   + `receipt timeout ${Math.round(RECEIPT_TIMEOUT_MS / 1000)} s`);
 
@@ -3681,6 +3812,8 @@ const routes = {
   },
 
   'POST /api/abort': (req, res) => {
+    // VardeFM: a file of ours cut off by this Stop is "Cancelled" (linkEndClassify).
+    if (linkEnd && !drain && ['connected', 'disconnecting'].includes(state.session)) linkEnd.stop = true;
     // VardeFM, a live link: disconnect first, or ABORT on a clear channel (gentleStop).
     if (!drain && state.modem && state.modem.caps.gentleStop && ['connected', 'disconnecting'].includes(state.session)) {
       gentleStop();
@@ -3920,6 +4053,8 @@ const routes = {
     const dl = deliveries.add({ dir: 'tx', peer: state.peer, name: safeName, size: data.length, path: localPath, status: 'sending' });
     // size = bytes on the wire (what VARA's BUFFER counts down); origSize for display.
     txFile = { name: safeName, size: frame.length, origSize: data.length, crc: zlib.crc32(data), sawBuffer: false, deliveryId: dl.id };
+    // VardeFM: what Retry now needs if this send is stopped (parkTxFile).
+    if (inSessionAck()) Object.assign(txFile, { data, peer: state.peer, digis: [...(state.route || [])] });
     // Should VARA never report its buffer filling (tiny file drained between
     // reports), don't leave the transfer hanging forever.
     txFile.fallback = setTimeout(() => { if (txFile && !txFile.sawBuffer && state.buffer === 0) finishTxFile(); }, 15000);

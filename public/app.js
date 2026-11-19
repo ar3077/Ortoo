@@ -1249,8 +1249,12 @@ function rowText(d) {
   if (d.nextAt <= Date.now() + 5000) return d.text.replace(/ · next try at .*$/, '');
   return d.text.replace(/\(in \d+ min\)/, `(in ${Math.max(1, Math.ceil((d.nextAt - Date.now()) / 60000))} min)`);
 }
+// Parked (VardeFM, server.js parkTxFile): "✗ Cancelled" by our Stop has Retry
+// now; "Stopped by X" has Retry now and Cancel. Neither is ever on a link.
+const retryableRow = (d) => RETRYABLE.has(d.status) || !!d.parked;
+const cancellableRow = (d) => CANCELLABLE.has(d.status) || (!!d.parked && d.status === 'stopped');
 function rerenderQueueRows() {
-  for (const d of deliveries.values()) if (CANCELLABLE.has(d.status)) renderDelivery(d);
+  for (const d of deliveries.values()) if (CANCELLABLE.has(d.status) || d.parked) renderDelivery(d);
 }
 setInterval(rerenderQueueRows, 30000);
 
@@ -1292,21 +1296,25 @@ function renderDelivery(d) {
     b.addEventListener('click', () => openFolder(d.id));
     act.append(b);
   }
-  if (CANCELLABLE.has(d.status)) {
-    const linked = linkedWithHop(d);
-    const calling = !RETRYABLE.has(d.status);
-    const cancel = Object.assign(document.createElement('button'), {
-      type: 'button', textContent: 'Cancel', className: 'dl-cancel', disabled: linked,
-      title: linked ? `Connected to ${d.hop}: it goes on this link` : calling ? 'Stop the call and take this out of the queue' : 'Take this out of the queue',
-    });
-    cancel.addEventListener('click', () => api('/api/relay/cancel', { id: d.id }).catch((err) => toast(err.message)));
+  if (cancellableRow(d) || retryableRow(d)) {
+    const linked = !d.parked && linkedWithHop(d);
+    const calling = !retryableRow(d);
     const retry = Object.assign(document.createElement('button'), {
       type: 'button', textContent: 'Retry now', className: 'dl-retry', disabled: linked || calling,
       title: linked ? `Connected to ${d.hop}: it goes on this link` : calling ? `Calling ${d.hop} now`
-        : 'Call at the next clear channel (the attempt count stays as it is)',
+        : d.parked ? `Send it again: calls ${d.hop} at the next clear channel`
+          : 'Call at the next clear channel (the attempt count stays as it is)',
     });
     retry.addEventListener('click', () => api('/api/relay/retry', { id: d.id }).catch((err) => toast(err.message)));
-    act.append(retry, cancel);
+    act.append(retry);
+    if (cancellableRow(d)) {
+      const cancel = Object.assign(document.createElement('button'), {
+        type: 'button', textContent: 'Cancel', className: 'dl-cancel', disabled: linked,
+        title: linked ? `Connected to ${d.hop}: it goes on this link` : calling ? 'Stop the call and take this out of the queue' : 'Take this out of the queue',
+      });
+      cancel.addEventListener('click', () => api('/api/relay/cancel', { id: d.id }).catch((err) => toast(err.message)));
+      act.append(cancel);
+    }
   }
   l2.append(name, span('size', d.size == null ? '' : fmtBytes(d.size)), act);
 
@@ -1326,16 +1334,19 @@ function renderDeliveries() {
   renderDeliverySummary();
 }
 
-// "Sent 5 · ✓ 4 · ✗ 0 · ? 1 · Cancelled 1 · Received 3 · Relayed 2"
-// Cancelled is the operator's choice, not a failure: counted on its own (shown when any).
+// "Sent 5 · ✓ 4 · ✗ 0 · ? 1 · Cancelled 1 · Stopped 1 · Received 3 · Relayed 2"
+// Cancelled is the operator's choice and Stopped (by the receiving station, on
+// VardeFM) the other operator's, not failures: each counted on its own (shown when any).
 function renderDeliverySummary() {
   const all = [...deliveries.values()];
   const sent = all.filter((d) => d.dir === 'tx');
   const relayed = all.filter((d) => d.dir === 'relay').length;
   const cancelled = sent.filter((d) => d.status === 'cancelled').length;
-  const n = (tone) => sent.filter((d) => d.tone === tone && d.status !== 'cancelled').length;
+  const stopped = sent.filter((d) => d.status === 'stopped').length;
+  const n = (tone) => sent.filter((d) => d.tone === tone && d.status !== 'cancelled' && d.status !== 'stopped').length;
   $('dl-summary').textContent = `Sent ${sent.length} · ✓ ${n('ok')} · ✗ ${n('fail')} · ? ${n('warn')}`
     + (cancelled ? ` · Cancelled ${cancelled}` : '')
+    + (stopped ? ` · Stopped ${stopped}` : '')
     + ` · Received ${all.filter((d) => d.dir === 'rx').length}`
     + (relayed ? ` · Relayed ${relayed}` : '');
   $('dl-empty').hidden = all.length > 0;
