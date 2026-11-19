@@ -1452,8 +1452,17 @@ function onBuffer(n) {
   if (txFile) {
     if (n > 0) {
       txFile.sawBuffer = true;
+      if (!drain && state.session !== 'idle') txFile.lastBuffer = n; // the last count while connected
       patch.transfer = { direction: 'tx', name: txFile.name, size: txFile.size, done: Math.max(0, txFile.size - n) };
     } else if (txFile.sawBuffer) {
+      // VardeFM reports BUFFER 0 whenever there is no session (vardefm-link
+      // lib.rs:437-445), just after DISCONNECTED too: not "sent". While
+      // connected, 0 means the peer's modem acknowledged everything.
+      if (inSessionAck() && (drain || state.session === 'idle')) {
+        debug(`BUFFER 0 after DISCONNECTED: "${txFile.name}" not finished (${txFile.size - (txFile.lastBuffer ?? txFile.size)} of ${txFile.size} bytes acknowledged)`);
+        setState(patch);
+        return;
+      }
       setState(patch);
       return finishTxFile();
     }
