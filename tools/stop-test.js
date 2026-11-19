@@ -133,6 +133,13 @@ mock.events.on('log', (line) => {
 const cmds = (st, re, since = 0) => cmdLog.filter((c) => c.call === st.call && c.at >= since && re.test(c.l));
 const firstAt = (st, re, since) => { const c = cmds(st, re, since)[0]; return c ? c.at : null; };
 const firstIn = (st, re, since) => { const c = inLog.find((x) => x.call === st.call && x.at >= since && re.test(x.l)); return c ? c.at : null; };
+// The station's debug log from `since` on, in file order: [{ at, text }].
+function debugSince(st, since) {
+  let txt = '';
+  try { txt = fs.readFileSync(path.join(st.dir, 'ortoo-debug.log'), 'utf8'); } catch { return []; }
+  return txt.split(/\r?\n/).map((l) => /^\[([^\]]+)\] (.*)$/.exec(l)).filter(Boolean)
+    .map((m) => ({ at: Date.parse(m[1]), text: m[2] })).filter((l) => l.at >= since);
+}
 // The fake VARA FM and scripted fake VardeFM: fake-modems.js.
 
 // ----------------------------------------------------------------- Ortoo --
@@ -393,12 +400,20 @@ async function run() {
     const snBy = firstIn(A, /^SN /, s0);
     check(snBy !== null || A.state.session === 'disconnecting', `just after Stop: session ${A.state.session}${snBy !== null ? ' (an SN came already)' : ''}`);
     await waitFor(() => idle(A), wait, 'N3LO idle');
-    const sn = firstIn(A, /^SN /, s0);
-    const early = cmds(A, /^(DISCONNECT|ABORT)$/, s0).filter((c) => sn === null || c.at < sn);
-    check(early.length === 0, `before that SN: ${early.map((c) => c.l).join(', ') || 'nothing sent'}`);
-    const at = firstAt(A, /^ABORT$/, s0);
-    check(sn !== null && at !== null && at >= sn && at - sn <= 150,
-      `${label}: first SN ${secs(sn && sn - s0)} after Stop, ABORT ${secs(at && at - s0)} (wanted on the SN; BUSY on throughout)`);
+    // Counted from N3LO's own Stop line, in its debug log's order: an SN the
+    // mock sent as the request went out may be handled just before the Stop.
+    const dbg = debugSince(A, s0);
+    const iStop = dbg.findIndex((l) => /^Stop \(/.test(l.text));
+    const after = iStop === -1 ? [] : dbg.slice(iStop + 1);
+    const snLine = after.find((l) => /^CMD < SN /.test(l.text)) || null;
+    const early = after.slice(0, snLine ? after.indexOf(snLine) : after.length).filter((l) => /^CMD > (DISCONNECT|ABORT)$/.test(l.text));
+    check(iStop !== -1 && early.length === 0, `before that SN: ${iStop === -1 ? 'no Stop line in the debug log' : early.map((l) => l.text).join(', ') || 'nothing sent'}`);
+    const abortLine = after.find((l) => /^CMD > ABORT$/.test(l.text)) || null;
+    const sn = snLine && snLine.at; const at = abortLine && abortLine.at; const stopAt = iStop === -1 ? null : dbg[iStop].at;
+    const before = dbg.slice(0, Math.max(0, iStop)).filter((l) => /^CMD < SN /.test(l.text)).length;
+    check(sn !== null && at !== null && after.indexOf(abortLine) > after.indexOf(snLine) && at - sn <= 150,
+      `${label}: first SN ${secs(sn && stopAt !== null ? sn - stopAt : null)} after the Stop line, ABORT ${secs(at && stopAt !== null ? at - stopAt : null)}`
+      + `${before ? ` (${before} SN handled between the request and the Stop line, not counted)` : ''} (wanted on the SN; BUSY on throughout)`);
     check(cmds(A, /^DISCONNECT$/, s0).length === 0, 'no DISCONNECT');
     return s0;
   };
