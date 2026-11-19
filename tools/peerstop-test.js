@@ -31,6 +31,9 @@
 //   relayed           a file we relay for K1ORG, stopped by K1PER: undeliverable at
 //                     once ("stopped by K1PER"), the notice goes back to K1ORG (we
 //                     call K1ORG), K1PER isn't called again
+//   stop-relayed      our Stop on a file we relay for K1ORG: retried as before, log
+//                     "<file> (relay for K1ORG): stopped; next try at …. Cancel it
+//                     in Deliveries to drop it.", no notice back
 //   max-age           a parked (Stopped by) file still goes undeliverable after
 //                     QUEUE_MAX_AGE_MS (ORTOO_TIME_SCALE 0.0005: 10.8 s)
 //   max-age-cancelled a parked Cancelled file (our Stop) at QUEUE_MAX_AGE_MS: only
@@ -457,10 +460,9 @@ async function run() {
     check(!logsSince(st, s0, /stopped by/i).length, `no "stopped by": ${fmtLines(logsSince(st, s0))}`);
   });
 
-  await scenario('relayed', 'a file we relay for K1ORG, stopped by K1PER: undeliverable at once, the notice goes back to K1ORG', async () => {
-    const st = P; const f = await fresh(st, 'relayed');
-    const name = 'relay-me.bin'; const data = noise(60000, 56);
-    // K1ORG calls us and hands over the file for K1PER, relayed by us.
+  // K1ORG calls us and hands over a file for K1PER, relayed by us; then we call
+  // K1PER and the file sits in the modem buffer.
+  const relayIn = async (st, f, name, data) => {
     f.connected('K1ORG', st.call);
     await waitFor(() => connectedTo(st, 'K1ORG'), 3000, 'K1ORG connected');
     await sleep(800);
@@ -475,6 +477,12 @@ async function run() {
     await waitFor(() => connectedTo(st, PEER), 15000, `${st.call} calls ${PEER}`);
     f.autoAnswer = null;
     await waitFor(() => f.pending > 20000 && st.state.transfer, 8000, 'the file in the modem buffer');
+  };
+
+  await scenario('relayed', 'a file we relay for K1ORG, stopped by K1PER: undeliverable at once, the notice goes back to K1ORG', async () => {
+    const st = P; const f = await fresh(st, 'relayed');
+    const name = 'relay-me.bin'; const data = noise(60000, 56);
+    await relayIn(st, f, name, data);
     await f.txScript({ quietAfter: 2 });
     const s0 = Date.now();
     await f.peerDisc();
@@ -492,7 +500,24 @@ async function run() {
     check(!again.length, `${PEER} not called again: ${again.length} CONNECT`);
   });
 
-  await scenario('max-age', 'a parked file still goes undeliverable after QUEUE_MAX_AGE_MS (10.8 s here)', async () => {
+  await scenario('stop-relayed', 'our Stop on a file we relay for K1ORG: retried as before, the log line says so; no notice back', async () => {
+    const st = P; const f = await fresh(st, 'stop-relayed');
+    const name = 'relay-stop.bin';
+    await relayIn(st, f, name, noise(60000, 79));
+    const s0 = Date.now();
+    await ourStop(st, f);
+    const line = new RegExp(`^${esc(name)} \\(relay for K1ORG\\): stopped; next try at \\d{2}:\\d{2} \\(in \\d+ min\\)\\. Cancel it in Deliveries to drop it\\.$`);
+    check(logsSince(st, s0, line).length === 1, `log: ${fmtLines(logsSince(st, s0))}`);
+    check(!logsSince(st, s0, /link disconnected; next try/).length, `not the plain "link disconnected" retry line: ${fmtLines(logsSince(st, s0, /link disconnected/)) || 'none'}`);
+    const row = rowOf(st, name, 'relay');
+    check(row && row.status === 'rqueued' && !row.notice, `row: ${fmtRow(st, row)}`);
+    const called = await waitFor(() => f.connects.find((c) => c.at >= s0), 8000, 'the retry').catch(() => null);
+    check(called && called.peer === PEER, `retried: ${called ? `"${called.l}"` : 'no call'}`);
+    check(!f.connects.some((c) => c.at >= s0 && c.peer === 'K1ORG') && !logsSince(st, s0, /undeliverable|notice/i).length,
+      `no notice back to K1ORG: ${fmtLines(logsSince(st, s0, /undeliverable|notice/i)) || 'none'}`);
+  });
+
+  await scenario('max-age','a parked file still goes undeliverable after QUEUE_MAX_AGE_MS (10.8 s here)', async () => {
     const st = M; const f = await fresh(st, 'max-age');
     const name = 'max-age.bin';
     const q0 = Date.now();

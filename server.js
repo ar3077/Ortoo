@@ -1637,6 +1637,7 @@ function handleControlMessage(text) {
 function abortTransfers(reason, { sendNack = true, end = null } = {}) {
   clearTimeout(rxAutoDisconnectTimer);
   let relayLost = false; // a queued item was in flight: it goes back in the queue
+  let stoppedRelay = false; // VardeFM: our Stop on a file relayed for another station (retried; its own log line)
   for (const e of awaitingConfirm) {
     clearTimeout(e.timer);
     if (e.relayItem) { relayLost = true; continue; }
@@ -1650,14 +1651,16 @@ function abortTransfers(reason, { sendNack = true, end = null } = {}) {
     txFile = null;
     if (end && (end.cause === 'stop' || end.cause === 'peer') && parkTxFile(f, end.cause, end.by)) {
       // parked (or, relayed for another station, given up)
-    } else if (f.relayItem) relayLost = true;
-    else {
+    } else if (f.relayItem) {
+      relayLost = true;
+      stoppedRelay = !!end && end.cause === 'stop';
+    } else {
       const why = end && end.cause === 'lost' ? 'link lost' : reason; // VardeFM: the link really lost
       addLog('sys', `File ${f.name} not completed: ${why}`, sentRef(f.deliveryId, f.name));
       deliveries.update(f.deliveryId, { status: 'notcompleted', reason: why });
     }
   }
-  if (relayJob && relayJob.phase !== 'calling' && (relayLost || relayJob.item.kind !== 'file')) relayFail(reason);
+  if (relayJob && relayJob.phase !== 'calling' && (relayLost || relayJob.item.kind !== 'file')) relayFail(reason, { stopped: stoppedRelay });
   if (rxFile) {
     addLog('sys', `Incoming file ${rxFile.name} incomplete (${fmtBytes(rxFile.got)} of ${fmtBytes(rxFile.size)}): ${reason}. Discarded.`);
     deliveries.update(rxFile.deliveryId, { name: partialFileName(rxFile), status: 'incomplete' });
@@ -2791,7 +2794,9 @@ const nextTryText = (at) => `${clockOf(at)} (in ${Math.max(1, Math.ceil((at - Da
 // This attempt failed: retry after the next delay, or give up.
 // call: the failed call (callFailed); if the channel was BUSY within
 // BUSY_LOOKBACK_MS before it, the attempt is not counted.
-function relayFail(reason, { final = false, call: c = null } = {}) {
+// stopped: our own Stop cut off a file relayed for another station (VardeFM):
+// retried as any failed attempt, with a log line that says so.
+function relayFail(reason, { final = false, call: c = null, stopped = false } = {}) {
   const job = relayJob;
   if (!job) return;
   relayJob = null;
@@ -2820,9 +2825,13 @@ function relayFail(reason, { final = false, call: c = null } = {}) {
       relayGiveUp(item, reason, attempts);
     } else {
       const nextAt = Date.now() + RETRY_DELAYS_MS[attempts - 1];
-      relay.update(item.id, { status: 'queued', attempts, nextAt, lastError: reason });
+      relay.update(item.id, { status: 'queued', attempts, nextAt, lastError: stopped ? 'stopped' : reason });
       relayRow(item, { status: 'queued' });
-      addLog('sys', `${relayLabel(item)}: ${reason}; next try at ${nextTryText(nextAt)}`);
+      if (stopped && item.kind === 'file' && !item.own) {
+        addLog('sys', `${item.name} (relay for ${item.origin}): stopped; next try at ${nextTryText(nextAt)}. Cancel it in Deliveries to drop it.`);
+      } else {
+        addLog('sys', `${relayLabel(item)}: ${reason}; next try at ${nextTryText(nextAt)}`);
+      }
     }
   }
   relayHangUp();
