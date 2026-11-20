@@ -214,7 +214,11 @@ const TOOLTIP = 'needs VardeFM 0.3.2-ortoo.2 or later';
       await waitFor(() => levelsCmds('N3LO', m0).includes('LEVELS ON'), 3000, 'LEVELS ON');
       const text = await $v('#dlg-levels', 'textContent');
       check(text.includes('Ask another station to send something (a chat line, CQ or broadcast), then move the Windows recording slider until the arrow sits in the green band.'), 'instruction shown');
-      check(text.includes('Turn off Microphone Boost, AGC and sound enhancements in Windows.') && text.includes('Levels set for VARA FM are usually far too low for VardeFM.'), 'both hints shown');
+      check(text.includes('Turn off Microphone Boost, AGC and sound enhancements in Windows.') && !/VARA/.test(text), 'Mic Boost hint shown, no VARA hint');
+      // Help's Audio Level Check entry, from the page source (the test never opens Help).
+      const src = await (await fetch(`http://127.0.0.1:${N3LO.http}/`)).text();
+      const help = (src.match(/<dt>Audio Level Check<\/dt><dd>([\s\S]*?)<\/dd>/) || [])[1];
+      check(help !== undefined && !/VARA/.test(help), `Help's Audio Level Check entry: no VARA hint${help === undefined ? ' (entry not found)' : ''}`);
       const target = await evalIn("(() => { const t = document.getElementById('lv-target'); return t ? { from: Number(t.dataset.from), to: Number(t.dataset.to), bottom: t.style.bottom, height: t.style.height } : null; })()");
       check(target && target.from === -10 && target.to === -6 && target.bottom === '75%' && target.height === '10%', `target band marked: ${JSON.stringify(target)}`);
       const zones = [[-30, 'red'], [-20.5, 'red'], [-15, 'amber'], [-12, 'green'], [-8, 'green'], [-5.5, 'green'], [-3, 'amber'], [-2, 'red'], [-1.5, 'red']];
