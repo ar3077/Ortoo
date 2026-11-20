@@ -1,7 +1,9 @@
 // levels-ui-test.js — Settings → Audio Level Check, in Ortoo's own page
 // (headless Edge).
 //
-//   node tools/levels-ui-test.js [workdir]
+//   node tools/levels-ui-test.js [workdir] [--shot file.png]
+//
+// --shot: also saves a PNG of the dialog (level in the green band, arrow shown).
 //
 // mock-net: N3LO 9150 (LEVELS works) <-> W6ABC 9160, K3MID 9170 (VardeFM
 // 0.3.2-ortoo.1, WRONG to LEVELS); Ortoo on HTTP 3341 / 3342 / 3343. A fake
@@ -32,7 +34,10 @@ const { startMockNet } = require('./mock-net');
 const REPO = path.join(__dirname, '..');
 const CDP = 9241;
 const EDGE = 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe';
-const workdir = process.argv[2] || fs.mkdtempSync(path.join(os.tmpdir(), 'ortoo-levels-ui-test-'));
+const argv = process.argv.slice(2);
+const shotAt = argv.indexOf('--shot');
+const shotFile = shotAt !== -1 ? path.resolve(argv[shotAt + 1]) : null;
+const workdir = argv.find((a, i) => !a.startsWith('--') && argv[i - 1] !== '--shot') || fs.mkdtempSync(path.join(os.tmpdir(), 'ortoo-levels-ui-test-'));
 fs.mkdirSync(workdir, { recursive: true });
 const sleep = (ms) => new Promise((r) => { setTimeout(r, ms); });
 const t0 = Date.now();
@@ -177,6 +182,7 @@ const TOOLTIP = 'needs VardeFM 0.3.2-ortoo.2 or later';
     };
     await send('Page.enable');
     await send('Runtime.enable');
+    await send('Emulation.setDeviceMetricsOverride', { width: 1100, height: 820, deviceScaleFactor: 1, mobile: false });
     await waitFor(async () => (await online(N3LO)) && (await online(W6ABC)) && (await online(K3MID)) && (await online(VARA)), 30000, 'Ortoo servers online');
     await waitFor(async () => (await stateOf(W6ABC)).kiss === 'online', 15000, 'W6ABC KISS online');
     // A burst N3LO decodes before the dialog opens (replayed after LEVELS ON).
@@ -255,6 +261,16 @@ const TOOLTIP = 'needs VardeFM 0.3.2-ortoo.2 or later';
       await api(W6ABC, 'POST', '/api/cq');
       await waitFor(async () => /, [01] s ago$/.test((await meter()).last), 15000, 'a fresh burst');
       check(true, `new burst: "${(await meter()).last}"`);
+      if (shotFile) {
+        mock.setLevel('N3LO', { rms: -17.9, peak: -8.6, raw: -8.6 });
+        await waitFor(async () => (await meter()).readout === '-8.6 dBFS', 2000, 'readout -8.6 for the screenshot');
+        await sleep(2200); // the age reads a few seconds
+        const r = await evalIn("(() => { const b = document.getElementById('dlg-levels').getBoundingClientRect(); return { x: b.x, y: b.y, w: b.width, h: b.height }; })()");
+        const pad = 12;
+        const shot = await send('Page.captureScreenshot', { format: 'png', clip: { x: Math.max(0, r.x - pad), y: Math.max(0, r.y - pad), width: r.w + 2 * pad, height: r.h + 2 * pad, scale: 1 } });
+        fs.writeFileSync(shotFile, Buffer.from(shot.data, 'base64'));
+        out(`   screenshot: ${shotFile} (${Math.round(r.w)} x ${Math.round(r.h)} px dialog)`);
+      }
     });
 
     await scenario('tx', 'PTT ON: bar greyed, "Transmitting"; PTT OFF: live again', async () => {
@@ -293,10 +309,12 @@ const TOOLTIP = 'needs VardeFM 0.3.2-ortoo.2 or later';
 
     await scenario('unavailable', 'K3MID: "Not available"; modem lost while open: "Modem offline", then live again', async () => {
       await openPage(K3MID.http, 'VardeFM');
+      const k3 = mockLog.length; // after its startup probe
       await evalIn('openLevels()');
       let s = await meter();
       check(s.off && s.status === 'Not available' && s.lit === 0 && !s.arrow, `K3MID: status "${s.status}", bar off ${s.off}`);
-      check(!levelsCmds('K3MID', 0).length, 'K3MID: no LEVELS command');
+      await sleep(2500); // past a keepalive
+      check(!levelsCmds('K3MID', k3).length, `K3MID: no LEVELS command while the dialog is open (${levelsCmds('K3MID', k3).join(' | ')})`);
       await closeDialogs();
       await openPage(N3LO.http, 'VardeFM');
       await evalIn('openLevels()');

@@ -261,13 +261,13 @@ dialog.view.form-mode { width: 90vw; height: 90vh; max-width: none; max-height: 
   text-align: left;
   white-space: nowrap;
 }
-.menubar .dropdown button:hover,
+.menubar .dropdown button:hover:not(:disabled),
 .menubar .dropdown button:focus-visible,
 .menubar .dropdown button[aria-expanded="true"] { background: var(--accent); color: #fff; border-color: transparent; }
 .dropdown .check { width: 22px; flex: none; text-align: center; }
 .dropdown .label { flex: 1; }
 .dropdown .accel { margin-left: 28px; color: var(--muted); font-size: 12px; }
-.dropdown button:hover .accel, .dropdown button:focus-visible .accel { color: #fff; }
+.dropdown button:hover:not(:disabled) .accel, .dropdown button:focus-visible .accel { color: #fff; }
 .dropdown .arrow { margin-left: 20px; font-size: 11px; }
 .dropdown .swatch {
   width: 14px; height: 14px; margin-right: 8px; flex: none;
@@ -414,6 +414,38 @@ dialog select {
   border-radius: 3px;
 }
 dialog select:focus { outline: none; border-color: var(--accent); }
+/* Audio level check (Settings → Audio Level Check...): one vertical bar of
+   40 one-dB segments, -40 (bottom) to 0 dBFS (top), built in app.js. */
+#dlg-levels { width: min(460px, calc(100vw - 32px)); }
+.levels { display: flex; flex-direction: column; gap: 12px; }
+.levels h2 { margin: 0; }
+.lv-instruction { margin: 0; line-height: 1.45; }
+.lv-main { display: flex; gap: 10px; align-items: stretch; }
+.lv-scale { position: relative; width: 26px; height: 320px; flex: none; font: 11px/1 var(--mono); color: var(--muted); }
+.lv-scale span { position: absolute; right: 0; transform: translateY(50%); }
+.lv-meter { position: relative; width: 58px; height: 320px; flex: none; }
+.lv-bar { position: absolute; left: 0; top: 0; width: 30px; height: 100%; background: #111214; border: 1px solid var(--border); border-radius: 3px; box-sizing: border-box; }
+.lv-seg { position: absolute; left: 3px; right: 3px; height: calc(2.5% - 1px); border-radius: 1px; opacity: .16; }
+.lv-seg.red { background: var(--tx); }
+.lv-seg.amber { background: var(--warn); }
+.lv-seg.green { background: var(--rx); }
+.lv-seg.on { opacity: 1; }
+.lv-bar.tx .lv-seg, .lv-bar.off .lv-seg { background: var(--off); }
+.lv-bar.tx .lv-seg.on { opacity: .55; }
+.lv-target { position: absolute; left: -4px; right: -4px; border: 2px solid var(--text); border-radius: 2px; pointer-events: auto; }
+.lv-bar.off .lv-target { border-color: var(--off); }
+.lv-arrow { position: absolute; left: 33px; transform: translateY(50%); font-size: 20px; line-height: 1; color: var(--text); }
+.lv-info { display: flex; flex-direction: column; gap: 8px; min-width: 0; flex: 1; }
+.lv-info p { margin: 0; line-height: 1.4; }
+.lv-label { color: var(--muted); font-size: 12px; }
+.lv-readout { font: 600 26px/1.1 var(--mono); white-space: nowrap; }
+.lv-status { font-weight: 600; color: var(--warn); }
+.lv-why { color: var(--muted); }
+.lv-clip { color: #fff; background: var(--tx); border-radius: 3px; padding: 5px 8px; font-weight: 600; }
+.lv-last { color: var(--text); }
+.lv-legend { color: var(--muted); font-size: 12px; }
+.lv-hints { margin: 0; padding-left: 18px; color: var(--muted); line-height: 1.45; }
+
 .with-button { display: flex; gap: 6px; }
 .with-button input { flex: 1; }
 .with-button button {

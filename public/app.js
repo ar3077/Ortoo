@@ -248,6 +248,7 @@ function renderState() {
         ? `Send an unconnected broadcast to ALL (via the ${kissName})`
         : `Broadcast unavailable: no connected station and the ${kissName} is not connected`;
   applyViaCaps();
+  lvRefresh();
   const sf = storeForward();
   $('m-sendfile').disabled = sf ? !online : (!connected || sending);
   $('m-sendfile').title = sf
@@ -515,6 +516,8 @@ $('m-settings').addEventListener('keydown', (e) => {
 });
 $('mi-chat-setup').addEventListener('click', () => { closeMenus(); openChatSetup(); });
 $('mi-chat-setup').addEventListener('mouseenter', () => closeSubmenus());
+$('mi-levels').addEventListener('click', () => { closeMenus(); openLevels(); });
+$('mi-levels').addEventListener('mouseenter', () => closeSubmenus());
 settingsMenu.querySelectorAll('.submenu-host').forEach((host) => {
   host.addEventListener('mouseenter', () => openSubmenu(host, false));
   host.firstElementChild.addEventListener('click', () => openSubmenu(host, false));
@@ -527,7 +530,7 @@ settingsMenu.addEventListener('keydown', (e) => {
   const menu = item.closest('[role="menu"]');
   const items = [...menu.children]
     .map((c) => (c.matches('button') ? c : c.querySelector(':scope > button')))
-    .filter(Boolean);
+    .filter((b) => b && !b.disabled); // a disabled item (Audio Level Check) can't take focus
   const host = item.parentElement.matches('.submenu-host') ? item.parentElement : null;
   if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
     e.preventDefault();
@@ -636,6 +639,8 @@ function connectEvents() {
   });
   es.addEventListener('clear', () => ui.screen.replaceChildren());
   es.addEventListener('heard', (e) => { heard = JSON.parse(e.data); if (dlgHeard.open) renderHeard(); });
+  es.addEventListener('level', (e) => onLevel(JSON.parse(e.data)));
+  es.addEventListener('rxpeak', (e) => onRxPeak(JSON.parse(e.data)));
   es.onerror = () => { serverUp = false; renderState(); };
 }
 
@@ -1622,6 +1627,140 @@ $('form-send').addEventListener('submit', async (e) => {
   }
   ui.message.focus();
 });
+
+// ------------------------------------------------- audio level check --
+//
+// Settings → Audio Level Check... (VardeFM 0.3.2-ortoo.2: LEVELS). While open
+// the page tells the server every 2 s (POST /api/levels { id, on: true }); the
+// server keeps the modem's LEVEL / RXPEAK reports on and sends them as 'level'
+// and 'rxpeak' events. Closing the dialog, or leaving the page, says on: false.
+// One bar of 40 one-dB segments, -40 dBFS at the bottom to 0 at the top,
+// following LEVEL's peak; an arrow beside it at the last decoded burst's peak.
+
+const LV_MIN = -40;
+const LV_SEGS = 40;
+const LV_TARGET = [-10, -6];
+const LV_CLIP_DB = -1;        // raw at or above: the sound card clips
+const LV_CLIP_HOLD_MS = 3000; // the warning stays this long after the last such line
+const LV_NEEDS = 'needs VardeFM 0.3.2-ortoo.2 or later';
+const dlgLevels = $('dlg-levels');
+const lvTab = (window.crypto && crypto.randomUUID) ? crypto.randomUUID() : `tab-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+const lvPct = (db) => `${Math.round(((Math.min(0, Math.max(LV_MIN, db)) - LV_MIN) / -LV_MIN) * 1000) / 10}%`;
+// Colour of the segment whose lower edge is db.
+const lvZone = (db) => (db < -20 ? 'red' : db < -12 ? 'amber' : db < -5 ? 'green' : db < -2 ? 'amber' : 'red');
+let lvPeak = null;      // LEVEL's last peak (dBFS), null: none yet on this opening
+let lvLast = null;      // the last decoded burst: { peak, at (ms) }
+let lvClipUntil = 0;
+let lvTimers = [];
+
+(function buildLevelBar() {
+  const bar = $('lv-bar');
+  for (let i = 0; i < LV_SEGS; i++) {
+    const db = LV_MIN + i;
+    const seg = document.createElement('div');
+    seg.className = `lv-seg ${lvZone(db)}`;
+    seg.dataset.db = String(db);
+    seg.style.bottom = `${i * 2.5}%`;
+    bar.insertBefore(seg, $('lv-target'));
+  }
+  const t = $('lv-target');
+  t.style.bottom = lvPct(LV_TARGET[0]);
+  t.style.height = `${((LV_TARGET[1] - LV_TARGET[0]) / -LV_MIN) * 100}%`;
+  const scale = $('lv-scale');
+  for (const db of [0, -6, -10, -12, -20, -30, -40]) {
+    const s = document.createElement('span');
+    s.textContent = String(db);
+    s.style.bottom = lvPct(db);
+    scale.append(s);
+  }
+}());
+
+const lvOffline = () => !serverUp || state.vara !== 'online';
+
+function lvSend(on) {
+  api('/api/levels', { id: lvTab, on }).catch(() => { /* the server says no page is left anyway */ });
+}
+
+function openLevels() {
+  closeMenus();
+  lvPeak = null;
+  lvClipUntil = 0;
+  lvTimers.forEach(clearInterval);
+  lvTimers = [setInterval(() => lvSend(true), 2000), setInterval(lvRender, 1000)]; // keepalive; the arrow's age
+  lvRender();
+  if (!dlgLevels.open) dlgLevels.showModal();
+  lvSend(true);
+}
+
+dlgLevels.addEventListener('close', () => {
+  lvTimers.forEach(clearInterval);
+  lvTimers = [];
+  lvSend(false);
+});
+// Leaving the page with the dialog open: a beacon, as a fetch may not get out.
+window.addEventListener('pagehide', () => {
+  if (!dlgLevels.open) return;
+  try { navigator.sendBeacon('/api/levels', JSON.stringify({ id: lvTab, on: false })); } catch { /* the SSE close covers it */ }
+});
+
+function onLevel(d) {
+  if (!Number.isFinite(d.peak)) return;
+  lvPeak = d.peak;
+  if (Number.isFinite(d.raw) && d.raw >= LV_CLIP_DB) {
+    lvClipUntil = Date.now() + LV_CLIP_HOLD_MS;
+    setTimeout(() => { if (dlgLevels.open) lvRender(); }, LV_CLIP_HOLD_MS + 50);
+  }
+  if (dlgLevels.open) lvRender();
+}
+
+function onRxPeak(d) {
+  const at = Date.parse(d.receivedAt);
+  if (!Number.isFinite(d.peak) || !Number.isFinite(at)) return;
+  lvLast = { peak: d.peak, at };
+  if (dlgLevels.open) lvRender();
+}
+
+function lvAgo(ms) {
+  const s = Math.max(0, Math.floor(ms / 1000));
+  return s < 120 ? `${s} s` : s < 7200 ? `${Math.floor(s / 60)} min` : `${Math.floor(s / 3600)} h`;
+}
+
+function lvRender() {
+  const offline = lvOffline();
+  const none = !offline && !caps().levels;
+  const tx = !offline && !none && !!state.ptt;
+  const bar = $('lv-bar');
+  bar.classList.toggle('off', offline || none);
+  bar.classList.toggle('tx', tx);
+  if (offline || none) lvPeak = null;
+  const lit = lvPeak === null ? 0 : Math.max(0, Math.min(LV_SEGS, Math.floor(lvPeak) - LV_MIN + 1));
+  bar.querySelectorAll('.lv-seg').forEach((seg, i) => seg.classList.toggle('on', i < lit));
+  $('lv-readout').textContent = lvPeak === null ? '—' : `${lvPeak.toFixed(1)} dBFS`;
+  const status = $('lv-status');
+  status.textContent = offline ? 'Modem offline' : none ? 'Not available' : tx ? 'Transmitting' : '';
+  status.hidden = !status.textContent;
+  const why = $('lv-why');
+  why.textContent = offline ? 'The level is shown again once the modem is connected.'
+    : none ? `The receive level ${LV_NEEDS} (this modem: ${state.modem ? state.modem.label : 'unknown'}).`
+      : tx ? 'No level is measured while the modem transmits.' : '';
+  why.hidden = !why.textContent;
+  $('lv-clip').hidden = offline || none || Date.now() >= lvClipUntil;
+  const arrow = $('lv-arrow');
+  arrow.hidden = offline || none || !lvLast;
+  if (lvLast) arrow.style.bottom = lvPct(lvLast.peak);
+  $('lv-last').textContent = lvLast && !none
+    ? `Last decoded signal: ${lvLast.peak.toFixed(1)} dBFS, ${lvAgo(Date.now() - lvLast.at)} ago`
+    : 'Last decoded signal: none yet';
+}
+
+// From renderState(): the menu item, and the open dialog when the link or PTT changes.
+function lvRefresh() {
+  const item = $('mi-levels');
+  const offline = lvOffline();
+  item.disabled = offline || !caps().levels;
+  item.title = offline ? 'Modem not connected' : caps().levels ? 'Check the receive audio level' : LV_NEEDS;
+  if (dlgLevels.open) lvRender();
+}
 
 applyDisplay();
 renderState();

@@ -12,6 +12,7 @@
       <button role="menuitem" id="m-settings" aria-haspopup="menu" aria-expanded="false">Settings</button>
       <div class="dropdown" id="settings-menu" role="menu" aria-label="Settings" hidden>
         <button role="menuitem" id="mi-chat-setup"><span class="check"></span><span class="label">Chat Setup...</span><span class="accel">Ctrl+S</span></button>
+        <button role="menuitem" id="mi-levels" disabled title="needs VardeFM 0.3.2-ortoo.2 or later"><span class="check"></span><span class="label">Audio Level Check...</span></button>
         <div class="submenu-host">
           <button role="menuitem" aria-haspopup="menu" aria-expanded="false"><span class="check"></span><span class="label">Font Size</span><span class="arrow">▸</span></button>
           <div class="dropdown submenu" id="font-menu" role="menu" aria-label="Font Size" hidden></div>
@@ -177,6 +178,37 @@
         <button type="submit" class="primary">Save</button>
       </div>
     </form>
+  </dialog>
+
+  <!-- Audio level check (Settings → Audio Level Check...; VardeFM 0.3.2-ortoo.2 LEVELS) -->
+  <dialog id="dlg-levels">
+    <div class="levels">
+      <h2>Audio Level Check</h2>
+      <p class="lv-instruction">Ask another station to send something (a chat line, CQ or broadcast), then move the Windows recording slider until the arrow sits in the green band.</p>
+      <div class="lv-main">
+        <div class="lv-scale" id="lv-scale" aria-hidden="true"></div>
+        <div class="lv-meter">
+          <div class="lv-bar" id="lv-bar" role="img" aria-label="Receive level">
+            <div class="lv-target" id="lv-target" data-from="-10" data-to="-6" title="Target for a decoded signal: -10 to -6 dBFS"></div>
+          </div>
+          <div class="lv-arrow" id="lv-arrow" hidden title="Last decoded signal">◀</div>
+        </div>
+        <div class="lv-info">
+          <div class="lv-label">Now (peak)</div>
+          <div class="lv-readout" id="lv-readout">—</div>
+          <p class="lv-status" id="lv-status" hidden></p>
+          <p class="lv-why" id="lv-why" hidden></p>
+          <p class="lv-clip" id="lv-clip" hidden>Clipping: the sound card input is overloaded. Turn the recording level down.</p>
+          <p class="lv-last" id="lv-last">Last decoded signal: none yet</p>
+          <p class="lv-legend">Target: -10 to -6 dBFS (marked on the bar)</p>
+        </div>
+      </div>
+      <ul class="lv-hints">
+        <li>Turn off Microphone Boost, AGC and sound enhancements in Windows.</li>
+        <li>Levels set for VARA FM are usually far too low for VardeFM.</li>
+      </ul>
+      <div class="buttons"><button type="button" class="primary" data-close>Close</button></div>
+    </div>
   </dialog>
 
   <!-- Custom colour (Settings → Colour → Custom...) -->
