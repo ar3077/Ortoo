@@ -1,0 +1,335 @@
+// levels-ui-test.js — Settings → Audio Level Check, in Ortoo's own page
+// (headless Edge).
+//
+//   node tools/levels-ui-test.js [workdir]
+//
+// mock-net: N3LO 9150 (LEVELS works) <-> W6ABC 9160, K3MID 9170 (VardeFM
+// 0.3.2-ortoo.1, WRONG to LEVELS); Ortoo on HTTP 3341 / 3342 / 3343. A fake
+// VARA FM command port on 9180 (Ortoo on HTTP 3344). Scratch ports only
+// (CDP 9241); your settings.json is never touched.
+//
+//   menu         the menu item: enabled on N3LO; disabled with the tooltip on
+//                K3MID and on VARA FM
+//   bar          the LED bar follows LEVEL's peak: colour of the top lit segment
+//                at several levels, the target band marked, the readout, the
+//                clipping warning (raw >= -1, held about 3 s)
+//   arrow        the replayed RXPEAK: arrow at its peak, "Last decoded signal:
+//                -8.2 dBFS, N s ago", the age counting up; a new burst: age 0
+//   tx           PTT ON: bar greyed, "Transmitting"; PTT OFF: back
+//   keepalive    open 8 s: LEVELS stays on; close: LEVELS OFF
+//   unavailable  opened on K3MID: "Not available"; N3LO's modem lost while open:
+//                "Modem offline", then live again once it is back
+
+'use strict';
+
+const fs = require('fs');
+const os = require('os');
+const net = require('net');
+const path = require('path');
+const { spawn } = require('child_process');
+const { startMockNet } = require('./mock-net');
+
+const REPO = path.join(__dirname, '..');
+const CDP = 9241;
+const EDGE = 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe';
+const workdir = process.argv[2] || fs.mkdtempSync(path.join(os.tmpdir(), 'ortoo-levels-ui-test-'));
+fs.mkdirSync(workdir, { recursive: true });
+const sleep = (ms) => new Promise((r) => { setTimeout(r, ms); });
+const t0 = Date.now();
+const out = (...p) => console.log(`[${String(((Date.now() - t0) / 1000).toFixed(1)).padStart(5)} s]`, ...p);
+
+const results = [];
+let checks;
+const check = (ok, what) => { checks.push({ ok: !!ok, what }); out(`   ${ok ? 'ok  ' : 'FAIL'} ${what}`); };
+async function scenario(name, title, fn) {
+  out(`--- ${name}: ${title}`);
+  checks = [];
+  try { await fn(); } catch (err) { check(false, `error: ${err.message}`); }
+  results.push({ name, title, ok: checks.length > 0 && checks.every((c) => c.ok) });
+}
+async function waitFor(fn, ms, what) {
+  const end = Date.now() + ms;
+  for (;;) {
+    try { const v = await fn(); if (v) return v; } catch { /* not yet */ }
+    if (Date.now() > end) throw new Error(`timed out waiting for ${what}`);
+    await sleep(150);
+  }
+}
+
+// ------------------------------------------------------------------ CDP --
+let ws; let id = 0;
+const pend = new Map();
+function send(method, params = {}) {
+  return new Promise((res) => {
+    const i = ++id;
+    pend.set(i, res);
+    ws.send(JSON.stringify({ id: i, method, params }));
+  });
+}
+async function evalIn(expr) {
+  const r = await send('Runtime.evaluate', { expression: expr, returnByValue: true, awaitPromise: true });
+  if (r.exceptionDetails) throw new Error(`eval: ${JSON.stringify(r.exceptionDetails).slice(0, 300)}`);
+  return r.result.value;
+}
+const $v = (sel, prop = 'value') => evalIn(`document.querySelector(${JSON.stringify(sel)}).${prop}`);
+const closeDialogs = () => evalIn("document.querySelectorAll('dialog').forEach((d) => { if (d.open) d.close(); })");
+async function openPage(http, modemName) {
+  await send('Page.navigate', { url: `http://127.0.0.1:${http}/` });
+  await waitFor(() => evalIn(`typeof openLevels === 'function' && state.modem && state.modem.name === ${JSON.stringify(modemName)}`), 20000, `page on ${http} with ${modemName}`);
+}
+// The meter as the operator sees it.
+const meter = () => evalIn(`(() => {
+  const bar = document.getElementById('lv-bar');
+  const lit = [...bar.querySelectorAll('.lv-seg.on')];
+  const top = lit.length ? lit.reduce((a, b) => (Number(a.dataset.db) > Number(b.dataset.db) ? a : b)) : null;
+  const zone = (el) => (el ? ['red', 'amber', 'green'].find((z) => el.classList.contains(z)) : null);
+  const arrow = document.getElementById('lv-arrow');
+  const clip = document.getElementById('lv-clip');
+  const status = document.getElementById('lv-status');
+  return {
+    segs: bar.querySelectorAll('.lv-seg').length, lit: lit.length, top: top ? Number(top.dataset.db) : null, zone: zone(top),
+    topColour: top ? getComputedStyle(top).backgroundColor : null,
+    tx: bar.classList.contains('tx'), off: bar.classList.contains('off'),
+    readout: document.getElementById('lv-readout').textContent,
+    arrow: !arrow.hidden, arrowPos: arrow.style.bottom,
+    last: document.getElementById('lv-last').textContent,
+    clip: !clip.hidden, status: status.hidden ? '' : status.textContent,
+  };
+})()`);
+
+// ------------------------------------------------------------- servers --
+const procs = [];
+function startOrtoo(st) {
+  st.dir = path.join(workdir, st.name || st.call);
+  st.files = path.join(st.dir, 'files');
+  fs.mkdirSync(st.files, { recursive: true });
+  st.settingsPath = path.join(st.dir, 'settings.json');
+  fs.writeFileSync(st.settingsPath, JSON.stringify({
+    callsign: st.call, varaHost: '127.0.0.1', varaCmdPort: st.port, varaDataPort: st.port + 1,
+    httpPort: st.http, listen: true, modem: 'auto', saveLog: false, autoDisconnectAfterFile: false,
+    downloadDir: st.files, kissHost: '127.0.0.1', kissPort: st.port + 2, // never 8100
+  }, null, 2));
+  const o = fs.openSync(path.join(st.dir, 'server.out'), 'a');
+  st.proc = spawn(process.execPath, [path.join(REPO, 'server.js')], { env: { ...process.env, ORTOO_SETTINGS: st.settingsPath, PORT: String(st.http) }, stdio: ['ignore', o, o], windowsHide: true });
+  procs.push(st);
+}
+const api = async (st, method, p, body) => {
+  const r = await fetch(`http://127.0.0.1:${st.http}${p}`, { method, headers: { 'Content-Type': 'application/json' }, body: body ? JSON.stringify(body) : undefined });
+  return { status: r.status, json: await r.json().catch(() => null) };
+};
+const stateOf = async (st) => (await api(st, 'GET', '/api/state')).json.state;
+const online = async (st) => { const s = await stateOf(st); return s.vara === 'online' && s.modem; };
+
+function fakeVara(port) {
+  const socks = [];
+  const cmd = net.createServer((s) => {
+    socks.push(s);
+    let buf = '';
+    s.on('data', (d) => {
+      buf += d.toString('latin1');
+      let i;
+      while ((i = buf.indexOf('\r')) !== -1) {
+        const line = buf.slice(0, i).trim();
+        buf = buf.slice(i + 1);
+        if (line) s.write(line === 'VERSION' ? 'VERSION VARA FM v4.4.0\r' : 'OK\r');
+      }
+    });
+    s.on('error', () => {});
+  }).listen(port, '127.0.0.1');
+  const data = net.createServer((s) => { socks.push(s); s.on('error', () => {}); }).listen(port + 1, '127.0.0.1');
+  return { stop: () => { socks.forEach((s) => s.destroy()); cmd.close(); data.close(); } };
+}
+
+const N3LO = { call: 'N3LO', port: 9150, http: 3341 };
+const W6ABC = { call: 'W6ABC', port: 9160, http: 3342 };
+const K3MID = { call: 'K3MID', port: 9170, http: 3343 };
+const VARA = { call: 'V0ARA', port: 9180, http: 3344 };
+
+let mock; let vara; let edge;
+const mockLog = [];
+const levelsCmds = (call, i0) => mockLog.slice(i0).map((x) => new RegExp(`  ${call}\\s+> (LEVELS \\w+)$`).exec(x.l)).filter(Boolean).map((m) => m[1]);
+const TOOLTIP = 'needs VardeFM 0.3.2-ortoo.2 or later';
+
+(async () => {
+  out(`workdir ${workdir}`);
+  try {
+    mock = startMockNet({
+      control: 0, rate: 4000, airScale: 0.25,
+      stations: { N3LO: N3LO.port, W6ABC: W6ABC.port, K3MID: K3MID.port },
+      hear: [['N3LO', 'W6ABC'], ['N3LO', 'K3MID']],
+      versions: { N3LO: 'VardeFM 0.3.2-ortoo.2', W6ABC: 'VardeFM 0.3.2-ortoo.2', K3MID: 'VardeFM 0.3.2-ortoo.1' },
+      noLevels: ['K3MID'], rxPeak: { 'N3LO|W6ABC': -8.2 },
+    }, { quiet: true });
+    mock.events.on('log', (l) => mockLog.push({ at: Date.now(), l }));
+    vara = fakeVara(VARA.port);
+    for (const st of [N3LO, W6ABC, K3MID, VARA]) startOrtoo(st);
+    edge = spawn(EDGE, ['--headless=new', '--disable-gpu', `--remote-debugging-port=${CDP}`, `--user-data-dir=${path.join(workdir, 'edge')}`, 'about:blank'], { stdio: 'ignore' });
+    await waitFor(async () => {
+      const p = (await (await fetch(`http://127.0.0.1:${CDP}/json/list`)).json()).find((t) => t.type === 'page');
+      if (!p) return false;
+      ws = new WebSocket(p.webSocketDebuggerUrl);
+      await new Promise((r, j) => { ws.onopen = r; ws.onerror = j; });
+      return true;
+    }, 20000, 'Edge');
+    ws.onmessage = (e) => {
+      const m = JSON.parse(e.data);
+      if (m.id && pend.has(m.id)) { pend.get(m.id)(m.result || { exceptionDetails: m.error }); pend.delete(m.id); }
+    };
+    await send('Page.enable');
+    await send('Runtime.enable');
+    await waitFor(async () => (await online(N3LO)) && (await online(W6ABC)) && (await online(K3MID)) && (await online(VARA)), 30000, 'Ortoo servers online');
+    await waitFor(async () => (await stateOf(W6ABC)).kiss === 'online', 15000, 'W6ABC KISS online');
+    // A burst N3LO decodes before the dialog opens (replayed after LEVELS ON).
+    await api(W6ABC, 'POST', '/api/cq');
+    await waitFor(() => mockLog.some((x) => /UNPROTO W6ABC -> .*N3LO/.test(x.l)), 15000, 'N3LO to hear W6ABC');
+    await sleep(1000);
+
+    const menuItem = () => evalIn("(() => { const b = document.getElementById('mi-levels'); return b ? { disabled: b.disabled, title: b.title, label: b.textContent.trim() } : null; })()");
+
+    await scenario('menu', 'Settings → Audio Level Check...: enabled with LEVELS, else disabled with the tooltip', async () => {
+      await openPage(N3LO.http, 'VardeFM');
+      let m = await menuItem();
+      check(m && !m.disabled && /Audio Level Check/.test(m.label), `N3LO: ${JSON.stringify(m)}`);
+      await openPage(K3MID.http, 'VardeFM');
+      m = await menuItem();
+      check(m && m.disabled && m.title === TOOLTIP, `K3MID (0.3.2-ortoo.1): ${JSON.stringify(m)}`);
+      await openPage(VARA.http, 'VARA FM');
+      m = await menuItem();
+      check(m && m.disabled && m.title === TOOLTIP, `VARA FM: ${JSON.stringify(m)}`);
+    });
+
+    await openPage(N3LO.http, 'VardeFM');
+    let m0 = mockLog.length;
+
+    await scenario('bar', 'the bar follows LEVEL\'s peak: zones, target band, readout, clipping warning', async () => {
+      mock.setLevel('N3LO', { rms: -40, peak: -30, raw: -30 });
+      await evalIn("document.getElementById('mi-levels').click()");
+      check(await $v('#dlg-levels', 'open'), 'dialog open from the menu');
+      await waitFor(() => levelsCmds('N3LO', m0).includes('LEVELS ON'), 3000, 'LEVELS ON');
+      const text = await $v('#dlg-levels', 'textContent');
+      check(text.includes('Ask another station to send something (a chat line, CQ or broadcast), then move the Windows recording slider until the arrow sits in the green band.'), 'instruction shown');
+      check(text.includes('Turn off Microphone Boost, AGC and sound enhancements in Windows.') && text.includes('Levels set for VARA FM are usually far too low for VardeFM.'), 'both hints shown');
+      const target = await evalIn("(() => { const t = document.getElementById('lv-target'); return t ? { from: Number(t.dataset.from), to: Number(t.dataset.to), bottom: t.style.bottom, height: t.style.height } : null; })()");
+      check(target && target.from === -10 && target.to === -6 && target.bottom === '75%' && target.height === '10%', `target band marked: ${JSON.stringify(target)}`);
+      const zones = [[-30, 'red'], [-20.5, 'red'], [-15, 'amber'], [-12, 'green'], [-8, 'green'], [-5.5, 'green'], [-3, 'amber'], [-2, 'red'], [-1.5, 'red']];
+      const colours = {};
+      for (const [peak, zone] of zones) {
+        mock.setLevel('N3LO', { rms: peak - 10, peak, raw: peak });
+        await waitFor(async () => (await meter()).readout === `${peak.toFixed(1)} dBFS`, 2000, `readout ${peak}`);
+        const s = await meter();
+        colours[s.zone] = s.topColour;
+        // 40 one-dB segments, data-db = lower edge; lit once the peak reaches it.
+        check(s.segs === 40 && s.zone === zone && s.top === Math.floor(peak) && s.lit === Math.floor(peak) + 41,
+          `peak ${peak}: top lit segment ${s.top} (${s.lit} of ${s.segs} lit) ${s.zone}, readout "${s.readout}"`);
+      }
+      check(new Set(Object.values(colours)).size === 3, `three different colours: ${JSON.stringify(colours)}`);
+      // Out of range: clamped bar, real number in the readout.
+      mock.setLevel('N3LO', { rms: -70, peak: -55.3, raw: -55.3 });
+      await waitFor(async () => (await meter()).readout === '-55.3 dBFS', 2000, 'readout -55.3');
+      check((await meter()).lit === 0, 'below -40: nothing lit, readout -55.3 dBFS');
+      mock.setLevel('N3LO', { rms: -1, peak: 2.5, raw: -3 });
+      await waitFor(async () => (await meter()).readout === '2.5 dBFS', 2000, 'readout 2.5');
+      let s = await meter();
+      check(s.lit === 40 && !s.clip, `above 0: all lit, readout "${s.readout}", no clip warning (raw -3)`);
+      // Clipping: raw >= -1, held about 3 s after the last such line.
+      mock.setLevel('N3LO', { rms: -10, peak: -3, raw: -0.8 });
+      await waitFor(async () => (await meter()).clip, 2000, 'clip warning');
+      const clipText = await $v('#lv-clip', 'textContent');
+      check(/clipping/i.test(clipText), `clip warning: "${clipText}"`);
+      mock.setLevel('N3LO', { rms: -20, peak: -8, raw: -8 });
+      await sleep(1500);
+      check((await meter()).clip, 'still shown 1.5 s later');
+      await sleep(2500);
+      check(!(await meter()).clip, 'gone about 3 s after the last clipping line');
+    });
+
+    await scenario('arrow', 'the last decoded burst: arrow at its peak, its level and age; a new burst resets the age', async () => {
+      let s = await meter();
+      check(s.arrow && s.arrowPos === '79.5%', `arrow shown at -8.2 dBFS (bottom ${s.arrowPos})`);
+      const m1 = /^Last decoded signal: -8\.2 dBFS, (\d+) s ago$/.exec(s.last);
+      check(m1, `"${s.last}"`);
+      await sleep(2200);
+      s = await meter();
+      const m2 = /^Last decoded signal: -8\.2 dBFS, (\d+) s ago$/.exec(s.last);
+      check(m1 && m2 && Number(m2[1]) >= Number(m1[1]) + 2, `age counts up: "${s.last}"`);
+      await api(W6ABC, 'POST', '/api/cq');
+      await waitFor(async () => /, [01] s ago$/.test((await meter()).last), 15000, 'a fresh burst');
+      check(true, `new burst: "${(await meter()).last}"`);
+    });
+
+    await scenario('tx', 'PTT ON: bar greyed, "Transmitting"; PTT OFF: live again', async () => {
+      mock.setPtt('N3LO', true);
+      await waitFor(async () => (await meter()).tx, 2000, 'Transmitting');
+      let s = await meter();
+      check(s.tx && s.status === 'Transmitting', `PTT ON: tx ${s.tx}, status "${s.status}"`);
+      check(s.arrow && /^Last decoded signal: /.test(s.last), 'arrow and its text stay');
+      mock.setPtt('N3LO', false);
+      await waitFor(async () => !(await meter()).tx, 2000, 'PTT OFF');
+      mock.setLevel('N3LO', { rms: -25, peak: -14.2, raw: -14.2 });
+      await waitFor(async () => (await meter()).readout === '-14.2 dBFS', 2000, 'readout after PTT OFF');
+      s = await meter();
+      check(!s.tx && s.status === '' && s.zone === 'amber', `PTT OFF: live again (${s.readout}, ${s.zone})`);
+    });
+
+    await scenario('keepalive', 'open 8 s: LEVELS stays on (keepalives); closed: LEVELS OFF', async () => {
+      const k0 = mockLog.length;
+      await sleep(8000);
+      check(!levelsCmds('N3LO', k0).length, `8 s open: no LEVELS command (${levelsCmds('N3LO', k0).join(' | ')})`);
+      await evalIn("document.getElementById('dlg-levels').close()");
+      await waitFor(() => levelsCmds('N3LO', k0).includes('LEVELS OFF'), 2000, 'LEVELS OFF on close');
+      check(levelsCmds('N3LO', k0).join('|') === 'LEVELS OFF', 'closed: LEVELS OFF');
+      // Reopened: on again, the replay fills the arrow at once.
+      const k1 = mockLog.length;
+      await evalIn('openLevels()');
+      await waitFor(() => levelsCmds('N3LO', k1).includes('LEVELS ON'), 3000, 'LEVELS ON on reopen');
+      await waitFor(async () => (await meter()).arrow, 2000, 'arrow from the replay');
+      check(true, `reopened: ${(await meter()).last}`);
+      // Leaving the page (navigating away) turns it off too.
+      const k2 = mockLog.length;
+      await send('Page.navigate', { url: 'about:blank' });
+      await waitFor(() => levelsCmds('N3LO', k2).includes('LEVELS OFF'), 3000, 'LEVELS OFF on unload');
+      check(true, 'page left: LEVELS OFF');
+    });
+
+    await scenario('unavailable', 'K3MID: "Not available"; modem lost while open: "Modem offline", then live again', async () => {
+      await openPage(K3MID.http, 'VardeFM');
+      await evalIn('openLevels()');
+      let s = await meter();
+      check(s.off && s.status === 'Not available' && s.lit === 0 && !s.arrow, `K3MID: status "${s.status}", bar off ${s.off}`);
+      check(!levelsCmds('K3MID', 0).length, 'K3MID: no LEVELS command');
+      await closeDialogs();
+      await openPage(N3LO.http, 'VardeFM');
+      await evalIn('openLevels()');
+      mock.setLevel('N3LO', { rms: -20, peak: -9, raw: -9 });
+      await waitFor(async () => (await meter()).readout === '-9.0 dBFS', 3000, 'live');
+      const intruder = net.createConnection({ host: '127.0.0.1', port: N3LO.port });
+      intruder.on('error', () => {});
+      await waitFor(async () => (await meter()).status === 'Modem offline', 5000, '"Modem offline"');
+      s = await meter();
+      check(s.off && s.lit === 0, `modem lost: "${s.status}", bar off, nothing lit`);
+      check(await evalIn("document.getElementById('mi-levels').disabled"), 'menu item disabled while offline');
+      intruder.destroy();
+      mock.setLevel('N3LO', { rms: -20, peak: -7.4, raw: -7.4 });
+      await waitFor(async () => (await meter()).readout === '-7.4 dBFS', 25000, 'live again after the reconnect');
+      s = await meter();
+      check(!s.off && s.status === '' && s.zone === 'green', `back: ${s.readout}, ${s.zone}`);
+      await closeDialogs();
+    });
+  } catch (err) {
+    out(`FAIL setup: ${err.message}`);
+    results.push({ name: 'setup', title: err.message, ok: false });
+  }
+
+  if (ws) ws.close();
+  if (edge) edge.kill();
+  for (const st of procs) if (st.proc) st.proc.kill();
+  if (vara) vara.stop();
+  if (mock) mock.stop();
+  await sleep(500);
+  console.log('');
+  for (const r of results) console.log(`${r.ok ? 'PASS' : 'FAIL'}  ${r.name.padEnd(12)} ${r.title}`);
+  const passed = results.filter((r) => r.ok).length;
+  console.log(`\n${passed} passed, ${results.length - passed} failed (of ${results.length})${passed === results.length ? ' - ALL PASS' : ''}`);
+  console.log(`logs: ${workdir}`);
+  process.exit(passed === results.length ? 0 : 1);
+})();

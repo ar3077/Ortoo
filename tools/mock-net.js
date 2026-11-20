@@ -65,9 +65,22 @@
 //                            followed by "UNPROTO SN <dB> <crc32> …" (vardeFM
 //                            docs/PROTOCOL.md §4.5), or preceded by it with
 //                            setUnprotoSnOrder('before')
-//   Both are off again when the command port reconnects.
+//   LEVELS ON|OFF            OK (WRONG for stations in config.noLevels, like VardeFM
+//                            before 0.3.2-ortoo.2); with LEVELS ON "LEVEL <rms> <peak>
+//                            <raw>" every 0.25 s while not transmitting (setPtt), from
+//                            setLevel(call, { rms, peak, raw }) (default -45.0 -35.0
+//                            -35.0), and "RXPEAK <peak> <rms> 0" for every burst the
+//                            station decodes (Unproto bursts; on a link, each second
+//                            in which data reached it), just before its SN / UNPROTO SN
+//                            line. After the OK to every LEVELS ON, one RXPEAK for the
+//                            last burst decoded since the mock started, with its age
+//                            in whole seconds (nothing if none). Burst peak per pair:
+//                            config.rxPeak {"N3LO|W6ABC": -8.2}, else -10.0; rms is
+//                            peak - 9.6 (vardeFM docs/PROTOCOL.md "Receive level").
+//   CHAT, UNPROTO SN and LEVELS are off again when the command port reconnects.
 //   S/N per pair of stations: config.snr {"N3LO|W6ABC": 14.2} (either order),
 //   else config.defaultSnr (15.0); setSnr(a, b, dB) changes it.
+//   setPtt(call, on): PTT ON / PTT OFF to that station (no LEVEL lines between).
 //
 // Control (HTTP on 127.0.0.1:<control>, default 8499), for test scripts:
 //   GET  /status                              stations, links, hear table
@@ -108,7 +121,7 @@
 // nothing else (a peer that missed the Disc); setForcedBusy(call, on): the
 // station gets BUSY ON until turned off, even in a link (its peer transmitting).
 //
-// Also usable as a module: require('./mock-net').startMockNet(config) → { setHear, setKiss, drop, setSnr, setUnprotoSnOrder, setBufferLag, setForcedBusy, setIgnoreDisconnect, stop, events }.
+// Also usable as a module: require('./mock-net').startMockNet(config) → { setHear, setKiss, drop, setSnr, setUnprotoSnOrder, setBufferLag, setForcedBusy, setIgnoreDisconnect, setLevel, setPtt, stop, events }.
 
 'use strict';
 
@@ -147,6 +160,8 @@ function startMockNet(config = DEFAULT_CONFIG, { quiet = false } = {}) {
   const snr = new Map(Object.entries(config.snr || {}).map(([k, v]) => [pairKey(...k.toUpperCase().split('|')), Number(v)]));
   const defaultSnr = config.defaultSnr === undefined ? 15 : Number(config.defaultSnr);
   const noUnprotoSn = new Set((config.noUnprotoSn || []).map((c) => c.toUpperCase()));
+  const noLevels = new Set((config.noLevels || []).map((c) => c.toUpperCase()));
+  const rxPeak = new Map(Object.entries(config.rxPeak || {}).map(([k, v]) => [k.toUpperCase().split('|').sort().join('|'), Number(v)]));
   const versions = new Map(Object.entries(config.versions || {}).map(([k, v]) => [k.toUpperCase(), String(v)]));
   const digiCalls = new Set((config.digi || []).map((c) => c.toUpperCase()));
   const ignoreDisc = new Set((config.ignoreDisconnect || []).map((c) => c.toUpperCase()));
@@ -177,6 +192,14 @@ function startMockNet(config = DEFAULT_CONFIG, { quiet = false } = {}) {
   const airBursts = []; // air model: { from, start, end, lost: Map(call -> why) }
   const snrOf = (a, b) => (snr.has(pairKey(a.call, b.call)) ? snr.get(pairKey(a.call, b.call)) : defaultSnr);
   const fmtDb = (v) => { const r = Math.round(v * 10) / 10; return (r === 0 ? 0 : r).toFixed(1); };
+  const peakOf = (a, b) => (rxPeak.has(pairKey(a.call, b.call)) ? rxPeak.get(pairKey(a.call, b.call)) : -10);
+  // `st` decoded a burst from `from`: remembered for the replay after LEVELS ON,
+  // and reported at once with LEVELS ON (before the burst's SN / UNPROTO SN line).
+  function rxBurst(st, from) {
+    const peak = peakOf(st, from);
+    st.lastRxPeak = { peak, rms: peak - 9.6, at: Date.now() };
+    if (st.levels) cmdOut(st, `RXPEAK ${fmtDb(peak)} ${fmtDb(peak - 9.6)} 0`);
+  }
 
   // ------------------------------------------------------------ stations --
 
@@ -193,6 +216,8 @@ function startMockNet(config = DEFAULT_CONFIG, { quiet = false } = {}) {
       forcedBusy: false, // setForcedBusy: BUSY ON held by the test (e.g. the peer transmitting)
       ignoreDisconnect: ignoreDisc.has(call.toUpperCase()), // DISCONNECT: OK, then nothing (the peer missed the Disc)
       chat: false, unprotoSn: false, // CHAT ON / UNPROTO SN ON
+      levels: false, ptt: false, lastRxPeak: null, // LEVELS ON; setPtt; the last burst decoded
+      level: { rms: -45, peak: -35, raw: -35 },   // what LEVEL reports (setLevel)
       rxAt: 0,         // data last delivered to this station (SN reports)
       digi: digiCalls.has(call.toUpperCase()), // repeats routed sessions (`vardefm modem --digi`)
       uQueue: [], uBytes: 0, uFirstAt: 0, uLastAt: 0, airUntil: 0, clearSince: null, clearWant: 0, // Unproto (KISS)
@@ -208,7 +233,7 @@ function startMockNet(config = DEFAULT_CONFIG, { quiet = false } = {}) {
 
   function cmdOut(st, line) {
     if (!st.cmd || st.cmd.destroyed) return;
-    if (!/^BUFFER /.test(line)) out(`${st.call.padEnd(7)} <`, line); // BUFFER: too many to print
+    if (!/^(BUFFER|LEVEL) /.test(line)) out(`${st.call.padEnd(7)} <`, line); // BUFFER, LEVEL: too many to print
     st.cmd.write(`${line}\r`, 'latin1');
   }
 
@@ -310,12 +335,24 @@ function startMockNet(config = DEFAULT_CONFIG, { quiet = false } = {}) {
     snTicks++;
     const now = Date.now();
     for (const st of stations.values()) {
-      if (!st.link || !st.chat) continue;
-      const db = snrOf(st, lastHop(st, st.link)); // routed: the last hop, as VardeFM reports it
-      if (now - st.rxAt < 1000) cmdOut(st, `SN ${fmtDb(db)}`);
+      if (!st.link) continue;
+      const hop = lastHop(st, st.link);
+      const data = now - st.rxAt < 1000;
+      if (data || snTicks % 3 === 0) rxBurst(st, hop); // a data burst, or an idle link's poll
+      if (!st.chat) continue;
+      const db = snrOf(st, hop); // routed: the last hop, as VardeFM reports it
+      if (data) cmdOut(st, `SN ${fmtDb(db)}`);
       else if (snTicks % 3 === 0) cmdOut(st, `SN ${fmtDb(db - SNR_POLL_DROP)}`);
     }
   }, 1000);
+
+  // LEVEL every 0.25 s to stations with LEVELS ON, except while they transmit.
+  const levelTimer = setInterval(() => {
+    for (const st of stations.values()) {
+      if (!st.levels || st.ptt) continue;
+      cmdOut(st, `LEVEL ${fmtDb(st.level.rms)} ${fmtDb(st.level.peak)} ${fmtDb(st.level.raw)}`);
+    }
+  }, 250);
 
   function onData(st, chunk) {
     const link = st.link;
@@ -415,6 +452,16 @@ function startMockNet(config = DEFAULT_CONFIG, { quiet = false } = {}) {
         if (noUnprotoSn.has(st.call)) return cmdOut(st, 'WRONG'); // like a VardeFM without UNPROTO SN
         st.unprotoSn = arg === 'ON';
         return cmdOut(st, 'OK');
+      }
+      case 'LEVELS': {
+        const arg = (rest[0] || '').toUpperCase();
+        if (rest.length !== 1 || !['ON', 'OFF'].includes(arg)) return cmdOut(st, 'WRONG');
+        if (noLevels.has(st.call)) return cmdOut(st, 'WRONG'); // like VardeFM before 0.3.2-ortoo.2
+        st.levels = arg === 'ON';
+        cmdOut(st, 'OK');
+        const r = st.lastRxPeak;
+        if (st.levels && r) cmdOut(st, `RXPEAK ${fmtDb(r.peak)} ${fmtDb(r.rms)} ${Math.floor((Date.now() - r.at) / 1000)}`);
+        return undefined;
       }
       default: return cmdOut(st, 'OK');
     }
@@ -583,6 +630,7 @@ function startMockNet(config = DEFAULT_CONFIG, { quiet = false } = {}) {
       // UNPROTO SN: the burst's S/N at each receiver and the CRC-32 of each frame
       // (type byte first, unescaped, no FENDs), on the command port.
       const snLine = (s) => `UNPROTO SN ${fmtDb(snrOf(st, s))} ${frames.map((f) => zlib.crc32(f).toString(16).toUpperCase().padStart(8, '0')).join(' ')}`;
+      for (const s of to) rxBurst(s, st); // RXPEAK comes before the burst's UNPROTO SN line
       if (unprotoSnOrder === 'before') for (const s of to) if (s.unprotoSn) cmdOut(s, snLine(s));
       for (const f of frames) {
         out(`UNPROTO ${st.call} -> ${to.map((s) => s.call).join(', ') || '-'}: ${describe(f)}`);
@@ -661,6 +709,7 @@ function startMockNet(config = DEFAULT_CONFIG, { quiet = false } = {}) {
       st.listen = true;
       st.chat = false;
       st.unprotoSn = false;
+      st.levels = false;
       out(`${st.call.padEnd(7)} command port connected`);
       let buf = '';
       sock.setEncoding('latin1');
@@ -767,6 +816,7 @@ function startMockNet(config = DEFAULT_CONFIG, { quiet = false } = {}) {
     clearInterval(pump);
     clearInterval(unprotoTimer);
     clearInterval(snTimer);
+    clearInterval(levelTimer);
     for (const st of stations.values()) {
       for (const s of [st.cmd, st.data, ...st.kiss]) if (s) s.destroy();
     }
@@ -796,7 +846,21 @@ function startMockNet(config = DEFAULT_CONFIG, { quiet = false } = {}) {
     st.ignoreDisconnect = !!on;
   }
 
-  return { setHear, setKiss, drop, setSnr, setUnprotoSnOrder, setBufferLag, setForcedBusy, setIgnoreDisconnect, status, stop, events, stations };
+  // What LEVEL reports to `call` from now on: { rms, peak, raw } in dBFS (any subset).
+  function setLevel(call, lv) {
+    const st = stations.get(call);
+    if (!st) throw new Error(`no station ${call}`);
+    st.level = { ...st.level, ...lv };
+  }
+  // PTT ON / PTT OFF to `call`, as when its modem keys up; no LEVEL lines in between.
+  function setPtt(call, on) {
+    const st = stations.get(call);
+    if (!st) throw new Error(`no station ${call}`);
+    st.ptt = !!on;
+    cmdOut(st, on ? 'PTT ON' : 'PTT OFF');
+  }
+
+  return { setHear, setKiss, drop, setSnr, setUnprotoSnOrder, setBufferLag, setForcedBusy, setIgnoreDisconnect, setLevel, setPtt, status, stop, events, stations };
 }
 
 // --------------------------------------------------------------- command line --
