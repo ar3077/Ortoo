@@ -28,7 +28,7 @@ const REPO = path.join(__dirname, '..');
 const SAMPLES = path.join(__dirname, 'test-files', 'forms');
 const HTTP = 3161;
 const CDP = 9361;
-const EDGE = 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe';
+const { launchEdge } = require('./edge'); // headless Edge, closed by snapshot (never other Edges)
 const workdir = process.argv[2] || fs.mkdtempSync(path.join(os.tmpdir(), 'ortoo-forms-test-'));
 const sleep = (ms) => new Promise((r) => { setTimeout(r, ms); });
 const t0 = Date.now();
@@ -157,8 +157,11 @@ async function run() {
     httpPort: HTTP, listen: false, saveLog: false, showDeliveries: true, downloadDir: files,
   }, null, 2));
   const o = fs.openSync(path.join(workdir, 'server.out'), 'a');
+  // Edge first: launchEdge() takes about 1 s (its process snapshot), and Edge
+  // starting that long after the server made view-existing time out on one
+  // sample 3 runs in 4 (not understood yet; with Edge first, 4 in 4 passed).
+  edge = launchEdge({ cdp: CDP, profile: path.join(workdir, 'edge') });
   srv = spawn(process.execPath, [path.join(REPO, 'server.js')], { env: { ...process.env, ORTOO_SETTINGS: sp, PORT: String(HTTP) }, stdio: ['ignore', o, o], windowsHide: true });
-  edge = spawn(EDGE, ['--headless=new', '--disable-gpu', `--remote-debugging-port=${CDP}`, `--user-data-dir=${path.join(workdir, 'edge')}`, 'about:blank'], { stdio: 'ignore' });
 
   await waitFor(async () => {
     const p = (await (await fetch(`http://127.0.0.1:${CDP}/json/list`)).json()).find((t) => t.type === 'page');
@@ -419,7 +422,7 @@ async function main() {
   let fatal = null;
   try { await run(); } catch (err) { fatal = err; }
   try { await send('Browser.close'); } catch { /* */ }
-  if (edge) edge.kill();
+  if (edge) await edge.close();
   if (srv) srv.kill();
   console.log('');
   for (const r of results) console.log(`${r.ok ? 'PASS' : 'FAIL'}  ${r.name.padEnd(16)} ${r.title}`);

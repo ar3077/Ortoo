@@ -1,24 +1,12 @@
 // (tools/acknack-test.js helper) node themeshots.js <url> <outdir> — screenshot the display in every theme; report link colours.
-const { spawn } = require('child_process');
 const fs = require('fs');
 const path = require('path');
+const { launchEdge } = require('../edge');
 const [url, outDir] = process.argv.slice(2);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const edge = spawn('C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe', ['--headless=new', '--disable-gpu', '--remote-debugging-port=9334',
-  `--user-data-dir=${path.join(outDir, '..', 'edge-profile2')}`, 'about:blank'], { stdio: 'ignore' });
-// Quit the browser itself (CDP Browser.close). Killing the launched process is
-// not enough: Edge's launcher exits after starting the real browser, which
-// would otherwise keep running on its page and DevTools port.
-const killEdge = async () => {
-  try {
-    const v = await (await fetch('http://127.0.0.1:9334/json/version')).json();
-    const b = new WebSocket(v.webSocketDebuggerUrl);
-    await new Promise((r, j) => { b.onopen = r; b.onerror = j; });
-    b.send(JSON.stringify({ id: 1, method: 'Browser.close' }));
-    await new Promise((r) => setTimeout(r, 500));
-  } catch { /* already gone */ }
-  edge.kill();
-};
+// Headless Edge; closed by snapshot (tools/edge.js), never any other Edge.
+const edge = launchEdge({ cdp: 9334, profile: path.join(outDir, '..', 'edge-profile2') });
+const killEdge = () => edge.close();
 let ws; let id = 0; const pend = new Map();
 const send = (method, params = {}) => new Promise((res) => { const i = ++id; pend.set(i, res); ws.send(JSON.stringify({ id: i, method, params })); });
 const ev = async (expression) => (await send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true })).result.value;

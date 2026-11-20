@@ -52,8 +52,9 @@
 //                     "CONNECT … K1PER VIA R1DIG" and re-sends the frame
 //   ui                the page: header "… · Cancelled 1 · Stopped 1 · …", neither
 //                     counted under ✗ or ?, Retry now on both rows (headless Edge;
-//                     each Edge is ended with all its child processes, and
-//                     checked gone; no other Edge is touched)
+//                     each Edge is ended with every msedge.exe it started, by
+//                     snapshot (tools/edge.js), and checked gone; no other
+//                     Edge is touched)
 // VARA FM (fake modem):
 //   vara-same         a file on the link ended by our Stop, by the Disc pattern,
 //                     by the retries-out pattern, and after its BUFFER 0: the same
@@ -76,13 +77,13 @@ const http = require('http');
 const zlib = require('zlib');
 const { spawn, execFileSync } = require('child_process');
 const { fakeVara, fakeVarde, sleep } = require('./fake-modems');
+const { EDGE, launchEdge } = require('./edge');
 
 const REPO = path.join(__dirname, '..');
 const SERVER_JS = path.join(REPO, 'server.js');
 const BASELINE_REV = 'c798c10'; // server.js before this change (VARA FM reference)
 const DEAD_KISS = 9759;
 const CDP = 9212;
-const EDGE = 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe';
 const P = { call: 'N0PST', port: 9780, http: 3318, goBox: false, scale: '0.01' };
 const G = { call: 'N0GST', port: 9790, http: 3319, goBox: true, scale: '0.01' };
 const M = { call: 'N0MAX', port: 9800, http: 3320, goBox: false, scale: '0.0005' };
@@ -771,7 +772,7 @@ async function run() {
 let edgeRuns = 0;
 async function openEdge(httpPort, minRows = 2) {
   const cdp = CDP + 10 * edgeRuns; // a fresh port and profile each time
-  const edge = spawn(EDGE, ['--headless=new', '--disable-gpu', `--remote-debugging-port=${cdp}`, `--user-data-dir=${path.join(workdir, `edge-${edgeRuns++}`)}`, 'about:blank'], { stdio: 'ignore' });
+  const edge = launchEdge({ cdp, profile: path.join(workdir, `edge-${edgeRuns++}`) });
   let ws; let id = 0;
   const pend = new Map();
   await waitFor(async () => {
@@ -796,41 +797,19 @@ async function openEdge(httpPort, minRows = 2) {
   await send('Page.navigate', { url: `http://127.0.0.1:${httpPort}/` });
   await waitFor(() => evalIn(`typeof deliveries !== 'undefined' && deliveries.size >= ${minRows} && !!document.getElementById('dl-summary').textContent`), 20000, 'the page with its Deliveries');
   await sleep(500);
-  // Ends this Edge and every process it started (Windows: edge.kill() ends only
-  // the first one); never any other Edge. Resolves to { tree, left }: the pids
-  // it ended and those still running after.
+  // Ends this Edge: every msedge.exe that wasn't running before it was launched
+  // (tools/edge.js); never any other Edge. Resolves to { started, left }: the
+  // pids it ended and those still running after.
   const close = async () => {
     try { ws.close(); } catch { /* gone */ }
-    if (process.platform !== 'win32') { edge.kill(); return { tree: [edge.pid], left: [] }; }
-    const tree = processTree(edge.pid);
-    try { execFileSync('taskkill', ['/PID', String(edge.pid), '/T', '/F'], { stdio: 'ignore' }); } catch { /* already gone */ }
-    let left = tree;
-    for (let i = 0; i < 20 && left.length; i++) {
-      await sleep(250);
-      const alive = new Set(processList().map((p) => p.pid));
-      left = tree.filter((pid) => alive.has(pid));
-    }
-    return { tree, left };
+    return edge.close();
   };
   openEdges.add(close);
   return { eval: evalIn, close: async () => { openEdges.delete(close); return close(); } };
 }
 const openEdges = new Set(); // closes of pages still open (main ends them if a scenario didn't)
-// Every process: { pid, ppid } (PowerShell; the command lines aren't needed).
-function processList() {
-  const csv = execFileSync('powershell', ['-NoProfile', '-Command',
-    'Get-CimInstance Win32_Process | ForEach-Object { "$($_.ProcessId),$($_.ParentProcessId)" }'], { encoding: 'utf8' });
-  return csv.split(/\r?\n/).filter(Boolean).map((l) => { const [pid, ppid] = l.split(',').map(Number); return { pid, ppid }; });
-}
-// pid and all its descendants.
-function processTree(pid) {
-  const all = processList();
-  const tree = [pid];
-  for (let i = 0; i < tree.length; i++) for (const p of all) if (p.ppid === tree[i] && !tree.includes(p.pid)) tree.push(p.pid);
-  return tree;
-}
-function checkEdgeGone({ tree, left }) {
-  check(!left.length, `Edge ended with its child processes: ${tree.length} started, ${left.length ? `still running: ${left.join(', ')}` : 'none left'}`);
+function checkEdgeGone({ started, left }) {
+  check(!left.length, `Edge ended cleanly: ${started.length} process(es) of its own ended, ${left.length ? `still running: ${left.join(', ')}` : 'none left'}`);
 }
 
 async function main() {

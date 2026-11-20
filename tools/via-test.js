@@ -56,7 +56,7 @@ const { startMockNet } = require('./mock-net');
 const REPO = path.join(__dirname, '..');
 const SERVER_JS = path.join(REPO, 'server.js');
 const CDP = 9251;
-const EDGE = 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe';
+const { launchEdge } = require('./edge'); // headless Edge, closed by snapshot (never other Edges)
 const DEAD_KISS = 9599;
 
 const args = process.argv.slice(2);
@@ -279,7 +279,7 @@ async function evalIn(expr) {
 }
 let edge = null;
 async function startEdge() {
-  edge = spawn(EDGE, ['--headless=new', '--disable-gpu', `--remote-debugging-port=${CDP}`, `--user-data-dir=${path.join(workdir, 'edge')}`, 'about:blank'], { stdio: 'ignore' });
+  edge = launchEdge({ cdp: CDP, profile: path.join(workdir, 'edge') });
   await waitFor(async () => {
     const p = (await (await fetch(`http://127.0.0.1:${CDP}/json/list`)).json()).find((t) => t.type === 'page');
     if (!p) return false;
@@ -755,7 +755,7 @@ async function main() {
   finished = true;
   await Promise.all([N3LO, N5, OLD, REL, MOK, FV0, FV1, FV2, FW, FC, VNEW, VOLD].map(stopOrtoo));
   if (ws) ws.close();
-  if (edge) edge.kill();
+  if (edge) await edge.close();
   mock.stop();
   for (const f of Object.values(fakes)) f.stop();
   fs.writeFileSync(path.join(workdir, 'mock-net.log'), `${mockLog.join('\n')}\n`);

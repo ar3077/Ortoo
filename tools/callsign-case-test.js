@@ -46,7 +46,7 @@ const { startMockNet } = require('./mock-net');
 
 const REPO = path.join(__dirname, '..');
 const CDP = 9231;
-const EDGE = 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe';
+const { launchEdge } = require('./edge'); // headless Edge, closed by snapshot (never other Edges)
 const workdir = process.argv[2] || fs.mkdtempSync(path.join(os.tmpdir(), 'ortoo-callsign-case-test-'));
 fs.mkdirSync(workdir, { recursive: true });
 const sleep = (ms) => new Promise((r) => { setTimeout(r, ms); });
@@ -269,7 +269,7 @@ let mock; let edge; let raw;
     mock = startMockNet({ control: 0, rate: 4000, airScale: 0.25, stations: { N3LO: N3LO.port, W6ABC: W6ABC.port, K9RAW: K9RAW_PORT }, hear: [['N3LO', 'W6ABC'], ['N3LO', 'K9RAW']] }, { quiet: true });
     for (const st of [N3LO, W6ABC]) startOrtoo(st);
     raw = rawStation('K9RAW', K9RAW_PORT);
-    edge = spawn(EDGE, ['--headless=new', '--disable-gpu', `--remote-debugging-port=${CDP}`, `--user-data-dir=${path.join(workdir, 'edge')}`, 'about:blank'], { stdio: 'ignore' });
+    edge = launchEdge({ cdp: CDP, profile: path.join(workdir, 'edge') });
     await waitFor(async () => {
       const p = (await (await fetch(`http://127.0.0.1:${CDP}/json/list`)).json()).find((t) => t.type === 'page');
       if (!p) return false;
@@ -483,7 +483,7 @@ let mock; let edge; let raw;
     results.push({ name: 'setup', title: err.message, ok: false });
   } finally {
     try { ws && ws.close(); } catch { /* gone */ }
-    if (edge) edge.kill();
+    if (edge) await edge.close();
     for (const st of procs) st.proc.kill();
     if (raw) raw.stop();
     if (mock) mock.stop();
