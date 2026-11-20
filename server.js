@@ -107,9 +107,12 @@ const MODEM_CHOICES = ['auto', 'VARA FM', 'VardeFM'];
 // ("UNPROTO SN <dB> <crc> …"); see "S/N reports". Never sent to VARA FM.
 // gentleStop: Stop on a live link disconnects first, or waits for a clear
 // channel before its ABORT (see "Stop on a live link"). VARA FM: ABORT at once.
+// levelsProbe: after detection, ask whether the modem has LEVELS (receive level
+// reports, VardeFM fork 0.3.2-ortoo.2) with a LEVELS OFF; levels: its answer,
+// OK = true (see "Receive level"). VARA FM has neither key and is never asked.
 const MODEM_CAPS = {
   'VARA FM': { kiss: true, listenCq: true, cqframe: true, via: true, nativeVia: true, ackInSession: false, snr: false, gentleStop: false },
-  VardeFM: { kiss: 'probe', listenCq: false, cqframe: false, via: false, nativeVia: false, ackInSession: true, snr: true, gentleStop: true },
+  VardeFM: { kiss: 'probe', listenCq: false, cqframe: false, via: false, nativeVia: false, ackInSession: true, snr: true, gentleStop: true, levelsProbe: true, levels: false },
 };
 // First VardeFM with CONNECT … VIA. Only x.y.z is compared, as numbers: semver
 // would sort "0.3.2-ortoo.1" below 0.3.2, and the fork has all of 0.3.2.
@@ -411,6 +414,26 @@ let rxFile = null; // { name, size, got, chunks }
 let txFile = null; // { name, size, sawBuffer, fallback }
 
 let lastCmd = '';
+// VardeFM answers every command with exactly one OK or WRONG, in order
+// (vardeFM docs/PROTOCOL.md §4.1), so on VardeFM each command waits here for
+// its answer and an OK / WRONG is credited to the oldest one: at connect
+// MYCALL, LISTEN, CHAT ON, UNPROTO SN ON and the LEVELS OFF probe go out
+// together, and the dialog's LEVELS ON / OFF can come between a CONNECT and
+// its answer. VARA FM never queues: lastCmd as before.
+const AWAIT_REPLY_MAX = 20;
+let awaitReply = [];
+function expectReply(cmd) {
+  if (!state.modem || state.modem.name !== 'VardeFM') return;
+  awaitReply.push(cmd);
+  if (awaitReply.length > AWAIT_REPLY_MAX) {
+    debug(`awaitReply: more than ${AWAIT_REPLY_MAX} commands without an answer (last: ${cmd}); cleared`);
+    awaitReply = [];
+  }
+}
+// The command an OK / WRONG answers: the oldest one waiting, else lastCmd.
+function answeredCmd() {
+  return awaitReply.length ? awaitReply.shift() : lastCmd;
+}
 
 // Modem detection: after both ports connect, VERSION is sent and the link
 // stays "connecting" for up to DETECT_TIMEOUT_MS while waiting for the reply.
@@ -508,6 +531,7 @@ function varaSend(cmd) {
     return false;
   }
   lastCmd = cmd;
+  expectReply(cmd);
   if (/^(CQFRAME|CONNECT) /i.test(cmd)) { lastOwnTxAt = Date.now(); ownTxPending = true; }
   if (linkEnd && (cmd === 'ABORT' || cmd === 'DISCONNECT')) linkEnd.ours = true; // VardeFM session (see linkEndClassify)
   debug(`CMD > ${cmd.length > 200 ? cmd.slice(0, 200) + '…' : cmd}`);
@@ -529,6 +553,8 @@ function teardownVara() {
   if (endCall() && relayJob && relayJob.phase === 'calling') relayFail('the modem connection was lost');
   endSnrSession(snrSess && snrSess.peer, { later: true }); // link lost: after the problem line
   unprotoSnReset('off');
+  levelsLinkDown(); // the modem turns LEVELS off itself when we disconnect
+  awaitReply = [];
   clearTimeout(replyWatchdog);
   clearTimeout(detectTimer);
   detecting = false;
@@ -715,10 +741,12 @@ function finishDetection(found) {
   heldNotes = [];
 
   gotCmdReply = false; // the watchdog below is about MYCALL, not the VERSION exchange
+  awaitReply = [];
   varaSend(`MYCALL ${settings.callsign}`);
   sendListen();
   applyKissCaps();
   enableSnrReports();
+  probeLevels();
 
   // A TCP connection alone doesn't prove it's a modem (e.g. the KISS port answers too).
   const where = linkAddr;
@@ -769,6 +797,8 @@ function onCmdData(chunk) {
 }
 
 function handleVaraLine(line) {
+  // About 4 a second while LEVELS is on: not in the debug log, the log pane or 'vara'.
+  if (LEVEL_LINE_RE.test(line)) return onLevelLine(line);
   if (line !== 'IAMALIVE') debug(`CMD < ${line}`);
   const [word, ...rest] = line.split(/\s+/);
   if (detecting) {
@@ -820,19 +850,21 @@ function handleVaraLine(line) {
       ownTxPending = false;
       break;
     case 'WRONG': {
-      if (lastCmd === 'UNPROTO SN ON') {
+      const cmd = answeredCmd();
+      if (/^LEVELS (ON|OFF)$/.test(cmd)) { levelsAnswered(cmd, false); break; }
+      if (cmd === 'UNPROTO SN ON') {
         // Older VardeFM (no UNPROTO SN): broadcast S/N just isn't available.
         debug(`UNPROTO SN ON rejected by ${modemName()}: no S/N for received broadcasts`);
         unprotoSnReset('unsupported');
         break;
       }
-      if (lastCmd === 'LISTEN CQ') {
+      if (cmd === 'LISTEN CQ') {
         listenCqUnsupported = true;
         addLog('sys', 'This modem does not support LISTEN CQ, so CQs from other stations will not be shown. Using LISTEN ON (incoming calls still accepted).');
         varaSend('LISTEN ON');
         break;
       }
-      if (/^CONNECT /i.test(lastCmd) && state.session === 'connecting') {
+      if (/^CONNECT /i.test(cmd) && state.session === 'connecting') {
         // Don't stay stuck on "connecting": no CONNECTED/DISCONNECTED will follow.
         const c = endCall();
         ownTxPending = false;
@@ -841,7 +873,7 @@ function handleVaraLine(line) {
           // VardeFM can't connect via other stations whatever its VERSION said:
           // the Via fields are off until the modem connects again.
           state.modem.caps = { ...state.modem.caps, nativeVia: false };
-          debug(`connect: WRONG to "${lastCmd}"; nativeVia off until the modem reconnects`);
+          debug(`connect: WRONG to "${cmd}"; nativeVia off until the modem reconnects`);
           setState({ session: 'idle', peer: null, modem: state.modem });
           addLog('sys', `${modemName()} rejected the call to ${c.target} via ${c.vias.join(', ')}. `
             + `Check the Via call signs (Via needs VardeFM ${VARDEFM_NATIVE_VIA.join('.')}+). Connect via other stations is off until the modem reconnects.`,
@@ -853,7 +885,7 @@ function handleVaraLine(line) {
         if (relayJob && relayJob.phase === 'calling') relayFail('the modem rejected the call');
         break;
       }
-      const shown = lastCmd.length > 60 ? lastCmd.slice(0, 60) + '…' : lastCmd;
+      const shown = cmd.length > 60 ? cmd.slice(0, 60) + '…' : cmd;
       addLog('sys', `Modem rejected the command${shown ? `: ${shown}` : ''}`);
       break;
     }
@@ -878,7 +910,11 @@ function handleVaraLine(line) {
       showModemNote(line);
       broadcast('vara', { line });
       break;
-    case 'OK':
+    case 'OK': {
+      const cmd = answeredCmd();
+      if (/^LEVELS (ON|OFF)$/.test(cmd)) levelsAnswered(cmd, true);
+      break;
+    }
     case 'IAMALIVE':
       break;
     default:
@@ -1773,6 +1809,113 @@ function fmtDb(v) { const r = Math.round(v * 10) / 10; return (r === 0 ? 0 : r).
 const DB_RE = /^-?\d{1,3}(?:\.\d+)?$/;
 const crcHex = (c) => c.toString(16).toUpperCase().padStart(8, '0');
 function snrOn() { return state.vara === 'online' && !!modemCaps().snr; }
+
+// ---------------------------------------------------------- Receive level --
+//
+// The Audio level check dialog (VardeFM fork 0.3.2-ortoo.2, vardeFM
+// docs/PROTOCOL.md "Receive level (LEVELS)"). After detection one LEVELS OFF
+// asks whether the modem has it (probeLevels(); OK -> caps.levels, WRONG on
+// older VardeFM; VARA FM is never asked). While a page has the dialog open it
+// posts /api/levels { id, on: true } every 2 s; LEVELS ON goes to the modem
+// while any page (tab id) has done so in the last LEVELS_KEEPALIVE_MS, and
+// LEVELS OFF once none has, on { on: false } (dialog closed, or the unload
+// beacon) and when the last SSE client goes. The modem turns it off itself
+// when our command connection drops; after a reconnect it goes on again once
+// the probe says OK, if a dialog is still open.
+//   LEVEL <rms> <peak> <raw>        -> 'level'  { rms, peak, raw } (dBFS)
+//   RXPEAK <peak> <rms> <age_s>     -> 'rxpeak' { peak, rms, age, receivedAt }
+// Neither goes to the debug log (one count at LEVELS OFF), the log pane or 'vara'.
+const LEVELS_KEEPALIVE_MS = 6000;
+const LEVEL_LINE_RE = /^(LEVEL|RXPEAK)(\s|$)/;
+const levelHolders = new Map(); // tab id -> last /api/levels { on: true } (ms)
+let levelsOn = false;           // LEVELS ON sent on this connection, no LEVELS OFF since
+let levelsProbing = false;      // the probe's answer is still to come
+let levelsSweep = null;         // 1 s timer while any tab holds the dialog open
+let levelsCounts = { level: 0, rxpeak: 0, bad: 0 };
+
+function levelsAvailable() { return state.vara === 'online' && !!modemCaps().levels; }
+
+function probeLevels() {
+  levelsProbing = false;
+  if (!modemCaps().levelsProbe) return; // VARA FM: nothing is sent
+  levelsProbing = true;
+  varaSend('LEVELS OFF');
+}
+
+function setLevelsCap(ok) {
+  if (!state.modem || !!state.modem.caps.levels === ok) return;
+  setState({ modem: { ...state.modem, caps: { ...state.modem.caps, levels: ok } } });
+}
+
+// The modem's OK (true) / WRONG (false) to one of our LEVELS commands.
+function levelsAnswered(cmd, ok) {
+  if (cmd === 'LEVELS OFF' && levelsProbing) {
+    levelsProbing = false;
+    debug(ok ? `LEVELS: available on ${modemLabel()}` : `LEVELS: not available on ${modemLabel()} (WRONG to LEVELS OFF)`);
+    setLevelsCap(ok);
+    levelsUpdate('the modem has LEVELS');
+    return;
+  }
+  if (ok) return;
+  debug(`LEVELS: ${cmd} rejected by ${modemLabel()}; not available until the modem reconnects`);
+  if (cmd === 'LEVELS ON') levelsStopped('rejected');
+  setLevelsCap(false);
+}
+function modemLabel() { return state.modem ? state.modem.label : 'the modem'; }
+
+function levelsStopped(why) {
+  if (!levelsOn) return;
+  levelsOn = false;
+  const c = levelsCounts;
+  debug(`levels: ${c.level} LEVEL / ${c.rxpeak} RXPEAK lines while on${c.bad ? `, ${c.bad} unreadable` : ''} (off: ${why})`);
+}
+
+// Sends LEVELS ON / OFF as the open dialogs and the modem call for.
+function levelsUpdate(why) {
+  const now = Date.now();
+  for (const [id, at] of levelHolders) if (now - at > LEVELS_KEEPALIVE_MS) levelHolders.delete(id);
+  if (!levelHolders.size) { clearInterval(levelsSweep); levelsSweep = null; }
+  const want = levelHolders.size > 0 && levelsAvailable();
+  if (want && !levelsOn) {
+    levelsCounts = { level: 0, rxpeak: 0, bad: 0 };
+    if (varaSend('LEVELS ON')) levelsOn = true;
+  } else if (!want && levelsOn) {
+    if (state.vara === 'online') varaSend('LEVELS OFF');
+    levelsStopped(why);
+  }
+}
+
+// A page's /api/levels: { id, on: true } opens or keeps open, { on: false } closes.
+function levelsHold(id, on) {
+  if (on) levelHolders.set(id, Date.now()); else levelHolders.delete(id);
+  if (levelHolders.size && !levelsSweep) {
+    levelsSweep = setInterval(() => levelsUpdate(`no keepalive for ${LEVELS_KEEPALIVE_MS / 1000} s`), 1000);
+  }
+  levelsUpdate(on ? 'dialog open' : 'dialog closed');
+}
+
+// The command connection is going away: the modem has turned LEVELS off itself.
+// Open dialogs keep their place, so it goes on again after the next probe.
+function levelsLinkDown() {
+  levelsStopped('modem connection closed');
+  levelsProbing = false;
+}
+
+function onLevelLine(line) {
+  const [word, ...f] = line.split(/\s+/);
+  if (word === 'LEVEL' && f.length === 3 && f.every((x) => DB_RE.test(x))) {
+    levelsCounts.level++;
+    const [rms, peak, raw] = f.map(Number);
+    return broadcast('level', { rms, peak, raw });
+  }
+  if (word === 'RXPEAK' && f.length === 3 && DB_RE.test(f[0]) && DB_RE.test(f[1]) && /^\d{1,9}$/.test(f[2])) {
+    levelsCounts.rxpeak++;
+    const age = Number(f[2]);
+    return broadcast('rxpeak', { peak: Number(f[0]), rms: Number(f[1]), age, receivedAt: new Date(Date.now() - age * 1000).toISOString() });
+  }
+  if (!levelsCounts.bad++) debug(`levels: unreadable line ${JSON.stringify(line.slice(0, 80))}; ignored (only the first is logged)`);
+  return undefined;
+}
 
 function enableSnrReports() {
   if (!modemCaps().snr) { unprotoSnReset('off'); return; } // VARA FM: nothing is sent
@@ -3776,7 +3919,23 @@ const routes = {
     res.write(`event: init\ndata: ${JSON.stringify({ state, log, settings, appName: APP_NAME, deliveries: deliveries.list() })}\n\n`);
     clients.add(res);
     const ping = setInterval(() => res.write(': ping\n\n'), 25000);
-    req.on('close', () => { clearInterval(ping); clients.delete(res); });
+    req.on('close', () => {
+      clearInterval(ping);
+      clients.delete(res);
+      // No page left to have the level dialog open (closed without its beacon).
+      if (!clients.size && levelHolders.size) { levelHolders.clear(); levelsUpdate('no page open'); }
+    });
+  },
+
+  // The Audio level check dialog (see "Receive level"): { id, on: true } when it
+  // opens and every 2 s while open, { id, on: false } when it closes (also sent
+  // as a text/plain beacon on unload). id: the page's own tab id.
+  'POST /api/levels': async (req, res) => {
+    const { id, on } = await readBody(req);
+    if (typeof id !== 'string' || !id || id.length > 64) return sendJson(res, 400, { error: 'Invalid id' });
+    if (typeof on !== 'boolean') return sendJson(res, 400, { error: 'Invalid on' });
+    levelsHold(id, on);
+    sendJson(res, 200, { available: levelsAvailable(), on: levelsOn });
   },
 
   'POST /api/connect': async (req, res) => {
