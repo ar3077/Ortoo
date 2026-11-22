@@ -623,15 +623,31 @@ const lineAfter = (logs, re) => { const i = logs.findIndex((l) => re.test(l.text
 
 scenario('ends', 'the S/N line on every session end: Stop (abort), link lost, and DISCONNECTED on the other side', async () => {
   await ensureMock();
-  // Stop on N3LO, linked with W6ABC.
+  // Stop with nothing queued: DISCONNECT, so "Disconnected from".
   let l0 = [N3LO.logs.length, W6ABC.logs.length];
   await connect(N3LO, W6ABC);
-  await waitFor(() => N3LO.state.snr && N3LO.state.snr.rx !== null, 5000, 'N3LO RX reading');
+  await waitFor(() => [N3LO, W6ABC].every((s) => s.state.snr && s.state.snr.tx !== null && !s.state.buffer), 8000, 'first reports through');
+  await sleep(300);
   let r = await api(N3LO, 'POST', '/api/abort');
+  check(r.status === 200, `Stop, nothing queued -> ${r.status}`);
+  await waitFor(() => N3LO.state.session === 'idle' && W6ABC.state.session === 'idle', 10000, 'both idle');
+  await sleep(500);
+  let next = lineAfter(N3LO.logs.slice(l0[0]), /^Disconnected from W6ABC$/);
+  check(next && /^S\/N with W6ABC: RX \(I heard them\) min /.test(next.text), `N3LO after "Disconnected from W6ABC": ${next && next.text}`);
+
+  // Stop with data queued: ABORT, so "Link aborted".
+  await sleep(1000);
+  l0 = [N3LO.logs.length, W6ABC.logs.length];
+  await connect(N3LO, W6ABC);
+  await waitFor(() => N3LO.state.snr && N3LO.state.snr.rx !== null, 5000, 'N3LO RX reading');
+  r = await api(N3LO, 'POST', '/api/send', { text: 'q'.repeat(40000) });
+  check(r.status === 200, `long line -> ${r.status}`);
+  await waitFor(() => N3LO.state.buffer > 1000, 5000, 'data queued');
+  r = await api(N3LO, 'POST', '/api/abort');
   check(r.status === 200, `Stop -> ${r.status}`);
   await waitFor(() => W6ABC.state.session === 'idle', 10000, 'W6ABC idle');
   await sleep(500);
-  let next = lineAfter(N3LO.logs.slice(l0[0]), /^Link aborted$/);
+  next = lineAfter(N3LO.logs.slice(l0[0]), /^Link aborted$/);
   check(next && /^S\/N with W6ABC: RX \(I heard them\) min /.test(next.text), `N3LO after "Link aborted": ${next && next.text}`);
   check(N3LO.logs.slice(l0[0]).filter((l) => /^S\/N with/.test(l.text)).length === 1, 'exactly one S/N line on N3LO');
   next = lineAfter(W6ABC.logs.slice(l0[1]), /^Disconnected from N3LO$/);

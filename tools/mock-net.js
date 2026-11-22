@@ -318,7 +318,7 @@ function startMockNet(config = DEFAULT_CONFIG, { quiet = false } = {}) {
         }
         // bufferZeroLagMs (setBufferLag): BUFFER 0 comes late, as when the
         // modem reports it only after the peer's reply.
-        if (!p.queued && sender.bufferZeroLagMs) setTimeout(() => { if (!p.queued) cmdOut(sender, 'BUFFER 0'); }, sender.bufferZeroLagMs);
+        if (!p.queued && sender.bufferZeroLagMs) setTimeout(() => { if (!p.queued && sender.link === link) cmdOut(sender, 'BUFFER 0'); }, sender.bufferZeroLagMs);
         else cmdOut(sender, `BUFFER ${p.queued}`);
       }
       if (link.ending === true && pipesEmpty(link)) {
