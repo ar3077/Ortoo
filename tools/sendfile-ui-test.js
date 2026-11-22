@@ -19,6 +19,17 @@
 //        to W6DEF (8740, HTTP 3204) via W6ABC once its receipt is back; a
 //        call that fails and is then cancelled is not. Connect's recentPaths
 //        stay as they were.
+//    While linked (VardeFM 0.3.2: K7LNK 8750, N3LO-5 8760, the digipeaters
+//    N3LO-7 9200 and W7DIG 9204 without Ortoo; Ortoo on HTTP 3205 / 3206):
+//      - To = the linked peer (any case, SSID counts): Vias greyed out and
+//        cleared, "Sent over the current link (N3LO-5 via N3LO-7).";
+//      - typed Vias come back when To stops matching (or the link ends), are
+//        forgotten when the dialog closes or the file is sent, and give way to
+//        a Recent relay entry's own;
+//      - To = another station: "You're linked with N3LO-5. To relay to K6ABC,
+//        make N3LO-5 Via 1, or disconnect first.", note and Send's 409 alike;
+//      - the link coming up or ending updates the open dialog at once;
+//      - a file to the peer goes on the link, with no new call.
 // 2. VARA FM (a fake VARA FM command port on 8790; Ortoo on HTTP 3203):
 //    Send File has no To / Recent (it sends on the link), Heard rows have no
 //    "Send file…", and a row click still fills Connect, Via included.
@@ -139,14 +150,77 @@ const W6ABC = { call: 'W6ABC', port: 8780, http: 3202 };
 const W6DEF = { call: 'W6DEF', port: 8740, http: 3204 }; // behind W6ABC: N3LO reaches it only through W6ABC
 const VARA = { call: 'N3LO', name: 'N3LO-varafm', port: 8790, http: 3203, extra: { recentPaths: [{ target: 'W6ABC', vias: [] }] } };
 
+const LNK = { call: 'K7LNK', port: 8750, http: 3205, extra: { recentSendTo: [{ to: 'K6ABC', vias: ['N3LO-5'] }], recentPaths: [{ target: 'K1XYZ', vias: [] }] } };
+const PEER = { call: 'N3LO-5', port: 8760, http: 3206 };
+const DIGI = { call: 'N3LO-7', port: 9200 }; // digipeaters: mock-net only, no Ortoo
+const DIGI2 = { call: 'W7DIG', port: 9204 };
+
+// --------------------------------------------------- Send File while linked --
+// Like waitFor, but false on a timeout, so every check reports for itself.
+async function settles(fn, ms = 3000) {
+  try { await waitFor(fn, ms, 'it'); return true; } catch { return false; }
+}
+const sfState = () => evalIn(`(() => {
+  const g = (i) => document.getElementById('sf-' + i);
+  return { to: g('to').value, via1: g('via1').value, via2: g('via2').value, off1: g('via1').disabled, off2: g('via2').disabled, note: g('route-note').textContent };
+})()`);
+const greyed = (f) => f.off1 && f.off2 && !f.via1 && !f.via2;
+const holds = (f, via1, via2 = '') => !f.off1 && !f.off2 && f.via1 === via1 && f.via2 === via2;
+const setField = (which, v) => evalIn(`(() => { const e = document.getElementById('sf-${which}'); e.value = ${JSON.stringify(v)}; e.dispatchEvent(new Event('input', { bubbles: true })); })()`);
+async function typeVias(to, via1, via2 = '') {
+  await setField('to', to);
+  await setField('via1', via1);
+  await setField('via2', via2);
+}
+const openSf = () => evalIn("document.getElementById('m-sendfile').click()");
+const cancelSf = () => evalIn("document.querySelector('#dlg-sendfile [data-close]').click()");
+async function pickFile(name) {
+  const f = path.join(workdir, name);
+  fs.writeFileSync(f, `${name} ${Date.now()}\n`);
+  const doc = await send('DOM.getDocument');
+  const q = await send('DOM.querySelector', { nodeId: doc.root.nodeId, selector: '#sf-file' });
+  await send('DOM.setFileInputFiles', { nodeId: q.nodeId, files: [f] });
+  await waitFor(() => evalIn("!document.getElementById('sf-send').disabled"), 3000, 'Send enabled');
+  return f;
+}
+async function sendError() {
+  await evalIn("document.getElementById('sf-error').hidden = true");
+  await evalIn("document.getElementById('sf-send').click()");
+  await settles(() => evalIn("!document.getElementById('sf-error').hidden"));
+  return $v('#sf-error', 'textContent');
+}
+const stateOf = async (st) => (await api(st, 'GET', '/api/state')).json.state;
+async function linkUp(to, vias = []) {
+  const r = await api(LNK, 'POST', '/api/connect', { callsign: to.call, via1: vias[0] || '', via2: vias[1] || '' });
+  if (r.status !== 200) throw new Error(`connect ${to.call}: ${r.status} ${JSON.stringify(r.json)}`);
+  await waitFor(async () => (await stateOf(LNK)).session === 'connected' && (await stateOf(to)).session === 'connected', 15000, `the link with ${to.call}`);
+}
+async function linkDown(to) {
+  if ((await stateOf(LNK)).session !== 'idle') await api(LNK, 'POST', '/api/disconnect');
+  await waitFor(async () => (await stateOf(LNK)).session === 'idle' && (await stateOf(to)).session === 'idle', 15000, `the link with ${to.call} to end`);
+}
+const pageLinked = (call) => waitFor(() => evalIn(`state.session === 'connected' && state.peer === ${JSON.stringify(call)}`), 5000, `the page to show the link with ${call}`);
+const linkedElse = (peer, to) => `You're linked with ${peer}. To relay to ${to}, make ${peer} Via 1, or disconnect first.`;
+const overLink = (how) => `Sent over the current link (${how}).`;
+
 let mock; let vara; let edge;
 
 (async () => {
   out(`workdir ${workdir}`);
   try {
-    mock = startMockNet({ control: 0, rate: 4000, airScale: 0.25, stations: { N3LO: N3LO.port, W6ABC: W6ABC.port, W6DEF: W6DEF.port }, hear: [['N3LO', 'W6ABC'], ['W6ABC', 'W6DEF']] }, { quiet: true });
+    mock = startMockNet({
+      control: 0, rate: 4000, airScale: 0.25,
+      stations: Object.fromEntries([N3LO, W6ABC, W6DEF, LNK, PEER, DIGI, DIGI2].map((s) => [s.call, s.port])),
+      // K7LNK hears N3LO too: the peer whose call is the start of N3LO-7 (linked-restore).
+      hear: [['N3LO', 'W6ABC'], ['W6ABC', 'W6DEF'],
+        ['K7LNK', 'N3LO-5'], ['K7LNK', 'N3LO-7'], ['N3LO-7', 'N3LO-5'], ['N3LO-7', 'W7DIG'], ['W7DIG', 'N3LO-5'], ['K7LNK', 'N3LO']],
+      versions: { K7LNK: 'VardeFM 0.3.2', 'N3LO-5': 'VardeFM 0.3.2' },
+      digi: [DIGI.call, DIGI2.call],
+    }, { quiet: true });
+    const calls = [];
+    mock.events.on('call', (c) => calls.push(c));
     vara = fakeVara(VARA.port);
-    for (const st of [N3LO, W6ABC, W6DEF, VARA]) startOrtoo(st);
+    for (const st of [N3LO, W6ABC, W6DEF, LNK, PEER, VARA]) startOrtoo(st);
     edge = launchEdge({ cdp: CDP, profile: path.join(workdir, 'edge') });
     await waitFor(async () => {
       const p = (await (await fetch(`http://127.0.0.1:${CDP}/json/list`)).json()).find((t) => t.type === 'page');
@@ -162,7 +236,8 @@ let mock; let vara; let edge;
     await send('Page.enable');
     await send('Runtime.enable');
     await send('DOM.enable');
-    await waitFor(async () => (await online(N3LO)) && (await online(W6ABC)) && (await online(W6DEF)) && (await online(VARA)), 30000, 'Ortoo servers online');
+    await waitFor(async () => (await online(N3LO)) && (await online(W6ABC)) && (await online(W6DEF))
+      && (await online(LNK)) && (await online(PEER)) && (await online(VARA)), 30000, 'Ortoo servers online');
     await waitFor(async () => (await api(N3LO, 'GET', '/api/state')).json.state.kiss === 'online'
       && (await api(W6ABC, 'GET', '/api/state')).json.state.kiss === 'online', 15000, 'KISS online');
     // W6ABC's CQ: N3LO hears it.
@@ -286,6 +361,208 @@ let mock; let vara; let edge;
       await evalIn("document.getElementById('m-sendfile').click()");
       check(!(await $v('#sf-route', 'hidden')) && (await $v('#sf-recent-row', 'hidden')), 'To shown, Recent hidden');
       await closeDialogs();
+    });
+
+    await openPage(LNK.http, 'VardeFM');
+
+    await scenario('linked-direct', 'linked, To = the peer: Vias greyed out and cleared, direct link note', async () => {
+      try {
+        await linkUp(PEER);
+        await pageLinked(PEER.call);
+        await openSf();
+        let f = await sfState();
+        check(f.to === 'N3LO-5', `To is the peer at open: "${f.to}"`);
+        check(greyed(f), `Vias empty and disabled at open: ${JSON.stringify(f)}`);
+        check(f.note === overLink('N3LO-5'), `direct note: "${f.note}"`);
+        await setField('to', 'n3lo-5');
+        f = await sfState();
+        check(greyed(f) && f.note === overLink('N3LO-5'), `any case matches: ${JSON.stringify(f)}`);
+        await setField('to', 'N3LO');
+        f = await sfState();
+        check(holds(f, '') && f.note === linkedElse('N3LO-5', 'N3LO'), `SSID counts, N3LO is another station: ${JSON.stringify(f)}`);
+      } finally { await closeDialogs(); await linkDown(PEER); }
+    });
+
+    await scenario('linked-via', 'linked through digipeaters: the note names the path, on both ends', async () => {
+      try {
+        await linkUp(PEER, [DIGI.call]);
+        await pageLinked(PEER.call);
+        await openSf();
+        let f = await sfState();
+        check(greyed(f), `calling side: Vias disabled: ${JSON.stringify(f)}`);
+        check(f.note === overLink('N3LO-5 via N3LO-7'), `calling side: "${f.note}"`);
+        await closeDialogs();
+        await linkDown(PEER);
+
+        // Called side, dialog already open: its path arrives after CONNECTED (\x01VIA).
+        await openPage(PEER.http, 'VardeFM');
+        await openSf();
+        await setField('to', 'K7LNK');
+        await linkUp(PEER, [DIGI.call]);
+        await waitFor(async () => (await stateOf(PEER)).route.length === 1, 10000, 'the called side to get the path');
+        check(await settles(async () => (await sfState()).note === overLink('K7LNK via N3LO-7')), `called side, once VIA arrives: "${(await sfState()).note}"`);
+        await closeDialogs();
+        await linkDown(PEER);
+
+        await openPage(LNK.http, 'VardeFM');
+        await linkUp(PEER, [DIGI.call, DIGI2.call]);
+        await pageLinked(PEER.call);
+        await openSf();
+        f = await sfState();
+        check(f.note === overLink('N3LO-5 via N3LO-7, W7DIG'), `two hops, joined as in "Connected to": "${f.note}"`);
+      } finally { await closeDialogs(); await linkDown(PEER); await openPage(LNK.http, 'VardeFM'); }
+    });
+
+    await scenario('linked-other', 'linked, To = another station: how to relay; note and Send\'s 409 alike', async () => {
+      try {
+        await linkUp(PEER);
+        await pageLinked(PEER.call);
+        await openSf();
+        await typeVias('K6ABC', '');
+        let f = await sfState();
+        const want = linkedElse('N3LO-5', 'K6ABC');
+        check(holds(f, '') && f.note === want, `note: ${JSON.stringify(f)}`);
+        await pickFile('other-pick.txt');
+        let err = await sendError();
+        check(err === want, `Send's error (the server's 409): "${err}"`);
+        await setField('via1', 'W6DEF');
+        check((await sfState()).note === want, `Via 1 not the peer, same note: "${(await sfState()).note}"`);
+        err = await sendError();
+        check(err === want, `and the same 409: "${err}"`);
+        await setField('via1', 'N3LO-5');
+        f = await sfState();
+        check(f.note === 'Sent on the link with N3LO-5, which passes it on to K6ABC; a receipt comes back.', `peer as Via 1, relay note as before: "${f.note}"`);
+        await setField('to', '');
+        check((await sfState()).note === '', `To empty, no note: "${(await sfState()).note}"`);
+        await setField('to', 'N3LO-5');
+        f = await sfState();
+        check(greyed(f) && f.note === overLink('N3LO-5'), `To back to the peer, at once: ${JSON.stringify(f)}`);
+      } finally { await closeDialogs(); await linkDown(PEER); }
+    });
+
+    await scenario('linked-restore', 'typed Vias: saved while To = the peer, back when it stops matching', async () => {
+      try {
+        await linkUp(PEER);
+        await pageLinked(PEER.call);
+        await openSf();
+        await typeVias('K6ABC', 'W6DEF', 'W6XYZ');
+        await setField('to', 'N3LO-5');
+        check(greyed(await sfState()), `To = peer, cleared and disabled: ${JSON.stringify(await sfState())}`);
+        await setField('to', 'n3lo-5');
+        await evalIn('renderState()'); // a state event while it matches must not save the empty fields
+        await setField('to', 'K6ABC');
+        check(holds(await sfState(), 'W6DEF', 'W6XYZ'), `To changed, restored: ${JSON.stringify(await sfState())}`);
+        await setField('to', 'N3LO-5');
+        check(greyed(await sfState()), `matched again: ${JSON.stringify(await sfState())}`);
+        await setField('to', '');
+        check(holds(await sfState(), 'W6DEF', 'W6XYZ'), `To emptied, restored: ${JSON.stringify(await sfState())}`);
+
+        await setField('to', 'N3LO-5');
+        await pickSfRecent('K1XYZ');
+        check(holds(await sfState(), 'W6DEF', 'W6XYZ'), `Recent station (To only), restored: ${JSON.stringify(await sfState())}`);
+        await setField('to', 'N3LO-5');
+        await pickSfRecent('K6ABC via N3LO-5 (relay)');
+        check(holds(await sfState(), 'N3LO-5'), `Recent relay entry, its Vias and not the saved ones: ${JSON.stringify(await sfState())}`);
+
+        await typeVias('K6ABC', 'W6DEF', 'W6XYZ');
+        await setField('to', 'N3LO-5');
+        check(greyed(await sfState()), `cleared before closing: ${JSON.stringify(await sfState())}`);
+        await cancelSf();
+        await openSf();
+        await setField('to', 'K6ABC');
+        check(holds(await sfState(), ''), `closed and reopened, forgotten: ${JSON.stringify(await sfState())}`);
+        await closeDialogs();
+        await linkDown(PEER);
+
+        // Typing N3LO-7 passes through the peer's own call.
+        await linkUp(N3LO);
+        await pageLinked(N3LO.call);
+        await openSf();
+        await typeVias('', 'W6DEF', 'W6XYZ');
+        await evalIn("document.getElementById('sf-to').focus()");
+        for (const c of 'N3LO') await send('Input.insertText', { text: c });
+        check(greyed(await sfState()), `typed "N3LO", the peer: ${JSON.stringify(await sfState())}`);
+        for (const c of '-7') await send('Input.insertText', { text: c });
+        const f = await sfState();
+        check(f.to === 'N3LO-7' && holds(f, 'W6DEF', 'W6XYZ'), `typed on to "N3LO-7", restored: ${JSON.stringify(f)}`);
+        check(f.note === linkedElse('N3LO', 'N3LO-7'), `and its note: "${f.note}"`);
+      } finally { await closeDialogs(); await linkDown(PEER); await linkDown(N3LO); }
+    });
+
+    await scenario('linked-live', 'dialog open: the link coming up or ending updates it at once', async () => {
+      try {
+        await openSf();
+        await typeVias('N3LO-5', 'W6DEF', 'W6XYZ');
+        await linkUp(PEER);
+        await pageLinked(PEER.call);
+        check(await settles(async () => greyed(await sfState())), `link up, cleared and disabled: ${JSON.stringify(await sfState())}`);
+        check(await settles(async () => (await sfState()).note === overLink('N3LO-5')), `link up, note: "${(await sfState()).note}"`);
+        await linkDown(PEER);
+        check(await settles(async () => holds(await sfState(), 'W6DEF', 'W6XYZ')), `link ended, restored: ${JSON.stringify(await sfState())}`);
+        check(await settles(async () => /calls W6DEF, hands the file over/.test((await sfState()).note)), `link ended, not-linked note: "${(await sfState()).note}"`);
+
+        // Another station in To: only the note follows the link.
+        await typeVias('K6ABC', '');
+        await linkUp(PEER);
+        await pageLinked(PEER.call);
+        check(await settles(async () => (await sfState()).note === linkedElse('N3LO-5', 'K6ABC')), `link up, To = another: "${(await sfState()).note}"`);
+        await linkDown(PEER);
+        check(await settles(async () => /calls K6ABC, sends the file and hangs up/.test((await sfState()).note)), `link ended, To = another: "${(await sfState()).note}"`);
+      } finally { await closeDialogs(); await linkDown(PEER); }
+    });
+
+    await scenario('linked-send', 'Vias typed, To = the peer, Send: goes on the link, saved Vias forgotten', async () => {
+      try {
+        await linkUp(PEER);
+        await pageLinked(PEER.call);
+        await openSf();
+        await typeVias('K6ABC', 'W6DEF', 'W6XYZ');
+        await setField('to', 'N3LO-5');
+        const file = await pickFile('link-pick.txt');
+        const before = calls.length;
+        await evalIn("document.getElementById('sf-send').click()");
+        const closed = await settles(() => evalIn("!document.getElementById('dlg-sendfile').open"), 5000);
+        check(closed, `Send accepted${closed ? '' : `: "${await $v('#sf-error', 'textContent')}"`}`);
+        if (!closed) return; // refused: nothing to follow
+        const got = await waitFor(() => fs.readdirSync(PEER.files).find((n) => n.startsWith('link-pick')), 20000, 'N3LO-5 to save the file');
+        check(fs.readFileSync(path.join(PEER.files, got), 'utf8') === fs.readFileSync(file, 'utf8'), `N3LO-5 saved ${got}, identical`);
+        check(calls.length === before && (await stateOf(LNK)).session === 'connected', `same link, no new call (${calls.length - before})`);
+        await openSf();
+        await setField('to', 'K6ABC');
+        check(holds(await sfState(), ''), `after sending, forgotten: ${JSON.stringify(await sfState())}`);
+      } finally { await closeDialogs(); await linkDown(PEER); }
+    });
+
+    await scenario('linked-unchanged', 'own call, own call as Via, and the 409 in its other cases stay as they were', async () => {
+      const post = async (to, via1) => {
+        const r = await fetch(`http://127.0.0.1:${LNK.http}/api/sendfile`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/octet-stream', 'X-Filename': 'api-pick.txt', 'X-To': to, 'X-Via1': via1 },
+          body: Buffer.from('x\n'),
+        });
+        return { status: r.status, error: (await r.json()).error };
+      };
+      try {
+        await linkUp(PEER);
+        await pageLinked(PEER.call);
+        await openSf();
+        await pickFile('refused-pick.txt');
+        await typeVias('K7LNK', '');
+        let err = await sendError();
+        check(err === "That's your own call sign (K7LNK).", `own call as To: "${err}"`);
+        await typeVias('K6ABC', 'K7LNK');
+        err = await sendError();
+        check(err === "Your own callsign can't be a Via", `own call as Via: "${err}"`);
+        let r = await post('n3lo-5', 'W6DEF');
+        check(r.status === 409 && r.error === 'Linked with N3LO-5. Disconnect first, or send through N3LO-5 (Via 1).', `API, To = peer with a Via: ${r.status} "${r.error}"`);
+        await closeDialogs();
+        await linkDown(PEER);
+        const c = await api(LNK, 'POST', '/api/connect', { callsign: 'K0NON' });
+        if (c.status !== 200) throw new Error(`connect K0NON: ${c.status}`);
+        r = await post('K6ABC', '');
+        check(r.status === 409 && r.error === 'Linked with K0NON. Disconnect first, or send through K0NON (Via 1).', `while still calling: ${r.status} "${r.error}"`);
+        await api(LNK, 'POST', '/api/abort');
+      } finally { await closeDialogs(); await linkDown(PEER); }
     });
 
     await scenario('vara', 'VARA FM: Send File without To / Recent, no "Send file…" in Heard, row click fills Connect', async () => {
