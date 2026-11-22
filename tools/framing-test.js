@@ -41,11 +41,24 @@
 //       data); it holds what a file being received holds. At the link's end:
 //       text if it has a line break and all of it is text, else incomplete.
 //
+// A burst can end inside a header, the rest coming any time later ('split-'
+// cases; the digits are 1-8, no leading 0, no more than a file may be long):
+//   S1. They still show as chat after 5 s and stay so, but are remembered,
+//       with where each chunk began, until the next data or the link's end.
+//   S2. "#" next: joined, then H1-H4. Plain: the digits stay their own line.
+//       A file: received, and one debug line for digits already shown.
+//   S3. Digits and "#" next: joined or standing alone, whichever the end of
+//       the DEFLATE stream says.
+//   S4. A FWD pending: they wait, unshown, with no timeout, drop or NACK.
+//   S5. VardeFM, a FWD pending or a peer that sent a control message on this
+//       link: unshown, and they hold what a file being received holds. Any
+//       other peer: they hold for the 5 s only.
+//
 // Every case runs on a fake VardeFM (7850, HTTP 3391) and a fake VARA FM (7860,
 // HTTP 3392), each on a link of its own with the peer (K1PER) calling. Then
 // 'vara-same': well-formed traffic both ways on VARA FM, against server.js at
-// fc7b0a0. KISS 7859 has no listener; the fwd- and hash- cases each get a new
-// Ortoo (the relay queue empty) and a KISS listener on 7865. Scratch ports and settings only.
+// fc7b0a0. KISS 7859 has no listener; the fwd-, hash- and split- cases each get a
+// new Ortoo (the relay queue empty) and a KISS listener on 7865. Scratch ports and settings only.
 
 'use strict';
 
@@ -251,8 +264,10 @@ fwdTest('fwd-retry', 'T5c FWD, chat, another file, then the retry (FWD and the f
 // T5d, T5e
 fwdTest('fwd-too-large', 'T5d FWD, a too-large header, another file (H3: the header is a plain line)',
   [join(FWD1, '99999999#x\r', OTHER)], droppedThenOther(['99999999#x']));
-fwdTest('fwd-flushed', 'T5e FWD, "56" flushed after 5 s, more bytes, another file: not relayed',
-  [FWD1, '56', 5600, '#xx\r', 300, OTHER], droppedThenOther(['56', '#xx']));
+// S4: the digits wait, so what follows is the announced frame. Its length here
+// takes in exactly the file behind it, a sequence Ortoo can't send.
+fwdTest('fwd-flushed', 'T5e FWD, digits, 5.6 s, "#" and other bytes: read as the announced frame, NACK, not relayed',
+  [FWD1, String(3 + OTHER.length), 5600, '#xx\r', 300, OTHER], { answers: [undecodable()] });
 
 // T5f: refused.
 for (const [id, text, settings, refusal] of [
@@ -560,6 +575,179 @@ hashTest('hold-snr', 'rule 4: no S/N report while held',
   }],
   { ...VARDE_ONLY, chat: ['73#', 'test'] });
 
+// ------------------------------------------------------ split headers --
+
+// A header cut by a burst's end, the rest any time later. Wants as for the
+// hash- cases, plus:
+//   joined   the debug lines '"56" was the start of a file': digits already
+//            shown as chat stay so; the file is received all the same
+//   chat     null: not looked at
+const splitTest = (name, title, steps, want = {}) => {
+  hashTest(name, title, steps, { joined: [], ...want });
+  HASH_CASES[HASH_CASES.length - 1].name = `split-${name}`;
+};
+function noiseBytes(n) {
+  const b = Buffer.alloc(n);
+  for (let i = 0, s = 7; i < n; i++) { s = (s * 16807) % 2147483647; b[i] = (s >>> 8) & 255; }
+  return b;
+}
+const DATA3 = noiseBytes(700);
+const FILE3 = fileFrame('after.txt', DATA3);
+const RELAY3 = fileFrame('report.txt', DATA3);
+const DATA7 = noiseBytes(1234567); // a header of 7 digits
+const FILE7 = fileFrame('after.txt', DATA7);
+const WAIT5 = [4500, 6500];
+const asMeant = (whole, n) => (h) => { h.check(whole.indexOf('#') === n, `a header of ${n} digits (zlib still packs it so)`); };
+const SAVED3 = { answers: [savedAck('after.txt', DATA3)], saved: { 'after.txt': DATA3 }, rows: [savedRow('after.txt')] };
+const SAVED7 = { answers: [savedAck('after.txt', DATA7)], saved: { 'after.txt': DATA7 }, rows: [savedRow('after.txt')] };
+const head3 = (n) => FILE3.subarray(0, n).toString();
+
+// T1, T3: S1-S3, decision 3.
+for (let cut = 1; cut <= 3; cut++) {
+  for (const gap of [6, 35]) {
+    const d = head3(cut);
+    splitTest(`cut${cut}-${gap}`, `T1 "715#" split after "${d}", ${gap} s: the digits stay as chat, the file saved`,
+      [asMeant(FILE3, 3), d, shown([d], WAIT5), (gap - 5) * 1000, FILE3.subarray(cut)], { chat: [d], joined: [d], ...SAVED3 });
+  }
+}
+splitTest('each-digit', 'T2 every digit and the "#" in chunks of their own, 6 s apart: saved',
+  ['7', 6000, '1', 6000, '5', 6000, '#', 6000, FILE3.subarray(4)], { chat: ['7', '1', '5'], joined: ['715'], ...SAVED3 });
+for (let cut = 1; cut <= 7; cut++) {
+  const d = FILE7.subarray(0, cut).toString();
+  splitTest(`seven${cut}`, `T3 a 7-digit header split after ${cut}, 6 s: saved`,
+    [asMeant(FILE7, 7), d, shown([d], WAIT5), 1000, FILE7.subarray(cut), 1500], { chat: [d], joined: [d], ...SAVED7 });
+}
+
+// T4: S4.
+const RELAYED3 = {
+  answers: [relayAck('report.txt', DATA3)], stored: [['m1', 'report.txt', DATA3]],
+  rows: ['relay report.txt rqueued'], controls: [fwdText('m1').slice(1)],
+};
+for (let cut = 1; cut <= 3; cut++) {
+  for (const gap of [6, 35]) {
+    const d = RELAY3.subarray(0, cut).toString();
+    const steps = [asMeant(RELAY3, 3), join(FWD1, d), heldFor(gap * 1000)];
+    if (gap > 30) steps.push(heldLogged(1, d));
+    splitTest(`fwd${cut}-${gap}`, `T4 FWD, its header split after ${cut}, ${gap} s: nothing shown, relayed`,
+      [...steps, RELAY3.subarray(cut)], RELAYED3);
+  }
+}
+
+// T5: a plain number, then a frame within the 5 s.
+splitTest('73-file-2', 'T5 "73", a file 2 s later: both', ['73', 2000, AFTER], { chat: ['73'], ...AFTER_SAVED });
+splitTest('73-hello-2', 'T5 "73", a hello 2 s later: both', ['73', 2000, frame(HELLO)], { chat: ['73'], ...HELLO_IN });
+splitTest('73-split-2', 'T5 "73", then a file whose header is split, 2 s apart: both',
+  ['73', 2000, '7', 2000, FILE3.subarray(1)], { chat: ['73'], ...SAVED3 });
+
+// T6
+const BAD3 = Buffer.from(FILE3);
+BAD3[4 + 3] ^= 0xff; // the stored block's length check
+for (let cut = 1; cut <= 3; cut++) {
+  const d = head3(cut);
+  splitTest(`corrupt${cut}`, `T6 a corrupt file split after "${d}", 6 s: exactly one NACK`,
+    [d, 6000, BAD3.subarray(cut)],
+    { chat: [d], joined: [d], answers: [undecodable()], rows: ['rx incoming file nacked'] });
+}
+
+// T7
+for (const cut of [1, 3]) {
+  const d = head3(cut);
+  splitTest(`drain${cut}`, `T7 split after "${d}", the rest in the drain after DISCONNECTED: saved`,
+    [d, 6000, DOWN, 100, FILE3.subarray(cut), END], { chat: [d], joined: [d], ...SAVED3 });
+}
+
+// T8: S5, VardeFM.
+const VARDE = { modems: ['VardeFM'], rows: null, controls: null };
+const OURS_VIA = { 'X-To': 'K9DST', 'X-Via1': 'K1PER' };
+splitTest('proven', 'T8 a proven Ortoo peer: the digits wait unshown, one debug line at 30 s, then the file',
+  [frame(HELLO), 300, '715', heldFor(6000), heldLogged(0), heldFor(25500), heldLogged(1, '715'), FILE3.subarray(3)],
+  { modems: ['VardeFM'], ...HELLO_IN, ...SAVED3 });
+splitTest('proven-end', 'T8 a proven peer\'s digits at the link\'s end: shown as text',
+  [frame(HELLO), 300, '56', heldFor(6000), END], { modems: ['VardeFM'], ...HELLO_IN, chat: ['56'] });
+const splitHangUp = (ms) => async (h) => {
+  h.f.sendData(join(oursAck, FILE3.subarray(0, 3)));
+  await sleep(ms);
+  h.check(!h.f.count(/^DISCONNECT$/), `no hang-up in ${ms} ms with the header's digits in`);
+  h.f.sendData(FILE3.subarray(3));
+  await waitFor(() => h.f.count(/^DISCONNECT$/), 10000, 'the hang-up, once the file is in').finally(() => { h.f.data.length = 0; });
+};
+splitTest('hold-hangup', 'T8 the queue\'s hang-up waits', [async (h) => {
+  h.f.autoAnswer = new Set(['K1PER']);
+  await sendOurs(h, { 'X-To': 'K1PER' });
+  await waitFor(() => wrote(h, /\d#/), 15000, 'called, our file out');
+  await sleep(500);
+}, splitHangUp(7000)], { ...VARDE, noLink: true, saved: { 'after.txt': DATA3 } });
+splitTest('hold-afterfile', 'T8 "disconnect after my file is delivered" waits', [async (h) => {
+  await sendOurs(h);
+  await waitFor(() => wrote(h, /\d#/), 5000, 'our file out');
+  await sleep(500);
+}, splitHangUp(12000)], { // past the 5 s, the quiet second and the 3 s wait for a first S/N report
+  ...VARDE, saved: { 'after.txt': DATA3 }, settings: { autoDisconnectAfterFile: true }, env: { ORTOO_AFTER_FILE_QUIET_MS: '1000' },
+});
+for (const [id, what, first] of [['queue', 'a proven peer', frame(HELLO)], ['queue-fwd', 'a FWD pending', FWD1]]) {
+  const whole = id === 'queue' ? FILE3 : RELAY3;
+  splitTest(`hold-${id}`, `T8 the queue does not send on the link (${what})`,
+    [first, 300, whole.subarray(0, 3), 300, async (h) => {
+      await sendOurs(h, OURS_VIA);
+      await sleep(8000);
+      h.check(!wrote(h, /\x01FWD /), 'no FWD of ours in 8 s with the header\'s digits in');
+      h.f.sendData(whole.subarray(3));
+      await waitFor(() => wrote(h, /\x01FWD /), 12000, 'our FWD, once the file is in').finally(() => { h.f.data.length = 0; });
+    }], { ...VARDE, stored: null, saved: id === 'queue' ? { 'after.txt': DATA3 } : {} });
+}
+splitTest('hold-5', 'T8 any other peer: the queue waits the 5 s, no longer', ['73', 300, async (h) => {
+  await sendOurs(h, OURS_VIA);
+  await sleep(3000);
+  h.check(!wrote(h, /\x01FWD /), 'no FWD of ours within the 5 s');
+  await waitFor(() => wrote(h, /\x01FWD /), 9000, 'our FWD, once "73" is shown').finally(() => { h.f.data.length = 0; });
+}], { ...VARDE, stored: null, chat: ['73'] });
+splitTest('hold-snr', 'T8 no S/N report', [async (h) => {
+  h.f.say('SN 15.0');
+  await sleep(300);
+  h.f.sendData(bytes(frame(HELLO)));
+  await waitFor(() => wrote(h, /\x01SNR /), 6000, 'the first report');
+  h.f.sendData(FILE3.subarray(0, 3));
+  await sleep(200);
+  h.f.data.length = 0;
+  await sleep(12500);
+  h.check(!wrote(h, /\x01SNR /), 'no report in 12.5 s with the header\'s digits in');
+  h.f.say('SN 15.0');
+  h.f.sendData(FILE3.subarray(3));
+  await waitFor(() => wrote(h, /\x01SNR /), 5000, 'the report, with the ACK');
+}], { ...VARDE, answers: SAVED3.answers, saved: SAVED3.saved });
+splitTest('hold-stop', 'T8 Stop waits for the next SN, then the digits are shown as text',
+  [frame(HELLO), 300, '715', 6500, async (h) => {
+    await api(h.st, '/api/abort');
+    await sleep(500);
+    h.check(!h.f.count(/^(ABORT|DISCONNECT)$/), 'waiting for the SN: no ABORT or DISCONNECT yet');
+    h.f.say('SN 15.0');
+    await waitFor(() => h.f.count(/^ABORT$/), 3000, 'ABORT');
+    await waitFor(() => idle(h.st), 8000, 'idle');
+  }], { ...VARDE, chat: ['715'] });
+splitTest('proven-vara', 'S5 is VardeFM only: on VARA FM the digits show after 5 s',
+  [frame(HELLO), 300, '73', shown(['73'], WAIT5)], { modems: ['VARA FM'], ...HELLO_IN, chat: ['73'] });
+splitTest('proven-newlink', 'S5 is for that link only: on the next the digits show after 5 s',
+  [frame(HELLO), 300, END, LINK, '73', shown(['73'], WAIT5)], { ...HELLO_IN, chat: ['73'] });
+
+// T9-T13: what must stay.
+splitTest('73-alone', 'T9 plain "73", no line end: shown at 5 s, one line at 35 s, nothing sent',
+  ['73', shown(['73'], WAIT5), 30000], { chat: ['73'] });
+for (const gap of [6, 35]) {
+  splitTest(`73-file-${gap}`, `T10 "73", a file ${gap} s later: both`, ['73', gap * 1000, AFTER], { chat: ['73'], ...AFTER_SAVED });
+  splitTest(`73-hello-${gap}`, `T10 "73", a hello ${gap} s later: both`, ['73', gap * 1000, frame(HELLO)], { chat: ['73'], ...HELLO_IN });
+}
+for (const [id, next] of [['text', ' for now'], ['tag', '#hashtag'], ['88', '88']]) {
+  splitTest(`73-${id}`, `T11 "73", then "${next}" 6 s later: two lines`, ['73', 6000, next, 5500], { chat: ['73', next] });
+}
+for (const [id, wait] of [['early', 300], ['shown', 6000]]) {
+  splitTest(`newlink-${id}`, `T12 "51", the link's end (${wait} ms), "#..." on a new link: shown, never joined`,
+    ['51', wait, END, shown(['51'], [0, 12000]), LINK, AFTER.subarray(AFTER.indexOf('#'))], { chat: null });
+}
+for (let cut = 1; cut <= 3; cut++) {
+  splitTest(`gap2-${cut}`, `T13 split after "${head3(cut)}", 2 s: saved, nothing shown`,
+    [head3(cut), 2000, FILE3.subarray(cut)], SAVED3);
+}
+
 // ----------------------------------------------------------------- Ortoo --
 
 const stations = new Set();
@@ -796,6 +984,9 @@ function storedForRelay(st) {
   }
 }
 
+// A split megabyte can show as thousands of lines.
+const clip = (text) => (text.length > 700 ? `${text.slice(0, 700)}… (${text.length} characters)` : text);
+
 async function runFreshCase({ modem, make, port, httpPort }, c, check) {
   const vara = modem === 'VARA FM';
   const f = make(port);
@@ -832,6 +1023,8 @@ async function runFreshCase({ modem, make, port, httpPort }, c, check) {
       want.frames = want.broadcast;
     }
     if (c.controls) want.controls = c.controls;
+    if (c.joined) want.joined = c.joined;
+    if (!c.chat) delete want.chat;
     const got = () => {
       const all = observed();
       return Object.fromEntries(Object.keys(want).map((k) => [k, all[k]()]));
@@ -845,16 +1038,19 @@ async function runFreshCase({ modem, make, port, httpPort }, c, check) {
       rows: () => [...st.rows.values()].map((e) => `${e.dir} ${e.name} ${e.status}`),
       receiving: () => st.logs.filter((l) => l.text.startsWith('Receiving a file')).length,
       frames: () => kiss.frames().length,
-      controls: () => fs.readFileSync(st.debugLog, 'utf8').split(/\r?\n/)
-        .map((l) => /\] CTRL < (.*)$/.exec(l)).filter(Boolean).map((m) => m[1]),
+      controls: () => debugFound(/\] CTRL < (.*)$/),
+      joined: () => debugFound(/\] "(\d+)" was the start of a file$/),
     });
+    const debugFound = (re) => fs.readFileSync(st.debugLog, 'utf8').split(/\r?\n/)
+      .map((l) => re.exec(l)).filter(Boolean).map((m) => m[1]);
     const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
     const deadline = Date.now() + 3000;
     while (!same(got(), want) && Date.now() < deadline) await sleep(100);
     await sleep(600); // and nothing more
     const g = got();
     for (const k of Object.keys(want)) {
-      check(same(g[k], want[k]), `${k}: ${JSON.stringify(g[k])}${same(g[k], want[k]) ? '' : ` (wanted ${JSON.stringify(want[k])})`}`);
+      const ok = same(g[k], want[k]);
+      check(ok, `${k}: ${clip(JSON.stringify(g[k]))}${ok ? '' : ` (wanted ${clip(JSON.stringify(want[k]))})`}`);
     }
   } finally {
     await stopOrtoo(st); // before its queue calls the next hop
