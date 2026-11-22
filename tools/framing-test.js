@@ -1,0 +1,438 @@
+// framing-test.js — framed ("<count> <text>") and plain text received on the link
+//
+//   node tools/framing-test.js [workdir] [--only name,name]
+//
+// Ortoo, VaraLink and VARA Chat send "<count> <text>", with no line break in
+// the text and none after it. Other programs send plain lines, and one may
+// start with a number ("73 for now", "599 here"). For data that starts
+// "<count><space>":
+//   1. \x01 next: a control frame.
+//   2. Count 0, or a CR / LF within the count: plain text. The whole line is
+//      shown at once and parsing starts again after the break.
+//   3. Count reached, but more text or a line break follows: plain text.
+//   4. Count reached, followed by nothing or another header: a frame. Only
+//      digits so far ("1", no space yet) is a header on its way: wait for more.
+//   5. "<digits><space>\x01" later in the text starts a control frame; what
+//      comes before it is plain text.
+//   6. Count not reached: wait 5 s (or the link's end), then show the text
+//      with its number.
+//
+// Every case runs on a fake VardeFM (7850, HTTP 3391) and a fake VARA FM (7860,
+// HTTP 3392), each on a link of its own with the peer (K1PER) calling. Then
+// 'vara-same': well-formed traffic both ways on VARA FM, against server.js at
+// fc7b0a0. KISS 7859 has no listener. Scratch ports and settings only.
+
+'use strict';
+
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const http = require('http');
+const zlib = require('zlib');
+const { spawn, execFileSync } = require('child_process');
+const { fakeVara, fakeVarde, sleep } = require('./fake-modems');
+
+const REPO = path.join(__dirname, '..');
+const SERVER_JS = path.join(REPO, 'server.js');
+const BASELINE_REV = 'fc7b0a0'; // server.js before this change (VARA FM reference)
+const DEAD_KISS = 7859;
+const AT_ONCE = [0, 1000];        // ms from the chunk that completes it
+const AFTER_WAIT = [4500, 7000];  // the 5 s wait for the rest of a frame
+const AT_LINK_END = [0, 3000];    // the drain after DISCONNECTED
+const LONGEST_WAIT = 6500;        // a failing case is watched this long, to report what did come
+
+const args = process.argv.slice(2);
+const onlyArg = args.indexOf('--only');
+const only = onlyArg !== -1 ? args[onlyArg + 1].split(',') : null;
+const workdir = args.find((a, i) => !a.startsWith('--') && args[i - 1] !== '--only')
+  || fs.mkdtempSync(path.join(os.tmpdir(), 'ortoo-framing-test-'));
+
+const t0 = Date.now();
+const out = (...p) => console.log(`[${String(((Date.now() - t0) / 1000).toFixed(1)).padStart(6)} s]`, ...p);
+
+async function waitFor(fn, ms, what) {
+  const end = Date.now() + ms;
+  for (;;) {
+    const v = await fn();
+    if (v) return v;
+    if (Date.now() > end) throw new Error(`timed out after ${ms} ms waiting for ${what}`);
+    await sleep(40);
+  }
+}
+
+// ------------------------------------------------------------------ cases --
+
+const frame = (text) => `${text.length} ${text}`; // as sendLine() writes it
+const bytes = (x) => (Buffer.isBuffer(x) ? x : Buffer.from(x, 'utf8'));
+const join = (...parts) => Buffer.concat(parts.map(bytes));
+function fileFrame(name, data) {
+  const payload = zlib.deflateRawSync(join(`${name}#`, data));
+  return join(`${payload.length}#`, payload);
+}
+
+// steps: a string or Buffer is one chunk from the modem, a number a pause in ms,
+//   END the link's end. at: counts chunks and END from 0 (default: the last).
+// chat: every line wanted, in order, and nothing else.
+const END = Symbol('link end');
+const line = (text, at = null, within = AT_ONCE) => ({ text, at, within });
+const HELLO = '\x01ORTOO 1\r';
+const FILE_DATA = Buffer.from('a small file, sent after a line of text\r\n');
+const LONG = `${'word '.repeat(100).slice(0, 499)}.`;
+const EMOJI = bytes(frame('copy 😀 73'));
+const EMOJI_CUT = EMOJI.indexOf(0xf0) + 2; // inside the emoji's four bytes
+
+const CASES = [];
+const test = (name, title, steps, want) => CASES.push({ name, title, steps, chat: [], controls: [], file: null, ...want });
+
+for (const [id, text] of [['73', '73 for now'], ['599', '599 here']]) {
+  for (const [endId, brk] of [['cr', '\r'], ['crlf', '\r\n'], ['lf', '\n']]) {
+    test(`${id}-${endId}`, `"${text}" + ${endId.toUpperCase()}: whole, at once`, [`${text}${brk}`], { chat: [line(text)] });
+  }
+  test(`${id}-noend`, `"${text}", no line end: whole, after the 5 s wait`, [text], { chat: [line(text, 0, AFTER_WAIT)] });
+}
+
+for (const [name, text, why] of [
+  ['small-5', '5 minutes out', 'more text follows the count'],
+  ['small-0', '0 problems', 'a count of 0'],
+  ['small-7', '7 minutes', 'a line break follows the count'],
+  ['small-8', '8 minutes', 'the line break is the last one counted'],
+]) test(name, `"${text}" + CR (${why}): one line, whole`, [`${text}\r`], { chat: [line(text)] });
+
+test('hello-same', '"73 for now" + CR and a hello in one chunk: the line, and the hello as a control message',
+  [`73 for now\r${frame(HELLO)}`], { chat: [line('73 for now')], controls: ['ORTOO 1'] });
+test('hello-next', 'the same, the hello in the next chunk',
+  ['73 for now\r', 300, frame(HELLO)], { chat: [line('73 for now', 0)], controls: ['ORTOO 1'] });
+test('hello-noend', '"73 for now", no line end, then a hello: the same',
+  ['73 for now', 500, frame(HELLO)], { chat: [line('73 for now', 1)], controls: ['ORTOO 1'] });
+test('file-same', '"73 for now" + CR and a file in one chunk: the line, and the file saved',
+  [join('73 for now\r', fileFrame('same.txt', FILE_DATA))], { chat: [line('73 for now')], file: 'same.txt' });
+test('file-next', 'the same, the file in the next chunk',
+  ['73 for now\r', 300, fileFrame('next.txt', FILE_DATA)], { chat: [line('73 for now', 0)], file: 'next.txt' });
+
+test('short-wait', 'a frame cut short, after the 5 s wait: shown with its count',
+  ['20 hello'], { chat: [line('20 hello', 0, AFTER_WAIT)] });
+test('short-end', 'a frame cut short by the link\'s end: shown with its count',
+  ['20 hello', 300, END], { chat: [line('20 hello', 1, AT_LINK_END)] });
+
+// What must stay as it is.
+test('framed-73', '"10 73 for now": the count removed, the number kept', [frame('73 for now')], { chat: [line('73 for now')] });
+test('framed-599', '"8 599 here": the same', [frame('599 here')], { chat: [line('599 here')] });
+test('framed-captured', 'as captured from VARA Chat: "4 test", "4 copy", "4 10-4"',
+  ['4 test', 300, '4 copy', 300, '4 10-4'], { chat: [line('test', 0), line('copy', 1), line('10-4', 2)] });
+test('framed-back-to-back', 'frames, a control message and a frame in one chunk',
+  [`${frame('test')}${frame('599 here')}${frame(HELLO)}${frame('see you')}`],
+  { chat: [line('test'), line('599 here'), line('see you')], controls: ['ORTOO 1'] });
+test('framed-then-file', 'a frame and a file in one chunk',
+  [join(frame('file coming'), fileFrame('framed.txt', FILE_DATA))], { chat: [line('file coming')], file: 'framed.txt' });
+test('framed-hash', 'a frame whose text holds "12#"', [frame('unit 12# en route')], { chat: [line('unit 12# en route')] });
+test('framed-split', 'a frame in two chunks, 2 s apart',
+  ['20 hello', 2000, ', how copy now?'], { chat: [line('hello, how copy now?')] });
+test('framed-split-count', 'a frame split inside its count',
+  ['1', 2000, '0 73 for now'], { chat: [line('73 for now')] });
+test('framed-emoji', 'an emoji counts 2, split inside its bytes',
+  [EMOJI.subarray(0, EMOJI_CUT), 500, EMOJI.subarray(EMOJI_CUT)], { chat: [line('copy 😀 73')] });
+test('framed-500', '500 characters in three chunks',
+  [frame(LONG).slice(0, 180), 1500, frame(LONG).slice(180, 360), 1500, frame(LONG).slice(360)], { chat: [line(LONG)] });
+
+// (b): count reached, and what follows is so far only digits.
+test('next-digit-same', '(b) a frame and the next header\'s first digit in one chunk, the rest 3 s later',
+  [`${frame('test')}1`, 3000, '0 73 for now'], { chat: [line('test', 0), line('73 for now', 1)] });
+test('next-digit-chunk', '(b) a frame, then the next header\'s first digit alone, the rest 3 s later',
+  [frame('test'), 300, '1', 3000, '0 73 for now'], { chat: [line('test', 0), line('73 for now', 2)] });
+const splitFile = fileFrame('split.txt', FILE_DATA);
+test('next-digit-file', '(b) a frame and a file header\'s first digit, the rest 3 s later',
+  [join(frame('test'), splitFile.subarray(0, 1)), 3000, splitFile.subarray(1)], { chat: [line('test', 0)], file: 'split.txt' });
+test('next-digit-control', '(b) a frame and a control header\'s digit, the rest 3 s later',
+  [`${frame('test')}9`, 3000, frame(HELLO).slice(1)], { chat: [line('test', 0)], controls: ['ORTOO 1'] });
+
+test('hello', 'the hello with its CR', [frame(HELLO)], { controls: ['ORTOO 1'] });
+test('controls', 'other control messages, one split after its space',
+  [`${frame('\x01SNR 12.0')}${frame('\x01ACK c8713136 600 73 notes.txt')}`, 300, '9 ', 1500, '\x01SNR 12.5'],
+  { controls: ['SNR 12.0', 'ACK c8713136 600 73 notes.txt', 'SNR 12.5'] });
+// (controls: the "CTRL < " lines of the debug log; the drop is logged as one.)
+test('control-short', 'a control message cut short: dropped, never shown',
+  ['20 \x01SNR', 5600], { controls: ['incomplete control message dropped: "\\u0001SNR"'] });
+test('plain', 'plain lines with no number in front',
+  ['bye for now\r', 300, 'see you'], { chat: [line('bye for now', 0), line('see you', 1, [800, 2000])] });
+
+// ----------------------------------------------------------------- Ortoo --
+
+const stations = new Set();
+let runs = 0;
+
+function startOrtoo({ call, port, http: httpPort, serverJs = SERVER_JS }) {
+  const st = { call, http: httpPort, logs: [], state: null };
+  st.dir = path.join(workdir, `${String(++runs).padStart(2, '0')}-${call}`);
+  st.files = path.join(st.dir, 'files');
+  st.debugLog = path.join(st.dir, 'ortoo-debug.log');
+  fs.mkdirSync(st.files, { recursive: true });
+  const file = path.join(st.dir, 'settings.json');
+  fs.writeFileSync(file, JSON.stringify({
+    callsign: call, varaHost: '127.0.0.1', varaCmdPort: port, varaDataPort: port + 1,
+    httpPort, listen: true, modem: 'auto', saveLog: false, autoDisconnectAfterFile: false, downloadDir: st.files,
+    kissHost: '127.0.0.1', kissPort: DEAD_KISS, // never 8100
+  }, null, 2));
+  const o = fs.openSync(path.join(st.dir, 'server.out'), 'a');
+  st.proc = spawn(process.execPath, [serverJs], {
+    env: { ...process.env, ORTOO_SETTINGS: file, PORT: String(httpPort) }, stdio: ['ignore', o, o], windowsHide: true,
+  });
+  fs.closeSync(o);
+  stations.add(st);
+  watch(st);
+  return st;
+}
+
+function watch(st) {
+  const retry = () => { if (!st.stopped) setTimeout(() => watch(st), 200); };
+  const req = http.get({ host: '127.0.0.1', port: st.http, path: '/api/events' }, (res) => {
+    let buf = '';
+    res.setEncoding('utf8');
+    res.on('data', (chunk) => {
+      buf += chunk;
+      let i;
+      while ((i = buf.indexOf('\n\n')) !== -1) {
+        const block = buf.slice(0, i);
+        buf = buf.slice(i + 2);
+        const ev = /^event: (.*)$/m.exec(block);
+        const data = /^data: (.*)$/m.exec(block);
+        if (!ev || !data) continue;
+        const d = JSON.parse(data[1]);
+        if (ev[1] === 'init') st.state = d.state;
+        if (ev[1] === 'state') st.state = d;
+        if (ev[1] === 'log') st.logs.push({ ...d, at: Date.now() });
+      }
+    });
+    res.on('error', () => {});
+    res.on('close', retry);
+  });
+  req.on('error', retry);
+  st.sse = req;
+}
+
+async function stopOrtoo(st) {
+  if (st.stopped) return;
+  st.stopped = true;
+  stations.delete(st);
+  if (st.sse) st.sse.destroy();
+  if (st.proc.exitCode !== null || st.proc.signalCode !== null) return;
+  await new Promise((resolve) => { st.proc.once('exit', resolve); st.proc.kill(); });
+}
+
+function api(st, p, body, headers = {}) {
+  const raw = Buffer.isBuffer(body);
+  const data = raw ? body : Buffer.from(JSON.stringify(body || {}));
+  return new Promise((resolve, reject) => {
+    const req = http.request({
+      host: '127.0.0.1', port: st.http, path: p, method: 'POST',
+      headers: { 'Content-Length': data.length, 'Content-Type': raw ? 'application/octet-stream' : 'application/json', ...headers },
+    }, (res) => {
+      let txt = '';
+      res.setEncoding('utf8');
+      res.on('data', (c) => { txt += c; });
+      res.on('end', () => resolve({ status: res.statusCode, txt }));
+    });
+    req.on('error', reject);
+    req.end(data);
+  });
+}
+
+const online = (st) => !!st.state && st.state.vara === 'online' && !!st.state.modem;
+const idle = (st) => !!st.state && st.state.session === 'idle';
+const connected = (st) => !!st.state && st.state.session === 'connected';
+
+async function linkUp(st, f, { outgoing = false } = {}) {
+  await waitFor(() => idle(st), 10000, 'idle');
+  if (outgoing) {
+    await api(st, '/api/connect', { callsign: 'K1PER' });
+    await waitFor(() => f.calling, 3000, 'CONNECT');
+  }
+  f.calling = false;
+  f.linked = true;
+  f.say(outgoing ? `CONNECTED ${st.call} K1PER NARROW` : `CONNECTED K1PER ${st.call} NARROW`);
+  await waitFor(() => connected(st), 5000, 'connected');
+  await sleep(200);
+}
+
+function linkDown(f) {
+  if (!f.linked) return;
+  f.linked = false;
+  f.say('DISCONNECTED');
+}
+
+// ------------------------------------------------------------- scenarios --
+
+const results = [];
+const wanted = (name) => !only || only.includes(name);
+
+async function result(name, title, modem, fn) {
+  out(`--- ${name} [${modem}]: ${title}`);
+  const r = { name, title, modem, fails: [], checks: 0, began: Date.now() };
+  const check = (ok, what) => {
+    r.checks++;
+    if (!ok) r.fails.push(what);
+    out(`   ${ok ? 'ok  ' : 'FAIL'} ${what}`);
+  };
+  try { await fn(check); } catch (err) { check(false, `error: ${err.message}`); }
+  r.ok = r.checks > 0 && !r.fails.length;
+  r.secs = Math.round((Date.now() - r.began) / 1000);
+  results.push(r);
+}
+
+async function runCase(st, f, c, check) {
+  await linkUp(st, f);
+  const logFrom = st.logs.length;
+  const debugFrom = fs.statSync(st.debugLog).size;
+  const chat = () => st.logs.slice(logFrom).filter((l) => l.kind === 'rx');
+  const controls = () => fs.readFileSync(st.debugLog).subarray(debugFrom).toString('utf8')
+    .split(/\r?\n/).map((l) => /\] CTRL < (.*)$/.exec(l)).filter(Boolean).map((m) => m[1]);
+  const saved = () => {
+    const p = c.file && path.join(st.files, c.file);
+    return !!p && fs.existsSync(p) && fs.readFileSync(p).equals(FILE_DATA);
+  };
+
+  const sentAt = [];
+  for (const step of c.steps) {
+    if (typeof step === 'number') { await sleep(step); continue; }
+    sentAt.push(Date.now());
+    if (step === END) linkDown(f); else f.sendData(bytes(step));
+  }
+  const last = sentAt.length - 1;
+  const texts = c.chat.map((w) => w.text);
+  const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+  const done = () => same(chat().map((l) => l.text), texts) && same(controls(), c.controls) && (!c.file || saved());
+  const deadline = sentAt[last] + LONGEST_WAIT;
+  while (!done() && Date.now() < deadline) await sleep(40);
+  await sleep(150);
+
+  // The link's end shows whatever was still held, so nothing extra can hide.
+  linkDown(f);
+  await waitFor(() => idle(st), 10000, 'idle after the case');
+  await sleep(150);
+
+  const got = chat();
+  const textOk = same(got.map((l) => l.text), texts);
+  const shown = got.map((l) => `${JSON.stringify(l.text.length > 90 ? `${l.text.slice(0, 90)}…` : l.text)} +${l.at - sentAt[0]} ms`).join(', ');
+  check(textOk, `chat: ${shown || 'none'}${textOk ? '' : ` (wanted ${JSON.stringify(texts)})`}`);
+  if (textOk) {
+    c.chat.forEach((w, i) => {
+      const ms = got[i].at - sentAt[w.at ?? last];
+      check(ms >= w.within[0] && ms <= w.within[1], `line ${i + 1} ${ms} ms after its chunk (wanted ${w.within[0]}-${w.within[1]})`);
+      check(got[i].peer === 'K1PER', `line ${i + 1} from ${got[i].peer}`);
+    });
+  }
+  const ctl = controls();
+  check(same(ctl, c.controls), `control messages: ${JSON.stringify(ctl)} (wanted ${JSON.stringify(c.controls)})`);
+  const received = st.logs.slice(logFrom).filter((l) => /^(Received file |Incoming file|File .* incomplete)/.test(l.text));
+  if (c.file) check(saved(), `${c.file} saved whole`);
+  else check(received.length === 0, `no file: ${JSON.stringify(received.map((l) => l.text))}`);
+}
+
+async function runModem(modem, make, port, httpPort) {
+  const cases = CASES.filter((c) => wanted(c.name));
+  if (!cases.length) return;
+  const f = make(port);
+  const st = startOrtoo({ call: modem === 'VardeFM' ? 'N0FAK' : 'V0ARA', port, http: httpPort });
+  try {
+    await waitFor(() => online(st) && st.state.modem.name === modem && f.dataSock, 20000, `online on ${modem}`);
+    await sleep(500);
+    for (const c of cases) await result(c.name, c.title, modem, (check) => runCase(st, f, c, check));
+  } finally {
+    await stopOrtoo(st);
+    f.stop();
+    await sleep(300);
+  }
+}
+
+// Well-formed traffic both ways on VARA FM: the same at fc7b0a0 and now.
+async function varaSame(check) {
+  const base = path.join(workdir, `baseline-${BASELINE_REV}`);
+  const git = (...a) => execFileSync('git', a, { cwd: REPO, maxBuffer: 1 << 26 });
+  for (const f of git('ls-tree', '-r', '--name-only', BASELINE_REV).toString().split('\n').filter(Boolean)) {
+    if (!/^(server\.js|deliveries\.js|relay-store\.js|form-loader\.js|package\.json|settings\.default\.json|public\/|forms\/)/.test(f)) continue;
+    const to = path.join(base, f);
+    fs.mkdirSync(path.dirname(to), { recursive: true });
+    fs.writeFileSync(to, git('show', `${BASELINE_REV}:${f}`));
+  }
+
+  const f = fakeVara(7860);
+  const runOnce = async (serverJs) => {
+    f.reset();
+    const st = startOrtoo({ call: 'V0ARA', port: 7860, http: 3392, serverJs });
+    await waitFor(() => online(st) && f.dataSock, 20000, 'V0ARA online');
+    await sleep(800);
+    const answers = [];
+    const post = async (p, body, headers) => { const r = await api(st, p, body, headers); answers.push(`${p} ${r.status} ${r.txt}`); };
+    for (const outgoing of [false, true]) {
+      await linkUp(st, f, { outgoing });
+      const incoming = fileFrame(outgoing ? 'in2.txt' : 'in1.txt', FILE_DATA);
+      for (const chunk of [
+        '4 test', '4 copy', '4 10-4', frame('73 for now'), `${frame('599 here')}${frame('see you')}`,
+        '20 hello', ', how copy now?', `${frame('test')}1`, '0 73 for now',
+        frame(HELLO), frame('\x01SNR 12.0'), EMOJI.subarray(0, EMOJI_CUT), EMOJI.subarray(EMOJI_CUT), frame(LONG),
+        join(frame('file coming'), incoming.subarray(0, 1)), incoming.subarray(1), 'bye for now\r',
+      ]) {
+        f.sendData(bytes(chunk));
+        await sleep(200);
+      }
+      await post('/api/send', { text: '73 for now' });
+      await post('/api/cq');
+      await post('/api/broadcast', { text: `599 here\n${LONG} and more` });
+      await sleep(200);
+      await post('/api/sendfile', Buffer.from('our file\n'), { 'X-Filename': outgoing ? 'out2.txt' : 'out1.txt' });
+      f.say('BUFFER 20');
+      await sleep(200);
+      f.say('BUFFER 0');
+      await sleep(400);
+      linkDown(f);
+      await waitFor(() => idle(st), 5000, 'idle');
+    }
+    await sleep(300);
+    const rec = {
+      cmd: f.lines.map((x) => x.l),
+      data: Buffer.concat(f.data).toString('hex'),
+      log: st.logs.map((l) => `${l.kind}: ${l.text.split(st.files).join('<files>')}`).filter((l) => !/KISS/.test(l)),
+      answers,
+    };
+    await stopOrtoo(st);
+    f.kick();
+    await sleep(400);
+    return rec;
+  };
+  try {
+    const before = await runOnce(path.join(base, 'server.js'));
+    const now = await runOnce(SERVER_JS);
+    check(before.log.filter((l) => l.startsWith('rx: ')).length >= 20 && before.data.length > 0, 'the reference run carried the traffic');
+    for (const k of ['cmd', 'data', 'log', 'answers']) {
+      const same = JSON.stringify(before[k]) === JSON.stringify(now[k]);
+      check(same, `${k}: ${same ? `identical (${before[k].length})` : `differ\n      before: ${JSON.stringify(before[k])}\n      now:    ${JSON.stringify(now[k])}`}`);
+    }
+  } finally {
+    f.stop();
+  }
+}
+
+async function main() {
+  out(`workdir ${workdir}`);
+  let fatal = null;
+  try {
+    await runModem('VardeFM', (p) => fakeVarde(p, { goBox: false }), 7850, 3391);
+    await runModem('VARA FM', fakeVara, 7860, 3392);
+    if (wanted('vara-same')) await result('vara-same', `well-formed traffic both ways: as at ${BASELINE_REV}`, 'VARA FM', varaSame);
+  } catch (err) {
+    fatal = err;
+  }
+  for (const st of [...stations]) await stopOrtoo(st);
+  console.log('');
+  for (const r of results) {
+    console.log(`${r.ok ? 'PASS' : 'FAIL'}  ${r.name.padEnd(20)} [${r.modem}] ${r.title}  (${r.secs} s)`);
+    for (const what of r.fails) console.log(`        FAIL ${what}`);
+  }
+  if (fatal) console.log(`ERROR ${fatal.stack}`);
+  const passed = results.filter((r) => r.ok).length;
+  const allPass = !fatal && results.length > 0 && passed === results.length;
+  console.log(`\n${passed} passed, ${results.length - passed} failed (of ${results.length})${allPass ? ' - ALL PASS' : ''}`);
+  console.log(`logs: ${workdir}`);
+  process.exit(allPass ? 0 : 1);
+}
+
+main();

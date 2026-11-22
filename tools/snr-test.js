@@ -606,7 +606,7 @@ scenario('non-ortoo', 'a non-Ortoo peer: one hello when we call it, nothing more
     l0 = N3LO.logs.length;
     peer.cmd.write('CONNECT K1NON N3LO\r');
     await waitFor(() => N3LO.state.session === 'connected' && N3LO.state.peer === 'K1NON', 10000, 'K1NON\'s call to N3LO');
-    peer.dat.write('9 hi N3LO!');
+    peer.dat.write('8 hi N3LO!');
     await api(N3LO, 'POST', '/api/send', { text: 'hello K1NON' });
     await sleep(12000); // past a report interval
     const got2 = Buffer.concat(peer.data).toString('latin1');
