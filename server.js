@@ -408,6 +408,8 @@ let reconnectTimer = null;
 let cmdBuf = '';
 let dataBuf = Buffer.alloc(0);
 let rxFile = null; // { name, size, got, chunks }
+let held = null;   // dataBuf starts with a "<n>#" that may be a file or text (fileVerdict): { timer }
+const receivingFile = () => !!rxFile || !!held; // held holds whatever a file being received holds
 let txFile = null; // { name, size, sawBuffer, fallback }
 
 let lastCmd = '';
@@ -558,6 +560,7 @@ function teardownVara() {
   if (cmdSock) { cmdSock.removeAllListeners(); cmdSock.on('error', () => {}); cmdSock.destroy(); cmdSock = null; }
   if (dataSock) { dataSock.removeAllListeners(); dataSock.on('error', () => {}); dataSock.destroy(); dataSock = null; }
   cmdBuf = '';
+  settleHeld();
   dataBuf = Buffer.alloc(0);
   abortTransfers('VARA link closed');
 }
@@ -1071,6 +1074,7 @@ function onConnected(tokens) {
   ownTxPending = false;
 
   // Fresh link: drop anything left over from a previous one.
+  settleHeld();
   dataBuf = Buffer.alloc(0);
   pendingFwd = null;
   abortTransfers('new link', { sendNack: false });
@@ -1115,7 +1119,8 @@ function onConnected(tokens) {
 }
 
 // Incoming data, in order of preference:
-//   "<length>#<deflate>"      file (VARA Chat format): exactly <length> bytes
+//   "<length>#<deflate>"      file (VARA Chat format): exactly <length> bytes,
+//                             if it is one (below)
 //   "<count> <text>"          text message: exactly <count> chars, prefix stripped,
 //                             if the count fits (below)
 //   anything else             plain text, split on CR / LF / CR LF
@@ -1134,13 +1139,26 @@ function onConnected(tokens) {
 //      comes before it is plain text (controlStart).
 //   6. Count not reached: wait FRAMED_WAIT_MS, then show the text with its
 //      number (flushPartial): it can't be told from a plain line.
+//
+// And a plain line can look like a file header ("73# de W1AW"), so after
+// "<n>#" (fileVerdict), except right after a FWD, where it is always a file:
+//   1. The bytes inflate to a name and "#": a file.
+//   2. A byte that isn't text before any line break (or control frame): a file,
+//      so a corrupt one still gets its NACK. (Latin-1 text counts as not text.)
+//   3. They can't be "name#..." (or n is out of range) and are text: plain text.
+//   4. Text so far that could be either: held, with no row and no timeout, until
+//      1-3 decide. At the link's end: text if it has a line break and all of
+//      it is text, else an incomplete file (settleHeld).
 const PARTIAL_FLUSH_MS = 1000;        // unframed text with no line ending
 const FRAMED_WAIT_MS = 5000;          // "<count> " message whose text hasn't all arrived
 let partialTimer = null;
+const MIN_FILE_BYTES = 4;      // no shorter DEFLATE stream holds "<name>#"
+const FILE_HEAD_MAX = 4096;    // payload bytes looked at for the name
+const HELD_NOTE_MS = 30000;    // held with no new data: one debug line
 
 function flushPartial() {
   partialTimer = null;
-  if (rxFile || !dataBuf.length) return;
+  if (receivingFile() || !dataBuf.length) return;
   if (pendingFwd) dropFwd('what came after it was incomplete');
   const text = dataBuf.toString('utf8');
   dataBuf = Buffer.alloc(0);
@@ -1177,6 +1195,78 @@ function controlStart(buf) {
   return -1;
 }
 
+// Text: UTF-8 with no control characters but tab, CR and LF. cut: more may follow.
+function isText(buf, { cut = false } = {}) {
+  if (buf.some((b) => (b < 0x20 && b !== 9 && b !== 10 && b !== 13) || b === 0x7f)) return false;
+  try { new TextDecoder('utf-8', { fatal: true }).decode(buf, { stream: cut }); } catch { return false; }
+  return true;
+}
+
+// Can the first bytes of a <size>-byte payload be "<name>#..." deflated?
+// true: they are. false: they can't be. null: too few to tell.
+function fileNameStart(p, size) {
+  if (!p.length) return null;
+  let r;
+  try {
+    r = zlib.inflateRawSync(p, { finishFlush: zlib.constants.Z_SYNC_FLUSH, info: true });
+  } catch {
+    return false;
+  }
+  const sep = r.buffer.indexOf(0x23);
+  const name = r.buffer.subarray(0, sep === -1 ? r.buffer.length : sep);
+  if (sep === 0 || name.some((b) => b < 0x20)) return false;
+  if (sep > 0) return true;
+  const ended = r.engine.bytesWritten < p.length || p.length >= Math.min(size, FILE_HEAD_MAX);
+  return ended ? false : null;
+}
+
+// What a "<size>#" followed by `rest` is (rules 1-4): 'file', 'plain' or 'held'.
+function fileVerdict(rest, size) {
+  const possible = size >= MIN_FILE_BYTES && size <= MAX_RECV_FILE;
+  const p = rest.subarray(0, possible ? Math.min(size, FILE_HEAD_MAX) : FILE_HEAD_MAX);
+  const named = possible ? fileNameStart(p, size) : false;
+  if (named) return 'file';
+  const ends = [firstLineBreak(p), controlStart(rest.subarray(0, p.length + 8))].filter((i) => i !== -1 && i <= p.length);
+  const line = ends.length ? p.subarray(0, Math.min(...ends)) : p;
+  if (!isText(line, { cut: !ends.length })) return 'file';
+  return named === null ? 'held' : 'plain';
+}
+
+function holdData() {
+  afterFileTouch();
+  held = {
+    timer: setTimeout(() => {
+      debug(`held 30 s with no new data, could be the start of a file (nothing decided): ${JSON.stringify(dataBuf.toString('utf8'))}`);
+    }, HELD_NOTE_MS),
+  };
+}
+
+function releaseHeld() {
+  if (!held) return;
+  clearTimeout(held.timer);
+  held = null;
+}
+
+// The link is ending with data held: lines of text if there is a whole line and
+// all of it is text. Else the start of a file, which the caller then reports as
+// incomplete: with no line break it can't be told from a file cut short.
+function settleHeld() {
+  if (!held) return;
+  releaseHeld();
+  const buf = dataBuf;
+  dataBuf = Buffer.alloc(0);
+  if (firstLineBreak(buf) !== -1 && isText(buf)) {
+    debug('held data at the link\'s end is all text; showing it');
+    for (const line of buf.toString('utf8').split(/\r\n|\r|\n/)) if (line.trim()) linkChatIn(line);
+    return;
+  }
+  const m = FILE_PREFIX_RE.exec(buf.subarray(0, 12).toString('latin1'));
+  startRxFile(Number(m[1]));
+  const payload = buf.subarray(m[0].length);
+  rxFile.chunks.push(payload);
+  rxFile.got = payload.length;
+}
+
 // A chat line received on the link.
 function linkChatIn(text) {
   afterFileTouch();
@@ -1204,7 +1294,7 @@ function startDrain() {
   drain.quietTimer = setTimeout(() => finishDrain('quiet'), DRAIN_QUIET_MS);
   drain.maxTimer = setTimeout(() => finishDrain('time limit'), DRAIN_MAX_MS);
   debug(`DISCONNECTED: draining data port (peer=${drain.peer || 'none'}, `
-    + `${rxFile ? `file in progress ${rxFile.got} of ${rxFile.size} bytes` : 'no file in progress'}, `
+    + `${rxFile ? `file in progress ${rxFile.got} of ${rxFile.size} bytes` : held ? 'data held (text or a file)' : 'no file in progress'}, `
     + `${dataBuf.length} bytes buffered)`);
   // Keep the peer; 'disconnecting' stops sends and auto-disconnect meanwhile.
   setState({ session: state.session === 'idle' ? 'idle' : 'disconnecting', buffer: 0 });
@@ -1219,6 +1309,7 @@ function finishDrain(why) {
   debug(`drain finished (${why}) after ${Date.now() - d.startedAt} ms: ${d.bytes} bytes received during drain`
     + `${rxFile ? `; file still incomplete (${rxFile.got} of ${rxFile.size} bytes)` : ''}`);
 
+  settleHeld();
   if (rxFile) {
     const f = rxFile;
     rxFile = null;
@@ -1265,6 +1356,7 @@ function onDataData(chunk) {
   }
   if (!rxFile) debugData('<', chunk);
   clearTimeout(partialTimer);
+  releaseHeld(); // looked at again, with the new bytes
   dataBuf = dataBuf.length ? Buffer.concat([dataBuf, chunk]) : chunk;
   let numbered = false; // what is left is plain text that starts with a number
 
@@ -1284,17 +1376,25 @@ function onDataData(chunk) {
     // Before any of it is handled: the NACK must go ahead of any ACK of what follows.
     if (pendingFwd && !mayFollowFwd(dataBuf, head)) dropFwd('something else came right after it');
 
-    // "<length>#": a file — the next <length> bytes are its DEFLATE payload.
+    let textFrom = 0; // a plain line starting with a number: where its text does
+
+    // "<length>#", if a file: the next <length> bytes are its DEFLATE payload.
     const fm = FILE_PREFIX_RE.exec(head);
     if (fm) {
       const len = Number(fm[1]);
-      dataBuf = dataBuf.subarray(fm[0].length);
-      if (len > MAX_RECV_FILE) {
-        addLog('sys', `Incoming file too large (${fmtBytes(len)}); ignored`);
+      const rest = dataBuf.subarray(fm[0].length);
+      const what = pendingFwd ? 'file' : fileVerdict(rest, len); // right after a FWD: no guessing
+      if (what === 'held') { holdData(); break; }
+      if (what === 'file') {
+        dataBuf = rest;
+        if (len > MAX_RECV_FILE) {
+          addLog('sys', `Incoming file too large (${fmtBytes(len)}); ignored`);
+          continue;
+        }
+        startRxFile(len);
         continue;
       }
-      startRxFile(len);
-      continue;
+      textFrom = fm[0].length;
     }
 
     // "<count> <text>", where the count fits: take exactly <count> characters, strip the prefix.
@@ -1310,13 +1410,16 @@ function onDataData(chunk) {
         if (text.trim()) linkChatIn(text);
         continue;
       }
+      textFrom = start;
+    }
+    if (textFrom) {
       // Plain text, number and all: up to a control frame, else on as any plain line.
       numbered = true;
       const brk = firstLineBreak(dataBuf);
-      const ctl = controlStart(brk === -1 ? dataBuf.subarray(start) : dataBuf.subarray(start, brk));
+      const ctl = controlStart(dataBuf.subarray(textFrom, brk === -1 ? dataBuf.length : brk));
       if (ctl !== -1) {
-        linkChatIn(dataBuf.subarray(0, start + ctl).toString('utf8'));
-        dataBuf = dataBuf.subarray(start + ctl);
+        linkChatIn(dataBuf.subarray(0, textFrom + ctl).toString('utf8'));
+        dataBuf = dataBuf.subarray(textFrom + ctl);
         continue;
       }
     }
@@ -1339,7 +1442,7 @@ function onDataData(chunk) {
     if (line.trim()) linkChatIn(line);
   }
 
-  if (dataBuf.length && !rxFile) {
+  if (dataBuf.length && !receivingFile()) {
     const framed = !numbered && /^\d{1,9}( |$)/.test(dataBuf.subarray(0, 12).toString('latin1'));
     partialTimer = setTimeout(flushPartial, framed ? FRAMED_WAIT_MS : PARTIAL_FLUSH_MS);
   }
@@ -2112,7 +2215,7 @@ function snrHoldDisconnect(retry) {
 
 function snrBusy({ ignoreBuffer = false } = {}) {
   if (txFile) return 'a file is being sent';
-  if (rxFile) return 'a file is being received';
+  if (receivingFile()) return 'a file is being received';
   if (pendingFwd) return 'a relayed file is announced';
   if (awaitingConfirm.length) return 'a sent file awaits its ACK';
   if (state.buffer > 0 && !ignoreBuffer) return `${state.buffer} bytes waiting in the modem`;
@@ -2350,7 +2453,7 @@ let stopping = null; // { peer, phase: 'disconnect'|'sn'|'busy', why, noReply, t
 // Something still to go over the air, or coming in: DISCONNECT would send
 // (or wait for) it first. A file only waiting for its ACK doesn't count.
 const stopOursQueued = () => state.buffer > 0 || !!txFile;
-const stopDataQueued = () => stopOursQueued() || !!rxFile;
+const stopDataQueued = () => stopOursQueued() || receivingFile();
 
 // BUSY of our own transmission (a radio that feeds its keying back, as the
 // Go Box: BUSY ON ~185 ms before our PTT ON, OFF just after PTT OFF, and a
@@ -2463,7 +2566,7 @@ function gentleStop() {
     return;
   }
   if (stopDataQueued()) {
-    const what = [state.buffer > 0 && `buffer ${state.buffer}`, txFile && 'sending a file', rxFile && 'receiving a file'].filter(Boolean).join(', ');
+    const what = [state.buffer > 0 && `buffer ${state.buffer}`, txFile && 'sending a file', rxFile && 'receiving a file', held && 'held data, maybe a file'].filter(Boolean).join(', ');
     stopping = { peer, phase: 'sn', why: `data queued (${what})`, noReply: false, timer: null, startedAt: Date.now() };
     debug(`Stop (${stopping.why}): ABORT on the next SN line (the ACK slot), at most ${STOP_SN_WAIT_MS} ms`);
     setState({ session: 'disconnecting' });
@@ -2942,7 +3045,7 @@ function pumpRelay() {
   const due = (i) => i.status === 'queued' && (i.nextAt || 0) <= now;
   if (state.session === 'connected') {
     // A link with the next hop is up (ours or theirs): use it.
-    if (txFile || awaitingConfirm.length || rxFile) return;
+    if (txFile || awaitingConfirm.length || receivingFile()) return;
     const item = relay.items().find((i) => due(i) && sameCall(i.nextHop, state.peer));
     if (item) startRelaySend(item);
     return;
@@ -3107,7 +3210,7 @@ function relayHangUp() {
   clearTimeout(hangUpTimer);
   if (!relayLinkOurs || state.session !== 'connected' || !sameCall(state.peer, relayLinkOurs)) return;
   const quietFor = Date.now() - lastDataInAt;
-  if (relayJob || txFile || awaitingConfirm.length || rxFile || quietFor < HANGUP_QUIET_MS) {
+  if (relayJob || txFile || awaitingConfirm.length || receivingFile() || quietFor < HANGUP_QUIET_MS) {
     hangUpTimer = setTimeout(relayHangUp, Math.max(250, HANGUP_QUIET_MS - quietFor));
     return;
   }

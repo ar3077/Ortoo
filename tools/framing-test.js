@@ -39,7 +39,7 @@
 //   H4. Text so far that could still be either: held, with no row or log line,
 //       until H1-H3 decide. No timeout (one debug line after 30 s with no new
 //       data); it holds what a file being received holds. At the link's end:
-//       text if everything held is text, else incomplete.
+//       text if it has a line break and all of it is text, else incomplete.
 //
 // Every case runs on a fake VardeFM (7850, HTTP 3391) and a fake VARA FM (7860,
 // HTTP 3392), each on a link of its own with the peer (K1PER) calling. Then
@@ -396,11 +396,14 @@ hashTest('noend-hello-same', 'T3 no line end, a hello in the same chunk',
 hashTest('bare-hello', 'T3 "73#" and a hello, no line end between',
   [`73#${frame(HELLO)}`], { chat: ['73#'], ...HELLO_IN });
 
-// T4, decision 3: at the link's end, text only if everything held is text.
+// T4, decision 3: at the link's end, text only for a whole line, and only if
+// everything held is text.
 for (const [id, text, lines] of [
-  ['cr', '73#\r', ['73#']], ['crlf', '73#\r\n', ['73#']], ['none', '73#', ['73#']], ['short', '12# ok\r', ['12# ok']],
-  ['more', '73#\rok', ['73#', 'ok']], ['two', '5#\r73#\r', ['5#', '73#']],
+  ['cr', '73#\r', ['73#']], ['crlf', '73#\r\n', ['73#']], ['short', '12# ok\r', ['12# ok']],
+  ['more', '73#\rok', ['73#', 'ok']], ['two', '99#\r73#\r', ['99#', '73#']],
 ]) hashTest(`end-${id}`, `T4 ${JSON.stringify(text)}, then the link's end: shown as text`, [text, heldFor(1500), END], { chat: lines });
+hashTest('end-none', 'T4 "73#" with no line end, then the link\'s end: incomplete, as a cut file is',
+  ['73#', heldFor(1500), END], INCOMPLETE);
 hashTest('end-drain', 'T4 "73#" + CR arriving after DISCONNECTED: shown as text', [DOWN, 100, '73#\r', END], { chat: ['73#'] });
 hashTest('end-decided', 'T4 "73#" + CR, decided by a chat frame during the drain',
   ['73#\r', 300, DOWN, 100, '4 test', END], { chat: ['73#', 'test'] });
@@ -478,7 +481,7 @@ hashTest('cut', 'T10 a frame cut by the link\'s end: incomplete',
   [AFTER.subarray(0, AFTER.indexOf('#') + 4), 1500, END], INCOMPLETE);
 hashTest('cut-held', 'T10 a held frame cut with binary after its line break: incomplete',
   [HELD.subarray(0, HELD_AT + 4), 1500, END], INCOMPLETE);
-hashTest('cut-all-text', 'decision 3: a held frame cut while all of it is text: shown as text',
+hashTest('cut-all-text', 'decision 3: a held frame cut after a line break, all of it text: shown as text',
   [HELD.subarray(0, HELD_AT + 2), 1500, END], { chat: [`${HELD.length - HELD_AT}#S`] });
 
 // Decision 1: no timeout, one debug line after 30 s with no new data.
