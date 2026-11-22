@@ -33,6 +33,10 @@
 // 2. VARA FM (a fake VARA FM command port on 8790; Ortoo on HTTP 3203):
 //    Send File has no To / Recent (it sends on the link), Heard rows have no
 //    "Send file…", and a row click still fills Connect, Via included.
+// 3. "Disconnect after my file is delivered" (Chat Setup; the checkbox's
+//    tooltip and Help → Send File): an Ortoo with no modem (8795, HTTP 3207)
+//    that then gets a fake VARA FM, none, a fake VardeFM and none again, the
+//    page left open: the connected modem's sentence, both with no modem.
 //
 // Scratch ports only (CDP 9211); your settings.json is never touched.
 
@@ -122,7 +126,7 @@ const api = async (st, method, p, body) => {
 const online = async (st) => { const r = await api(st, 'GET', '/api/state'); return r.json && r.json.state.vara === 'online' && r.json.state.modem; };
 
 // A fake VARA FM: VERSION answer, OK to everything else; data port idle.
-function fakeVara(port) {
+function fakeVara(port, version = 'VARA FM v4.4.0') {
   const socks = [];
   const cmd = net.createServer((s) => {
     socks.push(s);
@@ -133,7 +137,7 @@ function fakeVara(port) {
       while ((i = buf.indexOf('\r')) !== -1) {
         const line = buf.slice(0, i).trim();
         buf = buf.slice(i + 1);
-        if (line) s.write(line === 'VERSION' ? 'VERSION VARA FM v4.4.0\r' : 'OK\r');
+        if (line) s.write(line === 'VERSION' ? `VERSION ${version}\r` : 'OK\r');
       }
     });
     s.on('error', () => {});
@@ -154,6 +158,7 @@ const LNK = { call: 'K7LNK', port: 8750, http: 3205, extra: { recentSendTo: [{ t
 const PEER = { call: 'N3LO-5', port: 8760, http: 3206 };
 const DIGI = { call: 'N3LO-7', port: 9200 }; // digipeaters: mock-net only, no Ortoo
 const DIGI2 = { call: 'W7DIG', port: 9204 };
+const SWITCH = { call: 'K7SET', port: 8795, http: 3207 }; // its modem comes and goes (afterfile-*)
 
 // --------------------------------------------------- Send File while linked --
 // Like waitFor, but false on a timeout, so every check reports for itself.
@@ -203,7 +208,30 @@ const pageLinked = (call) => waitFor(() => evalIn(`state.session === 'connected'
 const linkedElse = (peer, to) => `You're linked with ${peer}. To relay to ${to}, make ${peer} Via 1, or disconnect first.`;
 const overLink = (how) => `Sent over the current link (${how}).`;
 
-let mock; let vara; let edge;
+
+// ------------------------------------ "Disconnect after my file is delivered" --
+const AF_LABEL = 'Disconnect after my file is delivered';
+const AF_VARDE = 'After the other station confirms your file, and no chat or file has been sent or received for 10 s.';
+const AF_VARA = "VARA FM can't confirm delivery: disconnects right after a file is sent or received.";
+const afText = () => evalIn(`(() => {
+  const box = document.querySelector('#form-settings [name="autoDisconnectAfterFile"]');
+  const dd = [...document.querySelectorAll('#dlg-help dt')].find((d) => d.textContent === 'Send File').nextElementSibling;
+  const squash = (s) => s.replace(/\\s+/g, ' ').trim();
+  return { label: squash(box.closest('label').textContent), tip: box.closest('label').title, help: squash(dd.textContent) };
+})()`);
+// want: the sentence(s) shown; never: what must not be there with them.
+async function checkAfText(when, want, never = []) {
+  const tipOk = await settles(async () => (await afText()).tip === want);
+  check(tipOk, `${when}, tooltip: "${(await afText()).tip}" (wanted "${want}")`);
+  const helpOk = await settles(async () => {
+    const { help } = await afText();
+    return help.includes(want) && never.every((n) => !help.includes(n));
+  });
+  check(helpOk, `${when}, Help → Send File ${helpOk ? 'has only that' : `without exactly that: "…${(await afText()).help.slice(-150)}"`}`);
+}
+const pageModem = (name) => waitFor(() => evalIn(name ? `state.vara === 'online' && state.modem && state.modem.name === '${name}'` : "state.vara !== 'online'"), 20000, `the page to show ${name || 'no modem'}`);
+
+let mock; let vara; let edge; let switched;
 
 (async () => {
   out(`workdir ${workdir}`);
@@ -220,7 +248,7 @@ let mock; let vara; let edge;
     const calls = [];
     mock.events.on('call', (c) => calls.push(c));
     vara = fakeVara(VARA.port);
-    for (const st of [N3LO, W6ABC, W6DEF, LNK, PEER, VARA]) startOrtoo(st);
+    for (const st of [N3LO, W6ABC, W6DEF, LNK, PEER, VARA, SWITCH]) startOrtoo(st);
     edge = launchEdge({ cdp: CDP, profile: path.join(workdir, 'edge') });
     await waitFor(async () => {
       const p = (await (await fetch(`http://127.0.0.1:${CDP}/json/list`)).json()).find((t) => t.type === 'page');
@@ -581,6 +609,41 @@ let mock; let vara; let edge;
         `row click: Connect with K1VAR via ${await $v('#via1')} (open: ${JSON.stringify(await openDialogs())})`);
       await closeDialogs();
     });
+
+    await send('Page.navigate', { url: `http://127.0.0.1:${SWITCH.http}/` });
+    await waitFor(() => evalIn(`location.port === '${SWITCH.http}' && typeof openChatSetup === 'function' && !!settings && settings.callsign === '${SWITCH.call}'`), 20000, 'the page with no modem');
+    await evalIn('openChatSetup()'); // open throughout: the text follows the modem
+
+    await scenario('afterfile-label', 'Chat Setup: the checkbox\'s label', async () => {
+      const { label } = await afText();
+      check(label === AF_LABEL, `label: "${label}"`);
+    });
+
+    await scenario('afterfile-none', 'no modem: both sentences', async () => {
+      await pageModem(null);
+      await checkAfText('no modem', `VardeFM: ${AF_VARDE} ${AF_VARA}`);
+    });
+
+    await scenario('afterfile-vara', 'VARA FM connects: only its sentence', async () => {
+      switched = fakeVara(SWITCH.port);
+      await pageModem('VARA FM');
+      await checkAfText('VARA FM', AF_VARA, [AF_VARDE]);
+    });
+
+    await scenario('afterfile-vardefm', 'VARA FM drops (both), VardeFM connects: only its sentence', async () => {
+      switched.stop();
+      switched = null;
+      await pageModem(null);
+      await checkAfText('VARA FM gone', `VardeFM: ${AF_VARDE} ${AF_VARA}`);
+      switched = fakeVara(SWITCH.port, 'VardeFM 0.3.2');
+      await pageModem('VardeFM');
+      await checkAfText('VardeFM', AF_VARDE, [AF_VARA, `VardeFM: ${AF_VARDE}`]);
+      switched.stop();
+      switched = null;
+      await pageModem(null);
+      await checkAfText('VardeFM gone', `VardeFM: ${AF_VARDE} ${AF_VARA}`);
+      await closeDialogs();
+    });
   } catch (err) {
     out(`FAIL setup: ${err.message}`);
     results.push({ name: 'setup', title: err.message, ok: false });
@@ -590,6 +653,7 @@ let mock; let vara; let edge;
   if (edge) await edge.close();
   for (const st of procs) if (st.proc) st.proc.kill();
   if (vara) vara.stop();
+  if (switched) switched.stop();
   if (mock) mock.stop();
   await sleep(500);
   console.log('');

@@ -26,6 +26,11 @@ const SERVER = path.join(TOOLS, '..', 'server.js');
 // Test servers' KISS port: nothing listens there. Never the default 8100, where
 // the real modem's KISS port may be (a test server could transmit through it).
 const DEAD_KISS_PORT = 8399;
+// "Disconnect after my file is delivered": a short quiet time (10 s otherwise).
+const QUIET_MS = 2000;
+const STAYS_MS = QUIET_MS + 5000; // past it, plus the up to 3 s wait for stationB's first S/N report
+const AFTER_FILE = /^\*\*\* File delivered; disconnecting \(Settings: disconnect after file\)$/;
+const AUTO_DISC = /File delivered; disconnecting|Disconnecting automatically/; // that line or the old one
 const argv = process.argv.slice(2);
 const wdArg = argv.indexOf('--workdir');
 const DIR = wdArg !== -1 ? path.resolve(argv.splice(wdArg, 2)[1]) : fs.mkdtempSync(path.join(os.tmpdir(), 'ortoo-acknack-'));
@@ -73,7 +78,7 @@ class Run {
     Object.assign(settings, opts.extraSettings || {});
     fs.writeFileSync(path.join(sdir, 'settings.json'), JSON.stringify(settings, null, 2));
     if (opts.seed) opts.seed(sdir);
-    this.spawn(who, [SERVER], { ORTOO_SETTINGS: path.join(sdir, 'settings.json') });
+    this.spawn(who, [SERVER], { ORTOO_SETTINGS: path.join(sdir, 'settings.json'), ORTOO_AFTER_FILE_QUIET_MS: String(QUIET_MS) });
     this.watch(who, httpPort);
     return { who, httpPort, debugLog: path.join(sdir, 'ortoo-debug.log') };
   }
@@ -319,11 +324,11 @@ const scenarios = {
     r.spawn('PAIR', [path.join(HELPERS, 'mock-pair.js')]); await sleep(300);
     const a = r.ortoo('A', 'N0AAA', 8330, 3030, { autoDisc: true }); r.stationB(['/ack on']);
     await r.connect(a, 'N0BBB'); await r.sendFile(a, f);
-    await r.waitFor('A', /Disconnected from/, 8000);
+    await r.waitFor('A', /Disconnected from/, 12000);
     r.check(r.has('B', new RegExp(`FILE < alpha.txt: .* crc32 ${crcOf(f)}`)), `B decoded alpha.txt with crc ${crcOf(f)}`);
     r.check(r.has('B', /ACK  > ACK [0-9a-f]{8} \d+ alpha.txt/), 'B replied \\x01ACK');
     r.check(r.has('A', /^\*\*\* ✓ Delivered: alpha\.txt, confirmed by N0BBB at \d\d:\d\d$/), 'A: ✓ Delivered line');
-    r.check(r.has('A', /Disconnecting automatically/), 'A auto-disconnected after the ACK');
+    r.check(r.has('A', AFTER_FILE), 'A: "File delivered; disconnecting" after the ACK');
     r.check(!r.lines.some((x) => x.who === 'A' && /^RX/.test(x.text)), 'A shows no control text as chat');
   },
   async 'send-nack'(r) {
@@ -331,18 +336,18 @@ const scenarios = {
     r.spawn('PAIR', [path.join(HELPERS, 'mock-pair.js')]); await sleep(300);
     const a = r.ortoo('A', 'N0AAA', 8330, 3030, { autoDisc: true }); r.stationB(['/ack nack']);
     await r.connect(a, 'N0BBB'); await r.sendFile(a, f);
-    await r.waitFor('A', /rejected/, 8000); await sleep(3000);
+    await r.waitFor('A', /rejected/, 8000); await sleep(STAYS_MS);
     r.check(r.has('A', /^\*\*\* ✗ bravo\.txt rejected by N0BBB: DECODE ERROR$/), 'A: ✗ rejected: DECODE ERROR');
-    r.check(!r.has('A', /Disconnecting automatically/) && (await r.state(a)).session === 'connected', 'A stays connected despite auto-disconnect on');
+    r.check(!r.has('A', AUTO_DISC) && (await r.state(a)).session === 'connected', 'A stays connected despite auto-disconnect on');
   },
   async 'send-mismatch'(r) {
     const f = makeFile('charlie.txt', 4, 3);
     r.spawn('PAIR', [path.join(HELPERS, 'mock-pair.js'), '--mangle-ack']); await sleep(300);
     const a = r.ortoo('A', 'N0AAA', 8330, 3030, { autoDisc: true }); r.stationB(['/ack on']);
     await r.connect(a, 'N0BBB'); await r.sendFile(a, f);
-    await r.waitFor('A', /checksum mismatch/, 8000); await sleep(3000);
+    await r.waitFor('A', /checksum mismatch/, 8000); await sleep(STAYS_MS);
     r.check(r.has('A', /^\*\*\* ✗ charlie\.txt: N0BBB received a different file \(checksum mismatch\)$/), 'A: ✗ checksum mismatch');
-    r.check((await r.state(a)).session === 'connected', 'A stays connected');
+    r.check(!r.has('A', AUTO_DISC) && (await r.state(a)).session === 'connected', 'A stays connected');
   },
   async 'send-timeout'(r) {
     const f = makeFile('delta.txt', 4, 4);
@@ -351,10 +356,10 @@ const scenarios = {
     await r.connect(a, 'N0BBB'); await r.sendFile(a, f);
     const sent = await r.waitFor('A', /delta\.txt sent .*waiting for confirmation/, 8000);
     const to = await r.waitFor('A', /no confirmation from/, 40000);
-    await r.waitFor('A', /Disconnected from/, 5000);
+    await sleep(STAYS_MS);
     r.check(/^\*\*\* \? delta\.txt: no confirmation from N0BBB$/.test(to.text), 'A: ? no confirmation from N0BBB');
     r.check(Math.abs(to.t - sent.t - 30000) < 1000, `timeout after ${((to.t - sent.t) / 1000).toFixed(1)} s (expected 30)`);
-    r.check(r.has('A', /Disconnecting automatically/), 'A auto-disconnected after the timeout');
+    r.check(!r.has('A', AUTO_DISC) && (await r.state(a)).session === 'connected', 'A stays connected after the timeout (not delivered)');
   },
   async 'send-linklost'(r) {
     const f = makeFile('echo.txt', 4, 5);
@@ -376,7 +381,7 @@ const scenarios = {
     const L = (re) => r.lines.findIndex((x) => x.who === 'A' && re.test(x.text));
     r.check(L(/fox2\.txt sent/) < L(/Delivered: fox1/), 'fox2 was sent while fox1 still awaited confirmation');
     r.check(L(/Delivered: fox1/) !== -1 && L(/Delivered: fox2/) !== -1, 'both ✓ Delivered');
-    r.check(L(/Disconnecting automatically/) > L(/Delivered: fox2/), 'auto-disconnect only after the last confirmation');
+    r.check(L(AFTER_FILE) > L(/Delivered: fox2/), '"File delivered; disconnecting", only after the last confirmation');
   },
   async 'send-ack-before-buffer0'(r) {
     const f = makeFile('golf.txt', 4, 8);
@@ -438,10 +443,10 @@ const scenarios = {
     const a = r.ortoo('A', 'N0AAA', 8330, 3030, { autoDisc: true }); r.stationB();
     await r.connect(a, 'N0BBB'); r.sbCmd(`/send ${f}`);
     const rx = await r.waitFor('A', /Received file hotel\.txt/, 8000);
-    const disc = await r.waitFor('A', /Disconnecting automatically/, 20000);
+    await sleep(17500); // past the 15 s fallback a receiver used to have
     r.check(/^\*\*\* Received file hotel\.txt \([\d.]+ K?B\) from N0BBB, saved to .*, confirmation sent$/.test(rx.text), 'A: Received file … from N0BBB, confirmation sent');
     r.check(r.has('B', new RegExp(`ACK  < ACK ${crcOf(f)} ${fs.statSync(f).size} hotel\\.txt`)), `B got \\x01ACK with crc ${crcOf(f)} and size ${fs.statSync(f).size}`);
-    r.check(Math.abs(disc.t - rx.t - 15000) < 1000, `A's fallback auto-disconnect ${((disc.t - rx.t) / 1000).toFixed(1)} s after its ACK (expected 15)`);
+    r.check(!r.has('A', AUTO_DISC) && (await r.state(a)).session === 'connected', 'A stays connected: a received file never starts a disconnect');
     r.check(fs.readFileSync(path.join(r.dir, 'A', 'downloads', 'hotel.txt')).equals(fs.readFileSync(f)), 'saved file identical');
   },
   async 'recv-decode-error'(r) {
@@ -471,10 +476,10 @@ const scenarios = {
     const b = r.ortoo('B', 'N0BBB', 8340, 3040, { autoDisc: true });
     await r.waitState(b, (s) => s.vara === 'online');
     await r.connect(a, 'N0BBB'); await r.sendFile(a, f);
-    await r.waitFor('B', /Disconnected from/, 10000);
+    await r.waitFor('B', /Disconnected from/, 12000);
     r.check(r.has('B', /^\*\*\* Received file kilo\.txt .* from N0AAA, saved to .*, confirmation sent$/), 'B: received, confirmation sent');
     r.check(r.has('A', /^\*\*\* ✓ Delivered: kilo\.txt, confirmed by N0BBB/), 'A: ✓ Delivered');
-    r.check(r.has('A', /Disconnecting automatically/) && !r.has('B', /Disconnecting automatically/), 'only the sender (A) disconnects');
+    r.check(r.has('A', AFTER_FILE) && !r.has('B', AUTO_DISC), 'only the sender (A) disconnects, with "File delivered; disconnecting"');
     r.check(!r.lines.some((x) => /^RX/.test(x.text)), 'no control text shown as chat on either side');
   },
 };

@@ -29,6 +29,7 @@ const { spawn } = require('child_process');
 const { startMockNet } = require('./mock-net');
 
 const SERVER_JS = path.join(__dirname, '..', 'server.js');
+const AFTER_FILE_QUIET_MS = 2000; // ORTOO_AFTER_FILE_QUIET_MS (first-quick): the 10 s would outlast the report timer
 const args = process.argv.slice(2);
 const onlyArg = args.indexOf('--only');
 const only = onlyArg !== -1 ? args[onlyArg + 1].split(',') : null;
@@ -106,7 +107,7 @@ function startOrtoo(st) {
   st.state = null;
   const outFile = fs.openSync(path.join(st.dir, 'server.out'), 'a');
   st.proc = spawn(process.execPath, [SERVER_JS], {
-    env: { ...process.env, ORTOO_SETTINGS: st.settingsPath, PORT: String(st.http) },
+    env: { ...process.env, ORTOO_SETTINGS: st.settingsPath, PORT: String(st.http), ORTOO_AFTER_FILE_QUIET_MS: String(AFTER_FILE_QUIET_MS) },
     stdio: ['ignore', outFile, outFile],
     windowsHide: true,
   });
@@ -679,7 +680,7 @@ scenario('first-quick', 'first contact, file then auto-disconnect: hello at conn
   await ensureMock();
   check(!savedSettings(W6DEF).ortooPeers.includes('W6ABC') && !savedSettings(W6ABC).ortooPeers.includes('W6DEF'), 'W6DEF and W6ABC have never met');
   let r = await api(W6DEF, 'POST', '/api/settings', { autoDisconnectAfterFile: true });
-  check(r.status === 200, 'W6DEF: disconnect automatically after a file');
+  check(r.status === 200, 'W6DEF: disconnect after my file is delivered');
   const d0 = dataLog.length;
   const m0 = mockLog.length;
   const l0 = [W6DEF.logs.length, W6ABC.logs.length];
@@ -700,8 +701,10 @@ scenario('first-quick', 'first contact, file then auto-disconnect: hello at conn
   const fileAt = dataLog.slice(d0).find((d) => d.from === 'W6DEF' && /\d+#/.test(d.text));
   check(ack && defHello && fileAt && defHello.at <= fileAt.at && defHello.at - upAt < 1000, `W6DEF (the caller): hello at connect, before the file (+${defHello ? defHello.at - upAt : '?'} ms)`);
   check(abcHello && abcSnr && abcHello.at >= defHello.at && abcSnr.at - ack.at < 300, `W6ABC: hello after W6DEF's, SNR by its ACK at the latest (${abcSnr ? abcSnr.at - ack.at : '?'} ms from the ACK)`);
-  check(defSnr && disc && defSnr.at <= disc.at && disc.at >= abcSnr.at && disc.at - ack.at < 3000,
+  check(defSnr && disc && defSnr.at <= disc.at && disc.at >= abcSnr.at && disc.at - ack.at < AFTER_FILE_QUIET_MS + 2500,
     `W6DEF sent its SNR and hung up after W6ABC's report (+${disc ? disc.at - ack.at : '?'} ms after the ACK)`);
+  check(disc && ack && disc.at - ack.at >= AFTER_FILE_QUIET_MS - 100, `the quiet time first (+${disc && ack ? disc.at - ack.at : '?'} ms, wanted ${AFTER_FILE_QUIET_MS})`);
+  check(W6DEF.logs.slice(l0[0]).some((l) => l.text === 'File delivered; disconnecting (Settings: disconnect after file)'), 'W6DEF logged "File delivered; disconnecting"');
   for (const [st, i, peer] of [[W6DEF, 0, 'W6ABC'], [W6ABC, 1, 'W6DEF']]) {
     const line = st.logs.slice(l0[i]).filter((l) => /^S\/N with /.test(l.text));
     check(line.length === 1 && new RegExp(`^S/N with ${peer}: RX \\(I heard them\\) min [\\d.]+ / avg [\\d.]+ / max [\\d.]+ dB; TX \\(they heard me\\) min [\\d.]+ `).test(line[0].text),
