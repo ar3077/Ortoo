@@ -409,7 +409,9 @@ let cmdBuf = '';
 let dataBuf = Buffer.alloc(0);
 let rxFile = null; // { name, size, got, chunks }
 let held = null;   // dataBuf starts with a "<n>#" that may be a file or text (fileVerdict): { timer }
-const receivingFile = () => !!rxFile || !!held; // held holds whatever a file being received holds
+let split = null;  // lone digits that may start a header: { pieces, shown, header } (continueDigits)
+let provenOrtoo = false; // VardeFM: the peer sent a control message on this link, so it frames all it sends
+const receivingFile = () => !!rxFile || !!held || digitsUnshown(); // these hold whatever a file being received holds
 let txFile = null; // { name, size, sawBuffer, fallback }
 
 let lastCmd = '';
@@ -561,6 +563,7 @@ function teardownVara() {
   if (dataSock) { dataSock.removeAllListeners(); dataSock.on('error', () => {}); dataSock.destroy(); dataSock = null; }
   cmdBuf = '';
   settleHeld();
+  split = null;
   dataBuf = Buffer.alloc(0);
   abortTransfers('VARA link closed');
 }
@@ -1075,6 +1078,8 @@ function onConnected(tokens) {
 
   // Fresh link: drop anything left over from a previous one.
   settleHeld();
+  split = null;
+  provenOrtoo = false;
   dataBuf = Buffer.alloc(0);
   pendingFwd = null;
   abortTransfers('new link', { sendNack: false });
@@ -1149,6 +1154,15 @@ function onConnected(tokens) {
 //   4. Text so far that could be either: held, with no row and no timeout, until
 //      1-3 decide. At the link's end: text if it has a line break and all of
 //      it is text, else an incomplete file (settleHeld).
+//
+// A burst can end inside a header, and the rest come any time later. So digits
+// at the end of a chunk that can start one (headerDigits):
+//   - Right after a FWD, or from a proven Ortoo peer (VardeFM), are one: held,
+//     unshown, with no timeout. At the link's end they are text.
+//   - Else they show after FRAMED_WAIT_MS as before and stay so, but are
+//     remembered with where each chunk began, until the next data or the link's
+//     end (continueDigits). "#" next: joined, then 1-4. Digits and "#" next:
+//     joined or standing alone, whichever the end of the DEFLATE stream says.
 const PARTIAL_FLUSH_MS = 1000;        // unframed text with no line ending
 const FRAMED_WAIT_MS = 5000;          // "<count> " message whose text hasn't all arrived
 let partialTimer = null;
@@ -1158,7 +1172,8 @@ const HELD_NOTE_MS = 30000;    // held with no new data: one debug line
 
 function flushPartial() {
   partialTimer = null;
-  if (receivingFile() || !dataBuf.length) return;
+  if (rxFile || held || !dataBuf.length) return;
+  if (split) split.shown = split.pieces.join('').length; // shown, and still remembered
   if (pendingFwd) dropFwd('what came after it was incomplete');
   const text = dataBuf.toString('utf8');
   dataBuf = Buffer.alloc(0);
@@ -1180,9 +1195,13 @@ function countedText(buf, start, count) {
   const counted = buf.subarray(start, end);
   if (firstLineBreak(counted) !== -1 || controlStart(counted) !== -1) return { plain: true };
   if (n === -1) return { wait: true };
-  const next = buf.subarray(end, end + 12).toString('latin1');
-  const fits = !next || PREFIX_RE.test(next) || FILE_PREFIX_RE.test(next) || /^\d{1,9}$/.test(next);
-  return fits ? { bytes: n } : { plain: true };
+  return headerMayFollow(buf, end) ? { bytes: n } : { plain: true };
+}
+
+// Nothing, a header, or digits that may become one, at `at`.
+function headerMayFollow(buf, at) {
+  const next = buf.subarray(at, at + 12).toString('latin1');
+  return !next || PREFIX_RE.test(next) || FILE_PREFIX_RE.test(next) || /^\d{1,9}$/.test(next);
 }
 
 // Where a "<digits><space>\x01" control frame starts inside plain text, or -1.
@@ -1247,22 +1266,140 @@ function releaseHeld() {
   held = null;
 }
 
+// ------------------------------------------------------- split headers --
+
+// Can these digits start a file's header (or be all of its number)?
+function headerDigits(text) {
+  return /^[1-9]\d{0,7}$/.test(text) && Number(text) <= MAX_RECV_FILE;
+}
+
+function digitsUnshown() {
+  return !!split && split.shown < split.pieces.join('').length;
+}
+
+// dataBuf is only digits and the chunk is over.
+function keepDigits() {
+  const text = dataBuf.toString('latin1');
+  if (!headerDigits(text)) return;
+  if (pendingFwd || provenOrtoo) holdData(); // certainly a header's
+  else if (!split) split = { pieces: [text], shown: 0, header: null };
+}
+
+// Does a whole DEFLATE stream end within buf?
+function streamEnds(buf) {
+  try { zlib.inflateRawSync(buf); return true; } catch { return false; }
+}
+
+// More data after remembered digits. dataBuf is those not shown yet, then the
+// new bytes. True: held, as it can't be told yet.
+function continueDigits() {
+  const { pieces, shown } = split;
+  const digits = pieces.join('');
+  const unshown = digits.length - shown;
+  const next = dataBuf.subarray(unshown);
+  const head = next.subarray(0, 12).toString('latin1');
+
+  if (/^\d{1,9}$/.test(head)) { // only digits again
+    pieces.push(head);
+    // Shown, and too far back to be part of any header now.
+    while (split.shown >= pieces[0].length && pieces.join('').length - pieces[0].length >= 8) {
+      split.shown -= pieces[0].length;
+      pieces.shift();
+    }
+    return false;
+  }
+
+  const lead = /^(\d{0,8})#/.exec(head);
+  if (!lead) {
+    // A whole control frame after digits not shown yet ("73", then a hello): it
+    // stands alone, unless the joined count fits a frame as well.
+    const fits = (buf) => {
+      const m = PREFIX_RE.exec(buf.subarray(0, 12).toString('latin1'));
+      if (!m || buf[m[0].length] !== 1) return false;
+      const n = utf8BytesForUnits(buf, m[0].length, Number(m[1]));
+      return n !== -1 && headerMayFollow(buf, m[0].length + n);
+    };
+    split = null;
+    if (unshown && fits(next) && !fits(dataBuf)) {
+      linkChatIn(digits.slice(shown));
+      dataBuf = next;
+    }
+    return false;
+  }
+
+  // The header can start with any of the chunks: those that can be, shortest first.
+  const options = [];
+  for (let i = pieces.length; i >= 0; i--) {
+    const from = pieces.slice(0, i).join('').length;
+    const text = digits.slice(from) + lead[1];
+    if (headerDigits(text) && Number(text) >= MIN_FILE_BYTES) options.push({ size: Number(text), from });
+  }
+  const last = options.length - 1;
+  const rest = next.subarray(lead[0].length);
+  const what = last < 0 ? 'plain' : fileVerdict(rest, options[last].size);
+  if (what === 'held') {
+    split.header = { size: options[last].size, at: unshown + lead[0].length };
+    holdData();
+    return true;
+  }
+  split = null;
+  if (what === 'plain') return false; // not joined: read as it stands
+
+  let i = 0;
+  while (i < last && rest.length >= options[i].size && !streamEnds(rest.subarray(0, options[i].size))) i++;
+  const choice = { digits, shown, options, i };
+  const known = i === last || rest.length >= options[i].size;
+  if (known) settleDigits(choice);
+  dataBuf = rest;
+  startRxFile(options[i].size);
+  if (!known) rxFile.choice = choice; // settled once that many bytes are in
+  return false;
+}
+
+// Which digits the file's header has is known: any before them are text.
+function settleDigits({ digits, shown, options, i }) {
+  const { from } = options[i];
+  if (from > shown) linkChatIn(digits.slice(shown, from));
+  if (from < shown) debug(`"${digits.slice(from, shown)}" was the start of a file`);
+}
+
+// The shorter of two possible frames is in. True: its stream goes on, so the
+// header was the joined one, and more is to come.
+function growRxFile() {
+  const c = rxFile.choice;
+  if (!c) return false;
+  const last = c.options.length - 1;
+  const grow = !streamEnds(Buffer.concat(rxFile.chunks));
+  if (grow) rxFile.size = c.options[++c.i].size;
+  if (!grow || c.i === last) {
+    rxFile.choice = null;
+    settleDigits(c);
+  }
+  return grow;
+}
+
 // The link is ending with data held: lines of text if there is a whole line and
 // all of it is text. Else the start of a file, which the caller then reports as
 // incomplete: with no line break it can't be told from a file cut short.
 function settleHeld() {
+  if (rxFile && rxFile.choice) {
+    settleDigits(rxFile.choice);
+    rxFile.choice = null;
+  }
   if (!held) return;
   releaseHeld();
+  const header = split && split.header;
+  split = null;
   const buf = dataBuf;
   dataBuf = Buffer.alloc(0);
-  if (firstLineBreak(buf) !== -1 && isText(buf)) {
+  if (/^\d+$/.test(buf.toString('latin1')) || (firstLineBreak(buf) !== -1 && isText(buf))) {
     debug('held data at the link\'s end is all text; showing it');
     for (const line of buf.toString('utf8').split(/\r\n|\r|\n/)) if (line.trim()) linkChatIn(line);
     return;
   }
-  const m = FILE_PREFIX_RE.exec(buf.subarray(0, 12).toString('latin1'));
-  startRxFile(Number(m[1]));
-  const payload = buf.subarray(m[0].length);
+  const m = header ? null : FILE_PREFIX_RE.exec(buf.subarray(0, 12).toString('latin1'));
+  startRxFile(header ? header.size : Number(m[1]));
+  const payload = buf.subarray(header ? header.at : m[0].length);
   rxFile.chunks.push(payload);
   rxFile.got = payload.length;
 }
@@ -1320,6 +1457,8 @@ function finishDrain(why) {
   clearTimeout(partialTimer);
   pendingFwd = null; // the link's end drops a FWD, with no NACK
   if (dataBuf.length) flushPartial(); // shown with the peer still attached
+  split = null;
+  provenOrtoo = false;
 
   const end = linkEnd && linkEnd.cause ? linkEnd : null; // VardeFM: how it ended
   linkEnd = null;
@@ -1359,15 +1498,16 @@ function onDataData(chunk) {
   releaseHeld(); // looked at again, with the new bytes
   dataBuf = dataBuf.length ? Buffer.concat([dataBuf, chunk]) : chunk;
   let numbered = false; // what is left is plain text that starts with a number
+  const waiting = split && continueDigits();
 
-  while (dataBuf.length) {
+  while (!waiting && dataBuf.length) {
     numbered = false;
     if (rxFile) {
       const take = Math.min(rxFile.size - rxFile.got, dataBuf.length);
       rxFile.chunks.push(dataBuf.subarray(0, take));
       rxFile.got += take;
       dataBuf = dataBuf.subarray(take);
-      if (rxFile.got >= rxFile.size) finishRxFile();
+      if (rxFile.got >= rxFile.size && !growRxFile()) finishRxFile();
       else setState({ transfer: { direction: 'rx', name: rxFile.name, size: rxFile.size, done: rxFile.got } });
       continue;
     }
@@ -1442,7 +1582,8 @@ function onDataData(chunk) {
     if (line.trim()) linkChatIn(line);
   }
 
-  if (dataBuf.length && !receivingFile()) {
+  if (dataBuf.length && dataBuf.length <= 8 && !rxFile && !held) keepDigits();
+  if (dataBuf.length && !rxFile && !held) {
     const framed = !numbered && /^\d{1,9}( |$)/.test(dataBuf.subarray(0, 12).toString('latin1'));
     partialTimer = setTimeout(flushPartial, framed ? FRAMED_WAIT_MS : PARTIAL_FLUSH_MS);
   }
@@ -1768,6 +1909,7 @@ function onControlMessage(text) {
 
 function handleControlMessage(text) {
   debug(`CTRL < ${text}`);
+  if (inSessionAck()) provenOrtoo = true; // not a peer only remembered: one that did so on this link
   peerIsOrtoo(`sent ${JSON.stringify(text.length > 30 ? `${text.slice(0, 30)}…` : text)}`); // only Ortoo sends \x01 messages
 
   // S/N exchange (see "S/N reports").
@@ -2566,7 +2708,7 @@ function gentleStop() {
     return;
   }
   if (stopDataQueued()) {
-    const what = [state.buffer > 0 && `buffer ${state.buffer}`, txFile && 'sending a file', rxFile && 'receiving a file', held && 'held data, maybe a file'].filter(Boolean).join(', ');
+    const what = [state.buffer > 0 && `buffer ${state.buffer}`, txFile && 'sending a file', rxFile && 'receiving a file', held && 'held data, maybe a file', digitsUnshown() && 'digits, maybe a header'].filter(Boolean).join(', ');
     stopping = { peer, phase: 'sn', why: `data queued (${what})`, noReply: false, timer: null, startedAt: Date.now() };
     debug(`Stop (${stopping.why}): ABORT on the next SN line (the ACK slot), at most ${STOP_SN_WAIT_MS} ms`);
     setState({ session: 'disconnecting' });
