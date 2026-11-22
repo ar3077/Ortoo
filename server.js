@@ -4183,7 +4183,11 @@ const routes = {
       if (vias.some((h) => sameCall(h, myCall()))) return sendJson(res, 400, { error: 'Your own callsign can\'t be a Via' });
       if (new Set(hops).size !== hops.length) return sendJson(res, 400, { error: 'To, Via 1 and Via 2 must all be different stations' });
       if (state.session !== 'idle' && !sameCall(state.peer, hops[0])) {
-        return sendJson(res, 409, { error: `Linked with ${state.peer}. Disconnect first, or send through ${state.peer} (Via 1).` });
+        // Linked, To another station: the same words as Send File's note (public/app.js).
+        const relayHint = state.session === 'connected' && !sameCall(to, state.peer);
+        return sendJson(res, 409, { error: relayHint
+          ? `You're linked with ${state.peer}. To relay to ${to}, make ${state.peer} Via 1, or disconnect first.`
+          : `Linked with ${state.peer}. Disconnect first, or send through ${state.peer} (Via 1).` });
       }
     } else {
       if (!linkReady()) return sendJson(res, 409, { error: 'No active link' });

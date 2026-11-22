@@ -270,6 +270,8 @@ function renderState() {
   document.title = connected ? `${appName} · ${state.peer}` : appName;
 
   if (ui.dlgConnect.open) syncConnectDialog();
+  // By the row, not storeForward(): a modem that drops out still has to re-enable the Vias.
+  if ($('dlg-sendfile').open && !$('sf-route').hidden) updateRouteNote();
 }
 
 function pad(n) { return String(n).padStart(2, '0'); }
@@ -757,6 +759,7 @@ $('sf-recent').addEventListener('change', () => {
   if (!$('sf-recent').value || !p) return;
   $('sf-to').value = p.to;
   if (p.vias) { // a delivered Send File: its relays too
+    sfSavedVias = null; // they replace any saved while To was the linked peer
     $('sf-via1').value = p.vias[0] || '';
     $('sf-via2').value = p.vias[1] || '';
   }
@@ -1109,16 +1112,38 @@ $('sf-file').addEventListener('change', () => {
   $('sf-send').disabled = tooBig || file.size === 0;
 });
 
-// Store-and-forward: what the To / Via fields will do, under them.
+// To = the linked peer: the file goes on that link, so the Vias are cleared and
+// greyed out. What was in them comes back when To stops matching, also in
+// passing (typing N3LO-7 goes through N3LO) and when the link ends.
+let sfSavedVias = null; // [Via 1, Via 2] while they are cleared
+function setViasForLink(toPeer) {
+  const fields = [$('sf-via1'), $('sf-via2')];
+  if (toPeer) sfSavedVias ??= fields.map((f) => f.value);
+  fields.forEach((f, i) => {
+    if (toPeer) f.value = '';
+    else if (sfSavedVias) f.value = sfSavedVias[i];
+    f.disabled = toPeer;
+  });
+  if (!toPeer) sfSavedVias = null;
+}
+$('dlg-sendfile').addEventListener('close', () => { sfSavedVias = null; }); // cancelled or sent
+
+// Store-and-forward: what the To / Via fields will do, under them. Runs on
+// input and, while the dialog is open, on every state change (renderState).
 function updateRouteNote() {
   const to = $('sf-to').value.trim().toUpperCase();
+  const linked = state.session === 'connected';
+  const peer = String(state.peer || '').toUpperCase(); // as sameCall in server.js: any case, SSID counts
+  const toPeer = linked && !!to && to === peer;
+  setViasForLink(toPeer);
   const vias = [$('sf-via1').value, $('sf-via2').value].map((v) => v.trim().toUpperCase()).filter(Boolean);
   const first = vias[0] || to;
-  const linked = state.session === 'connected';
+  const path = state.route?.length ? ` via ${state.route.join(', ')}` : '';
   let note = '';
-  if (!first) note = '';
-  else if (linked && to === state.peer && !vias.length) note = `Sent now on the link with ${state.peer}.`;
-  else if (linked && first !== state.peer) note = `Linked with ${state.peer}: disconnect first, or make ${state.peer} Via 1.`;
+  if (!first || (linked && !to)) note = '';
+  else if (toPeer) note = `Sent over the current link (${state.peer}${path}).`;
+  // The same words as the 409 of POST /api/sendfile.
+  else if (linked && first !== peer) note = `You're linked with ${state.peer}. To relay to ${to}, make ${state.peer} Via 1, or disconnect first.`;
   else if (linked) note = `Sent on the link with ${first}, which passes it on to ${to}; a receipt comes back.`;
   else if (!vias.length) note = `${appName} calls ${to}, sends the file and hangs up.`;
   else note = `${appName} calls ${first}, hands the file over and hangs up; the relays pass it on to ${to} and a receipt comes back.`;
@@ -1129,6 +1154,7 @@ for (const id of ['sf-to', 'sf-via1', 'sf-via2']) $(id).addEventListener('input'
 // to: from Heard → "Send file…"; otherwise the linked station, if any.
 function openSendFile({ to = '' } = {}) {
   $('form-sendfile').reset();
+  sfSavedVias = null; // the last close event may not have run yet
   $('sf-info').textContent = '';
   $('sf-error').hidden = true;
   $('sf-send').disabled = true;
