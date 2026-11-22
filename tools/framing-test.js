@@ -29,11 +29,23 @@
 //   F6. The link's end drops it, with no NACK.
 //   F7. VARA FM: dropped, and nothing sent.
 //
+// A plain line can look like a file header too ("73# de W1AW"), so after
+// "<n>#" with no FWD before it ('hash-' cases):
+//   H1. The bytes inflate to a name and "#": a file.
+//   H2. A byte that isn't text before any line break (or control frame): a
+//       file, so a corrupt frame still gets its NACK.
+//   H3. They can't be "name#..." (or n < 4, or n is too large for a file) and
+//       are text: a plain line. No row, nothing sent.
+//   H4. Text so far that could still be either: held, with no row or log line,
+//       until H1-H3 decide. No timeout (one debug line after 30 s with no new
+//       data); it holds what a file being received holds. At the link's end:
+//       text if everything held is text, else incomplete.
+//
 // Every case runs on a fake VardeFM (7850, HTTP 3391) and a fake VARA FM (7860,
 // HTTP 3392), each on a link of its own with the peer (K1PER) calling. Then
 // 'vara-same': well-formed traffic both ways on VARA FM, against server.js at
-// fc7b0a0. KISS 7859 has no listener; the fwd- cases each get a new Ortoo (the
-// relay queue empty) and a KISS listener on 7865. Scratch ports and settings only.
+// fc7b0a0. KISS 7859 has no listener; the fwd- and hash- cases each get a new
+// Ortoo (the relay queue empty) and a KISS listener on 7865. Scratch ports and settings only.
 
 'use strict';
 
@@ -237,8 +249,8 @@ fwdTest('fwd-retry', 'T5c FWD, chat, another file, then the retry (FWD and the f
   { chat: ['hello'], answers: [DROPPED, savedAck(), relayAck()], saved: { 'other.txt': OTHER_DATA }, stored: [STORED] });
 
 // T5d, T5e
-fwdTest('fwd-too-large', 'T5d FWD, a too-large header, another file',
-  [join(FWD1, '99999999#x\r', OTHER)], droppedThenOther(['x']));
+fwdTest('fwd-too-large', 'T5d FWD, a too-large header, another file (H3: the header is a plain line)',
+  [join(FWD1, '99999999#x\r', OTHER)], droppedThenOther(['99999999#x']));
 fwdTest('fwd-flushed', 'T5e FWD, "56" flushed after 5 s, more bytes, another file: not relayed',
   [FWD1, '56', 5600, '#xx\r', 300, OTHER], droppedThenOther(['56', '#xx']));
 
@@ -313,13 +325,245 @@ fwdTest('fwd-spare-dest', 'the same, the FWD to this station: NACK, not saved',
 fwdTest('fwd-spare-ordinary', 'the same frame with no FWD: saved, as before',
   [spareFrame('report.txt', FILE_DATA, 20)], { answers: [savedAck('report.txt', FILE_DATA)], saved: { 'report.txt': FILE_DATA } });
 
+// --------------------------------------------------------- "<n>#" cases --
+
+// Steps and wants as for the fwd- cases, plus a function step (a check on the
+// way) and:
+//   rows       the Deliveries rows, "<dir> <name> <status>"; as many
+//              "Receiving a file" lines, and no KISS frame but the NACKs wanted
+//   controls   the control messages taken
+// So where rows is empty there was no row and nothing sent (T6).
+const HASH_CASES = [];
+const hashTest = (name, title, steps, want) => HASH_CASES.push({
+  name: `hash-${name}`, title, steps, chat: [], answers: [], saved: {}, stored: [], settings: {}, rows: [], controls: [], ...want,
+});
+const LINE73 = '73# de W1AW';
+const HELLO_IN = { controls: ['ORTOO 1'] };
+const AFTER = fileFrame('after.txt', FILE_DATA);
+const SAVED = { varde: 'saved', vara: 'savedplain' }; // the row's status
+const savedRow = (name) => ({ varde: `rx ${name} ${SAVED.varde}`, vara: `rx ${name} ${SAVED.vara}` });
+const NACKED = { text: 'NACK INCOMPLETE', vara: true }; // a KISS broadcast only
+const AFTER_SAVED = { answers: [savedAck('after.txt', FILE_DATA)], saved: { 'after.txt': FILE_DATA }, rows: [savedRow('after.txt')] };
+const INCOMPLETE = { answers: [NACKED], rows: ['rx incoming file incomplete'] };
+
+const shown = (texts, [from, to] = AT_ONCE) => async (h) => {
+  const chat = () => h.st.logs.filter((l) => l.kind === 'rx');
+  const same = () => JSON.stringify(chat().map((l) => l.text)) === JSON.stringify(texts);
+  while (!same() && Date.now() < h.at + to + 500) await sleep(40);
+  const ms = same() ? chat()[texts.length - 1].at - h.at : null;
+  h.check(ms !== null && ms >= from && ms <= to, `${JSON.stringify(texts)} shown ${ms === null ? 'never' : `${ms} ms after its chunk`} (wanted ${from}-${to})`);
+};
+const heldFor = (ms) => async (h) => {
+  await sleep(ms);
+  const seen = h.st.logs.filter((l) => l.kind === 'rx' || l.text.startsWith('Receiving a file')).map((l) => l.text);
+  h.check(!seen.length && !h.st.rows.size && !controlsSent(h.f).length, `held ${ms} ms: ${JSON.stringify(seen)}, ${h.st.rows.size} row(s), nothing sent`);
+};
+const HELD_LOG = /\] held 30 s with no new data, could be the start of a file \(nothing decided\): (.*)/g;
+const heldLogged = (n, text) => async (h) => {
+  const lines = [...fs.readFileSync(h.st.debugLog, 'utf8').matchAll(HELD_LOG)].map((m) => m[1].replace(/\r$/, ''));
+  h.check(lines.length === n && (!text || lines[0] === JSON.stringify(text)), `debug line for held data: ${JSON.stringify(lines)} (wanted ${n}${text ? ` with ${JSON.stringify(text)}` : ''})`);
+};
+
+// T1
+hashTest('one', 'T1 "73# de W1AW" + CR, a hello and a file in one chunk: line whole, hello taken, file saved',
+  [join(`${LINE73}\r`, frame(HELLO), AFTER), shown([LINE73])], { chat: [LINE73], ...HELLO_IN, ...AFTER_SAVED });
+hashTest('three', 'T1 the same in three chunks',
+  [`${LINE73}\r`, shown([LINE73]), frame(HELLO), 300, AFTER], { chat: [LINE73], ...HELLO_IN, ...AFTER_SAVED });
+hashTest('bare-then', 'T1 "73#" + CR, held until a hello and a file decide it',
+  ['73#\r', heldFor(1500), join(frame(HELLO), AFTER), shown(['73#'])], { chat: ['73#'], ...HELLO_IN, ...AFTER_SAVED });
+hashTest('bare-then-chat', 'T1 "73#" + CR, held until a chat frame decides it',
+  ['73#\r', 300, '4 test'], { chat: ['73#', 'test'] });
+hashTest('after-frame', 'T1 a chat frame and the line in one chunk',
+  [`${frame('test')}${LINE73}\r`], { chat: ['test', LINE73] });
+
+// T2
+for (const [id, text] of [
+  ['nospace', '73#de W1AW'], ['599', '599# copy'], ['1', '1# priority'], ['0', '0# none'],
+  ['2', '2# at the gate'], ['huge', '99999999# is too many'], ['utf8', '73# de café'],
+]) hashTest(id, `T2 "${text}" + CR: the line, whole, at once`, [`${text}\r`, shown([text])], { chat: [text] });
+for (const [id, brk] of [['lf', '\n'], ['crlf', '\r\n']]) {
+  hashTest(id, `T2 "${LINE73}" + ${id.toUpperCase()}: the same`, [`${LINE73}${brk}`, shown([LINE73])], { chat: [LINE73] });
+}
+hashTest('split-head', 'T2 the line split inside its number and its text',
+  ['7', 300, '3# de', 300, ' W1AW\r', shown([LINE73])], { chat: [LINE73] });
+
+// T3
+hashTest('noend', 'T3 "73# de W1AW", no line end: whole after 1 s', [LINE73, shown([LINE73], [800, 2000])], { chat: [LINE73] });
+hashTest('noend-hello', 'T3 no line end, a hello in the next chunk: line whole, hello taken',
+  [LINE73, 300, frame(HELLO), shown([LINE73])], { chat: [LINE73], ...HELLO_IN });
+hashTest('noend-hello-same', 'T3 no line end, a hello in the same chunk',
+  [`${LINE73}${frame(HELLO)}`, shown([LINE73])], { chat: [LINE73], ...HELLO_IN });
+hashTest('bare-hello', 'T3 "73#" and a hello, no line end between',
+  [`73#${frame(HELLO)}`], { chat: ['73#'], ...HELLO_IN });
+
+// T4, decision 3: at the link's end, text only if everything held is text.
+for (const [id, text, lines] of [
+  ['cr', '73#\r', ['73#']], ['crlf', '73#\r\n', ['73#']], ['none', '73#', ['73#']], ['short', '12# ok\r', ['12# ok']],
+  ['more', '73#\rok', ['73#', 'ok']], ['two', '5#\r73#\r', ['5#', '73#']],
+]) hashTest(`end-${id}`, `T4 ${JSON.stringify(text)}, then the link's end: shown as text`, [text, heldFor(1500), END], { chat: lines });
+hashTest('end-drain', 'T4 "73#" + CR arriving after DISCONNECTED: shown as text', [DOWN, 100, '73#\r', END], { chat: ['73#'] });
+hashTest('end-decided', 'T4 "73#" + CR, decided by a chat frame during the drain',
+  ['73#\r', 300, DOWN, 100, '4 test', END], { chat: ['73#', 'test'] });
+hashTest('end-modem', 'T4 "73#" + CR, then the modem connection drops: shown as text',
+  ['73#\r', 300, (h) => { h.f.sock.destroy(); }], { chat: ['73#'] });
+
+// T5a
+const RELAYED = { answers: [relayAck()], stored: [STORED], rows: ['relay report.txt rqueued'], controls: [fwdText('m1').slice(1)] };
+hashTest('fwd', 'T5a the line, then FWD and file in one chunk: line whole, file relayed',
+  [join(`${LINE73}\r`, FWD1, ANN)], { chat: [LINE73], ...RELAYED });
+hashTest('fwd-three', 'T5a the same in three chunks',
+  [`${LINE73}\r`, 300, FWD1, 300, ANN], { chat: [LINE73], ...RELAYED });
+hashTest('fwd-bare', 'T5a a held "73#" + CR, then FWD and file',
+  ['73#\r', 300, join(FWD1, ANN)], { chat: ['73#'], ...RELAYED });
+
+// T7: as VARA Chat sent it (varalink-debug.log 887 / 892).
+const CAPTURE = Buffer.from('333423f34b2d570849ad285170c94f2ecd4dcd2bd12ba928517ebf7b7f496a7189212f1700', 'hex');
+const CAPTURE_OUT = zlib.inflateRawSync(CAPTURE.subarray(3));
+const CAPTURE_DATA = CAPTURE_OUT.subarray(CAPTURE_OUT.indexOf('#') + 1);
+const CAPTURE_NAME = 'New Text Document.txt';
+const CAPTURE_SAVED = { answers: [savedAck(CAPTURE_NAME, CAPTURE_DATA)], saved: { [CAPTURE_NAME]: CAPTURE_DATA }, rows: [savedRow(CAPTURE_NAME)] };
+hashTest('capture', 'T7 the VARA Chat capture, split as captured (11 bytes, 2.5 s, 26)',
+  [CAPTURE.subarray(0, 11), 2500, CAPTURE.subarray(11)], CAPTURE_SAVED);
+
+// T8: a real payload that starts with text and a line break (53 0a), its name
+// readable only near the end.
+const HELD_DATA = Buffer.from('x');
+const HELD = fileFrame('"R-report of the net.txt', HELD_DATA);
+const HELD_AT = HELD.indexOf('#') + 1; // its payload
+const HELD_NAME = '_R-report of the net.txt'; // as saved
+const HELD_SAVED = { answers: [savedAck(HELD_NAME, HELD_DATA)], saved: { [HELD_NAME]: HELD_DATA }, rows: [savedRow(HELD_NAME)] };
+const payloadAsMeant = (h) => {
+  h.check(HELD.subarray(HELD_AT, HELD_AT + 2).toString('hex') === '530a', 'the payload starts with text and a line break (zlib still packs it so)');
+};
+hashTest('text-start', 'T8 a real payload starting with text and a line break, whole: saved', [payloadAsMeant, HELD], HELD_SAVED);
+hashTest('text-start-split', 'T8 the same, split after that break, 2.5 s',
+  [HELD.subarray(0, HELD_AT + 2), 2500, HELD.subarray(HELD_AT + 2)], HELD_SAVED);
+hashTest('text-start-30', 'T8 the same, split there, 32 s: held with no row, one debug line at 30 s, then saved',
+  [HELD.subarray(0, HELD_AT + 2), heldFor(28500), heldLogged(0), 3500, heldLogged(1), HELD.subarray(HELD_AT + 2)], HELD_SAVED);
+
+// T9: split at each of the first bytes.
+function eachSplit(whole, name, data, upTo) {
+  const ext = path.extname(name);
+  const w = { answers: [], saved: {}, rows: [] };
+  const steps = [];
+  for (let cut = 1; cut <= upTo; cut++) {
+    steps.push(whole.subarray(0, cut), 300, whole.subarray(cut), 300);
+    w.saved[cut === 1 ? name : `${name.slice(0, -ext.length)} (${cut - 1})${ext}`] = data;
+    w.answers.push(savedAck(name, data));
+    w.rows.push(savedRow(name));
+  }
+  return [steps, w];
+}
+hashTest('each', 'T9 a file split at each of its first bytes: saved each time',
+  ...eachSplit(AFTER, 'after.txt', FILE_DATA, AFTER.indexOf('#') + 12));
+hashTest('each-text-start', 'T9 the text-and-break payload split at every byte',
+  ...eachSplit(HELD, HELD_NAME, HELD_DATA, HELD.length - 1));
+hashTest('bytewise', 'T9 the text-and-break payload a byte at a time',
+  [...HELD].flatMap((b) => [Buffer.from([b]), 60]), HELD_SAVED);
+
+// T10
+const corrupt = (name = 'incoming file') => ({ answers: [undecodable(name)], rows: [`rx ${name} nacked`] });
+const JUNK = Buffer.alloc(40, 0xff);
+const LATIN1 = Buffer.from(' de caf\xe9, 73', 'latin1');
+const SHORT = AFTER.subarray(AFTER.indexOf('#') + 1, AFTER.length - 4); // its stream cut short
+hashTest('corrupt', 'T10 a corrupt frame: NACK', [join('40#', JUNK)], corrupt());
+hashTest('corrupt-split', 'T10 the same, its header alone first, 2.5 s', ['40#', 2500, JUNK], corrupt());
+hashTest('corrupt-text', 'T10 text, then a non-text byte, no line break: NACK',
+  [join('42#', 'AB', JUNK)], corrupt());
+hashTest('corrupt-latin1', 'T10 decision 2: a Latin-1 line is still taken for a file: NACK',
+  [join(`${LATIN1.length}#`, LATIN1)], corrupt());
+hashTest('corrupt-named', 'T10 a frame that names its file, its stream cut short: NACK',
+  [join(`${SHORT.length}#`, SHORT)], corrupt('after.txt'));
+hashTest('cut', 'T10 a frame cut by the link\'s end: incomplete',
+  [AFTER.subarray(0, AFTER.indexOf('#') + 4), 1500, END], INCOMPLETE);
+hashTest('cut-held', 'T10 a held frame cut with binary after its line break: incomplete',
+  [HELD.subarray(0, HELD_AT + 4), 1500, END], INCOMPLETE);
+hashTest('cut-all-text', 'decision 3: a held frame cut while all of it is text: shown as text',
+  [HELD.subarray(0, HELD_AT + 2), 1500, END], { chat: [`${HELD.length - HELD_AT}#S`] });
+
+// Decision 1: no timeout, one debug line after 30 s with no new data.
+hashTest('wait', 'decision 1: held past 30 s from the last data, one debug line, nothing decided',
+  ['73#\r', 5000, 'ok', heldFor(28500), heldLogged(0), heldFor(3000), heldLogged(1, '73#\rok'), heldFor(3000), heldLogged(1), END],
+  { chat: ['73#', 'ok'] });
+
+// Rule 4: held data holds what a file being received holds.
+const HELD_LINE = '73#\r';
+hashTest('stop', 'rule 4: Stop while held (VardeFM: ABORT on the next SN; VARA FM: at once): shown as text',
+  [HELD_LINE, 400, async (h) => {
+    await api(h.st, '/api/abort');
+    await sleep(500);
+    if (!h.vara) {
+      h.check(!h.f.count(/^(ABORT|DISCONNECT)$/), 'waiting for the SN: no ABORT or DISCONNECT yet');
+      h.f.say('SN 15.0');
+    }
+    await waitFor(() => h.f.count(/^ABORT$/), 3000, 'ABORT');
+    await waitFor(() => idle(h.st), 8000, 'idle');
+  }], { chat: ['73#'] });
+
+const OURS = Buffer.from('our file\n');
+const oursAck = frame(`\x01${ackText('ours.txt', OURS)}`);
+async function sendOurs(h, headers = {}) {
+  const r = await api(h.st, '/api/sendfile', OURS, { 'X-Filename': 'ours.txt', ...headers });
+  if (r.status !== 200) throw new Error(`sendfile: ${r.status} ${r.txt}`);
+}
+const wrote = (h, re) => re.test(Buffer.concat(h.f.data).toString('latin1'));
+// A hang-up that waits: none in `ms` while held, one once a hello decides it.
+const hangUpWaits = (ms) => async (h) => {
+  h.f.sendData(join(oursAck, HELD_LINE));
+  await sleep(ms);
+  h.check(!h.f.count(/^DISCONNECT$/), `no hang-up in ${ms} ms while held`);
+  h.f.sendData(bytes(frame(HELLO)));
+  await waitFor(() => h.f.count(/^DISCONNECT$/), 10000, 'the hang-up, once decided').finally(() => { h.f.data.length = 0; });
+};
+const VARDE_ONLY = { modems: ['VardeFM'], rows: null, controls: null, chat: ['73#'] };
+hashTest('hold-afterfile', 'rule 4: "disconnect after my file is delivered" waits while held',
+  [async (h) => {
+    await sendOurs(h);
+    await waitFor(() => wrote(h, /\d#/), 5000, 'our file out');
+    await sleep(500);
+  }, hangUpWaits(7000)],
+  { ...VARDE_ONLY, settings: { autoDisconnectAfterFile: true }, env: { ORTOO_AFTER_FILE_QUIET_MS: '1000' } });
+hashTest('hold-hangup', 'rule 4: the queue\'s hang-up waits while held',
+  [async (h) => {
+    h.f.autoAnswer = new Set(['K1PER']);
+    await sendOurs(h, { 'X-To': 'K1PER' });
+    await waitFor(() => wrote(h, /\d#/), 15000, 'called, our file out');
+    await sleep(500);
+  }, hangUpWaits(4500)],
+  { ...VARDE_ONLY, noLink: true });
+hashTest('hold-queue', 'rule 4: the queue does not send on the link while held',
+  [HELD_LINE, 300, async (h) => {
+    await sendOurs(h, { 'X-To': 'K9DST', 'X-Via1': 'K1PER' });
+    await sleep(3000);
+    h.check(!wrote(h, /\x01FWD /), 'no FWD while held');
+    h.f.sendData(bytes(frame(HELLO)));
+    await waitFor(() => wrote(h, /\x01FWD /), 12000, 'the FWD, once decided').finally(() => { h.f.data.length = 0; });
+  }],
+  { ...VARDE_ONLY, stored: null });
+hashTest('hold-snr', 'rule 4: no S/N report while held',
+  [async (h) => {
+    h.f.say('SN 15.0');
+    await sleep(300);
+    h.f.sendData(bytes(frame(HELLO)));
+    await waitFor(() => wrote(h, /\x01SNR /), 6000, 'the first report');
+    h.f.sendData(bytes(HELD_LINE));
+    await sleep(200);
+    h.f.data.length = 0;
+    await sleep(12500);
+    h.check(!wrote(h, /\x01SNR /), 'no report in 12.5 s while held (they go every 10 s)');
+    h.f.say('SN 15.0');
+    h.f.sendData(bytes('4 test'));
+    await waitFor(() => wrote(h, /\x01SNR /), 5000, 'the report, once decided');
+  }],
+  { ...VARDE_ONLY, chat: ['73#', 'test'] });
+
 // ----------------------------------------------------------------- Ortoo --
 
 const stations = new Set();
 let runs = 0;
 
-function startOrtoo({ call, port, http: httpPort, serverJs = SERVER_JS, kiss = DEAD_KISS, extra = {} }) {
-  const st = { call, http: httpPort, logs: [], state: null };
+function startOrtoo({ call, port, http: httpPort, serverJs = SERVER_JS, kiss = DEAD_KISS, extra = {}, env = {} }) {
+  const st = { call, http: httpPort, logs: [], rows: new Map(), state: null };
   st.dir = path.join(workdir, `${String(++runs).padStart(2, '0')}-${call}`);
   st.files = path.join(st.dir, 'files');
   st.debugLog = path.join(st.dir, 'ortoo-debug.log');
@@ -333,7 +577,7 @@ function startOrtoo({ call, port, http: httpPort, serverJs = SERVER_JS, kiss = D
   }, null, 2));
   const o = fs.openSync(path.join(st.dir, 'server.out'), 'a');
   st.proc = spawn(process.execPath, [serverJs], {
-    env: { ...process.env, ORTOO_SETTINGS: file, PORT: String(httpPort) }, stdio: ['ignore', o, o], windowsHide: true,
+    env: { ...process.env, ...env, ORTOO_SETTINGS: file, PORT: String(httpPort) }, stdio: ['ignore', o, o], windowsHide: true,
   });
   fs.closeSync(o);
   stations.add(st);
@@ -356,7 +600,8 @@ function watch(st) {
         const data = /^data: (.*)$/m.exec(block);
         if (!ev || !data) continue;
         const d = JSON.parse(data[1]);
-        if (ev[1] === 'init') st.state = d.state;
+        if (ev[1] === 'init') { st.state = d.state; for (const e of d.deliveries || []) st.rows.set(e.id, e); }
+        if (ev[1] === 'delivery') st.rows.set(d.id, d);
         if (ev[1] === 'state') st.state = d;
         if (ev[1] === 'log') st.logs.push({ ...d, at: Date.now() });
       }
@@ -548,39 +793,57 @@ function storedForRelay(st) {
   }
 }
 
-async function runFwdCase({ modem, make, port, httpPort }, c, check) {
+async function runFreshCase({ modem, make, port, httpPort }, c, check) {
   const vara = modem === 'VARA FM';
   const f = make(port);
   const kiss = kissListener(FWD_KISS);
-  const st = startOrtoo({ call: RELAY_CALL, port, http: httpPort, kiss: FWD_KISS, extra: { relayFiles: true, ...c.settings } });
+  const st = startOrtoo({ call: RELAY_CALL, port, http: httpPort, kiss: FWD_KISS, extra: { relayFiles: true, ...c.settings }, env: c.env });
   try {
     await sleep(100);
     if (kiss.error) throw kiss.error;
     await waitFor(() => online(st) && st.state.modem.name === modem && f.dataSock && (!vara || (kiss.sock && st.state.kiss === 'online')),
       20000, `online on ${modem}`);
-    await linkUp(st, f);
+    if (!c.noLink) await linkUp(st, f);
     f.data.length = 0;
 
+    const h = { st, f, vara, check, at: 0 };
     for (const step of c.steps) {
       if (typeof step === 'number') await sleep(step);
+      else if (typeof step === 'function') await step(h);
       else if (step === DOWN) linkDown(f);
       else if (step === END) { linkDown(f); await waitFor(() => idle(st), 8000, 'idle'); } else if (step === LINK) await linkUp(st, f);
-      else f.sendData(bytes(step));
+      else { h.at = Date.now(); f.sendData(bytes(step)); }
     }
 
     const want = {
       chat: c.chat,
-      sent: c.answers.filter((a) => !vara || !(a.varde || a.kiss)).map((a) => a.text),
-      broadcast: vara ? c.answers.filter((a) => a.kiss).length : 0,
+      sent: c.answers.filter((a) => !a.vara && (!vara || !(a.varde || a.kiss))).map((a) => a.text),
+      broadcast: vara ? c.answers.filter((a) => a.kiss || a.vara).length : 0,
       saved: Object.entries(c.saved).map(([name, data]) => fileId(name, data)).sort(),
-      stored: c.stored.map(([id, name, data]) => `${id} for K9DST: ${fileId(name, data)}`),
+      stored: c.stored && c.stored.map(([id, name, data]) => `${id} for K9DST: ${fileId(name, data)}`),
     };
-    const got = () => ({
-      chat: st.logs.filter((l) => l.kind === 'rx').map((l) => l.text),
-      sent: controlsSent(f),
-      broadcast: kiss.frames().filter((x) => x.includes('NACK')).length,
-      saved: savedHere(st),
-      stored: storedForRelay(st),
+    if (!c.stored) delete want.stored;
+    if (c.rows) {
+      want.rows = c.rows.map((r) => (typeof r === 'string' ? r : r[vara ? 'vara' : 'varde']));
+      want.receiving = c.rows.length;
+      want.frames = want.broadcast;
+    }
+    if (c.controls) want.controls = c.controls;
+    const got = () => {
+      const all = observed();
+      return Object.fromEntries(Object.keys(want).map((k) => [k, all[k]()]));
+    };
+    const observed = () => ({
+      chat: () => st.logs.filter((l) => l.kind === 'rx').map((l) => l.text),
+      sent: () => controlsSent(f),
+      broadcast: () => kiss.frames().filter((x) => x.includes('NACK')).length,
+      saved: () => savedHere(st),
+      stored: () => storedForRelay(st),
+      rows: () => [...st.rows.values()].map((e) => `${e.dir} ${e.name} ${e.status}`),
+      receiving: () => st.logs.filter((l) => l.text.startsWith('Receiving a file')).length,
+      frames: () => kiss.frames().length,
+      controls: () => fs.readFileSync(st.debugLog, 'utf8').split(/\r?\n/)
+        .map((l) => /\] CTRL < (.*)$/.exec(l)).filter(Boolean).map((m) => m[1]),
     });
     const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
     const deadline = Date.now() + 3000;
@@ -598,9 +861,9 @@ async function runFwdCase({ modem, make, port, httpPort }, c, check) {
   }
 }
 
-async function runFwd(modem, make, port, httpPort) {
-  for (const c of FWD_CASES.filter((x) => wanted(x.name))) {
-    await result(c.name, c.title, modem, (check) => runFwdCase({ modem, make, port, httpPort }, c, check));
+async function runFresh(cases, modem, make, port, httpPort) {
+  for (const c of cases.filter((x) => wanted(x.name) && (!x.modems || x.modems.includes(modem)))) {
+    await result(c.name, c.title, modem, (check) => runFreshCase({ modem, make, port, httpPort }, c, check));
   }
 }
 
@@ -678,8 +941,10 @@ async function main() {
   try {
     await runModem('VardeFM', (p) => fakeVarde(p, { goBox: false }), 7850, 3391);
     await runModem('VARA FM', fakeVara, 7860, 3392);
-    await runFwd('VardeFM', (p) => fakeVarde(p, { goBox: false }), 7850, 3391);
-    await runFwd('VARA FM', fakeVara, 7860, 3392);
+    for (const cases of [FWD_CASES, HASH_CASES]) {
+      await runFresh(cases, 'VardeFM', (p) => fakeVarde(p, { goBox: false }), 7850, 3391);
+      await runFresh(cases, 'VARA FM', fakeVara, 7860, 3392);
+    }
     if (wanted('vara-same')) await result('vara-same', `well-formed traffic both ways: as at ${BASELINE_REV}`, 'VARA FM', varaSame);
   } catch (err) {
     fatal = err;
