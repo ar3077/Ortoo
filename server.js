@@ -1116,10 +1116,24 @@ function onConnected(tokens) {
 
 // Incoming data, in order of preference:
 //   "<length>#<deflate>"      file (VARA Chat format): exactly <length> bytes
-//   "<count> <text>"          text message: exactly <count> chars, prefix stripped
+//   "<count> <text>"          text message: exactly <count> chars, prefix stripped,
+//                             if the count fits (below)
 //   anything else             plain text, split on CR / LF / CR LF
 // The text itself is displayed exactly as received (UTF-8).
 // Leftovers with no ending are shown once the link goes quiet.
+//
+// A plain line can start with a number too ("73 for now", "5 minutes out"), so
+// after "<count><space>" (countedText):
+//   1. \x01 next: a control frame.
+//   2. Count 0, or a CR / LF within the count: plain text. Ortoo, VaraLink and
+//      VARA Chat put no line break in a chat frame.
+//   3. Count reached, but more text or a line break follows: plain text.
+//   4. Count reached, followed by nothing, another header, or digits that may
+//      be the start of one ("1", no space yet): a frame.
+//   5. "<digits><space>\x01" later in the text starts a control frame; what
+//      comes before it is plain text (controlStart).
+//   6. Count not reached: wait FRAMED_WAIT_MS, then show the text with its
+//      number (flushPartial): it can't be told from a plain line.
 const PARTIAL_FLUSH_MS = 1000;        // unframed text with no line ending
 const FRAMED_WAIT_MS = 5000;          // "<count> " message whose text hasn't all arrived
 let partialTimer = null;
@@ -1127,15 +1141,39 @@ let partialTimer = null;
 function flushPartial() {
   partialTimer = null;
   if (rxFile || !dataBuf.length) return;
-  let text = dataBuf.toString('utf8');
+  const text = dataBuf.toString('utf8');
   dataBuf = Buffer.alloc(0);
   const pm = PREFIX_RE.exec(text);
-  if (pm) {
-    debug(`framed message shorter than its count (${pm[1]}); showing what arrived`);
-    text = text.slice(pm[0].length);
-  }
-  if (text.startsWith('\x01')) { debug(`CTRL < incomplete control message dropped: ${JSON.stringify(text)}`); return; }
+  const body = pm ? text.slice(pm[0].length) : text;
+  if (body.startsWith('\x01')) { debug(`CTRL < incomplete control message dropped: ${JSON.stringify(body)}`); return; }
+  if (pm) debug(`text starting "${pm[0]}" ended with no line break and no frame to match; showing it with its number`);
   if (text.trim()) linkChatIn(text.replace(/[\r\n]+$/, ''));
+}
+
+// What dataBuf's "<count> " starts, its text beginning at `start` (rules 1-6):
+// { bytes } a frame with that much text, { wait } more to come, or { plain }.
+function countedText(buf, start, count) {
+  if (start === buf.length) return { wait: true }; // nothing after the space yet
+  const n = utf8BytesForUnits(buf, start, count);
+  if (buf[start] === 1) return n === -1 ? { wait: true } : { bytes: n };
+  if (count === 0) return { plain: true };
+  const end = n === -1 ? buf.length : start + n;
+  const counted = buf.subarray(start, end);
+  if (firstLineBreak(counted) !== -1 || controlStart(counted) !== -1) return { plain: true };
+  if (n === -1) return { wait: true };
+  const next = buf.subarray(end, end + 12).toString('latin1');
+  const fits = !next || PREFIX_RE.test(next) || FILE_PREFIX_RE.test(next) || /^\d{1,9}$/.test(next);
+  return fits ? { bytes: n } : { plain: true };
+}
+
+// Where a "<digits><space>\x01" control frame starts inside plain text, or -1.
+function controlStart(buf) {
+  for (let i = buf.indexOf(' \x01'); i !== -1; i = buf.indexOf(' \x01', i + 1)) {
+    let from = i;
+    while (from > 0 && i - from < 6 && buf[from - 1] >= 0x30 && buf[from - 1] <= 0x39) from--;
+    if (from < i) return from;
+  }
+  return -1;
 }
 
 // A chat line received on the link.
@@ -1227,8 +1265,10 @@ function onDataData(chunk) {
   if (!rxFile) debugData('<', chunk);
   clearTimeout(partialTimer);
   dataBuf = dataBuf.length ? Buffer.concat([dataBuf, chunk]) : chunk;
+  let numbered = false; // what is left is plain text that starts with a number
 
   while (dataBuf.length) {
+    numbered = false;
     if (rxFile) {
       const take = Math.min(rxFile.size - rxFile.got, dataBuf.length);
       rxFile.chunks.push(dataBuf.subarray(0, take));
@@ -1254,18 +1294,28 @@ function onDataData(chunk) {
       continue;
     }
 
-    // "<count> <text>": take exactly <count> characters, strip the prefix.
+    // "<count> <text>", where the count fits: take exactly <count> characters, strip the prefix.
     const pm = PREFIX_RE.exec(head);
     if (pm) {
       const start = pm[0].length;
-      const n = utf8BytesForUnits(dataBuf, start, Number(pm[1]));
-      if (n === -1) break; // rest of the message still on its way
-      const text = dataBuf.subarray(start, start + n).toString('utf8');
-      dataBuf = dataBuf.subarray(start + n);
-      if (text.startsWith('\x01')) { onControlMessage(text.slice(1)); continue; } // never shown as chat
-      const shown = text.replace(/[\r\n]+$/, '');
-      if (shown.trim()) linkChatIn(shown);
-      continue;
+      const c = countedText(dataBuf, start, Number(pm[1]));
+      if (c.wait) break; // rest of the message still on its way
+      if (!c.plain) {
+        const text = dataBuf.subarray(start, start + c.bytes).toString('utf8');
+        dataBuf = dataBuf.subarray(start + c.bytes);
+        if (text.startsWith('\x01')) { onControlMessage(text.slice(1)); continue; } // never shown as chat
+        if (text.trim()) linkChatIn(text);
+        continue;
+      }
+      // Plain text, number and all: up to a control frame, else on as any plain line.
+      numbered = true;
+      const brk = firstLineBreak(dataBuf);
+      const ctl = controlStart(brk === -1 ? dataBuf.subarray(start) : dataBuf.subarray(start, brk));
+      if (ctl !== -1) {
+        linkChatIn(dataBuf.subarray(0, start + ctl).toString('utf8'));
+        dataBuf = dataBuf.subarray(start + ctl);
+        continue;
+      }
     }
     if (/^\d{1,9}$/.test(head)) break; // count digits arrived, the " " or "#" hasn't yet
 
@@ -1287,7 +1337,7 @@ function onDataData(chunk) {
   }
 
   if (dataBuf.length && !rxFile) {
-    const framed = /^\d{1,9}( |$)/.test(dataBuf.subarray(0, 12).toString('latin1'));
+    const framed = !numbered && /^\d{1,9}( |$)/.test(dataBuf.subarray(0, 12).toString('latin1'));
     partialTimer = setTimeout(flushPartial, framed ? FRAMED_WAIT_MS : PARTIAL_FLUSH_MS);
   }
 }
