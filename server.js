@@ -1141,6 +1141,7 @@ let partialTimer = null;
 function flushPartial() {
   partialTimer = null;
   if (rxFile || !dataBuf.length) return;
+  if (pendingFwd) dropFwd('what came after it was incomplete');
   const text = dataBuf.toString('utf8');
   dataBuf = Buffer.alloc(0);
   const pm = PREFIX_RE.exec(text);
@@ -1226,13 +1227,13 @@ function finishDrain(why) {
     if (d.peer) sendFileAck('NACK', d.peer, `(${fmtBytes(f.got)} of ${fmtBytes(f.size)})`, 'INCOMPLETE');
   }
   clearTimeout(partialTimer);
+  pendingFwd = null; // the link's end drops a FWD, with no NACK
   if (dataBuf.length) flushPartial(); // shown with the peer still attached
 
   const end = linkEnd && linkEnd.cause ? linkEnd : null; // VardeFM: how it ended
   linkEnd = null;
   abortTransfers('link disconnected', { end });
   dataBuf = Buffer.alloc(0);
-  pendingFwd = null;
   const c = d.calling ? endCall() : null;
   if (d.calling) callFailed(c || { target: d.peer || '?', startedAt: d.startedAt, clearSeen: true });
   else if (d.active) addLog('sys', `Disconnected${d.peer ? ` from ${d.peer}` : ''}`);
@@ -1280,6 +1281,8 @@ function onDataData(chunk) {
     }
 
     const head = dataBuf.subarray(0, 12).toString('latin1');
+    // Before any of it is handled: the NACK must go ahead of any ACK of what follows.
+    if (pendingFwd && !mayFollowFwd(dataBuf, head)) dropFwd('something else came right after it');
 
     // "<length>#": a file — the next <length> bytes are its DEFLATE payload.
     const fm = FILE_PREFIX_RE.exec(head);
@@ -1459,7 +1462,12 @@ function finishRxFile() {
   let name;
   let content;
   try {
-    const payload = zlib.inflateRawSync(Buffer.concat(f.chunks));
+    const { buffer: payload, engine } = zlib.inflateRawSync(Buffer.concat(f.chunks), { info: true });
+    // inflateRawSync ignores bytes after the end of the stream. After a FWD they
+    // mean it isn't the frame that was announced.
+    if (f.fwd && engine.bytesWritten !== f.size) {
+      throw new Error(`only ${engine.bytesWritten} of its ${f.size} bytes are the compressed file`);
+    }
     const sep = payload.indexOf(0x23); // '#': filename ends at the first one
     if (sep === -1) throw new Error('no filename separator in payload');
     name = safeFilename(payload.subarray(0, sep).toString('utf8'));
@@ -1668,7 +1676,7 @@ function handleControlMessage(text) {
   if (via) return onPeerVia(via[1].split(',').map(upperCall));
 
   // Store-and-forward envelope and notices (relay engine below).
-  let m = /^FWD (\S+) (\S+) (\S+) (\S+)$/.exec(text);
+  let m = FWD_RE.exec(text);
   if (m) return onFwd(m[1], m[2].toUpperCase(), m[3].toUpperCase(), m[4]);
   m = /^DLV (\S+) (\S+) ([0-9a-f]{1,8}) (\S+)$/i.exec(text);
   if (m) return onNotice({ kind: 'dlv', msgid: m[1], dest: m[2].toUpperCase(), crcHex: m[3].toLowerCase(), utc: m[4] });
@@ -2220,7 +2228,12 @@ function creditUnprotoSn(f, db, crc, how) {
 // link already up with it), sends, waits for the in-session ACK, hangs up.
 //
 // Control messages (chat-framed, \x01 prefix, never shown as chat):
-//   \x01FWD <msgid> <origin> <dest> <path>   just before the file frame
+//   \x01FWD <msgid> <origin> <dest> <path>   right before the file frame
+//        It names no file, so it claims only a frame that starts at the very
+//        next byte: "<n>#" there is always a file, and all n bytes must be its
+//        compressed data. Anything else drops the FWD (dropFwd) and is ordinary
+//        traffic: never relay a file that wasn't the one announced. Another FWD
+//        replaces it; the link's end drops it.
 //        <path>: the relays, comma-separated, "*" after each one that has
 //        already passed the file on (like the AX.25 H bit), "-" if none:
 //        "W6ABC,W6DEF" from the origin, "W6ABC*,W6DEF" from W6ABC,
@@ -2728,6 +2741,36 @@ function queueOwnFile({ name, data, to, vias, localPath }) {
 }
 
 // ---- receiving a FWD envelope and the file after it ---------------------
+
+const FWD_RE = /^FWD (\S+) (\S+) (\S+) (\S+)$/;
+
+// Can dataBuf still start what may follow a FWD: its frame, or another FWD?
+function mayFollowFwd(buf, head) {
+  const fm = FILE_PREFIX_RE.exec(head);
+  if (fm) return Number(fm[1]) <= MAX_RECV_FILE;
+  if (/^\d{1,9}$/.test(head)) return true; // only digits so far
+  const pm = PREFIX_RE.exec(head);
+  if (!pm) return false;
+  const start = pm[0].length;
+  const type = '\x01FWD ';
+  if (!type.startsWith(buf.subarray(start, start + type.length).toString('latin1'))) return false;
+  const c = countedText(buf, start, Number(pm[1]));
+  if (c.wait) return true;
+  return !!c.bytes && FWD_RE.test(buf.subarray(start + 1, start + c.bytes).toString('utf8').replace(/[\r\n]+$/, ''));
+}
+
+// The announced frame didn't follow its FWD. On VardeFM the sender gets a NACK
+// it can retry on: with none, the ACK of a later file with the same name and
+// bytes would mark the relay handed over. No second NACK for a refused FWD (it
+// would fail another of the sender's files), and none on VARA FM or once the
+// link has ended.
+function dropFwd(why) {
+  const fwd = pendingFwd;
+  pendingFwd = null;
+  const nack = fwd.role !== 'reject' && inSessionAck() && !drain && state.session !== 'idle';
+  debug(`relay: FWD ${fwd.msgid} dropped (${why}); ${nack ? 'NACK to the sender' : 'no NACK'}`);
+  if (nack) sendControl('NACK DECODE ERROR incoming file');
+}
 
 function onFwd(msgid, origin, dest, pathTok) {
   const me = myCall();

@@ -173,7 +173,8 @@ test('plain', 'plain lines with no number in front',
 
 // ------------------------------------------------------------- FWD cases --
 
-// steps as above, plus LINK (a new link). What is wanted, in order:
+// steps as above, plus LINK (a new link) and DOWN (DISCONNECTED, the drain not
+// waited for). What is wanted, in order:
 //   chat     the lines shown
 //   answers  what Ortoo sends: { text } as a control message on both modems,
 //            { text, varde } on VardeFM only, { text, kiss } as a control
@@ -181,6 +182,7 @@ test('plain', 'plain lines with no number in front',
 //   saved    { name: bytes } saved here as ordinary files, and no others
 //   stored   [msgid, name, bytes] queued for relaying, and no others
 const LINK = Symbol('a new link');
+const DOWN = Symbol('disconnected, draining');
 const RELAY_CALL = 'R0LAY';
 const FWD_KISS = 7865; // not 7861: the fake VARA FM's data port
 const OTHER_DATA = Buffer.from('another file, for this station itself\r\n');
@@ -293,8 +295,12 @@ for (const [id, cut] of [['count', 1], ['space', FWD2.indexOf(' ') + 1], ['type'
 const afterEndWanted = (chat = []) => ({ chat, answers: [savedAck()], saved: { 'other.txt': OTHER_DATA } });
 fwdTest('fwd-end', 'T5j FWD, the link\'s end, a file on a new link: no NACK, not relayed',
   [FWD1, 300, END, LINK, OTHER], afterEndWanted());
-fwdTest('fwd-end-text', 'T5j the same, with text held at the end',
-  [FWD1, 'see you', 200, END, LINK, OTHER], afterEndWanted(['see you']));
+fwdTest('fwd-end-digits', 'T5j the same, only digits held at the end (F2 still waiting): no NACK',
+  [FWD1, 300, '56', 200, END, LINK, OTHER], afterEndWanted(['56']));
+fwdTest('fwd-end-drain', 'T5j the same, text arriving after DISCONNECTED: no NACK',
+  [FWD1, 300, DOWN, 100, 'see you\r', END, LINK, OTHER], afterEndWanted(['see you']));
+fwdTest('fwd-text-end', 'F3 before F6: text after the FWD, then the link\'s end: one NACK, sent while it was up',
+  [FWD1, 300, 'see you', 200, END, LINK, OTHER], droppedThenOther(['see you']));
 
 // Decision 2: all n bytes used, FWD frames only.
 for (const spare of [1, 20]) {
@@ -557,6 +563,7 @@ async function runFwdCase({ modem, make, port, httpPort }, c, check) {
 
     for (const step of c.steps) {
       if (typeof step === 'number') await sleep(step);
+      else if (step === DOWN) linkDown(f);
       else if (step === END) { linkDown(f); await waitFor(() => idle(st), 8000, 'idle'); } else if (step === LINK) await linkUp(st, f);
       else f.sendData(bytes(step));
     }
