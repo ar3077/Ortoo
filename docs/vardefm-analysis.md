@@ -60,11 +60,14 @@ Line numbers refer to `server.js` unless a file is named, as of commit
   `finishTxFile` (`:883-895`). That is exactly VardeFM's "all delivered" signal.
 - If the buffer is never seen above 0, a 15 s fallback finishes the send anyway
   (`:1436`). This shouldn't trigger on VardeFM.
-- With `autoDisconnectAfterFile` on, it sends `DISCONNECT` and sets the session
-  to disconnecting (`:890-894`).
-- The receiving side does the same after decoding (`:849-853`). If both ends
-  have the setting on, both send `DISCONNECT`. The loser probably gets `WRONG`
-  and shows "VARA rejected the command: DISCONNECT" (`:502`).
+- `autoDisconnectAfterFile` ("Disconnect after my file is delivered", changed
+  since this analysis): on VardeFM only a confirmed delivery of our own file
+  starts it. It then waits until nothing is going either way and chat and files
+  have been quiet for 10 s, and sends `DISCONNECT` (`afterFileCheck` in
+  server.js). Receiving a file or a confirmation timeout never does. A link the
+  store-and-forward queue placed is hung up by `relayHangUp` instead.
+- On VARA FM, which can't confirm, it still sends `DISCONNECT` as soon as a file
+  has left the modem or has been received.
 
 ## e) DISCONNECTED handling (`:466-472`): a real bug
 

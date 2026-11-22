@@ -110,6 +110,19 @@ function storeForward() {
   return !c.via && !!c.ackInSession;
 }
 
+// "Disconnect after my file is delivered": the checkbox's tooltip and Help →
+// Send File say what it does on the connected modem; on both with none.
+// 10 s: server.js AFTER_FILE_QUIET_MS.
+const AFTER_FILE_VARDEFM = 'After the other station confirms your file, and no chat or file has been sent or received for 10 s.';
+const AFTER_FILE_VARA = "VARA FM can't confirm delivery: disconnects right after a file is sent or received.";
+function renderAfterFileText() {
+  const m = serverUp && state.vara === 'online' ? state.modem : null;
+  const text = !m ? `VardeFM: ${AFTER_FILE_VARDEFM} ${AFTER_FILE_VARA}`
+    : m.caps.ackInSession ? AFTER_FILE_VARDEFM : AFTER_FILE_VARA;
+  $('lbl-afterfile').title = text;
+  $('help-afterfile').textContent = text;
+}
+
 // Via 1 / Via 2: Broadcast's follow caps().via (or VardeFM's KISS port, where
 // they are digipeaters for Broadcast and CQ); Connect's follow
 // caps().nativeVia (VARA FM, VardeFM 0.3.2+). Disabled and cleared where
@@ -248,6 +261,7 @@ function renderState() {
         ? `Send an unconnected broadcast to ALL (via the ${kissName})`
         : `Broadcast unavailable: no connected station and the ${kissName} is not connected`;
   applyViaCaps();
+  renderAfterFileText();
   lvRefresh();
   const sf = storeForward();
   $('m-sendfile').disabled = sf ? !online : (!connected || sending);

@@ -551,7 +551,8 @@ async function run() {
       ['our line', () => h.post('/api/send', { text: 'thanks' })],
       ['our CQ on the link', () => h.post('/api/cq')],
       ['our Broadcast on the link', () => h.post('/api/broadcast', { text: 'net at 1900' })],
-      ['received line, unframed', () => h.f.sendData(Buffer.from('73 for now\r', 'latin1'))],
+      // No leading number: "73 for now" would be read as a message of 73 characters.
+      ['received line, unframed', () => h.f.sendData(Buffer.from('bye for now\r', 'latin1'))],
       ['received line, no line end', () => h.f.sendData(Buffer.from('see you', 'latin1'))],
     ];
     let before = 'delivered';

@@ -122,11 +122,8 @@ function versionAtLeast(v, min) {
   return true;
 }
 // In-session confirmation (VardeFM): how long a sender waits for the
-// receiver's \x01ACK/\x01NACK after the file has left the modem buffer, and how
-// long a receiver with auto-disconnect on waits after its ACK before
-// disconnecting itself (normally the sender disconnects first).
+// receiver's \x01ACK/\x01NACK after the file has left the modem buffer.
 const CONFIRM_TIMEOUT_MS = 30000;
-const RX_AUTO_DISCONNECT_FALLBACK_MS = 15000;
 // Must match FONT_SIZES / THEMES in public/app.js.
 const FONT_SIZES = [10, 11, 12, 14, 16, 18, 20];
 const COLOR_THEMES = ['black', 'white', 'dark-green', 'dark-blue', 'solarized-dark', 'monokai', 'dracula', 'nord', 'gruvbox-dark', 'custom'];
@@ -1077,6 +1074,7 @@ function onConnected(tokens) {
   dataBuf = Buffer.alloc(0);
   pendingFwd = null;
   abortTransfers('new link', { sendNack: false });
+  linkPlacedByQueue = false;
   linkEndStart();
 
   // VardeFM's CONNECTED never names the path (vardefm-tnc station.rs), so a
@@ -1137,7 +1135,13 @@ function flushPartial() {
     text = text.slice(pm[0].length);
   }
   if (text.startsWith('\x01')) { debug(`CTRL < incomplete control message dropped: ${JSON.stringify(text)}`); return; }
-  if (text.trim()) addLog('rx', text.replace(/[\r\n]+$/, ''), { peer: state.peer });
+  if (text.trim()) linkChatIn(text.replace(/[\r\n]+$/, ''));
+}
+
+// A chat line received on the link.
+function linkChatIn(text) {
+  afterFileTouch();
+  addLog('rx', text, { peer: state.peer });
 }
 
 // ------------------------------------------------- drain after DISCONNECTED --
@@ -1155,6 +1159,7 @@ let drain = null; // { peer, active, startedAt, bytes, quietTimer, maxTimer }
 
 function startDrain() {
   if (drain) { debug('DISCONNECTED again while draining; ignored'); return; }
+  afterFileCancel('DISCONNECTED');
   // calling: a call of ours that never connected (no "Disconnected" line for it).
   drain = { peer: state.peer, active: state.session !== 'idle', calling: state.session === 'connecting', startedAt: Date.now(), bytes: 0 };
   drain.quietTimer = setTimeout(() => finishDrain('quiet'), DRAIN_QUIET_MS);
@@ -1259,7 +1264,7 @@ function onDataData(chunk) {
       dataBuf = dataBuf.subarray(start + n);
       if (text.startsWith('\x01')) { onControlMessage(text.slice(1)); continue; } // never shown as chat
       const shown = text.replace(/[\r\n]+$/, '');
-      if (shown.trim()) addLog('rx', shown, { peer: state.peer });
+      if (shown.trim()) linkChatIn(shown);
       continue;
     }
     if (/^\d{1,9}$/.test(head)) break; // count digits arrived, the " " or "#" hasn't yet
@@ -1268,7 +1273,7 @@ function onDataData(chunk) {
     if (i === -1) {
       // No line end yet; guard against a peer streaming endless unterminated data.
       if (dataBuf.length > 64 * 1024) {
-        addLog('rx', dataBuf.toString('utf8'), { peer: state.peer });
+        linkChatIn(dataBuf.toString('utf8'));
         dataBuf = Buffer.alloc(0);
       }
       break;
@@ -1278,7 +1283,7 @@ function onDataData(chunk) {
     // Treat CR LF as one line ending.
     const crlf = dataBuf[i] === 13 && dataBuf[i + 1] === 10;
     dataBuf = dataBuf.subarray(i + (crlf ? 2 : 1));
-    if (line.trim()) addLog('rx', line, { peer: state.peer });
+    if (line.trim()) linkChatIn(line);
   }
 
   if (dataBuf.length && !rxFile) {
@@ -1382,6 +1387,7 @@ function sendFileAck(type, peer, name, reason) {
 function startRxFile(size) {
   const fwd = pendingFwd;
   pendingFwd = null;
+  afterFileTouch();
   let dl = null;
   if (!fwd) dl = deliveries.add({ dir: 'rx', peer: state.peer || null, name: 'incoming file', size: null, status: 'receiving' });
   else if (fwd.role === 'relay') dl = deliveries.add({ dir: 'relay', peer: fwd.origin, to: fwd.dest, hop: fwd.nextHop, name: 'incoming file', size: null, status: 'receiving' });
@@ -1397,6 +1403,7 @@ function startRxFile(size) {
 function finishRxFile() {
   const f = rxFile;
   rxFile = null;
+  afterFileTouch();
   setState({ transfer: null });
 
   let name;
@@ -1446,22 +1453,13 @@ function finishRxFile() {
   // opens the quick view without parsing the text.
   const fileRef = { file: dest, delivery: f.deliveryId, fileName: name };
   if (inSessionAck()) {
-    // The sender waits for this and drives the disconnect (see onControlMessage).
+    // The sender waits for this. Receiving a file never disconnects ("Disconnect after my file is delivered").
     const sent = sendControl(`ACK ${crc32Hex(content)} ${content.length} ${name}`);
     if (sent) sendSnrReport('with the ACK'); // rides in the same burst; skipped during transfers
     if (f.fwd) relay.seen.set(f.fwd.msgid, { role: 'dest', from: f.fwd.from, origin: f.fwd.origin, deliveryId: f.deliveryId });
     deliveries.update(f.deliveryId, { name, size: content.length, path: dest, status: sent ? 'saved' : 'savedunconfirmed' });
     addLog('sys', `Received file ${name} (${fmtBytes(content.length)}) from ${fromText}, saved to ${dest}, `
       + `${sent ? 'confirmation sent' : 'confirmation NOT sent (link down)'}`, fileRef);
-    if (sent && settings.autoDisconnectAfterFile) {
-      clearTimeout(rxAutoDisconnectTimer);
-      rxAutoDisconnectTimer = setTimeout(() => {
-        if (state.session !== 'connected') return;
-        addLog('sys', 'Disconnecting automatically after file transfer (the sender did not disconnect)');
-        varaSend('DISCONNECT');
-        setState({ session: 'disconnecting' });
-      }, RX_AUTO_DISCONNECT_FALLBACK_MS);
-    }
     return;
   }
 
@@ -1525,6 +1523,7 @@ function finishTxFile() {
   clearTimeout(f.fallback);
   txFile = null;
   setState({ transfer: null });
+  afterFileTouch();
   if (inSessionAck()) {
     // relayItem: a store-and-forward queue item (relay engine below).
     const e = { name: f.name, crc: f.crc, size: f.origSize, peer: state.peer || 'peer', deliveryId: f.deliveryId, relayItem: f.relayItem };
@@ -1532,10 +1531,11 @@ function finishTxFile() {
     e.timer = setTimeout(() => {
       awaitingConfirm = awaitingConfirm.filter((x) => x !== e);
       debug(`CTRL: no confirmation for "${e.name}" within ${CONFIRM_TIMEOUT_MS / 1000} s`);
+      afterFileFailed(e);
       if (e.relayItem) return relayFail(`no confirmation from ${e.peer}`);
       addLog('sys', `? ${e.name}: no confirmation from ${e.peer}`, { tone: 'warn', ...sentRef(e.deliveryId, e.name) });
       deliveries.update(e.deliveryId, { status: 'noconfirm' });
-      return autoDisconnectAfterSend();
+      return undefined; // stays connected: not delivered
     }, CONFIRM_TIMEOUT_MS);
     awaitingConfirm.push(e);
     if (e.relayItem) {
@@ -1548,14 +1548,13 @@ function finishTxFile() {
   }
   addLog('sys', `File ${f.name} sent (${fmtBytes(f.origSize ?? f.size)})`, sentRef(f.deliveryId, f.name));
   deliveries.update(f.deliveryId, { status: 'sentvara' });
-  autoDisconnectAfterSend();
+  varaDisconnectAfterSend();
 }
 
-function autoDisconnectAfterSend() {
+// VARA FM can't confirm delivery: the setting disconnects as soon as a file
+// has left the modem (and, in finishRxFile, as soon as one is received).
+function varaDisconnectAfterSend() {
   if (!settings.autoDisconnectAfterFile || state.session !== 'connected') return;
-  if (txFile || awaitingConfirm.length) return; // another file is still in flight
-  snrFlush(); // a hello / S/N report held back by the file goes before DISCONNECT
-  if (snrHoldDisconnect(autoDisconnectAfterSend)) return;
   addLog('sys', 'Disconnecting automatically after file transfer');
   varaSend('DISCONNECT');
   setState({ session: 'disconnecting' });
@@ -1572,7 +1571,6 @@ function autoDisconnectAfterSend() {
 // arrives, CONFIRM_TIMEOUT_MS passes, or the link ends (abortTransfers).
 
 let awaitingConfirm = []; // { name, crc, size, peer, timer }, oldest first
-let rxAutoDisconnectTimer = null;
 
 function inSessionAck() { return !!modemCaps().ackInSession; }
 
@@ -1598,6 +1596,7 @@ function takeAwaiting(name, { oldestIfNoMatch = false } = {}) {
   if (i === -1) return null;
   const [e] = awaitingConfirm.splice(i, 1);
   clearTimeout(e.timer);
+  afterFileTouch();
   return e;
 }
 
@@ -1631,6 +1630,7 @@ function handleControlMessage(text) {
   if (m) {
     // Sent in answer to our FWD, possibly before our own BUFFER 0.
     const e = takeAwaiting(null, { oldestIfNoMatch: true });
+    if (e) afterFileFailed(e);
     if (!e || !e.relayItem) return debug(`CTRL: NACK ${m[1]} with no relayed file awaiting confirmation; ignored`);
     return relayRefused(e, m[1]);
   }
@@ -1639,13 +1639,15 @@ function handleControlMessage(text) {
   if (m) {
     const e = takeAwaiting(m[3]);
     if (!e) return debug(`CTRL: ACK for "${m[3]}", which is not awaiting confirmation; ignored`);
-    if (e.relayItem) return relayHopAck(e, parseInt(m[1], 16) === e.crc && Number(m[2]) === e.size, m[1].toLowerCase());
-    if (parseInt(m[1], 16) === e.crc && Number(m[2]) === e.size) {
+    const matches = parseInt(m[1], 16) === e.crc && Number(m[2]) === e.size;
+    if (!matches) afterFileFailed(e);
+    if (e.relayItem) return relayHopAck(e, matches, m[1].toLowerCase());
+    if (matches) {
       const at = hhmm();
       addLog('sys', `✓ Delivered: ${e.name}, confirmed by ${e.peer} at ${at}`, { tone: 'ok', ...sentRef(e.deliveryId, e.name) });
       deliveries.update(e.deliveryId, { status: 'delivered', at });
       rememberSendTo(e.peer);
-      autoDisconnectAfterSend();
+      afterFileStart();
     } else {
       debug(`CTRL: "${e.name}" sent crc ${e.crc.toString(16).padStart(8, '0')} size ${e.size}; peer has crc ${m[1]} size ${m[2]}`);
       addLog('sys', `✗ ${e.name}: ${e.peer} received a different file (checksum mismatch)`, { tone: 'fail', ...sentRef(e.deliveryId, e.name) });
@@ -1660,6 +1662,7 @@ function handleControlMessage(text) {
     // in order, so it is then the oldest file awaiting confirmation.
     const e = takeAwaiting(m[2], { oldestIfNoMatch: true });
     if (!e) return debug(`CTRL: NACK for "${m[2]}", which is not awaiting confirmation; ignored`);
+    afterFileFailed(e);
     if (e.relayItem) return relayFail(`${e.peer} answered NACK ${m[1]}`);
     addLog('sys', `✗ ${e.name} rejected by ${e.peer}: ${m[1]}`, { tone: 'fail', ...sentRef(e.deliveryId, e.name) }); // stays connected so it can be resent
     deliveries.update(e.deliveryId, { status: 'rejected', reason: m[1] });
@@ -1671,7 +1674,7 @@ function handleControlMessage(text) {
 
 // end: how a VardeFM link ended (linkEndClassify; null otherwise).
 function abortTransfers(reason, { sendNack = true, end = null } = {}) {
-  clearTimeout(rxAutoDisconnectTimer);
+  afterFileCancel(reason);
   let relayLost = false; // a queued item was in flight: it goes back in the queue
   let stoppedRelay = false; // VardeFM: our Stop on a file relayed for another station (retried; its own log line)
   for (const e of awaitingConfirm) {
@@ -2267,7 +2270,7 @@ function abortCall() {
 //     STOP_SN_WAIT_MS (the peer quiet): DISCONNECT as above if nothing of ours
 //     is queued, else ABORT once the channel is clear
 //   a disconnect already going (a second Stop, also while waiting for the SN;
-//     the Disconnect button, the queue's hang-up, auto-disconnect)
+//     the Disconnect button, the queue's hang-up, "disconnect after file")
 //     -> ABORT once the channel is clear
 // "Clear": no BUSY but our own (peerBusy), or at most STOP_ABORT_BUSY_WAIT_MS.
 // Meanwhile the session is "disconnecting": Stop stays enabled, sends are
@@ -2465,6 +2468,97 @@ function stopAbort(when) {
   debug(`Stop (${s.why}): ABORT (${when}) ${Date.now() - s.startedAt} ms after Stop`);
   abortCall(); // clears stopping; idle
   addLog('sys', s.noReply ? 'Link aborted (no reply to disconnect)' : 'Link aborted');
+}
+
+// ---- Settings: "Disconnect after my file is delivered" (VardeFM) ---------
+//
+// Our file confirmed delivered (the peer's matching ACK; a hand-off to a relay
+// isn't delivery) starts one wait. It looks again at least every
+// AFTER_FILE_RECHECK_MS, with no time limit, and sends one DISCONNECT when
+//   - nothing of ours is uploading from the page, sending, awaiting its ACK,
+//     left in the modem, or queued and due for this peer
+//   - nothing of the peer's is coming in, announced (FWD) or partly received
+//   - AFTER_FILE_QUIET_MS has passed since the delivery, the last chat line
+//     either way and the last file start / end. Control messages don't count:
+//     S/N reports come every 10 s.
+// The quiet time counts from the delivery too: a file the peer has just started
+// can't be seen until its first bytes arrive. The wait ends without a
+// DISCONNECT at the link's end, Stop, Disconnect, the setting turned off, or a
+// later file of ours failing (so it can be resent). A link the queue placed is
+// relayHangUp's. VARA FM never waits: varaDisconnectAfterSend, finishRxFile.
+// ORTOO_AFTER_FILE_QUIET_MS (read at startup) overrides the 10 s for tests;
+// the page's text says 10 s (public/app.js AFTER_FILE_VARDEFM).
+const AFTER_FILE_QUIET_MS = envMs('ORTOO_AFTER_FILE_QUIET_MS', 10000);
+const AFTER_FILE_RECHECK_MS = 1000;
+let afterFile = null; // the wait: { quietFrom, timer, why }
+let uploads = 0;      // /api/sendfile bodies still arriving from the page
+let linkPlacedByQueue = false;
+
+function afterFileStart() {
+  if (!settings.autoDisconnectAfterFile || !inSessionAck() || state.session !== 'connected' || linkPlacedByQueue) return;
+  if (!afterFile) {
+    afterFile = { quietFrom: 0, timer: null, why: '' };
+    debug(`after file: delivered; disconnecting once nothing is going and ${AFTER_FILE_QUIET_MS} ms are quiet`);
+  }
+  afterFile.quietFrom = Date.now();
+  afterFileLater(AFTER_FILE_RECHECK_MS);
+}
+
+// A chat line, or a file starting or ending: the quiet time starts again.
+function afterFileTouch() {
+  if (afterFile) afterFile.quietFrom = Date.now();
+}
+
+function afterFileCancel(why) {
+  if (!afterFile) return;
+  clearTimeout(afterFile.timer);
+  afterFile = null;
+  debug(`after file: wait ended (${why})`);
+}
+
+// e: the awaitingConfirm entry of a file that failed. One we only relay for
+// another station goes back to the queue and doesn't end the wait.
+function afterFileFailed(e) {
+  if (e.relayItem) {
+    const item = relay.get(e.relayItem);
+    if (!item || !item.own) return;
+  }
+  afterFileCancel(`"${e.name}" not delivered`);
+}
+
+function afterFileLater(ms) {
+  clearTimeout(afterFile.timer);
+  afterFile.timer = setTimeout(afterFileCheck, ms);
+}
+
+function afterFileBlocked() {
+  if (uploads) return 'a file is being uploaded';
+  if (relayJob) return 'a queue item is in flight';
+  if (dueForPeer()) return 'a queue item is due for this station';
+  if (dataBuf.length) return 'a message is partly received';
+  return snrBusy(); // a file either way, announced or awaiting its ACK; data in the modem
+}
+
+function afterFileCheck() {
+  if (!afterFile) return;
+  if (state.session !== 'connected') { afterFileCancel(`session ${state.session}`); return; }
+  const why = afterFileBlocked();
+  if (why !== afterFile.why) {
+    afterFile.why = why;
+    // "bytes waiting" changes with every BUFFER line; the rest only now and then
+    if (why && !/bytes waiting/.test(why)) debug(`after file: waiting (${why})`);
+  }
+  if (why) { afterFileLater(AFTER_FILE_RECHECK_MS); return; }
+  const left = afterFile.quietFrom + AFTER_FILE_QUIET_MS - Date.now();
+  if (left > 0) { afterFileLater(Math.min(left, AFTER_FILE_RECHECK_MS)); return; }
+  // Our S/N report goes first (DISCONNECT is on the other port: a head start),
+  // and a new Ortoo peer's first one gets its few seconds. Checked again after both.
+  if (snrFlush({ hangUp: true })) { afterFileLater(SNR_HANGUP_LEAD_MS); return; }
+  if (snrHoldDisconnect(afterFileCheck)) { afterFileLater(AFTER_FILE_RECHECK_MS); return; }
+  afterFileCancel('disconnecting');
+  addLog('sys', 'File delivered; disconnecting (Settings: disconnect after file)');
+  varaSend('DISCONNECT');
+  setState({ session: 'disconnecting' });
 }
 
 const viaText = (vias) => vias.join(', ');
@@ -2792,7 +2886,7 @@ function relayOnConnected(peer) {
   const job = relayJob;
   if (job && job.phase === 'calling') {
     clearTimeout(job.timer);
-    if (sameCall(peer, job.item.nextHop)) { startRelaySend(job.item); return; }
+    if (sameCall(peer, job.item.nextHop)) { linkPlacedByQueue = true; startRelaySend(job.item); return; }
     // Someone else's link came up instead: try again later, not counted as a failed attempt.
     relayJob = null;
     relayLinkOurs = null;
@@ -2840,6 +2934,7 @@ function startRelaySend(item) {
   dataSock.write(frame);
   txFile = { name: safeName, size: frame.length, origSize: data.length, crc: item.crc, sawBuffer: false, deliveryId: item.deliveryId, relayItem: item.id };
   txFile.fallback = setTimeout(() => { if (txFile && !txFile.sawBuffer && state.buffer === 0) finishTxFile(); }, 15000);
+  afterFileTouch();
   setState({ transfer: { direction: 'tx', name: safeName, size: frame.length, done: 0 } });
   addLog('sys', item.own
     ? `Sending file ${safeName} (${fmtBytes(data.length)}) to ${item.nextHop}${item.route.length ? ` for ${item.dest}` : ''}…`
@@ -2875,6 +2970,7 @@ function relayDone(item, { crcHex } = {}) {
     if (!item.route.length) { // direct: the ACK is the receipt
       deliveries.update(item.deliveryId, { status: 'delivered', at });
       rememberSendTo(item.dest || item.nextHop);
+      afterFileStart();
       addLog('sys', `✓ Delivered: ${item.name}, confirmed by ${item.nextHop} at ${at}`, { tone: 'ok', ...sentRef(item.deliveryId, item.name) });
     } else if (sentFinal(item.msgid)) {
       // A retransmission confirmed after the receipt (or notice) already came back.
@@ -2900,9 +2996,13 @@ function relayDone(item, { crcHex } = {}) {
   }
   relay.remove(item.id);
   // More for this station? Send it on the same link; else hang up if we called.
-  const more = relay.items().some((i) => i.status === 'queued' && sameCall(i.nextHop, state.peer) && (i.nextAt || 0) <= Date.now());
-  if (more) setImmediate(pumpRelay);
+  if (dueForPeer()) setImmediate(pumpRelay);
   else relayHangUp();
+}
+
+// A queued item for the linked station that is due now.
+function dueForPeer() {
+  return relay.items().some((i) => i.status === 'queued' && sameCall(i.nextHop, state.peer) && (i.nextAt || 0) <= Date.now());
 }
 
 // Hang up a link we called, once it has been quiet for HANGUP_QUIET_MS: the
@@ -2918,7 +3018,7 @@ function relayHangUp() {
     hangUpTimer = setTimeout(relayHangUp, Math.max(250, HANGUP_QUIET_MS - quietFor));
     return;
   }
-  if (relay.items().some((i) => i.status === 'queued' && sameCall(i.nextHop, state.peer) && (i.nextAt || 0) <= Date.now())) {
+  if (dueForPeer()) {
     setImmediate(pumpRelay); // something new for this station meanwhile
     return;
   }
@@ -3974,12 +4074,14 @@ const routes = {
 
   'POST /api/disconnect': (req, res) => {
     if (state.session === 'idle') return sendJson(res, 409, { error: 'Not connected' });
+    afterFileCancel('Disconnect');
     varaSend('DISCONNECT');
     setState({ session: 'disconnecting' });
     sendJson(res, 200, { ok: true });
   },
 
   'POST /api/abort': (req, res) => {
+    afterFileCancel('Stop');
     // VardeFM: a file of ours cut off by this Stop is "Cancelled" (linkEndClassify).
     if (linkEnd && !drain && ['connected', 'disconnecting'].includes(state.session)) linkEnd.stop = true;
     // VardeFM, a live link: disconnect first, or ABORT on a clear channel (gentleStop).
@@ -4000,6 +4102,7 @@ const routes = {
     if (!msg) return sendJson(res, 400, { error: 'Empty message' });
     if (!linkReady()) return sendJson(res, 409, { error: 'No active link' });
     sendLine(msg);
+    afterFileTouch();
     addLog('tx', msg, { peer: state.peer });
     sendJson(res, 200, { ok: true });
   },
@@ -4017,6 +4120,7 @@ const routes = {
     if (linkReady()) {
       const text = `CQ DE ${settings.callsign} K`;
       sendLine(text);
+      afterFileTouch();
       addLog('tx', text, { peer: state.peer });
       return sendJson(res, 200, { ok: true, via: 'link' });
     }
@@ -4159,6 +4263,7 @@ const routes = {
     const lineMsgs = lines.map((l) => paginate(l));
     const msgCount = lineMsgs.reduce((n, m) => n + m.length, 0);
     lineMsgs.forEach((msgs) => msgs.forEach((m) => sendLine(m)));
+    afterFileTouch();
     addLog('sys', `Broadcast to ${state.peer}: ${plural(lines.length, 'line')} = ${plural(msgCount, 'message')}`);
     addLog('tx', lines.join('\n'), { peer: state.peer });
     sendJson(res, 200, { ok: true, lines: lines.length, packets: msgCount, via: 'link' });
@@ -4199,7 +4304,9 @@ const routes = {
     if (!rawName.trim()) return sendJson(res, 400, { error: 'Missing filename' });
     const name = safeFilename(rawName);
 
-    const data = await readRaw(req, MAX_SEND_FILE);
+    let data;
+    uploads++;
+    try { data = await readRaw(req, MAX_SEND_FILE); } finally { uploads--; }
     if (!data.length) return sendJson(res, 400, { error: 'File is empty' });
 
     if (queued) {
@@ -4231,6 +4338,7 @@ const routes = {
     // reports), don't leave the transfer hanging forever.
     txFile.fallback = setTimeout(() => { if (txFile && !txFile.sawBuffer && state.buffer === 0) finishTxFile(); }, 15000);
 
+    afterFileTouch();
     setState({ transfer: { direction: 'tx', name: safeName, size: frame.length, done: 0 } });
     addLog('sys', `Sending file ${safeName} (${fmtBytes(data.length)}, ${fmtBytes(frame.length)} compressed) to ${state.peer}…`, sentRef(dl.id, safeName));
     sendJson(res, 200, { ok: true });
@@ -4310,6 +4418,7 @@ const routes = {
     const kissChanged = ['kissHost', 'kissPort'].some((k) => next[k] !== settings[k]);
     const logSwitchedOn = !settings.saveLog && next.saveLog;
     settings = next;
+    if (!settings.autoDisconnectAfterFile) afterFileCancel('setting turned off');
     try { saveSettings(settings); } catch (err) { return sendJson(res, 500, { error: `Could not save: ${err.message}` }); }
     broadcast('settings', settings);
     if (logSwitchedOn) writeLogHeader();
