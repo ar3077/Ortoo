@@ -12,6 +12,8 @@
 // relay retries after 2, 5, 10, 20, 20 s and "no receipt yet" after 30 s.
 //
 // Network (mock-net default):  N3LO <-> W6ABC <-> W6DEF <-> N3LO-5
+// 'nack-ack' has a sender of its own (W6SND, HTTP 3175) on a scripted fake
+// VardeFM (8450), which plays the next hop's answers.
 
 'use strict';
 
@@ -22,6 +24,7 @@ const http = require('http');
 const zlib = require('zlib');
 const { spawn } = require('child_process');
 const { startMockNet } = require('./mock-net');
+const { fakeVarde } = require('./fake-modems');
 
 const SERVER_JS = path.join(__dirname, '..', 'server.js');
 const TIME_SCALE = 1 / 60;
@@ -59,7 +62,7 @@ mock.events.on('call', (c) => calls.push({ ...c, at: Date.now() }));
 
 // ---------------------------------------------------------------- stations --
 
-for (const st of STATIONS) {
+function setUpStation(st) {
   st.dir = path.join(workdir, st.call);
   st.files = path.join(st.dir, 'files');
   fs.mkdirSync(st.files, { recursive: true });
@@ -73,7 +76,9 @@ for (const st of STATIONS) {
   st.history = new Map(); // delivery id → [status, …]
   st.rows = new Map();    // delivery id → latest entry
   st.logs = [];           // display lines
+  return st;
 }
+STATIONS.forEach(setUpStation);
 
 function startOrtoo(st) {
   const outFile = fs.openSync(path.join(st.dir, 'server.out'), 'a');
@@ -348,6 +353,51 @@ async function run() {
     check(logHas(R1, /was already relayed .* confirmed again, not delivered twice/), 'W6ABC: second copy confirmed, not relayed again');
     check(rowsNamed(R1, f.name, 'relay').filter((e) => e.status !== 'duplicate').length === 1, 'W6ABC relayed it once');
     check(receivedCopies(R2, f).length === 1 && rowsNamed(R2, f.name, 'rx').length === 1, 'W6DEF has exactly one copy');
+  });
+
+  // T5k: the relay dropped the FWD, NACKed, and saved what followed as its own
+  // file, whose ACK can carry the announced name and bytes.
+  await scenario('nack-ack', 'sender: NACK, then an ACK with the same name → still queued, not handed', async (check) => {
+    const hop = 'K9NXT';
+    const modem = fakeVarde(8450, { goBox: false });
+    const S = setUpStation({ call: 'W6SND', port: 8450, http: 3175 });
+    modem.autoAnswer = new Set([hop]);
+    startOrtoo(S);
+    try {
+      await waitOnline(S);
+      for (const midSend of [false, true]) {
+        const when = midSend ? 'while sending' : 'after sending';
+        const f = makeFile(midSend ? 'nack-sending' : 'nack-sent');
+        const from = modem.data.length;
+        const wire = () => Buffer.concat(modem.data.slice(from)).toString('latin1');
+        const fwds = () => [...wire().matchAll(/\d+ \x01FWD (\S+) W6SND K9DST K9NXT(\d+#)?/g)];
+        modem.holdBuffer = midSend;
+        await sendFile(S, f, 'K9DST', [hop]);
+        await waitFor(() => fwds().length === 1 && statusOf(S, f.name, 'tx') === (midSend ? 'sending' : 'awaiting'), 20000, `FWD and file out (${when})`);
+        check(!!fwds()[0][2], `${when}: the frame is right behind its FWD`);
+
+        const ack = `\x01ACK ${zlib.crc32(f.content).toString(16).padStart(8, '0')} ${f.content.length} ${f.name}`;
+        const nack = '\x01NACK DECODE ERROR incoming file';
+        modem.sendData(Buffer.from(`${nack.length} ${nack}${ack.length} ${ack}`, 'latin1'));
+        await waitFor(() => logHas(S, /answered NACK DECODE ERROR; next try/, (l) => l.text.startsWith(f.name)), 5000, `NACK taken (${when})`);
+        await sleep(500);
+        const h = historyOf(S, f.name, 'tx');
+        check(statusOf(S, f.name, 'tx') === 'queued' && !h.includes('handed'), `${when}: back in the queue, not handed (${h.join(' → ')})`);
+        check(S.state.relayQueue === 1 && queueFiles(S).length === 1, `${when}: the queue still holds the file`);
+
+        modem.holdBuffer = false;
+        await waitFor(() => fwds().length === 2 && statusOf(S, f.name, 'tx') === 'awaiting', 30000, `the retry (${when})`);
+        const [first, again] = fwds();
+        check(again[1] === first[1] && !!again[2], `${when}: the retry has the same msgid, its frame right behind`);
+        modem.sendChat(ack);
+        await waitFor(() => historyOf(S, f.name, 'tx').includes('handed') && S.state.session === 'idle', 15000, `handed, then hung up (${when})`);
+        check(!S.state.relayQueue, `${when}: handed by the retry's ACK, queue empty`);
+      }
+    } finally {
+      S.watchGen++; // no more reconnects of its event stream
+      await stopOrtoo(S);
+      modem.stop();
+    }
   });
 
   await scenario('restart', 'relay restarted mid-queue → still delivers', async (check) => {

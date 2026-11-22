@@ -17,10 +17,23 @@
 //   6. Count not reached: wait 5 s (or the link's end), then show the text
 //      with its number.
 //
+// A relay envelope (\x01FWD) claims only the frame that starts at the very next
+// byte ('fwd-' cases): the sender writes the two back to back.
+//   F1. "<n>#" next: a file, never judged as text. Not decodable, or DEFLATE
+//       that ends before the n bytes do: NACK DECODE ERROR.
+//   F2. Only digits so far: wait.
+//   F3. Anything else: the FWD is dropped, with NACK DECODE ERROR before what
+//       follows is handled; that is then ordinary traffic, never relayed.
+//   F4. A refused FWD is dropped with no second NACK.
+//   F5. Another FWD replaces it, with no NACK.
+//   F6. The link's end drops it, with no NACK.
+//   F7. VARA FM: dropped, and nothing sent.
+//
 // Every case runs on a fake VardeFM (7850, HTTP 3391) and a fake VARA FM (7860,
 // HTTP 3392), each on a link of its own with the peer (K1PER) calling. Then
 // 'vara-same': well-formed traffic both ways on VARA FM, against server.js at
-// fc7b0a0. KISS 7859 has no listener. Scratch ports and settings only.
+// fc7b0a0. KISS 7859 has no listener; the fwd- cases each get a new Ortoo (the
+// relay queue empty) and a KISS listener on 7865. Scratch ports and settings only.
 
 'use strict';
 
@@ -28,6 +41,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const http = require('http');
+const net = require('net');
 const zlib = require('zlib');
 const { spawn, execFileSync } = require('child_process');
 const { fakeVara, fakeVarde, sleep } = require('./fake-modems');
@@ -157,12 +171,148 @@ test('control-short', 'a control message cut short: dropped, never shown',
 test('plain', 'plain lines with no number in front',
   ['bye for now\r', 300, 'see you'], { chat: [line('bye for now', 0), line('see you', 1, [800, 2000])] });
 
+// ------------------------------------------------------------- FWD cases --
+
+// steps as above, plus LINK (a new link). What is wanted, in order:
+//   chat     the lines shown
+//   answers  what Ortoo sends: { text } as a control message on both modems,
+//            { text, varde } on VardeFM only, { text, kiss } as a control
+//            message on VardeFM and as a KISS NACK broadcast on VARA FM
+//   saved    { name: bytes } saved here as ordinary files, and no others
+//   stored   [msgid, name, bytes] queued for relaying, and no others
+const LINK = Symbol('a new link');
+const RELAY_CALL = 'R0LAY';
+const FWD_KISS = 7865; // not 7861: the fake VARA FM's data port
+const OTHER_DATA = Buffer.from('another file, for this station itself\r\n');
+const fwdText = (id, { dest = 'K9DST', route = RELAY_CALL } = {}) => `\x01FWD ${id} N3LO ${dest} ${route}`;
+const FWD1 = frame(fwdText('m1'));
+const FWD2 = frame(fwdText('m2'));
+const ANN = fileFrame('report.txt', FILE_DATA);
+const OTHER = fileFrame('other.txt', OTHER_DATA);
+const ackText = (name, data) => `ACK ${zlib.crc32(data).toString(16).padStart(8, '0')} ${data.length} ${name}`;
+const DROPPED = { text: 'NACK DECODE ERROR incoming file', varde: true };
+const undecodable = (name = 'incoming file') => ({ text: `NACK DECODE ERROR ${name}`, kiss: true });
+const savedAck = (name = 'other.txt', data = OTHER_DATA) => ({ text: ackText(name, data), varde: true }); // VARA FM confirms .json only
+const relayAck = (name = 'report.txt', data = FILE_DATA) => ({ text: ackText(name, data) });
+const STORED = ['m1', 'report.txt', FILE_DATA];
+function spareFrame(name, data, spare) {
+  const payload = zlib.deflateRawSync(join(`${name}#`, data));
+  return join(`${payload.length + spare}#`, payload, Buffer.alloc(spare, 0xaa));
+}
+
+const FWD_CASES = [];
+const fwdTest = (name, title, steps, want) => FWD_CASES.push({ name, title, steps, chat: [], answers: [], saved: {}, stored: [], settings: {}, ...want });
+const droppedThenOther = (chat = []) => ({ chat, answers: [DROPPED, savedAck()], saved: { 'other.txt': OTHER_DATA } });
+
+// T5b: anything but the frame after a FWD.
+for (const [id, what, between, chat] of [
+  ['chat', 'a chat frame', frame('hello'), ['hello']],
+  ['plain', 'a plain line', 'see you\r', ['see you']],
+  ['73', '"73 for now"', '73 for now\r', ['73 for now']],
+  ['hello', 'a hello', frame(HELLO), []],
+  ['snr', 'an S/N report', frame('\x01SNR 12.0'), []],
+  ['blank', 'a blank line', '\r', []],
+  ['badfwd', 'a FWD that does not parse', frame('\x01FWD m2 N3LO'), []],
+]) {
+  fwdTest(`fwd-${id}`, `T5b FWD, ${what}, another file, in one chunk: one NACK, then that file's ACK; saved here, not relayed`,
+    [join(FWD1, between, OTHER)], droppedThenOther(chat));
+  fwdTest(`fwd-${id}-next`, `T5b the same (${what}), each in its own chunk`,
+    [FWD1, 300, between, 300, OTHER], droppedThenOther(chat));
+}
+fwdTest('fwd-noend', 'T5b FWD, a plain line with no line end, 1.3 s, another file',
+  [FWD1, 300, 'see you', 1300, OTHER], droppedThenOther(['see you']));
+fwdTest('fwd-cutfwd', 'T5b FWD, a second FWD cut short, 5.6 s, another file',
+  [FWD1, FWD2.slice(0, FWD2.length - 4), 5600, OTHER], droppedThenOther());
+fwdTest('fwd-same', 'T5b FWD, chat, then a file with the announced name and bytes: NACK before its ACK, not relayed',
+  [join(FWD1, frame('hello'), ANN)],
+  { chat: ['hello'], answers: [DROPPED, savedAck('report.txt', FILE_DATA)], saved: { 'report.txt': FILE_DATA } });
+fwdTest('fwd-dest', 'T5b FWD to this station, chat, another file: the same',
+  [join(frame(fwdText('m1', { dest: RELAY_CALL, route: 'W9OTH*' })), frame('hello'), OTHER)], droppedThenOther(['hello']));
+
+// T5c: the sender's retry.
+fwdTest('fwd-retry', 'T5c FWD, chat, another file, then the retry (FWD and the file): relayed once',
+  [join(FWD1, frame('hello'), OTHER), 500, join(FWD1, ANN)],
+  { chat: ['hello'], answers: [DROPPED, savedAck(), relayAck()], saved: { 'other.txt': OTHER_DATA }, stored: [STORED] });
+
+// T5d, T5e
+fwdTest('fwd-too-large', 'T5d FWD, a too-large header, another file',
+  [join(FWD1, '99999999#x\r', OTHER)], droppedThenOther(['x']));
+fwdTest('fwd-flushed', 'T5e FWD, "56" flushed after 5 s, more bytes, another file: not relayed',
+  [FWD1, '56', 5600, '#xx\r', 300, OTHER], droppedThenOther(['56', '#xx']));
+
+// T5f: refused.
+for (const [id, text, settings, refusal] of [
+  ['misrouted', fwdText('m1', { route: 'W9OTH' }), {}, 'NACK MISROUTED'],
+  ['disabled', fwdText('m1'), { relayFiles: false }, 'NACK RELAY DISABLED'],
+]) {
+  fwdTest(`fwd-${id}`, `T5f refused FWD (${refusal}), chat, another file: no second NACK, the file saved here`,
+    [join(frame(text), frame('hello'), OTHER)],
+    { settings, chat: ['hello'], answers: [{ text: refusal }, savedAck()], saved: { 'other.txt': OTHER_DATA } });
+  fwdTest(`fwd-${id}-frame`, `T5f refused FWD (${refusal}) and its frame: read and dropped, as before`,
+    [join(frame(text), ANN, OTHER)],
+    { settings, answers: [{ text: refusal }, savedAck()], saved: { 'other.txt': OTHER_DATA } });
+}
+
+// T5g: the announced frame, however it is split.
+const relayed = { answers: [relayAck()], stored: [STORED] };
+fwdTest('fwd-whole', 'T5g FWD and frame in one chunk: relayed, one ACK', [join(FWD1, ANN)], relayed);
+for (let cut = 0; cut <= ANN.indexOf('#') + 2; cut++) {
+  fwdTest(`fwd-split-${cut}`, `T5g FWD and frame split ${cut} bytes into the frame: relayed`,
+    [join(FWD1, ANN.subarray(0, cut)), 300, ANN.subarray(cut)], relayed);
+}
+fwdTest('fwd-split-self', 'T5g the FWD itself split, then the frame',
+  [FWD1.slice(0, 5), 300, FWD1.slice(5), 300, ANN], relayed);
+fwdTest('fwd-pause', 'T5g the frame 6 s after its FWD (no limit on the wait): relayed', [FWD1, 6000, ANN], relayed);
+const BIG = Buffer.concat([Buffer.alloc(200000, 'a line of text 73\r\n'), require('crypto').randomBytes(70000)]);
+fwdTest('fwd-big', 'T5g a 270 KB frame: relayed',
+  [join(FWD1, fileFrame('big.bin', BIG))], { answers: [relayAck('big.bin', BIG)], stored: [['m1', 'big.bin', BIG]] });
+fwdTest('fwd-dest-frame', 'T5g FWD to this station and its frame: saved here',
+  [join(frame(fwdText('m1', { dest: RELAY_CALL, route: 'W9OTH*' })), ANN)],
+  { answers: [savedAck('report.txt', FILE_DATA)], saved: { 'report.txt': FILE_DATA } });
+
+// T5h: "<n>#" after a FWD is a file, whatever it holds.
+for (const [id, payload] of [
+  ['garbage', Buffer.alloc(40, 0xff)],
+  ['textlike', bytes('73 de W1AW, see you\r')],
+  ['empty', Buffer.alloc(0)],
+]) {
+  fwdTest(`fwd-${id}`, `T5h FWD, "<n>#" and n bytes (${id}), another file: one NACK, no text shown, the file saved here`,
+    [join(FWD1, `${payload.length}#`, payload, OTHER)],
+    { answers: [undecodable(), savedAck()], saved: { 'other.txt': OTHER_DATA } });
+}
+
+// T5i: a second FWD.
+const replaced = { answers: [relayAck()], stored: [['m2', 'report.txt', FILE_DATA]] };
+fwdTest('fwd-twice', 'T5i two FWDs and a frame: the second\'s msgid, no NACK', [join(FWD1, FWD2, ANN)], replaced);
+for (const [id, cut] of [['count', 1], ['space', FWD2.indexOf(' ') + 1], ['type', FWD2.indexOf(' ') + 3]]) {
+  fwdTest(`fwd-twice-${id}`, `T5i the same, the second FWD split after ${cut} bytes`,
+    [FWD1, FWD2.slice(0, cut), 1500, join(FWD2.slice(cut), ANN)], replaced);
+}
+
+// T5j: the link's end.
+const afterEndWanted = (chat = []) => ({ chat, answers: [savedAck()], saved: { 'other.txt': OTHER_DATA } });
+fwdTest('fwd-end', 'T5j FWD, the link\'s end, a file on a new link: no NACK, not relayed',
+  [FWD1, 300, END, LINK, OTHER], afterEndWanted());
+fwdTest('fwd-end-text', 'T5j the same, with text held at the end',
+  [FWD1, 'see you', 200, END, LINK, OTHER], afterEndWanted(['see you']));
+
+// Decision 2: all n bytes used, FWD frames only.
+for (const spare of [1, 20]) {
+  fwdTest(`fwd-spare-${spare}`, `DEFLATE ending ${spare} bytes before the frame does, after a FWD: NACK, not relayed`,
+    [join(FWD1, spareFrame('report.txt', FILE_DATA, spare))], { answers: [undecodable('report.txt')] });
+}
+fwdTest('fwd-spare-dest', 'the same, the FWD to this station: NACK, not saved',
+  [join(frame(fwdText('m1', { dest: RELAY_CALL, route: 'W9OTH*' })), spareFrame('report.txt', FILE_DATA, 20))],
+  { answers: [undecodable('report.txt')] });
+fwdTest('fwd-spare-ordinary', 'the same frame with no FWD: saved, as before',
+  [spareFrame('report.txt', FILE_DATA, 20)], { answers: [savedAck('report.txt', FILE_DATA)], saved: { 'report.txt': FILE_DATA } });
+
 // ----------------------------------------------------------------- Ortoo --
 
 const stations = new Set();
 let runs = 0;
 
-function startOrtoo({ call, port, http: httpPort, serverJs = SERVER_JS }) {
+function startOrtoo({ call, port, http: httpPort, serverJs = SERVER_JS, kiss = DEAD_KISS, extra = {} }) {
   const st = { call, http: httpPort, logs: [], state: null };
   st.dir = path.join(workdir, `${String(++runs).padStart(2, '0')}-${call}`);
   st.files = path.join(st.dir, 'files');
@@ -172,7 +322,8 @@ function startOrtoo({ call, port, http: httpPort, serverJs = SERVER_JS }) {
   fs.writeFileSync(file, JSON.stringify({
     callsign: call, varaHost: '127.0.0.1', varaCmdPort: port, varaDataPort: port + 1,
     httpPort, listen: true, modem: 'auto', saveLog: false, autoDisconnectAfterFile: false, downloadDir: st.files,
-    kissHost: '127.0.0.1', kissPort: DEAD_KISS, // never 8100
+    kissHost: '127.0.0.1', kissPort: kiss, // never 8100
+    ...extra,
   }, null, 2));
   const o = fs.openSync(path.join(st.dir, 'server.out'), 'a');
   st.proc = spawn(process.execPath, [serverJs], {
@@ -345,6 +496,107 @@ async function runModem(modem, make, port, httpPort) {
   }
 }
 
+function kissListener(port) {
+  const k = { sock: null, data: [] };
+  const srv = net.createServer((sock) => {
+    k.sock = sock;
+    sock.on('error', () => {});
+    sock.on('data', (d) => k.data.push(Buffer.from(d)));
+  });
+  srv.on('error', (err) => { k.error = err; });
+  srv.listen(port, '127.0.0.1');
+  k.frames = () => Buffer.concat(k.data).toString('latin1').split('\xc0').filter(Boolean);
+  k.stop = () => { if (k.sock) k.sock.destroy(); srv.close(); };
+  return k;
+}
+
+// The control messages Ortoo wrote to the data port, less those that go by
+// themselves (hello, S/N reports).
+function controlsSent(f) {
+  let rest = Buffer.concat(f.data).toString('latin1');
+  const list = [];
+  for (let m; (m = /^(\d{1,6}) /.exec(rest));) {
+    const end = m[0].length + Number(m[1]);
+    const text = rest.slice(m[0].length, end);
+    rest = rest.slice(end);
+    if (!/^\x01(ORTOO|SNR) /.test(text)) list.push(text.replace(/^\x01/, ''));
+  }
+  if (rest) list.push(`not a message: ${JSON.stringify(rest.slice(0, 40))}`);
+  return list;
+}
+
+const fileId = (name, data) => `${name} ${data.length} ${zlib.crc32(data).toString(16)}`;
+
+function savedHere(st) {
+  return fs.readdirSync(st.files, { withFileTypes: true }).filter((e) => e.isFile())
+    .map((e) => fileId(e.name, fs.readFileSync(path.join(st.files, e.name)))).sort();
+}
+
+function storedForRelay(st) {
+  try {
+    return JSON.parse(fs.readFileSync(path.join(st.dir, 'relay-queue.json'), 'utf8')).items
+      .filter((i) => i.kind === 'file')
+      .map((i) => `${i.msgid} for ${i.dest}: ${fileId(i.name, fs.readFileSync(path.join(st.dir, 'relay-queue', `${i.id}.dat`)))}`);
+  } catch (err) {
+    return [`relay queue not readable: ${err.code || err.message}`];
+  }
+}
+
+async function runFwdCase({ modem, make, port, httpPort }, c, check) {
+  const vara = modem === 'VARA FM';
+  const f = make(port);
+  const kiss = kissListener(FWD_KISS);
+  const st = startOrtoo({ call: RELAY_CALL, port, http: httpPort, kiss: FWD_KISS, extra: { relayFiles: true, ...c.settings } });
+  try {
+    await sleep(100);
+    if (kiss.error) throw kiss.error;
+    await waitFor(() => online(st) && st.state.modem.name === modem && f.dataSock && (!vara || (kiss.sock && st.state.kiss === 'online')),
+      20000, `online on ${modem}`);
+    await linkUp(st, f);
+    f.data.length = 0;
+
+    for (const step of c.steps) {
+      if (typeof step === 'number') await sleep(step);
+      else if (step === END) { linkDown(f); await waitFor(() => idle(st), 8000, 'idle'); } else if (step === LINK) await linkUp(st, f);
+      else f.sendData(bytes(step));
+    }
+
+    const want = {
+      chat: c.chat,
+      sent: c.answers.filter((a) => !vara || !(a.varde || a.kiss)).map((a) => a.text),
+      broadcast: vara ? c.answers.filter((a) => a.kiss).length : 0,
+      saved: Object.entries(c.saved).map(([name, data]) => fileId(name, data)).sort(),
+      stored: c.stored.map(([id, name, data]) => `${id} for K9DST: ${fileId(name, data)}`),
+    };
+    const got = () => ({
+      chat: st.logs.filter((l) => l.kind === 'rx').map((l) => l.text),
+      sent: controlsSent(f),
+      broadcast: kiss.frames().filter((x) => x.includes('NACK')).length,
+      saved: savedHere(st),
+      stored: storedForRelay(st),
+    });
+    const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+    const deadline = Date.now() + 3000;
+    while (!same(got(), want) && Date.now() < deadline) await sleep(100);
+    await sleep(600); // and nothing more
+    const g = got();
+    for (const k of Object.keys(want)) {
+      check(same(g[k], want[k]), `${k}: ${JSON.stringify(g[k])}${same(g[k], want[k]) ? '' : ` (wanted ${JSON.stringify(want[k])})`}`);
+    }
+  } finally {
+    await stopOrtoo(st); // before its queue calls the next hop
+    f.stop();
+    kiss.stop();
+    await sleep(200);
+  }
+}
+
+async function runFwd(modem, make, port, httpPort) {
+  for (const c of FWD_CASES.filter((x) => wanted(x.name))) {
+    await result(c.name, c.title, modem, (check) => runFwdCase({ modem, make, port, httpPort }, c, check));
+  }
+}
+
 // Well-formed traffic both ways on VARA FM: the same at fc7b0a0 and now.
 async function varaSame(check) {
   const base = path.join(workdir, `baseline-${BASELINE_REV}`);
@@ -419,6 +671,8 @@ async function main() {
   try {
     await runModem('VardeFM', (p) => fakeVarde(p, { goBox: false }), 7850, 3391);
     await runModem('VARA FM', fakeVara, 7860, 3392);
+    await runFwd('VardeFM', (p) => fakeVarde(p, { goBox: false }), 7850, 3391);
+    await runFwd('VARA FM', fakeVara, 7860, 3392);
     if (wanted('vara-same')) await result('vara-same', `well-formed traffic both ways: as at ${BASELINE_REV}`, 'VARA FM', varaSame);
   } catch (err) {
     fatal = err;
