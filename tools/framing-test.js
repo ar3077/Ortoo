@@ -97,6 +97,8 @@ for (const [name, text, why] of [
   ['small-7', '7 minutes', 'a line break follows the count'],
   ['small-8', '8 minutes', 'the line break is the last one counted'],
 ]) test(name, `"${text}" + CR (${why}): one line, whole`, [`${text}\r`], { chat: [line(text)] });
+test('small-5-noend', '"5 minutes out", no line end (plain already): whole after the 1 s for plain text, not 5 s',
+  ['5 minutes out'], { chat: [line('5 minutes out', 0, [800, 2000])] });
 
 test('hello-same', '"73 for now" + CR and a hello in one chunk: the line, and the hello as a control message',
   [`73 for now\r${frame(HELLO)}`], { chat: [line('73 for now')], controls: ['ORTOO 1'] });
