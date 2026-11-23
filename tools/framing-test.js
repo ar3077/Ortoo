@@ -57,10 +57,19 @@
 //       link: unshown, and they hold what a file being received holds. Any
 //       other peer: they hold for the 5 s only.
 //
+// A "<count> " frame can be cut the same way ('part-' cases):
+//   P1. \x01 next, count (up to 512) not reached: it waits, unshown, with no
+//       timeout (one debug line after 30 s). At the link's end: dropped.
+//   P2. Text shown after 5 s that starts with a count ("24", "24 ", "5 hel")
+//       is remembered as in S1. The next chunk: joined, and rules 1-6 decide;
+//       a frame is taken, with one debug line, and what was shown stays.
+//       Else (a line break within the count, more text after it) not joined.
+//   P3. While P1 waits it holds what a file being received holds.
+//
 // Every case runs on a fake VardeFM (7850, HTTP 3391) and a fake VARA FM (7860,
 // HTTP 3392), each on a link of its own with the peer (K1PER) calling. Then
 // 'vara-same': well-formed traffic both ways on VARA FM, against server.js at
-// fc7b0a0. KISS 7859 has no listener; the fwd-, hash- and split- cases each get a
+// fc7b0a0. KISS 7859 has no listener; the fwd-, hash-, split- and part- cases each get a
 // new Ortoo (the relay queue empty) and a KISS listener on 7865. Scratch ports and settings only.
 
 'use strict';
@@ -759,6 +768,104 @@ for (let cut = 1; cut <= 3; cut++) {
     [head3(cut), 2000, FILE3.subarray(cut)], SAVED3);
 }
 
+// -------------------------------------------- frames split across bursts --
+
+// A "<count> " frame cut by a burst's end, the rest any time later (P1-P3).
+// Wants as for the split- cases, plus:
+//   rejoined  the debug lines '"24" was the start of a control message' (or
+//             "chat message"): text already shown as chat stays so, and the
+//             frame is taken all the same
+const partTest = (name, title, steps, want = {}) => {
+  hashTest(name, title, steps, { joined: [], rejoined: [], ...want });
+  HASH_CASES[HASH_CASES.length - 1].name = `part-${name}`;
+};
+const P_FWD = bytes(FWD1);
+const P_SP = P_FWD.indexOf(' ');
+const P_COUNT = P_FWD.subarray(0, P_SP).toString(); // "24"
+const P_BODY = P_SP + 8;                             // inside "\x01FWD m1 N3LO..."
+const P_SNR = bytes(frame('\x01SNR +5'));
+const P_SNR_CUT = 6;                                 // "7 \x01SNR" | " +5"
+const P_FWD_IN = { ...RELAYED, controls: [fwdText('m1').slice(1)] };
+const P_PROVEN = { ...RELAYED, controls: ['ORTOO 1', fwdText('m1').slice(1)] };
+const P_DROPPED = (text) => `incomplete control message dropped: ${JSON.stringify(text)}`;
+const P_WAIT_LOG = /\] control message waiting 30 s for the rest: (.*)/g;
+const waitLogged = (n) => async (h) => {
+  const lines = [...fs.readFileSync(h.st.debugLog, 'utf8').matchAll(P_WAIT_LOG)].map((m) => m[1]);
+  h.check(lines.length === n, `debug line for a waiting control message: ${JSON.stringify(lines)} (wanted ${n})`);
+};
+
+// T1-T9: a FWD split.
+partTest('fwd-count', 'T1 FWD split after its count, the rest and the file 6 s later: relayed',
+  [P_COUNT, shown([P_COUNT], WAIT5), 1000, join(P_FWD.subarray(P_SP), ANN)], { ...P_FWD_IN, chat: [P_COUNT], rejoined: [P_COUNT] });
+partTest('fwd-count-later', 'T2 the same, the file 2 s after the rest: relayed, no false ACK',
+  [P_COUNT, 6000, P_FWD.subarray(P_SP), 2000, ANN], { ...P_FWD_IN, chat: [P_COUNT], rejoined: [P_COUNT] });
+partTest('fwd-space', 'T3 FWD split after "24 ": relayed',
+  [`${P_COUNT} `, 6000, join(P_FWD.subarray(P_SP + 1), ANN)], { ...P_FWD_IN, chat: [`${P_COUNT} `], rejoined: [`${P_COUNT} `] });
+partTest('fwd-body', 'T4 FWD split inside its body, 6 s: waits unshown, relayed',
+  [P_FWD.subarray(0, P_BODY), heldFor(6000), join(P_FWD.subarray(P_BODY), ANN)], P_FWD_IN);
+partTest('fwd-body-later', 'T5 the same, the file 2 s after the rest: relayed, no false ACK',
+  [P_FWD.subarray(0, P_BODY), heldFor(6000), P_FWD.subarray(P_BODY), 2000, ANN], P_FWD_IN);
+partTest('fwd-body-35', 'T6 FWD split inside its body, 35 s: waits unshown, relayed',
+  [P_FWD.subarray(0, P_BODY), heldFor(35000), join(P_FWD.subarray(P_BODY), ANN)], P_FWD_IN);
+partTest('fwd-body-2', 'T7 FWD split inside its body, 2 s: relayed (as before)',
+  [P_FWD.subarray(0, P_BODY), 2000, join(P_FWD.subarray(P_BODY), ANN)], P_FWD_IN);
+partTest('fwd-proven-count', 'T8 a proven peer (VardeFM): the count waits unshown (S5), relayed',
+  [frame(HELLO), 1000, P_COUNT, 6000, join(P_FWD.subarray(P_SP), ANN)], { modems: ['VardeFM'], ...P_PROVEN });
+partTest('fwd-proven-count-vara', 'T8 after a hello on VARA FM: the count shows at 5 s, relayed all the same',
+  [frame(HELLO), 1000, P_COUNT, 6000, join(P_FWD.subarray(P_SP), ANN)], { modems: ['VARA FM'], ...P_PROVEN, chat: [P_COUNT], rejoined: [P_COUNT] });
+partTest('fwd-proven-body', 'T9 a proven peer, FWD split inside its body: relayed',
+  [frame(HELLO), 1000, P_FWD.subarray(0, P_BODY), 6000, join(P_FWD.subarray(P_BODY), ANN)], P_PROVEN);
+
+// T10-T13: other control messages.
+partTest('hello-count', 'T10 hello split after its count: taken as the hello',
+  ['9', 6000, ' \x01ORTOO 1\r'], { ...HELLO_IN, chat: ['9'], rejoined: ['9'] });
+partTest('hello-body', 'T11 hello split inside its body: waits unshown, taken',
+  ['9 \x01ORT', heldFor(6000), 'OO 1\r'], HELLO_IN);
+partTest('snr-body', 'T12 an S/N report split inside its body: waits unshown, taken',
+  [P_SNR.subarray(0, P_SNR_CUT), heldFor(6000), P_SNR.subarray(P_SNR_CUT)], { controls: ['SNR +5'] });
+partTest('ack-body', 'T13 the ACK for our file split inside its body: our file delivered', [async (h) => {
+  await sendOurs(h);
+  await waitFor(() => wrote(h, /\d#/), 5000, 'our file out');
+  await sleep(500);
+  h.f.sendData(bytes(oursAck).subarray(0, 12));
+  await sleep(6000);
+  h.f.sendData(bytes(oursAck).subarray(12));
+  await waitFor(() => [...h.st.rows.values()].some((e) => e.name === 'ours.txt' && e.status === 'delivered'), 5000, 'ours.txt delivered');
+}], { ...VARDE });
+
+// T14-T17: chat frames, and plain lines that must stay as they are.
+partTest('chat-count', 'T14 "5", then " hello" and a file 6 s later: "5", "hello", the file saved',
+  ['5', shown(['5'], WAIT5), 1000, join(' hello', AFTER)], { chat: ['5', 'hello'], rejoined: ['5'], ...AFTER_SAVED });
+partTest('chat-body', 'T15 "5 hel", then "lo" and a file 6 s later: "5 hel", "lo", the file saved',
+  ['5 hel', shown(['5 hel'], WAIT5), 1000, join('lo', AFTER)], { chat: ['5 hel', 'lo'], rejoined: ['5 hel'], ...AFTER_SAVED });
+partTest('chat-2', 'T16 "5", then " hello" and a file 2 s later: "hello", the file saved (as before)',
+  ['5', 2000, join(' hello', AFTER)], { chat: ['hello'], ...AFTER_SAVED });
+partTest('min', 'T17 "5 min", then "utes" + CR 6 s later: two lines (as before)',
+  ['5 min', 6000, 'utes\r'], { chat: ['5 min', 'utes'] });
+partTest('73de', 'T17 "73", then " de W1AW" + CR 6 s later: two lines (as before)',
+  ['73', 6000, ' de W1AW\r'], { chat: ['73', ' de W1AW'] });
+
+// T18-T22: limits and holds.
+partTest('ctl-end', 'T18 a control message cut, then the link\'s end: dropped, nothing shown',
+  [P_SNR.subarray(0, P_SNR_CUT), 1000, END], { controls: [P_DROPPED('\x01SNR')] });
+partTest('ctl-long', 'T19 a count over 512 after \\x01: dropped after 5 s (as before)',
+  ['999 \x01SNR', 6000], { controls: [P_DROPPED('\x01SNR')] });
+partTest('hold-hangup', 'T20 the queue\'s hang-up waits for a control message cut short', [async (h) => {
+  h.f.autoAnswer = new Set(['K1PER']);
+  await sendOurs(h, { 'X-To': 'K1PER' });
+  await waitFor(() => wrote(h, /\d#/), 15000, 'called, our file out');
+  await sleep(500);
+  h.f.sendData(join(oursAck, P_SNR.subarray(0, P_SNR_CUT)));
+  await sleep(7000);
+  h.check(!h.f.count(/^DISCONNECT$/), 'no hang-up in 7 s with a control message cut short');
+  h.f.sendData(P_SNR.subarray(P_SNR_CUT));
+  await waitFor(() => h.f.count(/^DISCONNECT$/), 10000, 'the hang-up, once it is in').finally(() => { h.f.data.length = 0; });
+}], { ...VARDE, noLink: true });
+partTest('fwd-then-ctl', 'T21 a FWD, then a control message cut short: the FWD dropped (F3, as before)',
+  [FWD1, 300, P_SNR.subarray(0, P_SNR_CUT), 6000, P_SNR.subarray(P_SNR_CUT)], { answers: [DROPPED], controls: null, chat: null });
+partTest('ctl-30s', 'T22 a control message waiting 30 s: one debug line, then taken',
+  [P_SNR.subarray(0, P_SNR_CUT), heldFor(28500), waitLogged(0), 3500, waitLogged(1), P_SNR.subarray(P_SNR_CUT)], { controls: ['SNR +5'] });
+
 // ----------------------------------------------------------------- Ortoo --
 
 const stations = new Set();
@@ -1035,6 +1142,7 @@ async function runFreshCase({ modem, make, port, httpPort }, c, check) {
     }
     if (c.controls) want.controls = c.controls;
     if (c.joined) want.joined = c.joined;
+    if (c.rejoined) want.rejoined = c.rejoined;
     if (!c.chat) delete want.chat;
     const got = () => {
       const all = observed();
@@ -1051,6 +1159,7 @@ async function runFreshCase({ modem, make, port, httpPort }, c, check) {
       frames: () => kiss.frames().length,
       controls: () => debugFound(/\] CTRL < (.*)$/),
       joined: () => debugFound(/\] "(\d+)" was the start of a file$/),
+      rejoined: () => debugFound(/\] "(.*)" was the start of a (?:control|chat) message$/),
     });
     const debugFound = (re) => fs.readFileSync(st.debugLog, 'utf8').split(/\r?\n/)
       .map((l) => re.exec(l)).filter(Boolean).map((m) => m[1]);
