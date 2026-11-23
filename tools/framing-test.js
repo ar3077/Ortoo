@@ -1,6 +1,9 @@
 // framing-test.js — framed ("<count> <text>") and plain text received on the link
 //
-//   node tools/framing-test.js [workdir] [--only name,name]
+//   node tools/framing-test.js [workdir] [--only name,prefix*,...] [--modem varde|vara]
+//
+// --only runs the cases named (a trailing * matches every name that starts so),
+// --modem those on one fake modem only.
 //
 // Ortoo, VaraLink and VARA Chat send "<count> <text>", with no line break in
 // the text and none after it. Other programs send plain lines, and one may
@@ -83,7 +86,15 @@ const LONGEST_WAIT = 6500;        // a failing case is watched this long, to rep
 const args = process.argv.slice(2);
 const onlyArg = args.indexOf('--only');
 const only = onlyArg !== -1 ? args[onlyArg + 1].split(',') : null;
-const workdir = args.find((a, i) => !a.startsWith('--') && args[i - 1] !== '--only')
+const modemArg = args.indexOf('--modem');
+const MODEM_NAMES = { varde: 'VardeFM', vara: 'VARA FM' };
+const onlyModem = modemArg !== -1 ? MODEM_NAMES[args[modemArg + 1]] : null;
+if (modemArg !== -1 && !onlyModem) {
+  console.error(`--modem takes varde or vara, not ${JSON.stringify(args[modemArg + 1])}`);
+  process.exit(2);
+}
+const onModem = (modem) => !onlyModem || onlyModem === modem;
+const workdir = args.find((a, i) => !a.startsWith('--') && args[i - 1] !== '--only' && args[i - 1] !== '--modem')
   || fs.mkdtempSync(path.join(os.tmpdir(), 'ortoo-framing-test-'));
 
 const t0 = Date.now();
@@ -857,7 +868,7 @@ function linkDown(f) {
 // ------------------------------------------------------------- scenarios --
 
 const results = [];
-const wanted = (name) => !only || only.includes(name);
+const wanted = (name) => !only || only.some((o) => (o.endsWith('*') ? name.startsWith(o.slice(0, -1)) : o === name));
 
 async function result(name, title, modem, fn) {
   out(`--- ${name} [${modem}]: ${title}`);
@@ -924,7 +935,7 @@ async function runCase(st, f, c, check) {
 
 async function runModem(modem, make, port, httpPort) {
   const cases = CASES.filter((c) => wanted(c.name));
-  if (!cases.length) return;
+  if (!cases.length || !onModem(modem)) return;
   const f = make(port);
   const st = startOrtoo({ call: modem === 'VardeFM' ? 'N0FAK' : 'V0ARA', port, http: httpPort });
   try {
@@ -1061,6 +1072,7 @@ async function runFreshCase({ modem, make, port, httpPort }, c, check) {
 }
 
 async function runFresh(cases, modem, make, port, httpPort) {
+  if (!onModem(modem)) return;
   for (const c of cases.filter((x) => wanted(x.name) && (!x.modems || x.modems.includes(modem)))) {
     await result(c.name, c.title, modem, (check) => runFreshCase({ modem, make, port, httpPort }, c, check));
   }
@@ -1144,7 +1156,7 @@ async function main() {
       await runFresh(cases, 'VardeFM', (p) => fakeVarde(p, { goBox: false }), 7850, 3391);
       await runFresh(cases, 'VARA FM', fakeVara, 7860, 3392);
     }
-    if (wanted('vara-same')) await result('vara-same', `well-formed traffic both ways: as at ${BASELINE_REV}`, 'VARA FM', varaSame);
+    if (wanted('vara-same') && onModem('VARA FM')) await result('vara-same', `well-formed traffic both ways: as at ${BASELINE_REV}`, 'VARA FM', varaSame);
   } catch (err) {
     fatal = err;
   }
