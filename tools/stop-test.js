@@ -14,6 +14,11 @@
 //   sending-file      sending a file: no DISCONNECT; ABORT on the first SN line after
 //                     Stop (a burst from the peer just decoded), BUSY or not
 //   data-queued       text still in the modem buffer: the same
+//   chat-stop         chat both ways, our last line still in the modem (a late BUFFER 0):
+//                     DISCONNECT as idle-disconnect, no ABORT, the line delivered
+//   snr-stop          the same with only our periodic S/N report in the modem
+//   (every VardeFM Stop on a live link logs one "Stop pressed (VardeFM): BUFFER n; file …;
+//   queue …; path disconnect|gap|force" debug line; chat-stop and snr-stop check it)
 //   receiving-file    receiving a file, the channel BUSY throughout: the same
 //   second-stop       Stop again while disconnecting: ABORT just after BUSY OFF
 //   second-stop-stuck ... BUSY never clears: ABORT STOP_ABORT_BUSY_WAIT_MS after the 2nd Stop
@@ -239,6 +244,7 @@ const connectedTo = (st, peer) => st.state && st.state.session === 'connected' &
 const fmtLines = (ls) => ls.map((l) => `"${l.text}"`).join(' | ');
 const rowOf = (st, name) => [...st.rows.values()].find((e) => e.name === name && e.dir === 'tx') || null;
 const secs = (ms) => (ms === null ? 'never' : `${(ms / 1000).toFixed(2)} s`);
+const STOP_LINE = /^Stop pressed \(VardeFM\): BUFFER (\d+); file (.+); queue (.+); path (disconnect|gap|force)$/;
 const DISC_LINE = (peer) => new RegExp(`^Disconnecting from ${peer}(…|\\.\\.\\.)$`);
 // What the page shows: "Disconnecting from X…" while disconnecting with a peer;
 // Stop stays enabled (public/app.js renderState: online and not idle).
@@ -288,7 +294,7 @@ function checkAbortAfterBusyOff(st, s0, busyOffAt, label) {
 
 async function run() {
   const vardeNames = ['idle-disconnect', 'awaiting-ack', 'in-time', 'no-reply', 'no-reply-busy', 'no-reply-stuck', 'sending-file',
-    'data-queued', 'receiving-file', 'second-stop', 'second-stop-stuck', 'disconnect-button', 'relay-hangup', 'calling', 'defaults'];
+    'data-queued', 'chat-stop', 'snr-stop', 'receiving-file', 'second-stop', 'second-stop-stuck', 'disconnect-button', 'relay-hangup', 'calling', 'defaults'];
   if (vardeNames.some(want)) {
     startOrtoo(A);
     startOrtoo(B);
@@ -433,6 +439,51 @@ async function run() {
     await waitFor(() => A.state.buffer > 0, 5000, 'BUFFER > 0');
     await abortOnSn('data queued', 5000);
   });
+
+  // A chat-only session: a few bytes of ours still in the modem (a late BUFFER 0)
+  // are no reason to force the link down; DISCONNECT sends them first.
+  const politeStop = async (label, buffered) => {
+    const s0 = Date.now();
+    await stop(A);
+    await sleep(1000);
+    check(cmds(A, /^DISCONNECT$/, s0).length === 1 && cmds(A, /^ABORT$/, s0).length === 0,
+      `${label}: DISCONNECT ${cmds(A, /^DISCONNECT$/, s0).length}, ABORT ${cmds(A, /^ABORT$/, s0).length} within 1 s of Stop (wanted 1, 0)`);
+    check(logsSince(A, s0, DISC_LINE('W6ABC')).length === 1 && !logsSince(A, s0, /^Stopping:/).length, `log: ${fmtLines(logsSince(A, s0))}`);
+    const line = debugSince(A, s0).map((l) => STOP_LINE.exec(l.text)).find(Boolean);
+    check(line && Number(line[1]) > 0 && Number(line[1]) <= buffered && line[2] === 'none' && line[4] === 'disconnect',
+      `the Stop debug line: ${line ? `"${line[0]}"` : 'none'} (wanted BUFFER 1-${buffered}, file none, path disconnect)`);
+    await waitFor(() => idle(A), 8000, 'N3LO idle');
+    check(logsSince(A, s0, /^Disconnected from W6ABC$/).length === 1 && !logsSince(A, s0, /Link aborted/).length, `then: ${fmtLines(logsSince(A, s0))}`);
+    check(cmds(A, /^ABORT$/, s0).length === 0, 'still no ABORT');
+    return s0;
+  };
+
+  await scenario('chat-stop', 'chat both ways, our last line still in the modem: Stop sends DISCONNECT, the line delivered', async () => {
+    await link();
+    const t = Date.now();
+    let r = await api(B, 'POST', '/api/send', { text: 'how copy' });
+    check(r.status === 200, `W6ABC send: ${r.status}`);
+    await waitFor(() => logsSince(A, t, /^how copy$/).length, 5000, 'N3LO shows the line');
+    mock.setBufferLag('N3LO', 6000); // the peer's ACK not in yet: BUFFER stays up
+    const ours = 'fine copy 73';
+    r = await api(A, 'POST', '/api/send', { text: ours });
+    check(r.status === 200, `N3LO send: ${r.status}`);
+    await waitFor(() => A.state.buffer > 0, 3000, 'BUFFER > 0');
+    await politeStop('our chat line in the modem', Buffer.byteLength(`${ours.length} ${ours}`) + 12);
+    check(logsSince(B, t, new RegExp(`^${ours}$`)).length === 1, `W6ABC shows our line: ${fmtLines(logsSince(B, t))}`);
+  }).finally(() => mock.setBufferLag('N3LO', 0));
+
+  await scenario('snr-stop', 'only our S/N report in the modem: Stop sends DISCONNECT', async () => {
+    await link();
+    await waitFor(() => A.state.buffer === 0, 5000, 'BUFFER 0 after link-up');
+    mock.setBufferLag('N3LO', 6000);
+    const t = Date.now();
+    await waitFor(() => debugSince(A, t).some((l) => /^CTRL > SNR /.test(l.text)), 13000, 'our periodic S/N report');
+    await waitFor(() => A.state.buffer > 0, 3000, 'BUFFER > 0');
+    const sent = debugSince(A, t).filter((l) => /^DATA > /.test(l.text)).map((l) => l.text);
+    check(sent.length === 1 && / 01 53 4e 52 /.test(sent[0]), `sent since: ${JSON.stringify(sent)} (wanted the report only)`);
+    await politeStop('our S/N report in the modem', 12);
+  }).finally(() => mock.setBufferLag('N3LO', 0));
 
   await scenario('receiving-file', 'receiving a file, the channel BUSY throughout: ABORT on the first SN after Stop', async () => {
     await link();
