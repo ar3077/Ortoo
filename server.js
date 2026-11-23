@@ -411,7 +411,9 @@ let rxFile = null; // { name, size, got, chunks }
 let held = null;   // dataBuf starts with a "<n>#" that may be a file or text (fileVerdict): { timer }
 let split = null;  // lone digits that may start a header: { pieces, shown, header } (continueDigits)
 let provenOrtoo = false; // VardeFM: the peer sent a control message on this link, so it frames all it sends
-const receivingFile = () => !!rxFile || !!held || digitsUnshown(); // these hold whatever a file being received holds
+let ctlWait = null; // a control message cut short, waiting for the rest (P1): { timer }
+let rejoin = null;  // the start of a "<count> " frame, its first `shown` bytes on screen (P2): { buf, shown }
+const receivingFile = () => !!rxFile || !!held || !!ctlWait || digitsUnshown(); // these hold whatever a file being received holds
 let txFile = null; // { name, size, sawBuffer, fallback }
 
 let lastCmd = '';
@@ -564,6 +566,7 @@ function teardownVara() {
   cmdBuf = '';
   settleHeld();
   split = null;
+  endRejoin();
   dataBuf = Buffer.alloc(0);
   abortTransfers('VARA link closed');
 }
@@ -1079,6 +1082,7 @@ function onConnected(tokens) {
   // Fresh link: drop anything left over from a previous one.
   settleHeld();
   split = null;
+  endRejoin();
   provenOrtoo = false;
   dataBuf = Buffer.alloc(0);
   pendingFwd = null;
@@ -1143,7 +1147,12 @@ function onConnected(tokens) {
 //   5. "<digits><space>\x01" later in the text starts a control frame; what
 //      comes before it is plain text (controlStart).
 //   6. Count not reached: wait FRAMED_WAIT_MS, then show the text with its
-//      number (flushPartial): it can't be told from a plain line.
+//      number (flushPartial): it can't be told from a plain line. A control
+//      frame (\x01, count up to CONTROL_MAX) waits, unshown, with no timeout,
+//      and holds what a file being received holds; at the link's end it is
+//      dropped (P1, waitControl). The next bytes join it only on a frame
+//      boundary and as printable text; else it is dropped and they are read
+//      on their own (controlJoins).
 //
 // And a plain line can look like a file header ("73# de W1AW"), so after
 // "<n>#" (fileVerdict), except right after a FWD, where it is always a file:
@@ -1163,24 +1172,35 @@ function onConnected(tokens) {
 //     remembered with where each chunk began, until the next data or the link's
 //     end (continueDigits). "#" next: joined, then 1-4. Digits and "#" next:
 //     joined or standing alone, whichever the end of the DEFLATE stream says.
+//
+// A "<count> " frame can be cut the same way. Text shown after FRAMED_WAIT_MS
+// that starts with its count ("24", "24 ", "5 hel") is remembered until the
+// next data or the link's end (P2, rejoinFrame). Then the two are joined, and
+// 1-6 decide: a frame is taken (one debug line; what was shown stays), a
+// control frame still cut waits as in 6, anything else is not joined.
 const PARTIAL_FLUSH_MS = 1000;        // unframed text with no line ending
 const FRAMED_WAIT_MS = 5000;          // "<count> " message whose text hasn't all arrived
 let partialTimer = null;
 const MIN_FILE_BYTES = 4;      // no shorter DEFLATE stream holds "<name>#"
 const FILE_HEAD_MAX = 4096;    // payload bytes looked at for the name
 const HELD_NOTE_MS = 30000;    // held with no new data: one debug line
+const CONTROL_MAX = 512;       // longest control frame waited for (Ortoo's longest: about 150)
 
 function flushPartial() {
   partialTimer = null;
-  if (rxFile || held || !dataBuf.length) return;
+  if (rxFile || held || ctlWait || !dataBuf.length) return;
   if (split) split.shown = split.pieces.join('').length; // shown, and still remembered
   if (pendingFwd) dropFwd('what came after it was incomplete');
-  const text = dataBuf.toString('utf8');
+  const buf = dataBuf;
+  const text = buf.toString('utf8');
   dataBuf = Buffer.alloc(0);
   const pm = PREFIX_RE.exec(text);
   const body = pm ? text.slice(pm[0].length) : text;
   if (body.startsWith('\x01')) { debug(`CTRL < incomplete control message dropped: ${JSON.stringify(body)}`); return; }
-  if (pm) debug(`text starting "${pm[0]}" ended with no line break and no frame to match; showing it with its number`);
+  if (pm) {
+    debug(`text starting "${pm[0]}" ended with no line break and no frame to match; showing it with its number`);
+    if (countedText(buf, pm[0].length, Number(pm[1])).wait) rejoin = { buf, shown: buf.length }; // shown, and still remembered
+  }
   if (text.trim()) linkChatIn(text.replace(/[\r\n]+$/, ''));
 }
 
@@ -1266,6 +1286,103 @@ function releaseHeld() {
   held = null;
 }
 
+// ------------------------------------------------ frames cut by a burst --
+
+// "<count> \x01..." with the count not reached (and not too long to wait for).
+function controlCut(buf) {
+  const m = PREFIX_RE.exec(buf.subarray(0, 12).toString('latin1'));
+  return !!m && buf[m[0].length] === 1 && Number(m[1]) <= CONTROL_MAX
+    && utf8BytesForUnits(buf, m[0].length, Number(m[1])) === -1;
+}
+
+function waitControl(buf) {
+  afterFileTouch();
+  const text = buf.toString('utf8');
+  ctlWait = {
+    timer: setTimeout(() => debug(`control message waiting 30 s for the rest: ${JSON.stringify(text)}`), HELD_NOTE_MS),
+  };
+}
+
+function releaseControl() {
+  if (ctlWait) clearTimeout(ctlWait.timer);
+  ctlWait = null;
+}
+
+// A cut control frame with more bytes after it (all): do they join? Only if
+// its count ends on a frame boundary (nothing, a header, or digits, as in
+// rule 4) and its text is printable: valid UTF-8, \x01 first, then no code
+// point below 0x20 but a CR as the last (the hello's), none from 0x7f to 0x9f.
+// Bytes that can't be printable decide it before the count is reached; a
+// UTF-8 sequence cut off at the end of the bytes so far waits.
+function controlJoins(all) {
+  const pm = PREFIX_RE.exec(all.subarray(0, 12).toString('latin1'));
+  const start = pm[0].length;
+  const n = utf8BytesForUnits(all, start, Number(pm[1]));
+  let text;
+  try {
+    text = new TextDecoder('utf-8', { fatal: true }).decode(all.subarray(start, n === -1 ? all.length : start + n), { stream: n === -1 });
+  } catch {
+    return false;
+  }
+  for (let i = 1; i < text.length; i++) {
+    const c = text.charCodeAt(i);
+    if ((c >= 0x7f && c <= 0x9f) || (c < 0x20 && !(c === 13 && n !== -1 && i === text.length - 1))) return false;
+  }
+  return n === -1 || headerMayFollow(all, start + n);
+}
+
+function controlDropped(buf) {
+  const pm = PREFIX_RE.exec(buf.subarray(0, 12).toString('latin1'));
+  debug(`CTRL < incomplete control message dropped: ${JSON.stringify(buf.subarray(pm[0].length).toString('utf8'))}`);
+}
+
+// What the "<count> " at all's start is: { start, end } a whole frame,
+// { start, wait } one still to come that may be joined, or null.
+function joinedFrame(all) {
+  const pm = PREFIX_RE.exec(all.subarray(0, 12).toString('latin1'));
+  if (!pm) return null;
+  const start = pm[0].length;
+  const c = countedText(all, start, Number(pm[1]));
+  if (c.bytes !== undefined) return { start, end: start + c.bytes };
+  if (c.wait && (start === all.length || controlCut(all))) return { start, wait: true };
+  return null; // plain, or a chat frame still cut: not joined
+}
+
+// More data after the start of a frame, partly shown (rejoin). True: still
+// waiting for the rest, so nothing else is read yet.
+function rejoinFrame() {
+  const { buf, shown } = rejoin;
+  rejoin = null;
+  const all = Buffer.concat([buf, dataBuf]);
+  const f = joinedFrame(all);
+  if (!f) return false; // not joined: the new bytes read as they stand
+  dataBuf = Buffer.alloc(0);
+  if (f.wait) {
+    rejoin = { buf: all, shown };
+    if (all[f.start] === 1) waitControl(all);
+    return true;
+  }
+  const text = all.subarray(f.start, f.end).toString('utf8');
+  const before = buf.subarray(0, shown).toString('utf8');
+  dataBuf = all.subarray(f.end);
+  if (text.startsWith('\x01')) {
+    debug(`"${before}" was the start of a control message`);
+    onControlMessage(text.slice(1));
+  } else {
+    debug(`"${before}" was the start of a chat message`);
+    const rest = all.subarray(Math.max(shown, f.start), f.end).toString('utf8');
+    if (rest.trim()) linkChatIn(rest);
+  }
+  return false;
+}
+
+// The link's end (or a new link) with a frame's start remembered.
+function endRejoin() {
+  if (rejoin && ctlWait) controlDropped(rejoin.buf);
+  rejoin = null;
+  releaseControl();
+}
+
 // ------------------------------------------------------- split headers --
 
 // Can these digits start a file's header (or be all of its number)?
@@ -1310,6 +1427,17 @@ function continueDigits() {
   }
 
   const lead = /^(\d{0,8})#/.exec(head);
+  if (!lead && shown && next[0] === 0x20) {
+    // Digits shown, then " ": the count of a frame, if one fits. The latest chunk first.
+    for (let i = pieces.length - 1; i >= 0; i--) {
+      const from = pieces.slice(0, i).join('').length;
+      if (from >= shown || digits.length - from > 6) continue;
+      if (!joinedFrame(Buffer.concat([Buffer.from(digits.slice(from), 'latin1'), next]))) continue;
+      split = null;
+      rejoin = { buf: Buffer.from(digits.slice(from, shown), 'latin1'), shown: shown - from };
+      return rejoinFrame();
+    }
+  }
   if (!lead) {
     // A whole control frame after digits not shown yet ("73", then a hello): it
     // stands alone, unless the joined count fits a frame as well.
@@ -1456,7 +1584,9 @@ function finishDrain(why) {
   }
   clearTimeout(partialTimer);
   pendingFwd = null; // the link's end drops a FWD, with no NACK
+  endRejoin();
   if (dataBuf.length) flushPartial(); // shown with the peer still attached
+  rejoin = null;
   split = null;
   provenOrtoo = false;
 
@@ -1496,9 +1626,18 @@ function onDataData(chunk) {
   if (!rxFile) debugData('<', chunk);
   clearTimeout(partialTimer);
   releaseHeld(); // looked at again, with the new bytes
+  const cutCtl = ctlWait && (rejoin ? rejoin.buf : dataBuf); // a control frame cut short (P1), its bytes so far
+  releaseControl();
   dataBuf = dataBuf.length ? Buffer.concat([dataBuf, chunk]) : chunk;
+  if (cutCtl && !controlJoins(Buffer.concat([cutCtl, chunk]))) {
+    // Not its rest: dropped, and the new bytes read on their own.
+    if (pendingFwd) dropFwd('what came after it was incomplete');
+    controlDropped(cutCtl);
+    rejoin = null;
+    dataBuf = chunk; // all that came before was the cut frame
+  }
   let numbered = false; // what is left is plain text that starts with a number
-  const waiting = split && continueDigits();
+  const waiting = (split && continueDigits()) || (rejoin && rejoinFrame());
 
   while (!waiting && dataBuf.length) {
     numbered = false;
@@ -1583,7 +1722,8 @@ function onDataData(chunk) {
   }
 
   if (dataBuf.length && dataBuf.length <= 8 && !rxFile && !held) keepDigits();
-  if (dataBuf.length && !rxFile && !held) {
+  if (dataBuf.length && !rxFile && !held && controlCut(dataBuf)) waitControl(dataBuf);
+  else if (dataBuf.length && !rxFile && !held) {
     const framed = !numbered && /^\d{1,9}( |$)/.test(dataBuf.subarray(0, 12).toString('latin1'));
     partialTimer = setTimeout(flushPartial, framed ? FRAMED_WAIT_MS : PARTIAL_FLUSH_MS);
   }
@@ -2708,7 +2848,7 @@ function gentleStop() {
     return;
   }
   if (stopDataQueued()) {
-    const what = [state.buffer > 0 && `buffer ${state.buffer}`, txFile && 'sending a file', rxFile && 'receiving a file', held && 'held data, maybe a file', digitsUnshown() && 'digits, maybe a header'].filter(Boolean).join(', ');
+    const what = [state.buffer > 0 && `buffer ${state.buffer}`, txFile && 'sending a file', rxFile && 'receiving a file', held && 'held data, maybe a file', digitsUnshown() && 'digits, maybe a header', ctlWait && 'a control message cut short'].filter(Boolean).join(', ');
     stopping = { peer, phase: 'sn', why: `data queued (${what})`, noReply: false, timer: null, startedAt: Date.now() };
     debug(`Stop (${stopping.why}): ABORT on the next SN line (the ACK slot), at most ${STOP_SN_WAIT_MS} ms`);
     setState({ session: 'disconnecting' });

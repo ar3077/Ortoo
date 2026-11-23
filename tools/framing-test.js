@@ -830,8 +830,33 @@ partTest('ack-body', 'T13 the ACK for our file split inside its body: our file d
   h.f.sendData(bytes(oursAck).subarray(0, 12));
   await sleep(6000);
   h.f.sendData(bytes(oursAck).subarray(12));
-  await waitFor(() => [...h.st.rows.values()].some((e) => e.name === 'ours.txt' && e.status === 'delivered'), 5000, 'ours.txt delivered');
+  await waitFor(() => [...h.st.rows.values()].some((e) => e.name === 'ours.txt' && e.status === 'delivered'), 5000, 'ours.txt delivered')
+    .finally(() => { h.f.data.length = 0; }); // our own file frame and hello: not answers
 }], { ...VARDE });
+// T13b: cut before a number, the rest starts like a header ("600 73 notes.txt").
+const P_NOTES = Buffer.alloc(600, 'notes 73\n');
+const ackSplitAtSize = (name) => async (h) => {
+  const ack = bytes(frame(`\x01${ackText(name, P_NOTES)}`));
+  const r = await api(h.st, '/api/sendfile', P_NOTES, { 'X-Filename': encodeURIComponent(name) });
+  if (r.status !== 200) throw new Error(`sendfile: ${r.status} ${r.txt}`);
+  await waitFor(() => wrote(h, /\d#/), 5000, 'our file out');
+  await sleep(500);
+  const cut = ack.indexOf(' 600 ') + 1; // "...\x01ACK c8713136 " | "600 73 notes.txt"
+  h.f.sendData(ack.subarray(0, cut));
+  await sleep(6000);
+  h.f.sendData(ack.subarray(cut));
+  await waitFor(() => [...h.st.rows.values()].some((e) => e.name === name && e.status === 'delivered'), 5000, `${name} delivered`)
+    .finally(() => { h.f.data.length = 0; }); // our own file frame and hello: not answers
+};
+partTest('ack-size', 'T13b the ACK for our file split before its size, 6 s: our file delivered',
+  [ackSplitAtSize('73 notes.txt')], { ...VARDE });
+partTest('ack-utf8', 'T13d the same for "café notes.txt": UTF-8 in a control message joins',
+  [ackSplitAtSize('café notes.txt')], { ...VARDE });
+// T13c: the bytes that fill a cut control's count are the start of a chat frame:
+// not on a frame boundary, so the control is dropped and the chat read alone.
+partTest('ctl-binary', 'T13c a control message cut, then chat frames that fill its count: chat shown, control dropped',
+  [P_SNR.subarray(0, P_SNR_CUT), heldFor(6000), join(frame('hello'), frame('see you'))],
+  { chat: ['hello', 'see you'], controls: [P_DROPPED('\x01SNR')] });
 
 // T14-T17: chat frames, and plain lines that must stay as they are.
 partTest('chat-count', 'T14 "5", then " hello" and a file 6 s later: "5", "hello", the file saved',
