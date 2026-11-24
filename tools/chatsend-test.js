@@ -38,6 +38,14 @@
 //   12 page-paste    headless Edge: Ctrl+V / typing of text with controls into #message and #bc-text cleaned in the box, cursor kept
 //   13 page-empty    a paste of only controls leaves #message empty; Enter sends nothing
 //   14 page-count    #bc-text's count after a paste with controls matches what the server sends
+//   15 cut-page-emoji     connected Broadcast, no spaces: the 500-character hard cut inside an emoji
+//                         moves back to its start (499 / 500 / 1); no EF BF BD, the pages joined equal the text
+//   16 cut-filename-emoji Send File: the 120-character name cut inside an emoji moves back (119), on
+//                         the air and in Deliveries
+//   17 page-cut-count     #bc-text's count for that text matches the server (3 messages)
+// (11 baseline also has hard cuts between characters, which stay where they were.)
+// Byte-based cuts (splitUtf8, the unconnected Broadcast's 77-byte packets) step
+// by whole characters already; KISS frames are escaped, never cut.
 //
 // Fake VardeFM 7870-7872 (cmd, data, KISS) with HTTP 3401, fake VARA FM
 // 7880-7882 with HTTP 3402, Edge CDP 9271. The test plays the peer, K1PER,
@@ -51,6 +59,7 @@ const os = require('os');
 const net = require('net');
 const path = require('path');
 const http = require('http');
+const zlib = require('zlib');
 const { spawn, execFileSync } = require('child_process');
 const { fakeVara, fakeVarde, sleep } = require('./fake-modems');
 const { launchEdge } = require('./edge');
@@ -168,6 +177,37 @@ function api(st, method, p, body) {
     req.end(data);
   });
 }
+// POST /api/sendfile: `data` as the body, the name in X-Filename (URI-encoded, as the page does).
+function sendFile(st, name, data) {
+  return new Promise((resolve, reject) => {
+    const req = http.request({
+      host: '127.0.0.1', port: st.http, path: '/api/sendfile', method: 'POST',
+      headers: { 'Content-Length': data.length, 'Content-Type': 'application/octet-stream', 'X-Filename': encodeURIComponent(name) },
+    }, (res) => {
+      let txt = '';
+      res.setEncoding('utf8');
+      res.on('data', (c) => { txt += c; });
+      res.on('end', () => { let json = null; try { json = JSON.parse(txt); } catch { /* not JSON */ } resolve({ status: res.statusCode, json }); });
+    });
+    req.on('error', reject);
+    req.end(data);
+  });
+}
+// The name inside the first "<n>#<deflate>" file frame of `buf`: { nameBytes, name } or null.
+function fileFrameName(buf) {
+  for (let i = 0; i < buf.length; i++) {
+    const m = /^(\d{1,9})#/.exec(buf.subarray(i, i + 12).toString('latin1'));
+    if (!m || (i > 0 && /\d/.test(String.fromCharCode(buf[i - 1])))) continue;
+    try {
+      const raw = zlib.inflateRawSync(buf.subarray(i + m[0].length, i + m[0].length + Number(m[1])));
+      const sep = raw.indexOf(0x23);
+      return { nameBytes: raw.subarray(0, sep), name: raw.subarray(0, sep).toString('utf8') };
+    } catch { /* not a file frame here */ }
+  }
+  return null;
+}
+// A lone surrogate (half an emoji) anywhere in a JS string.
+const hasLone = (s) => /[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/.test(s);
 const online = (st) => !!st.state && st.state.vara === 'online' && !!st.state.modem;
 const connected = (st) => !!st.state && st.state.session === 'connected';
 const idle = (st) => !!st.state && st.state.session === 'idle';
@@ -306,7 +346,15 @@ async function serverCase(name, title, fn, opts) {
   }
 }
 
-const C0_OTHERS = [...Array(0x20).keys()].filter((c) => ![0x09, 0x0a, 0x0b, 0x0c, 0x0d].includes(c)).map((c) => String.fromCharCode(c)).join('');
+// 1000 UTF-16 units, no spaces: the hard cut at 500 falls inside an emoji
+// (old pages 500 / 500, each with half an emoji at the cut; now 499 / 500 / 1).
+const CUT_TEXT = `a${'😀'.repeat(499)}b`;
+const CUT_PAGES = [`a${'😀'.repeat(249)}`, '😀'.repeat(250), 'b'];
+// 145 units: the cut at 120 falls inside the 60th emoji; sent as "a" + 59 emoji.
+const CUT_NAME = `a${'😀'.repeat(70)}.txt`;
+const CUT_NAME_SENT = `a${'😀'.repeat(59)}`;
+
+const C0_OTHERS =[...Array(0x20).keys()].filter((c) => ![0x09, 0x0a, 0x0b, 0x0c, 0x0d].includes(c)).map((c) => String.fromCharCode(c)).join('');
 const DEL_C1 = '\x7f\x80\x85\x9b\x9f';
 
 async function run() {
@@ -400,9 +448,39 @@ async function run() {
     check(h.kissFrames(mk).length === 0, `only controls: ${h.kissFrames(mk).length} KISS frames (wanted none)`);
   });
 
+  // ---- cuts never inside a character (half an emoji goes on the air as EF BF BD)
+
+  await serverCase('cut-page-emoji', 'connected Broadcast: the 500-character hard cut never splits an emoji', async (h) => {
+    await h.link();
+    const mk = h.mark();
+    const r = await api(h.st, 'POST', '/api/broadcast', { text: CUT_TEXT });
+    await sleep(300);
+    const sent = h.sent(mk);
+    const texts = sent.map((x) => x.text || `junk ${x.junk}`);
+    check(r.status === 200 && r.json && r.json.lines === 1 && r.json.packets === 3, `answer ${r.status} ${show(r.json)} (wanted 200, 1 line, 3 packets)`);
+    check(J(texts.map((t) => t.length)) === J(CUT_PAGES.map((t) => t.length)), `page lengths ${J(texts.map((t) => t.length))} (wanted ${J(CUT_PAGES.map((t) => t.length))})`);
+    check(!sent.some((x) => (x.hex || '').includes('efbfbd')) && !texts.some((t) => t.includes('\ufffd') || hasLone(t)), 'no EF BF BD ("\\ufffd") and no lone surrogate on the wire');
+    check(texts.join('') === CUT_TEXT, 'the pages joined equal the original');
+    const sys = h.sys(mk).filter((l) => /^Broadcast to /.test(l));
+    check(J(sys) === J([`Broadcast to ${PEER}: 1 line = 3 messages`]), `sys ${show(sys)}`);
+  });
+
+  await serverCase('cut-filename-emoji', 'Send File: the 120-character name cut never splits an emoji', async (h) => {
+    await h.link();
+    const mk = h.mark();
+    const r = await sendFile(h.st, CUT_NAME, Buffer.from('hello file\n'));
+    await sleep(500);
+    const ff = fileFrameName(Buffer.concat(h.f.data.slice(mk.data)));
+    check(r.status === 200, `sendfile ${r.status} ${show(r.json)}`);
+    check(ff && !ff.nameBytes.toString('hex').includes('efbfbd'), `name on the air: ${ff ? ff.nameBytes.toString('hex').slice(-24) : 'no file frame'} (wanted no EF BF BD)`);
+    check(ff && ff.name === CUT_NAME_SENT, `name on the air ${ff ? `${ff.name.length} units, ends ${show(ff.name.slice(-3))}` : '-'} (wanted ${CUT_NAME_SENT.length} units, whole emoji)`);
+    const rows = ((await api(h.st, 'GET', '/api/deliveries')).json || []).filter((e) => e.dir === 'tx');
+    check(rows.length === 1 && rows[0].name === CUT_NAME_SENT && !hasLone(rows[0].name), `Deliveries row name ${rows.length ? `${rows[0].name.length} units, lone surrogate: ${hasLone(rows[0].name)}` : 'none'}`);
+  });
+
   if (wanted('baseline')) await baseline();
 
-  if (['page-paste', 'page-empty', 'page-count'].some(wanted)) await pageCases();
+  if (['page-paste', 'page-empty', 'page-count', 'page-cut-count'].some(wanted)) await pageCases();
 }
 
 // ------------------------------------------------------ 11 byte for byte --
@@ -422,21 +500,27 @@ function baselineTree() {
 async function baseline() {
   const before = baselineTree();
   const LONG = `${'word '.repeat(120)}end`; // 603 characters
-  const WIDE = 'a b c d　e﻿f‍g'; // NBSP, LS, PS, ideographic space, BOM, ZWJ: not controls
+  const WIDE = 'a\u00a0b\u2028c\u2029d\u3000e\ufefff\u200dg'; // NBSP, LS, PS, ideographic space, BOM, ZWJ: not controls
   const traffic = async (h) => {
     const answers = [];
     const post = async (p, body) => { const r = await api(h.st, 'POST', p, body); answers.push(`${p} ${r.status} ${J(r.json)}`); await sleep(150); };
     await post('/api/broadcast', { text: 'net at 1900\nsecond  line\n\n é € 👩‍💻 ' });
     await post('/api/broadcast', { text: `${'longer line '.repeat(12)}end\n${'é'.repeat(50)}` }); // over 77 bytes: several UI packets
     await post('/api/broadcast', { text: 'via line\nsecond', via1: 'W6ABC', via2: 'W6DEF' });
-    await post('/api/broadcast', { text: `nbsp ${WIDE}\n 　\n${WIDE}` });
+    await post('/api/broadcast', { text: `nbsp ${WIDE}\n\u00a0\u3000\n${WIDE}` });
     await h.link();
-    for (const text of ['hello', '73 for now', 'a  b', '  padded  ', 'é € 👩‍💻 ü', 'Ā ą ƀ 日本', '73# de W1AW', LONG, WIDE, ` ${WIDE} `, ' ', 'x']) await post('/api/send', { text });
+    for (const text of ['hello', '73 for now', 'a  b', '  padded  ', 'é € 👩‍💻 ü', 'Ā ą ƀ 日本', '73# de W1AW', LONG, WIDE, ` ${WIDE} `, '\u00a0', 'x']) await post('/api/send', { text });
     await post('/api/broadcast', { text: `line one\nline  two\r\n\n${LONG}` });
-    await post('/api/broadcast', { text: `${WIDE}\n \n${WIDE} ${WIDE}` });
+    await post('/api/broadcast', { text: `${WIDE}\n\u00a0\n${WIDE} ${WIDE}` });
     await post('/api/cq', {});
     await post('/api/send', { text: '' });
     await post('/api/send', { text: '   ' });
+    // Hard cuts that land between characters stay where they were: 500 / 500 / 100, 500 / 100 (even), 500 / 100.
+    await post('/api/broadcast', { text: `${'x'.repeat(1100)}\n${'\u{1F600}'.repeat(300)}\n${'\u00e9'.repeat(600)}` });
+    // A name cut at 120 between two emoji (last: the file waits for its ACK).
+    const fr = await sendFile(h.st, `${'\u{1F600}'.repeat(70)}.txt`, Buffer.from('baseline file\n'));
+    answers.push(`/api/sendfile ${fr.status} ${J(fr.json)}`);
+    await sleep(500);
     return {
       data: framesSent(h.f).map((s) => s.hex || `junk ${s.junk}`),
       kiss: Buffer.concat(h.kiss.data).toString('hex'),
@@ -619,9 +703,27 @@ async function pageCases() {
         check(J(sys) === J([`Broadcast to ${PEER}: 2 lines = 2 messages`]), `server: ${show(sys)} (wanted the page's count)`);
       });
     }
+
+    if (wanted('page-cut-count')) {
+      await scenario('page-cut-count', "#bc-text's count when the 500-character cut falls inside an emoji matches the server", async () => {
+        if (!(await evalIn("document.getElementById('dlg-broadcast').open"))) await openBroadcast();
+        await prep('#bc-text', '', 0);
+        await paste(CUT_TEXT);
+        await sleep(150);
+        const count = await evalIn("document.getElementById('bc-count').textContent");
+        check(count === '1 line = 3 messages', `count ${show(count)} (wanted "1 line = 3 messages")`);
+        const mk = { data: f.data.length, log: st.logs.length };
+        await evalIn("(() => { document.getElementById('bc-send').click(); return true; })()");
+        await sleep(800);
+        const sent = framesSent(f, mk.data);
+        const sys = st.logs.slice(mk.log).filter((l) => l.kind === 'sys' && /^Broadcast to /.test(l.text)).map((l) => l.text);
+        check(sent.length === 3 && sent.map((x) => x.text).join('') === CUT_TEXT, `sent ${sent.length} messages (wanted 3, joined equal to the text)`);
+        check(J(sys) === J([`Broadcast to ${PEER}: 1 line = 3 messages`]), `server: ${show(sys)} (wanted the page's count)`);
+      });
+    }
   } catch (err) {
     out(`page cases: ${err.message}`);
-    for (const name of ['page-paste', 'page-empty', 'page-count'].filter(wanted)) {
+    for (const name of ['page-paste', 'page-empty', 'page-count', 'page-cut-count'].filter(wanted)) {
       if (!results.some((r) => r.name === name)) results.push({ name, title: 'not run', checks: [{ ok: false, what: `error: ${err.message}` }], ok: false, secs: '0.0' });
     }
   } finally {
