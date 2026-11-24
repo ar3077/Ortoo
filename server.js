@@ -2710,9 +2710,11 @@ function abortCall() {
 // the end of its burst and our answer (turnaround 0.2 s), and the modem's
 // "SN <dB>" marks that moment: it comes for every burst of our session it
 // decodes (vardefm-link lib.rs:687, CHAT ON). So Stop:
-//   nothing queued -> DISCONNECT ("Disconnecting from X…"); no DISCONNECTED
+//   nothing queued, or only a few bytes of ours (STOP_SMALL_QUEUE_BYTES: a chat
+//     line, our S/N report) -> DISCONNECT ("Disconnecting from X…"), which
+//     sends them first; no DISCONNECTED
 //     within STOP_DISCONNECT_MAX_MS -> ABORT once the channel is clear
-//   a file going either way, or our data queued -> "Stopping: waiting for a
+//   a file going either way, or more of our data queued -> "Stopping: waiting for a
 //     gap from X…", ABORT on the next SN line: the modem drops the answer it
 //     was about to send and its one Disc goes in that slot. No SN within
 //     STOP_SN_WAIT_MS (the peer quiet): DISCONNECT as above if nothing of ours
@@ -2725,7 +2727,9 @@ function abortCall() {
 // refused and the queue doesn't call. Stop before CONNECTED, Stop during the
 // drain after DISCONNECTED, and every Stop on VARA FM send ABORT at once, as before.
 // ORTOO_STOP_DISCONNECT_MAX_MS / ORTOO_STOP_ABORT_BUSY_WAIT_MS /
-// ORTOO_STOP_SN_WAIT_MS (read at startup) override the three for tests.
+// ORTOO_STOP_SN_WAIT_MS / ORTOO_STOP_SMALL_QUEUE_BYTES (read at startup)
+// override the four for tests. Each Stop on VardeFM logs one debug line
+// (stopPressedLine): BUFFER, the file going, the queue, the path.
 const envMs = (name, dflt) => { const n = Number(process.env[name]); return Number.isFinite(n) && n > 0 ? n : dflt; };
 const STOP_DISCONNECT_MAX_MS = envMs('ORTOO_STOP_DISCONNECT_MAX_MS', 10000);
 const STOP_ABORT_BUSY_WAIT_MS = envMs('ORTOO_STOP_ABORT_BUSY_WAIT_MS', 3000);
@@ -2733,8 +2737,12 @@ const STOP_SN_WAIT_MS = envMs('ORTOO_STOP_SN_WAIT_MS', 6000);
 let stopping = null; // { peer, phase: 'disconnect'|'sn'|'busy', why, noReply, timer, startedAt }
 
 // Something still to go over the air, or coming in: DISCONNECT would send
-// (or wait for) it first. A file only waiting for its ACK doesn't count.
-const stopOursQueued = () => state.buffer > 0 || !!txFile;
+// (or wait for) it first. A file only waiting for its ACK doesn't count, nor
+// a few bytes of ours in the modem (a chat line, our S/N report, an ACK):
+// up to STOP_SMALL_QUEUE_BYTES, one burst at level 0 (narrow, vardeFM
+// docs/PROTOCOL.md), DISCONNECT sends them first and the line still arrives.
+const STOP_SMALL_QUEUE_BYTES = envMs('ORTOO_STOP_SMALL_QUEUE_BYTES', 291); // bytes, not ms
+const stopOursQueued = () => state.buffer > STOP_SMALL_QUEUE_BYTES || !!txFile;
 const stopDataQueued = () => stopOursQueued() || receivingFile();
 
 // BUSY of our own transmission (a radio that feeds its keying back, as the
@@ -2834,10 +2842,24 @@ function clearStop(why) {
   stopping = null;
 }
 
+// One debug line for every Stop on VardeFM: what was in flight, and the path
+// taken (disconnect: DISCONNECT first; gap: ABORT on the next SN; force: ABORT
+// once the channel is clear, or at once before CONNECTED and during the drain).
+function stopPressedLine(path) {
+  const receiving = [rxFile && `"${rxFile.name}"`, held && 'held data, maybe a file', digitsUnshown() && 'digits, maybe a header',
+    ctlWait && 'a control message cut short'].filter(Boolean).join(', ');
+  const file = txFile ? `sending "${txFile.name}"` : receiving ? `receiving ${receiving}` : 'none';
+  const items = relay.items().filter((i) => i.status === 'queued');
+  const due = state.peer ? items.filter((i) => sameCall(i.nextHop, state.peer) && (i.nextAt || 0) <= Date.now()).length : 0;
+  debug(`Stop pressed (VardeFM): BUFFER ${state.buffer}; file ${file}; queue ${due} due for ${state.peer || 'no peer'}, `
+    + `${items.length} queued, ${awaitingConfirm.length} awaiting an ACK; path ${path}`);
+}
+
 // The Stop button on a live VardeFM link (session connected or disconnecting, no drain).
 function gentleStop() {
-  if (stopping && stopping.phase === 'busy') { debug('Stop: already waiting for a clear channel to ABORT'); return; }
+  if (stopping && stopping.phase === 'busy') { stopPressedLine('force'); debug('Stop: already waiting for a clear channel to ABORT'); return; }
   const peer = state.peer;
+  stopPressedLine(state.session === 'disconnecting' ? 'force' : stopDataQueued() ? 'gap' : 'disconnect');
   if (state.session === 'disconnecting') {
     const why = !stopping ? 'Stop while a disconnect was going'
       : stopping.phase === 'sn' ? 'second Stop while waiting for a gap' : 'second Stop while disconnecting';
@@ -2856,7 +2878,7 @@ function gentleStop() {
     stopping.timer = setTimeout(stopSnTimedOut, STOP_SN_WAIT_MS);
     return;
   }
-  stopDisconnect(peer, 'nothing queued');
+  stopDisconnect(peer, state.buffer ? `only ${state.buffer} bytes of ours queued` : 'nothing queued');
 }
 
 // DISCONNECT; ABORT once the channel is clear if no DISCONNECTED comes within STOP_DISCONNECT_MAX_MS.
@@ -2879,7 +2901,8 @@ function stopDisconnect(peer, why) {
 function stopSnTimedOut() {
   if (!stopping || stopping.phase !== 'sn') return;
   debug(`Stop: the SN wait timed out (no SN line within ${STOP_SN_WAIT_MS} ms)`);
-  if (!stopOursQueued()) { stopDisconnect(stopping.peer, 'the peer quiet, nothing of ours queued'); return; }
+  // A few bytes of ours (up to STOP_SMALL_QUEUE_BYTES) don't count: DISCONNECT sends them first.
+  if (!stopOursQueued()) { stopDisconnect(stopping.peer, `the peer quiet, ${state.buffer ? `only ${state.buffer} bytes of ours queued` : 'nothing of ours queued'}`); return; }
   Object.assign(stopping, { phase: 'busy', why: 'the peer quiet, our data queued', timer: null });
   stopAbortWhenClear();
 }
@@ -4567,6 +4590,7 @@ const routes = {
       gentleStop();
       return sendJson(res, 200, { ok: true });
     }
+    if (state.modem && state.modem.caps.gentleStop) stopPressedLine('force'); // VardeFM: calling, or the drain
     if (drain) finishDrain('abort');
     const c = abortCall(); // ABORT; idle; no call or Connect path left over
     addLog('sys', c ? `Call to ${c.target} cancelled` : 'Link aborted'); // c: Stop before it connected
