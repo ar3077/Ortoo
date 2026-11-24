@@ -126,8 +126,11 @@ function watch(st) {
       while ((i = buf.indexOf('\n\n')) !== -1) {
         const block = buf.slice(0, i);
         buf = buf.slice(i + 2);
-        const ev = /^event: (.*)$/m.exec(block);
-        const data = /^data: (.*)$/m.exec(block);
+        // Fields split on LF only, as EventSource does: a log row can hold U+2028 /
+        // U+2029, raw in JSON, which a regex "." or "$" would stop at.
+        const field = (k) => { const l = block.split('\n').find((x) => x.startsWith(`${k}: `)); return l === undefined ? null : [l, l.slice(k.length + 2)]; };
+        const ev = field('event');
+        const data = field('data');
         if (!ev || !data) continue;
         const d = JSON.parse(data[1]);
         if (ev[1] === 'init') st.state = d.state;
@@ -419,13 +422,18 @@ function baselineTree() {
 async function baseline() {
   const before = baselineTree();
   const LONG = `${'word '.repeat(120)}end`; // 603 characters
+  const WIDE = 'a b c d　e﻿f‍g'; // NBSP, LS, PS, ideographic space, BOM, ZWJ: not controls
   const traffic = async (h) => {
     const answers = [];
     const post = async (p, body) => { const r = await api(h.st, 'POST', p, body); answers.push(`${p} ${r.status} ${J(r.json)}`); await sleep(150); };
     await post('/api/broadcast', { text: 'net at 1900\nsecond  line\n\n é € 👩‍💻 ' });
+    await post('/api/broadcast', { text: `${'longer line '.repeat(12)}end\n${'é'.repeat(50)}` }); // over 77 bytes: several UI packets
+    await post('/api/broadcast', { text: 'via line\nsecond', via1: 'W6ABC', via2: 'W6DEF' });
+    await post('/api/broadcast', { text: `nbsp ${WIDE}\n 　\n${WIDE}` });
     await h.link();
-    for (const text of ['hello', '73 for now', 'a  b', '  padded  ', 'é € 👩‍💻 ü', 'Ā ą ƀ 日本', '73# de W1AW', LONG, 'x']) await post('/api/send', { text });
+    for (const text of ['hello', '73 for now', 'a  b', '  padded  ', 'é € 👩‍💻 ü', 'Ā ą ƀ 日本', '73# de W1AW', LONG, WIDE, ` ${WIDE} `, ' ', 'x']) await post('/api/send', { text });
     await post('/api/broadcast', { text: `line one\nline  two\r\n\n${LONG}` });
+    await post('/api/broadcast', { text: `${WIDE}\n \n${WIDE} ${WIDE}` });
     await post('/api/cq', {});
     await post('/api/send', { text: '' });
     await post('/api/send', { text: '   ' });
@@ -564,11 +572,23 @@ async function pageCases() {
         await prep('#message', '', 0);
         await paste('\x01\x02');
         await fieldCheck('#message', 'Ctrl+V "\\x01\\x02" into an empty #message', '', 0);
+        // The page itself must send nothing: the server would answer 400 and send
+        // nothing for "\x01\x02" anyway, so the requests the page makes are counted.
+        await evalIn(`(() => {
+          window.__sends = [];
+          if (!window.__fetch) {
+            window.__fetch = window.fetch;
+            window.fetch = (u, o) => { if (String(u).includes('/api/send')) window.__sends.push(o && o.body); return window.__fetch(u, o); };
+          }
+          return true;
+        })()`);
         const mk = { data: f.data.length, log: st.logs.length };
         await pressEnter();
         await sleep(600);
         const sent = framesSent(f, mk.data);
         const tx = st.logs.slice(mk.log).filter((l) => l.kind === 'tx').map((l) => l.text);
+        const posts = await evalIn('window.__sends');
+        check(posts.length === 0, `Enter: the page POSTed /api/send ${posts.length ? show(posts) : 'never'} (wanted never)`);
         check(sent.length === 0, `Enter: data port ${sent.length ? show(sent.map((s) => s.text || s.junk)) : 'nothing'} (wanted nothing)`);
         check(tx.length === 0, `Enter: tx rows ${show(tx)} (wanted none)`);
         // Enter does send: "ok" typed after it goes out.
