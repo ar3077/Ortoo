@@ -1837,7 +1837,7 @@ function sendFileAck(type, peer, name, reason) {
 
 // The filename is inside the compressed payload, so it isn't known until the
 // whole file has arrived. `size` here is the compressed length on the wire.
-// A FWD envelope just before the frame (pendingFwd) travels with it.
+// A \x01FWD envelope just before the frame (pendingFwd) travels with it.
 function startRxFile(size) {
   const fwd = pendingFwd;
   pendingFwd = null;
