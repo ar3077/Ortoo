@@ -1748,11 +1748,20 @@ function onDataData(chunk) {
 
 // ----------------------------------------------------------- file receive --
 
+// Where to cut `text` at UTF-16 index `at`, never inside a character: one
+// back if `at` falls between the two halves of a surrogate pair (an emoji),
+// which would put half of it on the air (EF BF BD). Any other `at` as it is.
+function charCut(text, at) {
+  const hi = text.charCodeAt(at - 1);
+  const lo = text.charCodeAt(at);
+  return hi >= 0xd800 && hi <= 0xdbff && lo >= 0xdc00 && lo <= 0xdfff ? at - 1 : at;
+}
+
 function safeFilename(name) {
-  const base = path.basename(String(name).replace(/\\/g, '/'))
+  const clean = path.basename(String(name).replace(/\\/g, '/'))
     .replace(/[\x00-\x1f<>:"/\\|?*]/g, '_')
-    .replace(/^[.\s]+|[.\s]+$/g, '')
-    .slice(0, 120);
+    .replace(/^[.\s]+|[.\s]+$/g, '');
+  const base = clean.slice(0, charCut(clean, 120));
   return base || 'file';
 }
 
@@ -4393,7 +4402,7 @@ function paginate(text) {
   let rest = text;
   while (rest.length > PAGE_SIZE) {
     let cut = Math.max(rest.lastIndexOf(' ', PAGE_SIZE), rest.lastIndexOf('\n', PAGE_SIZE));
-    if (cut < PAGE_SIZE - 100) cut = PAGE_SIZE; // no break nearby: hard cut
+    if (cut < PAGE_SIZE - 100) cut = charCut(rest, PAGE_SIZE); // no break nearby: hard cut, not inside an emoji
     pages.push(rest.slice(0, cut).trimEnd());
     rest = rest.slice(cut).trimStart();
   }

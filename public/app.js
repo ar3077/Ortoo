@@ -1017,13 +1017,18 @@ $('btn-pick-folder').addEventListener('click', async () => {
 // CQ
 $('m-cq').addEventListener('click', () => api('/api/cq', {}).catch((err) => toast(err.message)));
 
-// Broadcast (page count mirrors the server's paginate(): ≤500 chars, break at a nearby space)
+// Broadcast (page count mirrors the server's paginate(): ≤500 chars, break at a
+// nearby space; a hard cut inside an emoji moves back to its start, as charCut())
 function countPages(text) {
   let rest = text.replace(/\r\n?/g, '\n').trim();
   let pages = 0;
   while (rest.length > 500) {
     let cut = Math.max(rest.lastIndexOf(' ', 500), rest.lastIndexOf('\n', 500));
-    if (cut < 400) cut = 500;
+    if (cut < 400) {
+      const hi = rest.charCodeAt(499);
+      const lo = rest.charCodeAt(500);
+      cut = hi >= 0xd800 && hi <= 0xdbff && lo >= 0xdc00 && lo <= 0xdfff ? 499 : 500;
+    }
     rest = rest.slice(cut).trimStart();
     pages++;
   }
