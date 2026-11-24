@@ -14,9 +14,12 @@
 //                K3MID and on VARA FM
 //   bar          the LED bar follows LEVEL's peak: colour of the top lit segment
 //                at several levels, the target band marked, the readout, the
-//                clipping warning (raw >= -1, held about 3 s)
+//                clipping warning (raw >= -1, held about 3 s); a peak at or
+//                below -100 dBFS reads "silent" (with a tooltip); the squelch
+//                hint first; Help's Digirig USB-port sentence
 //   arrow        the replayed RXPEAK: arrow at its peak, "Last decoded signal:
-//                -8.2 dBFS, N s ago", the age counting up; a new burst: age 0
+//                -8.2 dBFS, N s ago", the age counting up; a new burst: age 0;
+//                "silent" never touches the arrow or its text (still in dBFS)
 //   tx           PTT ON: bar greyed, "Transmitting"; PTT OFF: back
 //   keepalive    open 8 s: LEVELS stays on; close: LEVELS OFF
 //   unavailable  opened on K3MID: "Not available"; N3LO's modem lost while open:
@@ -96,6 +99,7 @@ const meter = () => evalIn(`(() => {
     topColour: top ? getComputedStyle(top).backgroundColor : null,
     tx: bar.classList.contains('tx'), off: bar.classList.contains('off'),
     readout: document.getElementById('lv-readout').textContent,
+    readoutTitle: document.getElementById('lv-readout').title,
     arrow: !arrow.hidden, arrowPos: arrow.style.bottom,
     last: document.getElementById('lv-last').textContent,
     clip: !clip.hidden, status: status.hidden ? '' : status.textContent,
@@ -154,6 +158,9 @@ let mock; let vara; let edge;
 const mockLog = [];
 const levelsCmds = (call, i0) => mockLog.slice(i0).map((x) => new RegExp(`  ${call}\\s+> (LEVELS \\w+)$`).exec(x.l)).filter(Boolean).map((m) => m[1]);
 const TOOLTIP = 'needs VardeFM 0.3.2-ortoo.2 or later';
+const SILENT_TIP = "No audio from the sound card (below -100 dBFS). Check the recording device in Windows and that it isn't muted.";
+const SQUELCH_HINT = "On a radio with open squelch the bar may not move during a burst; that's normal. Trust the arrow.";
+const DIGIRIG_HELP = 'Plug the Digirig (USB sound card) into the same USB port every time: Windows treats a different port as a new device, with its own default recording level. After any re-plug, open the Audio Level Check again.';
 
 (async () => {
   out(`workdir ${workdir}`);
@@ -219,6 +226,10 @@ const TOOLTIP = 'needs VardeFM 0.3.2-ortoo.2 or later';
       const src = await (await fetch(`http://127.0.0.1:${N3LO.http}/`)).text();
       const help = (src.match(/<dt>Audio Level Check<\/dt><dd>([\s\S]*?)<\/dd>/) || [])[1];
       check(help !== undefined && !/VARA/.test(help), `Help's Audio Level Check entry: no VARA hint${help === undefined ? ' (entry not found)' : ''}`);
+      const helpText = (help || '').replace(/<[^>]*>/g, '').replace(/&#39;|&rsquo;/g, "'").replace(/\s+/g, ' ');
+      check(helpText.includes(DIGIRIG_HELP), "Help's Audio Level Check entry: the Digirig USB-port sentence");
+      const hints = await evalIn("[...document.querySelectorAll('#dlg-levels .lv-hints li')].map((li) => li.textContent.replace(/\\s+/g, ' ').trim())");
+      check(hints[0] === SQUELCH_HINT && hints.length === 2, `hints: ${JSON.stringify(hints)}`);
       const target = await evalIn("(() => { const t = document.getElementById('lv-target'); return t ? { from: Number(t.dataset.from), to: Number(t.dataset.to), bottom: t.style.bottom, height: t.style.height } : null; })()");
       check(target && target.from === -10 && target.to === -6 && target.bottom === '75%' && target.height === '10%', `target band marked: ${JSON.stringify(target)}`);
       const zones = [[-30, 'red'], [-20.5, 'red'], [-15, 'amber'], [-12, 'green'], [-8, 'green'], [-5.5, 'green'], [-3, 'amber'], [-2, 'red'], [-1.5, 'red']];
@@ -251,6 +262,23 @@ const TOOLTIP = 'needs VardeFM 0.3.2-ortoo.2 or later';
       check((await meter()).clip, 'still shown 1.5 s later');
       await sleep(2500);
       check(!(await meter()).clip, 'gone about 3 s after the last clipping line');
+      // No audio at all: at or below -100 dBFS the readout says "silent".
+      mock.setLevel('N3LO', { rms: -100, peak: -99.9, raw: -99.9 });
+      await waitFor(async () => (await meter()).readout === '-99.9 dBFS', 2000, 'readout -99.9');
+      s = await meter();
+      check(s.lit === 0 && s.readoutTitle === '', `peak -99.9: readout "${s.readout}", no tooltip ("${s.readoutTitle}")`);
+      for (const peak of [-100, -120]) {
+        mock.setLevel('N3LO', { rms: -50, peak: -50, raw: -50 });
+        await waitFor(async () => (await meter()).readout === '-50.0 dBFS', 2000, 'readout -50.0');
+        mock.setLevel('N3LO', { rms: peak, peak, raw: peak });
+        try { await waitFor(async () => (await meter()).readout !== '-50.0 dBFS', 2000, `readout for ${peak}`); } catch { /* checked below */ }
+        s = await meter();
+        check(s.readout === 'silent' && s.readoutTitle === SILENT_TIP && s.lit === 0, `peak ${peak.toFixed(1)}: readout "${s.readout}", tooltip "${s.readoutTitle}"`);
+      }
+      mock.setLevel('N3LO', { rms: -20, peak: -8, raw: -8 });
+      await waitFor(async () => (await meter()).readout === '-8.0 dBFS', 2000, 'readout -8.0');
+      s = await meter();
+      check(s.readoutTitle === '', `back to -8.0 dBFS: no tooltip ("${s.readoutTitle}")`);
     });
 
     await scenario('arrow', 'the last decoded burst: arrow at its peak, its level and age; a new burst resets the age', async () => {
@@ -275,6 +303,16 @@ const TOOLTIP = 'needs VardeFM 0.3.2-ortoo.2 or later';
         fs.writeFileSync(shotFile, Buffer.from(shot.data, 'base64'));
         out(`   screenshot: ${shotFile} (${Math.round(r.w)} x ${Math.round(r.h)} px dialog)`);
       }
+      // "silent" is the readout only: the arrow and its text stay in dBFS.
+      mock.setLevel('N3LO', { rms: -120, peak: -120, raw: -120 });
+      try { await waitFor(async () => (await meter()).readout === 'silent', 2000, 'readout silent'); } catch { /* checked below */ }
+      s = await meter();
+      check(s.readout === 'silent' && s.arrow && s.arrowPos === '79.5%' && /^Last decoded signal: -8\.2 dBFS, \d+ s ago$/.test(s.last),
+        `readout "${s.readout}": arrow at ${s.arrowPos}, "${s.last}"`);
+      await evalIn("onRxPeak({ peak: -120, rms: -129.6, receivedAt: new Date().toISOString() })");
+      s = await meter();
+      check(s.arrow && s.arrowPos === '0%' && /^Last decoded signal: -120\.0 dBFS, [01] s ago$/.test(s.last), `a burst at -120.0: arrow at ${s.arrowPos}, "${s.last}"`);
+      await evalIn("onRxPeak({ peak: -8.2, rms: -17.8, receivedAt: new Date().toISOString() })");
     });
 
     await scenario('tx', 'PTT ON: bar greyed, "Transmitting"; PTT OFF: live again', async () => {

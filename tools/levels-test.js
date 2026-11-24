@@ -249,6 +249,11 @@ scenario('events', 'LEVEL -> "level", RXPEAK -> "rxpeak" (replay, then age 0); k
     await sleep(700);
     const last = eventsOf(N3LO, 'level').pop();
     check(last && last.peak === 2.5 && last.raw === -0.4 && last.rms === -3, `above 0 dBFS: ${JSON.stringify(last)}`);
+    // No audio (VardeFM's floor, -120.0): passed on as it is; the page shows "silent".
+    mock.setLevel('N3LO', { rms: -120, peak: -120, raw: -120 });
+    await sleep(700);
+    const floor = eventsOf(N3LO, 'level').pop();
+    check(floor && floor.peak === -120 && floor.raw === -120 && floor.rms === -120, `-120.0 dBFS: ${JSON.stringify(floor)}`);
     // A fresh burst: age 0.
     const e1 = Date.now();
     await api(W6ABC, 'POST', '/api/cq');
