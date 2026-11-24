@@ -1711,6 +1711,8 @@ const LV_TARGET = [-10, -6];
 const LV_CLIP_DB = -1;        // raw at or above: the sound card clips
 const LV_CLIP_HOLD_MS = 3000; // the warning stays this long after the last such line
 const LV_NEEDS = 'needs VardeFM 0.3.2-ortoo.2 or later';
+const LV_SILENT_DB = -100;    // peak at or below: no audio at all (VardeFM's floor is -120.0); the readout says "silent"
+const LV_SILENT_TIP = "No audio from the sound card (below -100 dBFS). Check the recording device in Windows and that it isn't muted.";
 const dlgLevels = $('dlg-levels');
 const lvTab = (window.crypto && crypto.randomUUID) ? crypto.randomUUID() : `tab-${Date.now()}-${Math.random().toString(36).slice(2)}`;
 const lvPct = (db) => `${Math.round(((Math.min(0, Math.max(LV_MIN, db)) - LV_MIN) / -LV_MIN) * 1000) / 10}%`;
@@ -1803,7 +1805,10 @@ function lvRender() {
   if (offline || none) lvPeak = null;
   const lit = lvPeak === null ? 0 : Math.max(0, Math.min(LV_SEGS, Math.floor(lvPeak) - LV_MIN + 1));
   bar.querySelectorAll('.lv-seg').forEach((seg, i) => seg.classList.toggle('on', i < lit));
-  $('lv-readout').textContent = lvPeak === null ? '—' : `${lvPeak.toFixed(1)} dBFS`;
+  const silent = lvPeak !== null && lvPeak <= LV_SILENT_DB;
+  const readout = $('lv-readout');
+  readout.textContent = lvPeak === null ? '—' : silent ? 'silent' : `${lvPeak.toFixed(1)} dBFS`;
+  readout.title = silent ? LV_SILENT_TIP : '';
   const status = $('lv-status');
   status.textContent = offline ? 'Modem offline' : none ? 'Not available' : tx ? 'Transmitting' : '';
   status.hidden = !status.textContent;

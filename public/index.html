@@ -204,6 +204,7 @@
         </div>
       </div>
       <ul class="lv-hints">
+        <li>On a radio with open squelch the bar may not move during a burst; that's normal. Trust the arrow.</li>
         <li>Turn off Microphone Boost, AGC and sound enhancements in Windows.</li>
       </ul>
       <div class="buttons"><button type="button" class="primary" data-close>Close</button></div>
@@ -295,7 +296,7 @@
       <p>VARA FM peer-to-peer chat. VARA FM (or VardeFM) must be running. <span data-app-name>Ortoo</span> talks to it over TCP (TCP dot, bottom right).</p>
       <dl>
         <dt>Settings</dt><dd><em>Chat Setup</em> (<kbd>Ctrl+S</kbd>): your callsign and the modem's host and ports. <em>Font Size</em> and <em>Colour</em>: how the message display looks.</dd>
-        <dt>Audio Level Check</dt><dd>Settings → <em>Audio Level Check...</em>: set the receive audio level for VardeFM (needs VardeFM 0.3.2-ortoo.2 or later). Ask another station to send something (a chat line, CQ or broadcast), then move the Windows recording slider until the arrow, the level of the last signal decoded, sits in the green band: -10 to -6 dBFS. Trust the arrow, not the bar: on a radio with the squelch open the bar may only be showing hiss. Turn off Microphone Boost, AGC and sound enhancements in Windows.</dd>
+        <dt>Audio Level Check</dt><dd>Settings → <em>Audio Level Check...</em>: set the receive audio level for VardeFM (needs VardeFM 0.3.2-ortoo.2 or later). Ask another station to send something (a chat line, CQ or broadcast), then move the Windows recording slider until the arrow, the level of the last signal decoded, sits in the green band: -10 to -6 dBFS. Trust the arrow, not the bar: on a radio with the squelch open the bar may only be showing hiss. Turn off Microphone Boost, AGC and sound enhancements in Windows. Plug the Digirig (USB sound card) into the same USB port every time: Windows treats a different port as a new device, with its own default recording level. After any re-plug, open the Audio Level Check again.</dd>
         <dt>Connect</dt><dd>Call a station, or disconnect the current link.</dd>
         <dt>Heard</dt><dd>Stations heard recently, newest first, with the digipeaters they came through. Click one to fill in the Connect dialog. On VardeFM, <em>Send file…</em> in its row opens Send File with that station as <em>To</em>. On VardeFM it also shows the S/N: <em>I hear them</em> is how strong their signal was here (for a repeated frame, the station that repeated it), <em>They hear me</em> is how strong yours was there, as reported by their Ortoo during a session. The status bar shows both while connected (RX / TX: green 10 dB or more, amber 5 to 10, red below 5).</dd>
         <dt>CQ</dt><dd>With no link: transmits an unconnected CQ frame carrying your callsign, which any listening station can decode. While connected: sends <code>CQ DE &lt;your call&gt; K</code> to that station.</dd>
