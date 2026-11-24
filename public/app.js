@@ -22,6 +22,29 @@ function upperCaseAsTyped(el) {
 }
 document.querySelectorAll('input[data-callsign]').forEach(upperCaseAsTyped);
 
+// Chat text (#message, #bc-text) without control characters, as the server's
+// cleanChatText: TAB, VT and FF one space each; every other C0 character, DEL
+// and C1 (U+0080-U+009F) removed; CR / LF left as they are. A pasted \x01
+// could otherwise reach the far end as the start of a control frame. Cleaned
+// as the operator types or pastes, so the box (and Broadcast's count) is what
+// goes out; the cursor / selection stays where it was. Not while an IME is
+// composing; its end is handled instead.
+const cleanChatText = (text) => text.replace(/[\t\v\f]/g, ' ').replace(/[\x00-\x08\x0e-\x1f\x7f-\x9f]/g, '');
+function cleanChatAsTyped(el) {
+  const apply = () => {
+    const v = el.value;
+    const c = cleanChatText(v);
+    if (c === v) return;
+    const focused = document.activeElement === el;
+    const { selectionStart: s, selectionEnd: e, selectionDirection: d } = el;
+    el.value = c;
+    if (focused && s !== null) el.setSelectionRange(cleanChatText(v.slice(0, s)).length, cleanChatText(v.slice(0, e)).length, d || 'none');
+  };
+  el.addEventListener('input', (ev) => { if (!ev.isComposing) apply(); }, true); // before the other input handlers (Broadcast's count)
+  el.addEventListener('compositionend', apply);
+}
+['message', 'bc-text'].forEach((id) => cleanChatAsTyped($(id)));
+
 // Display name: productName from package.json, sent by the server in the
 // 'init' event. Until then, the name in index.html's <title> is used.
 let appName = document.title;

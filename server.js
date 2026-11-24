@@ -936,8 +936,6 @@ function linkReady() {
 }
 
 
-// Send one line of text. A typed line that happens to look like a file header
-// gets a leading space so the far end doesn't mistake it for a file.
 // ------------------------------------------------- VARA Chat text framing --
 //
 // VARA Chat frames each text message as  "<count> <text>"  with no line ending,
@@ -946,12 +944,31 @@ function linkReady() {
 // (UTF-16 units: an emoji counts as 2). The text itself is UTF-8.
 //
 // The count tells the receiver exactly where a message ends; files use "#"
-// after the count instead of a space, so the two can't be confused.
+// after the count instead of a space, so the two can't be confused. A typed
+// line that looks like a file header ("73# de W1AW") goes as it is: the
+// receiver tells it from a file (fileVerdict).
 
+// Send one line of text: "<count> <text>".
 function sendLine(text) {
   const buf = Buffer.from(`${text.length} ${text}`, 'utf8');
   debugData('>', buf);
   dataSock.write(buf);
+}
+
+// Typed chat (POST /api/send, /api/broadcast) can hold control characters, a
+// pasted \x01 say, and the receiver reads "<count> \x01" (or "<digits> \x01"
+// later in the text) as a control frame. So before it goes out: TAB, VT and FF
+// become one space each; every other C0 character, DEL and C1 (U+0080-U+009F)
+// is removed. CR and LF are left to the caller (a space in a chat line, a line
+// break in a Broadcast). Code points, not bytes: UTF-8 characters are
+// untouched. Text without such characters comes back as it is. The page
+// cleans its chat fields the same way (public/app.js cleanChatText).
+const CHAT_SPACE_RE = /[\t\v\f]/g;
+const CHAT_CONTROL_RE = /[\x00-\x08\x0e-\x1f\x7f-\x9f]/g;
+function cleanChatText(text, what) {
+  const removed = (text.match(CHAT_CONTROL_RE) || []).length;
+  if (removed) debug(`${what}: ${removed} control character${removed === 1 ? '' : 's'} removed`);
+  return text.replace(CHAT_SPACE_RE, ' ').replace(CHAT_CONTROL_RE, '');
 }
 
 const PREFIX_RE = /^(\d{1,6}) /;
@@ -4600,7 +4617,7 @@ const routes = {
 
   'POST /api/send': async (req, res) => {
     const { text } = await readBody(req);
-    const msg = String(text || '').replace(/[\r\n]+/g, ' ').trim();
+    const msg = cleanChatText(String(text || '').replace(/[\r\n]+/g, ' '), 'send').trim();
     if (!msg) return sendJson(res, 400, { error: 'Empty message' });
     if (!linkReady()) return sendJson(res, 409, { error: 'No active link' });
     sendLine(msg);
@@ -4703,7 +4720,7 @@ const routes = {
     const badVia = vias.find((v) => !CALLSIGN_RE.test(v));
     if (badVia) return sendJson(res, 400, { error: `Via "${badVia}" is not a valid callsign` });
     const body = String(text || '').replace(/\r\n?/g, '\n');
-    const lines = body.split('\n').map((l) => l.replace(/\s+/g, ' ').trim()).filter(Boolean);
+    const lines = cleanChatText(body, 'broadcast').split('\n').map((l) => l.replace(/\s+/g, ' ').trim()).filter(Boolean);
     if (!lines.length) return sendJson(res, 400, { error: 'Empty message' });
     if (body.length > MAX_BROADCAST) return sendJson(res, 400, { error: `Message too long (max ${MAX_BROADCAST} characters)` });
     const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
