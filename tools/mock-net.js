@@ -120,6 +120,9 @@
 // or setIgnoreDisconnect(call, on): that station's DISCONNECT gets OK and
 // nothing else (a peer that missed the Disc); setForcedBusy(call, on): the
 // station gets BUSY ON until turned off, even in a link (its peer transmitting).
+// setHear(a, b, false, { keepLink: true }): the two stop hearing each other but
+// their link stays up (no "path cut"), and its ends get no SN polls: the peer
+// silent, as far as the station can tell. setHear(a, b, true) undoes it.
 //
 // Also usable as a module: require('./mock-net').startMockNet(config) → { setHear, setKiss, drop, setSnr, setUnprotoSnOrder, setBufferLag, setForcedBusy, setIgnoreDisconnect, setLevel, setPtt, stop, events }.
 
@@ -335,7 +338,7 @@ function startMockNet(config = DEFAULT_CONFIG, { quiet = false } = {}) {
     snTicks++;
     const now = Date.now();
     for (const st of stations.values()) {
-      if (!st.link) continue;
+      if (!st.link || st.link.silent) continue; // setHear keepLink: nothing heard
       const hop = lastHop(st, st.link);
       const data = now - st.rxAt < 1000;
       if (data || snTicks % 3 === 0) rxBurst(st, hop); // a data burst, or an idle link's poll
@@ -742,18 +745,20 @@ function startMockNet(config = DEFAULT_CONFIG, { quiet = false } = {}) {
 
   // ------------------------------------------------------------- control --
 
-  function setHear(a, b, up) {
+  function setHear(a, b, up, { keepLink = false } = {}) {
     const A = byCall(a);
     const B = byCall(b);
     if (!A || !B) throw new Error(`unknown station ${!A ? a : b}`);
     if (up) hear.add(pairKey(A.call, B.call)); else hear.delete(pairKey(A.call, B.call));
-    out(`HEAR    ${A.call} <-> ${B.call} ${up ? 'restored' : 'cut'}`);
+    out(`HEAR    ${A.call} <-> ${B.call} ${up ? 'restored' : 'cut'}${!up && keepLink ? ' (links kept up, silent)' : ''}`);
     // Any link with A and B next to each other on its path (ends or digipeaters).
-    for (const st of up ? [] : [...stations.values()]) {
+    for (const st of [...stations.values()]) {
       const link = st.link;
       if (!link || link.a !== st) continue;
       const path = onPath(link);
       if (!path.some((s, i) => i > 0 && ((path[i - 1] === A && s === B) || (path[i - 1] === B && s === A)))) continue;
+      if (up) { link.silent = false; continue; }
+      if (keepLink) { link.silent = true; continue; }
       setTimeout(() => { if (link.a.link === link) linkDown(link, 'path cut'); }, 1000);
     }
   }

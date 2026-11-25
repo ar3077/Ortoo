@@ -7,10 +7,12 @@
 //   awaiting-ack      a file sent, its ACK not back yet: counts as idle (DISCONNECT);
 //                     the file's row ends as it does on any disconnect today (linklost)
 //   in-time           DISCONNECTED in time: no ABORT ever later, even into a new session
-//   no-reply          the peer never answers DISCONNECT: ABORT at STOP_DISCONNECT_MAX_MS,
-//                     "Link aborted (no reply to disconnect)"
+//   no-reply          the peer never answers DISCONNECT and is silent after Stop (setHear
+//                     keepLink): ABORT at STOP_DISCONNECT_MAX_MS, "Link aborted (no reply to disconnect)"
+//   no-reply-peer-sending  ... but still heard (SN polls): ABORT on the first SN past
+//                     STOP_DISCONNECT_MAX_MS, that line, one DISCONNECT
 //   no-reply-busy     ... with the channel BUSY at that point: ABORT just after BUSY OFF
-//   no-reply-stuck    ... BUSY never clears: ABORT at STOP_DISCONNECT_MAX_MS + STOP_ABORT_BUSY_WAIT_MS
+//   no-reply-stuck    ... the peer silent, BUSY never clears: ABORT at STOP_DISCONNECT_MAX_MS + STOP_ABORT_BUSY_WAIT_MS
 //   sending-file      sending a file: no DISCONNECT; ABORT on the first SN line after
 //                     Stop (a burst from the peer just decoded), BUSY or not
 //   data-queued       text still in the modem buffer: the same
@@ -293,6 +295,8 @@ async function scenario(name, title, fn) {
 // Back to a quiet start: switches off, every link down (by ABORT if need be).
 async function settle() {
   for (const st of [A, B, D]) { mock.setForcedBusy(st.call, false); mock.setIgnoreDisconnect(st.call, false); }
+  mock.setHear('N3LO', 'W6ABC', true);
+  mock.setHear('W6ABC', 'K6DEF', true);
   for (const st of [A, B, D]) {
     if (!st.proc || !st.state) continue;
     if (!idle(st)) { await stop(st).catch(() => {}); }
@@ -318,7 +322,7 @@ function checkAbortAfterBusyOff(st, s0, busyOffAt, label) {
 }
 
 async function run() {
-  const vardeNames = ['idle-disconnect', 'awaiting-ack', 'in-time', 'no-reply', 'no-reply-busy', 'no-reply-stuck', 'sending-file',
+  const vardeNames = ['idle-disconnect', 'awaiting-ack', 'in-time', 'no-reply', 'no-reply-peer-sending', 'no-reply-busy', 'no-reply-stuck', 'sending-file',
     'data-queued', 'chat-stop', 'snr-stop', 'receiving-file', 'second-stop', 'second-stop-stuck', 'disconnect-button', 'relay-hangup', 'calling', 'defaults'];
   if (vardeNames.some(want)) {
     startOrtoo(A);
@@ -377,7 +381,25 @@ async function run() {
     await waitFor(() => idle(A), 8000, 'N3LO idle');
   });
 
-  await scenario('no-reply', 'the peer never answers DISCONNECT: ABORT at STOP_DISCONNECT_MAX_MS', async () => {
+  // The peer silent after Stop (setHear keepLink): "the peer not heard".
+  const silence = (a, b) => mock.setHear(a.call, b.call, false, { keepLink: true });
+
+  await scenario('no-reply', 'the peer never answers DISCONNECT and is silent: ABORT at STOP_DISCONNECT_MAX_MS', async () => {
+    mock.setIgnoreDisconnect('N3LO', true);
+    await link();
+    const s0 = Date.now();
+    await stop(A);
+    silence(A, B);
+    await sleepUntil(s0 + MAX_MS - 500);
+    check(cmds(A, /^DISCONNECT$/, s0).length === 1 && cmds(A, /^ABORT$/, s0).length === 0 && showsDisconnecting(A, 'W6ABC'),
+      `${secs(Date.now() - s0)}: DISCONNECT ${cmds(A, /^DISCONNECT$/, s0).length}, ABORT ${cmds(A, /^ABORT$/, s0).length}, session ${A.state.session}`);
+    await waitFor(() => idle(A), MAX_MS + 5000, 'N3LO idle');
+    const at = firstAt(A, /^ABORT$/, s0);
+    check(at !== null && at - s0 >= MAX_MS - 100 && at - s0 <= MAX_MS + 700, `ABORT ${secs(at && at - s0)} after Stop (wanted ${secs(MAX_MS)})`);
+    check(logsSince(A, s0, /^Link aborted \(no reply to disconnect\)$/).length === 1, `log: ${fmtLines(logsSince(A, s0))}`);
+  });
+
+  await scenario('no-reply-peer-sending', 'the peer never answers DISCONNECT but is still heard: ABORT on the first SN after STOP_DISCONNECT_MAX_MS', async () => {
     mock.setIgnoreDisconnect('N3LO', true);
     await link();
     const s0 = Date.now();
@@ -385,9 +407,12 @@ async function run() {
     await sleepUntil(s0 + MAX_MS - 500);
     check(cmds(A, /^DISCONNECT$/, s0).length === 1 && cmds(A, /^ABORT$/, s0).length === 0 && showsDisconnecting(A, 'W6ABC'),
       `${secs(Date.now() - s0)}: DISCONNECT ${cmds(A, /^DISCONNECT$/, s0).length}, ABORT ${cmds(A, /^ABORT$/, s0).length}, session ${A.state.session}`);
-    await waitFor(() => idle(A), MAX_MS + 5000, 'N3LO idle');
+    await waitFor(() => idle(A), MAX_MS + 8000, 'N3LO idle');
     const at = firstAt(A, /^ABORT$/, s0);
-    check(at !== null && at - s0 >= MAX_MS - 100 && at - s0 <= MAX_MS + 700, `ABORT ${secs(at && at - s0)} after Stop (wanted ${secs(MAX_MS)})`);
+    const sn = inLog.filter((x) => x.call === A.call && x.at >= s0 + MAX_MS && /^SN /.test(x.l))[0];
+    check(at !== null && at - s0 >= MAX_MS && sn && at >= sn.at && at - sn.at <= 100,
+      `ABORT ${secs(at && at - s0)} after Stop, ${sn && at ? `${at - sn.at} ms after the first SN past the timeout (${secs(sn.at - s0)})` : 'no SN past the timeout'} (wanted on that SN)`);
+    check(cmds(A, /^DISCONNECT$/, s0).length === 1, `one DISCONNECT only (${cmds(A, /^DISCONNECT$/, s0).length})`);
     check(logsSince(A, s0, /^Link aborted \(no reply to disconnect\)$/).length === 1, `log: ${fmtLines(logsSince(A, s0))}`);
   });
 
@@ -406,11 +431,12 @@ async function run() {
     checkAbortAfterBusyOff(A, s0, offAt, 'no reply, then BUSY');
   });
 
-  await scenario('no-reply-stuck', 'no reply, BUSY never clears: ABORT at MAX + BUSY wait', async () => {
+  await scenario('no-reply-stuck', 'no reply, the peer silent, BUSY never clears: ABORT at MAX + BUSY wait', async () => {
     mock.setIgnoreDisconnect('N3LO', true);
     await link();
     const s0 = Date.now();
     await stop(A);
+    silence(A, B);
     await sleepUntil(s0 + MAX_MS - 1000);
     mock.setForcedBusy('N3LO', true);
     await waitFor(() => idle(A), MAX_MS + BUSY_MS + 5000, 'N3LO idle');
@@ -621,6 +647,7 @@ async function run() {
     await link(D, B);
     let s0 = Date.now();
     await stop(D);
+    silence(D, B);
     await waitFor(() => idle(D), 16000, 'K6DEF idle');
     let at = firstAt(D, /^ABORT$/, s0);
     check(at !== null && at - s0 >= 9900 && at - s0 <= 10700, `no reply: ABORT ${secs(at && at - s0)} after Stop (wanted 10 s)`);
