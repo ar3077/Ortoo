@@ -16,7 +16,9 @@
 //     that gets only our one hello when we call it, and nothing when it calls;
 //     the hello's roles: only the caller sends it first, the answerer replies
 //     once (also with one side on the build before that, BASELINE_REV), in
-//     the burst of its ACK when a file comes first;
+//     the burst of its ACK when a file comes first; the reports' roles: only
+//     the caller runs the 10 s timer, the answerer replies to each report
+//     (also against BASELINE_REV on either end, and with a file in the way);
 //   - a fake VARA FM (8660-8662): nothing of this is ever sent to it.
 // Prints PASS/FAIL per scenario; exits 0 only if all pass.
 
@@ -876,6 +878,144 @@ scenario('first-file-old-caller', `first contact, the caller on the build before
   } finally {
     await restartOrtoo(W6DEF, SERVER_JS);
   }
+});
+
+// S/N report roles (server.js "S/N reports"): only the caller sends 'periodic'
+// reports, every SNR_REPORT_MS; the answerer replies to each report it gets,
+// once, SNR_REPLY_MS after it arrives. Times come from the stations' own debug
+// logs ("CTRL < SNR" when a report arrived, "CTRL > SNR" when one was sent).
+const SNR_REPORT_MS = 10000;
+function ctrlEvents(st, from = 0, to = Infinity) {
+  const ev = [];
+  for (const m of debugLog(st).matchAll(/^\[([^\]]+)\] CTRL ([<>]) ([^\r\n]*)/gm)) {
+    const at = Date.parse(m[1]);
+    if (at >= from && at <= to) ev.push({ at, dir: m[2], text: m[3] });
+  }
+  return ev;
+}
+// The answerer's SNRs from..to, each paired with a report it got SNR_REPLY_MS
+// (1200-2500 ms) before. The report that goes with its hello isn't a reply.
+// unprompted: sent with no report to answer; missing: reports left unanswered.
+function replyRoles(answerer, from, to) {
+  const ev = ctrlEvents(answerer, from, to + 3000);
+  const got = ev.filter((e) => e.dir === '<' && /^SNR /.test(e.text) && e.at <= to);
+  const sent = ev.filter((e, i) => e.dir === '>' && /^SNR /.test(e.text) && e.at <= to + 3000
+    && !ev.slice(0, i).reverse().some((p) => p.dir === '>' && /^ORTOO/.test(p.text) && e.at - p.at < 50));
+  const used = new Set();
+  const gaps = [];
+  const unprompted = [];
+  for (const s of sent) {
+    const g = got.filter((x) => !used.has(x) && s.at - x.at >= SNR_REPLY_MS - 300 && s.at - x.at <= SNR_REPLY_MS + 1000).pop();
+    if (g) { used.add(g); gaps.push(s.at - g.at); } else unprompted.push(Math.round((s.at - from) / 100) / 10);
+  }
+  const missing = got.filter((x) => !used.has(x)).map((x) => Math.round((x.at - from) / 100) / 10);
+  return {
+    ok: !unprompted.length && !missing.length && got.length >= 2,
+    what: `${answerer.call} got ${got.length} reports, sent ${sent.length} SNR (hello's not counted): replies ${gaps.join('/') || '-'} ms after a report`
+      + `${unprompted.length ? `; unprompted at +${unprompted.join(', +')} s` : ''}${missing.length ? `; unanswered reports from +${missing.join(', +')} s` : ''}`,
+  };
+}
+// The caller's SNRs from..to: about SNR_REPORT_MS apart after its first, and
+// none sent as an answer (SNR_REPLY_MS after a report it got).
+function callerRoles(caller, from, to, { answers = true } = {}) {
+  const ev = ctrlEvents(caller, from, to);
+  const sent = ev.filter((e) => e.dir === '>' && /^SNR /.test(e.text));
+  const got = ev.filter((e) => e.dir === '<' && /^SNR /.test(e.text));
+  const gaps = sent.slice(1).map((s, i) => s.at - sent[i].at);
+  const replies = answers ? sent.filter((s) => got.some((g) => s.at - g.at >= SNR_REPLY_MS - 300 && s.at - g.at <= SNR_REPLY_MS + 1000)) : [];
+  return {
+    ok: sent.length >= 2 && gaps.every((g) => g >= SNR_REPORT_MS - 1000 && g <= SNR_REPORT_MS + 2500) && !replies.length,
+    what: `${caller.call} sent ${sent.length} SNR, ${gaps.map((g) => (g / 1000).toFixed(1)).join(' / ') || '-'} s apart`
+      + `${replies.length ? `; ${replies.length} looked like answers to its peer's` : ''}`,
+  };
+}
+const txBothWays = (a, b) => !!(a.state.snr && a.state.snr.tx !== null && b.state.snr && b.state.snr.tx !== null);
+const txText = (a, b) => `${a.call} TX ${a.state.snr && a.state.snr.tx}, ${b.call} TX ${b.state.snr && b.state.snr.tx}`;
+
+// A session caller -> answerer, a line each way, then quiet for secs: report roles.
+async function idleSession(caller, answerer, secs) {
+  await connect(caller, answerer);
+  const from = Date.now();
+  await api(caller, 'POST', '/api/send', { text: 'reports 1' });
+  await sleep(1500);
+  await api(answerer, 'POST', '/api/send', { text: 'reports 2' });
+  await sleep(secs * 1000 - 1500);
+  const to = Date.now();
+  await sleep(3000); // the last report's reply
+  return { from, to };
+}
+
+scenario('report-roles', 'idle session, 35 s: only the caller reports every 10 s; the answerer replies to each, 1.5 s after it arrives, and sends none of its own', async () => {
+  await ensureMock();
+  const { from, to } = await idleSession(N3LO, W6ABC, 35);
+  const c = callerRoles(N3LO, from, to);
+  check(c.ok, c.what);
+  const a = replyRoles(W6ABC, from, to);
+  check(a.ok, a.what);
+  check(txBothWays(N3LO, W6ABC), `S/N both ways: ${txText(N3LO, W6ABC)}`);
+  await disconnect(N3LO, W6ABC);
+});
+
+scenario('report-old-caller', `the caller on the build before (${BASELINE_REV}, its own 10 s timer): the new answerer replies to each report, none of its own, no ping-pong`, async () => {
+  await ensureMock();
+  await restartOrtoo(N3LO, baselineServer());
+  try {
+    const { from, to } = await idleSession(N3LO, W6ABC, 30);
+    const c = callerRoles(N3LO, from, to, { answers: false });
+    check(c.ok, `old caller: ${c.what}`);
+    const a = replyRoles(W6ABC, from, to);
+    check(a.ok, a.what);
+    check(txBothWays(N3LO, W6ABC), `S/N both ways: ${txText(N3LO, W6ABC)}`);
+    await disconnect(N3LO, W6ABC);
+  } finally {
+    await restartOrtoo(N3LO, SERVER_JS);
+  }
+});
+
+scenario('report-old-answerer', `the answerer on the build before (${BASELINE_REV}, its own 10 s timer): the new caller keeps to its timer and answers nothing, no ping-pong`, async () => {
+  await ensureMock();
+  await restartOrtoo(W6ABC, baselineServer());
+  try {
+    const { from, to } = await idleSession(N3LO, W6ABC, 30);
+    // The two timers run independently, so a report of the caller's may by chance
+    // come 1.5 s after the old answerer's: only the spacing tells.
+    const c = callerRoles(N3LO, from, to, { answers: false });
+    check(c.ok, `new caller: ${c.what}`);
+    const old = ctrlEvents(W6ABC, from, to).filter((e) => e.dir === '>' && /^SNR /.test(e.text)).length;
+    check(old >= 2 && old <= 5, `old answerer: ${old} SNR in 30 s (its own timer)`);
+    check(txBothWays(N3LO, W6ABC), `S/N both ways: ${txText(N3LO, W6ABC)}`);
+    await disconnect(N3LO, W6ABC);
+  } finally {
+    await restartOrtoo(W6ABC, SERVER_JS);
+  }
+});
+
+scenario('report-reply-busy', 'a report arrives just before a file: the answerer\'s reply waits, then goes once, with its ACK; none of its own', async () => {
+  await ensureMock();
+  await connect(N3LO, W6ABC);
+  const from = Date.now();
+  await api(N3LO, 'POST', '/api/send', { text: 'busy 1' });
+  // N3LO's next report after its first, then at once a ~40 KB file (over 10 s at 4000 B/s).
+  const d0 = dataLog.length;
+  await waitFor(() => ctrlFrom(d0, 'N3LO', /^SNR$/).some((x) => x.at - from > 3000), 20000, 'a periodic report from N3LO');
+  const rep = ctrlFrom(d0, 'N3LO', /^SNR$/).find((x) => x.at - from > 3000);
+  const r = await api(N3LO, 'POST', '/api/sendfile', require('crypto').randomBytes(40000), { 'Content-Type': 'application/octet-stream', 'X-Filename': 'snr-busy.bin' });
+  check(r.status === 200, `40 KB file right after N3LO's report (+${Date.now() - rep.at} ms) -> ${r.status}`);
+  await waitFor(() => ctrlFrom(d0, 'W6ABC', /^ACK$/).length, 40000, 'W6ABC ACK');
+  await sleep(4000);
+  const ack = ctrlFrom(d0, 'W6ABC', /^ACK$/)[0];
+  const nextRep = ctrlFrom(d0, 'N3LO', /^SNR$/).find((x) => x.at > ack.at);
+  const until = nextRep ? nextRep.at + 1000 : Infinity; // a later report has a reply of its own
+  const replies = ctrlFrom(d0, 'W6ABC', /^SNR$/).filter((x) => x.at > rep.at && x.at < until);
+  check(replies.length === 1 && replies[0].at >= ack.at, `W6ABC: ${replies.length} SNR for N3LO's report, `
+    + `${replies.map((x) => `${x.at - ack.at} ms after the ACK`).join(', ') || 'none'}`);
+  const w = ackWrite(d0, 'W6ABC');
+  check(w && w.tags.join(' ') === 'ACK SNR', `W6ABC: the reply in the ACK's write (${w ? w.tags.join(' ') : 'no ACK'})`);
+  const evB = ctrlEvents(W6ABC, from - 5000, rep.at);
+  const before = evB.filter((e, i) => e.at >= from && e.dir === '>' && /^SNR /.test(e.text)
+    && !evB.slice(0, i).some((p) => p.dir === '>' && /^ORTOO/.test(p.text) && e.at - p.at < 50));
+  check(!before.length, `W6ABC sent no SNR of its own before the file, its hello's aside (${before.length})`);
+  await disconnect(N3LO, W6ABC);
 });
 
 scenario('relay-call', 'Send File while not connected (relay engine call and hang-up): our SNR reaches the peer before DISCONNECT, every run', async () => {
