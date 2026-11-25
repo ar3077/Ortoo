@@ -2299,6 +2299,8 @@ const ORTOO_PEERS_MAX = 200;
 const ORTOO_HELLO = 'ORTOO 1\r';
 // The answerer's pause before its hello and first report (ORTOO_SNR_REPLY_DELAY_MS for tests).
 const SNR_REPLY_DELAY_MS = Number(process.env.ORTOO_SNR_REPLY_DELAY_MS) > 0 ? Number(process.env.ORTOO_SNR_REPLY_DELAY_MS) : 1500;
+// No reply when our own last report is younger than this (ORTOO_SNR_REPLY_FRESH_MS for tests).
+const SNR_REPLY_FRESH_MS = Number(process.env.ORTOO_SNR_REPLY_FRESH_MS) > 0 ? Number(process.env.ORTOO_SNR_REPLY_FRESH_MS) : 3000;
 
 // The current session: { peer, rx: [{ at, db }], tx: [{ at, db }], lastTx,
 // rxStats, txStats, ortoo, helloSent, lastReportAt, tick }. rx/tx: last 60 s.
@@ -2655,7 +2657,12 @@ function onPeerSnr(db) {
   }
   // The answerer replies to each report, once, after a pause; the caller never
   // does (its own timer). Before our hello the report with it is the reply.
-  if (!s.outgoing && s.helloSent && state.session === 'connected' && !stopping && !s.answerDue) {
+  // Nor when our own last report (any kind) is under SNR_REPLY_FRESH_MS old: the
+  // peer has a fresh one, and a reply then tends to land on its hang-up.
+  const ownAge = now - s.lastReportAt;
+  if (!s.outgoing && s.helloSent && !s.answerDue && s.lastReportAt && ownAge < SNR_REPLY_FRESH_MS) {
+    debug(`S/N: no reply to ${s.peer}'s report: our own went ${ownAge} ms ago (under ${SNR_REPLY_FRESH_MS} ms)`);
+  } else if (!s.outgoing && s.helloSent && state.session === 'connected' && !stopping && !s.answerDue) {
     s.answerDue = true;
     s.answerAt = now + SNR_REPLY_DELAY_MS;
     s.answerTimer = setTimeout(() => { s.answerTimer = null; if (snrSess === s) snrFlush(); }, SNR_REPLY_DELAY_MS);
