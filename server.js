@@ -3142,6 +3142,10 @@ function stopAbort(when) {
   const s = stopping;
   if (!s) return;
   if (s.fallback && state.ptt) { stopWaitPttOff(`clear (${when}), but our PTT on`); return; } // never into our own burst
+  // Nor just after it (a burst keyed during the gap or BUSY wait): the peer may
+  // answer it; the gap path for the rest of STOP_AFTER_OWN_TX_MS first.
+  const sinceOff = ownBusy.pttOffAt ? Date.now() - ownBusy.pttOffAt : Infinity;
+  if (s.fallback && sinceOff < STOP_AFTER_OWN_TX_MS) { stopFallbackGap(STOP_AFTER_OWN_TX_MS - sinceOff, `clear (${when}), but our PTT OFF ${sinceOff} ms ago`); return; }
   debug(`Stop (${s.why}): ABORT (${when}) ${Date.now() - s.startedAt} ms after Stop`);
   abortCall(); // clears stopping; idle
   addLog('sys', s.noReply ? 'Link aborted (no reply to disconnect)' : 'Link aborted');
