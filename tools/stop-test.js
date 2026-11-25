@@ -7,8 +7,8 @@
 //   awaiting-ack      a file sent, its ACK not back yet: counts as idle (DISCONNECT);
 //                     the file's row ends as it does on any disconnect today (linklost)
 //   in-time           DISCONNECTED in time: no ABORT ever later, even into a new session
-//   no-reply          the peer never answers DISCONNECT and is silent after Stop (setHear
-//                     keepLink): ABORT at STOP_DISCONNECT_MAX_MS, "Link aborted (no reply to disconnect)"
+//   no-reply          the peer never answers DISCONNECT and is silent (setHear keepLink,
+//                     from 2.5 s before Stop): ABORT at STOP_DISCONNECT_MAX_MS, "Link aborted (no reply to disconnect)"
 //   no-reply-peer-sending  ... but still heard (SN polls): ABORT on the first SN past
 //                     STOP_DISCONNECT_MAX_MS, that line, one DISCONNECT
 //   no-reply-busy     ... with the channel BUSY at that point: ABORT just after BUSY OFF
@@ -381,15 +381,20 @@ async function run() {
     await waitFor(() => idle(A), 8000, 'N3LO idle');
   });
 
-  // The peer silent after Stop (setHear keepLink): "the peer not heard".
+  // The peer silent (setHear keepLink): "the peer not heard". With MAX_MS (4 s)
+  // under STOP_SN_WAIT_MS (6 s) an SN just before Stop would still count at the
+  // timeout, so these go silent PRE_SILENT_MS before Stop: the last SN is then
+  // over 6 s old at it. (defaults, 10 s, goes silent at Stop.)
   const silence = (a, b) => mock.setHear(a.call, b.call, false, { keepLink: true });
+  const PRE_SILENT_MS = 2500;
 
   await scenario('no-reply', 'the peer never answers DISCONNECT and is silent: ABORT at STOP_DISCONNECT_MAX_MS', async () => {
     mock.setIgnoreDisconnect('N3LO', true);
     await link();
+    silence(A, B);
+    await sleep(PRE_SILENT_MS);
     const s0 = Date.now();
     await stop(A);
-    silence(A, B);
     await sleepUntil(s0 + MAX_MS - 500);
     check(cmds(A, /^DISCONNECT$/, s0).length === 1 && cmds(A, /^ABORT$/, s0).length === 0 && showsDisconnecting(A, 'W6ABC'),
       `${secs(Date.now() - s0)}: DISCONNECT ${cmds(A, /^DISCONNECT$/, s0).length}, ABORT ${cmds(A, /^ABORT$/, s0).length}, session ${A.state.session}`);
@@ -434,9 +439,10 @@ async function run() {
   await scenario('no-reply-stuck', 'no reply, the peer silent, BUSY never clears: ABORT at MAX + BUSY wait', async () => {
     mock.setIgnoreDisconnect('N3LO', true);
     await link();
+    silence(A, B);
+    await sleep(PRE_SILENT_MS);
     const s0 = Date.now();
     await stop(A);
-    silence(A, B);
     await sleepUntil(s0 + MAX_MS - 1000);
     mock.setForcedBusy('N3LO', true);
     await waitFor(() => idle(A), MAX_MS + BUSY_MS + 5000, 'N3LO idle');
