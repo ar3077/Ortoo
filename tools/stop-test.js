@@ -59,6 +59,10 @@
 //   no-reply-cap      ... falling all the time: ABORT on the first SN after STOP_DISCONNECT_CAP_MS
 //   no-reply-stall    the peer heard, BUFFER flat: ABORT on the first SN after the timeout
 //   no-reply-heard-then-quiet  ... then no SN for STOP_SN_WAIT_MS: ABORT when clear (BUSY OFF)
+//   no-reply-burst-in-gap   our burst ends just before that gap wait runs out: ABORT only
+//                     STOP_AFTER_OWN_TX_MS after our PTT OFF (no SN)
+//   no-reply-burst-in-busy  the peer not heard, its BUSY at the timeout; our burst in it, BUSY
+//                     OFF just after our PTT OFF: ABORT only STOP_AFTER_OWN_TX_MS after PTT OFF
 //   (each: one DISCONNECT only)
 // VARA FM (fake modem):
 //   vara-same         Stop while calling, connected idle, data queued, sending a file,
@@ -1077,6 +1081,55 @@ async function run() {
       const line = fbEnd(st, f, s0);
       check(line.length === 1 && line[0].text === 'Link aborted (no reply to disconnect)', `log: ${fmtLines(line)}`);
     } finally { if (talk) await talk.stop(); await fakeDone(st, f); }
+  });
+
+  await scenario('no-reply-burst-in-gap', 'no reply, the peer heard then quiet (gap path), our burst ends just before the gap wait runs out: ABORT only FB_AFTER_TX_MS after our PTT OFF', async () => {
+    const st = FB;
+    const f = await fakeStation(st);
+    let talk = null;
+    try {
+      const s0 = await fbStop(st, f, 280);
+      talk = peerTalks(f, { start: 500, every: 1000, buffer: () => 280 }); // SN at +0.5 … +3.5 s
+      await sleepUntil(s0 + 3700);
+      await talk.stop(); // then quiet: at the timeout the gap path, its wait to FB_MAX_MS + FB_SN_MS
+      const gapEnd = s0 + FB_MAX_MS + FB_SN_MS;
+      await sleepUntil(gapEnd - 700);
+      check(!f.abort, `no ABORT before our burst (${f.abort ? secs(f.abort.at - s0) : 'none'})`);
+      f.pttOn(); // e.g. the modem's Disc retry
+      await sleepUntil(gapEnd - 100);
+      f.pttOff();
+      const offAt = Date.now();
+      await waitFor(() => f.abort, FB_AFTER_TX_MS + 3000, 'ABORT').catch(() => null);
+      check(f.abort && !f.abort.ptt && f.abort.at - offAt >= FB_AFTER_TX_MS - 100 && f.abort.at - offAt <= FB_AFTER_TX_MS + 400,
+        `ABORT ${f.abort ? `${f.abort.at - offAt} ms after our PTT OFF (the gap wait ran out ${gapEnd - offAt} ms after it)` : 'never'} (wanted ${FB_AFTER_TX_MS}: no SN came)`);
+      await waitFor(() => idle(st), 5000, `${st.call} idle`).catch(() => null);
+      const line = fbEnd(st, f, s0);
+      check(line.length === 1 && line[0].text === 'Link aborted (no reply to disconnect)', `log: ${fmtLines(line)}`);
+    } finally { if (talk) await talk.stop(); await fakeDone(st, f); }
+  });
+
+  await scenario('no-reply-burst-in-busy', 'no reply, the peer not heard, its BUSY on at the timeout; our burst during it, BUSY OFF just after our PTT OFF: ABORT only FB_AFTER_TX_MS after our PTT OFF', async () => {
+    const st = FB;
+    const f = await fakeStation(st);
+    try {
+      const s0 = await fbStop(st, f);
+      await sleepUntil(s0 + FB_MAX_MS - 500);
+      f.busyOn(); // someone else's signal over the timeout: the BUSY wait
+      await sleepUntil(s0 + FB_MAX_MS + 400);
+      check(!f.abort, `no ABORT while BUSY (${f.abort ? secs(f.abort.at - s0) : 'none'})`);
+      f.pttOn(); // our burst while that BUSY lasts
+      await sleep(500);
+      f.pttOff();
+      const offAt = Date.now();
+      await sleep(20);
+      f.busyOff();
+      await waitFor(() => f.abort, FB_AFTER_TX_MS + 3000, 'ABORT').catch(() => null);
+      check(f.abort && !f.abort.ptt && f.abort.at - offAt >= FB_AFTER_TX_MS - 100 && f.abort.at - offAt <= FB_AFTER_TX_MS + 400,
+        `ABORT ${f.abort ? `${f.abort.at - offAt} ms after our PTT OFF (BUSY OFF 20 ms after it)` : 'never'} (wanted ${FB_AFTER_TX_MS}: no SN came)`);
+      await waitFor(() => idle(st), 5000, `${st.call} idle`).catch(() => null);
+      const line = fbEnd(st, f, s0);
+      check(line.length === 1 && line[0].text === 'Link aborted (no reply to disconnect)', `log: ${fmtLines(line)}`);
+    } finally { await fakeDone(st, f); }
   });
 
   await scenario('vara-same','VARA FM: Stop in every state sends what it sent at 69643fb, ABORT at once', async () => {
