@@ -56,6 +56,7 @@
 //   no-reply-progress the peer heard, our BUFFER falling: extended; DISCONNECTED, no ABORT
 //   no-reply-cap      ... falling all the time: ABORT on the first SN after STOP_DISCONNECT_CAP_MS
 //   no-reply-stall    the peer heard, BUFFER flat: ABORT on the first SN after the timeout
+//   no-reply-heard-then-quiet  ... then no SN for STOP_SN_WAIT_MS: ABORT when clear (BUSY OFF)
 //   (each: one DISCONNECT only)
 // VARA FM (fake modem):
 //   vara-same         Stop while calling, connected idle, data queued, sending a file,
@@ -1013,6 +1014,32 @@ async function run() {
       check(f.abort && f.abort.at - s0 >= FB_MAX_MS && f.abort.at - s0 <= FB_MAX_MS + 1200 && f.abort.sinceDecode <= 100,
         `ABORT ${f.abort ? `${secs(f.abort.at - s0)} after Stop, ${f.abort.sinceDecode} ms after an SN` : 'never'} (wanted on the first SN after ${secs(FB_MAX_MS)})`);
       await talk.stop();
+      await waitFor(() => idle(st), 5000, `${st.call} idle`).catch(() => null);
+      const line = fbEnd(st, f, s0);
+      check(line.length === 1 && line[0].text === 'Link aborted (no reply to disconnect)', `log: ${fmtLines(line)}`);
+    } finally { if (talk) await talk.stop(); await fakeDone(st, f); }
+  });
+
+  await scenario('no-reply-heard-then-quiet', 'no reply, the peer heard, BUFFER flat, then no SN for FB_SN_MS: ABORT once clear and PTT off, no 2nd DISCONNECT', async () => {
+    const st = FB;
+    const f = await fakeStation(st);
+    let talk = null;
+    try {
+      const s0 = await fbStop(st, f, 280);
+      talk = peerTalks(f, { start: 500, every: 1000, buffer: () => 280 }); // SN at +0.5 … +3.5 s
+      await sleepUntil(s0 + 3700);
+      await talk.stop(); // then the peer is quiet
+      const quietTo = s0 + FB_MAX_MS + FB_SN_MS; // the gap wait from the timeout runs out
+      await sleepUntil(quietTo - 500);
+      check(!f.abort, `no ABORT while waiting for the peer's SN (${f.abort ? `ABORT ${secs(f.abort.at - s0)} after Stop` : `none, ${secs(Date.now() - s0)}`})`);
+      f.busyOn(); // someone on the channel as the wait ends
+      await sleepUntil(quietTo + 600);
+      check(!f.abort, `no ABORT while BUSY (${f.abort ? secs(f.abort.at - s0) : 'none'})`);
+      const offAt = Date.now();
+      f.busyOff();
+      await waitFor(() => f.abort, 3000, 'ABORT').catch(() => null);
+      check(f.abort && f.abort.at >= offAt && f.abort.at - offAt <= 150 && !f.abort.ptt,
+        `ABORT ${f.abort ? `${secs(f.abort.at - s0)} after Stop, ${f.abort.at - offAt} ms after BUSY OFF` : 'never'} (wanted just after BUSY OFF, past ${secs(FB_MAX_MS + FB_SN_MS)})`);
       await waitFor(() => idle(st), 5000, `${st.call} idle`).catch(() => null);
       const line = fbEnd(st, f, s0);
       check(line.length === 1 && line[0].text === 'Link aborted (no reply to disconnect)', `log: ${fmtLines(line)}`);
