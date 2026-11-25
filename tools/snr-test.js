@@ -18,7 +18,8 @@
 //     once (also with one side on the build before that, BASELINE_REV), in
 //     the burst of its ACK when a file comes first; the reports' roles: only
 //     the caller runs the 10 s timer, the answerer replies to each report
-//     (also against BASELINE_REV on either end, and with a file in the way);
+//     (also against BASELINE_REV on either end, and with a file in the way),
+//     but not when its own last report is under 3 s old (SNR_REPLY_FRESH_MS);
 //   - a fake VARA FM (8660-8662): nothing of this is ever sent to it.
 // Prints PASS/FAIL per scenario; exits 0 only if all pass.
 
@@ -805,6 +806,31 @@ scenario('ends', 'the S/N line on every session end: Stop (abort), link lost, an
   await waitFor(() => K2OLD.state.vara === 'online', 20000, 'K2OLD back online');
 });
 
+// SNR_REPLY_FRESH_MS: the answerer doesn't reply to a report that arrives while
+// its own last SNR (with its hello, with an ACK, a reply, any) is under 3 s old.
+// From the answerer's debug log, from..to: each report it got, the age of its own
+// last SNR then, and whether it sent an SNR 1.0-2.6 s after (a reply). ok: no
+// fresh report was answered. fresh: how many were fresh.
+const SNR_REPLY_FRESH_MS = 3000;
+function freshReplies(answerer, from, to) {
+  const ev = ctrlEvents(answerer, from - 10000, to + 3000);
+  const rows = [];
+  for (const e of ev.filter((x) => x.dir === '<' && /^SNR /.test(x.text) && x.at >= from && x.at <= to)) {
+    const last = ev.filter((x) => x.dir === '>' && /^SNR /.test(x.text) && x.at <= e.at).pop();
+    const age = last ? e.at - last.at : null;
+    const reply = ev.find((x) => x.dir === '>' && /^SNR /.test(x.text) && x.at - e.at >= 1000 && x.at - e.at <= 2600);
+    rows.push({ fresh: age !== null && age < SNR_REPLY_FRESH_MS, age, reply: reply ? reply.at - e.at : null });
+  }
+  const bad = rows.filter((r) => r.fresh && r.reply !== null);
+  return {
+    ok: !bad.length,
+    fresh: rows.filter((r) => r.fresh).length,
+    stale: rows.filter((r) => !r.fresh),
+    what: `${answerer.call}: reports got ${rows.map((r) => `[own SNR ${r.age === null ? 'none' : `${r.age} ms`} before; ${r.reply === null ? 'no reply' : `reply +${r.reply} ms`}]`).join(' ') || 'none'}`
+      + `${bad.length ? `; ${bad.length} answered though its own report was under ${SNR_REPLY_FRESH_MS} ms old` : ''}`,
+  };
+}
+
 scenario('first-quick', 'first contact, file then auto-disconnect: hello at connect, S/N both ways before the hang-up', async () => {
   await ensureMock();
   check(!savedSettings(W6DEF).ortooPeers.includes('W6ABC') && !savedSettings(W6ABC).ortooPeers.includes('W6DEF'), 'W6DEF and W6ABC have never met');
@@ -833,6 +859,8 @@ scenario('first-quick', 'first contact, file then auto-disconnect: hello at conn
   check(defSnr && disc && defSnr.at <= disc.at && disc.at >= abcSnr.at && disc.at - ack.at < AFTER_FILE_QUIET_MS + 2500,
     `W6DEF sent its SNR and hung up after W6ABC's report (+${disc ? disc.at - ack.at : '?'} ms after the ACK)`);
   check(disc && ack && disc.at - ack.at >= AFTER_FILE_QUIET_MS - 100, `the quiet time first (+${disc && ack ? disc.at - ack.at : '?'} ms, wanted ${AFTER_FILE_QUIET_MS})`);
+  const fr = freshReplies(W6ABC, upAt - 1000, Date.now());
+  check(fr.ok && fr.fresh >= 1, fr.what);
   check(W6DEF.logs.slice(l0[0]).some((l) => l.text === 'File delivered; disconnecting (Settings: disconnect after file)'), 'W6DEF logged "File delivered; disconnecting"');
   for (const [st, i, peer] of [[W6DEF, 0, 'W6ABC'], [W6ABC, 1, 'W6DEF']]) {
     const line = st.logs.slice(l0[i]).filter((l) => /^S\/N with /.test(l.text));
@@ -857,6 +885,8 @@ scenario('first-file-old-caller', `first contact, the caller on the build before
     check(!savedSettings(W6DEF).ortooPeers.includes('W6ABC') && !savedSettings(W6ABC).ortooPeers.includes('W6DEF'), 'W6DEF (old) and W6ABC (new) have never met');
     const d0 = dataLog.length;
     const l0 = W6DEF.logs.length;
+    const lA = W6ABC.logs.length;
+    const t0 = Date.now();
     await connect(W6DEF, W6ABC);
     const r = await api(W6DEF, 'POST', '/api/sendfile', Buffer.from('{"snr":"old caller"}\n'), { 'Content-Type': 'application/octet-stream', 'X-Filename': 'snr-old-caller.json' });
     check(r.status === 200, `file -> ${r.status}`);
@@ -871,7 +901,13 @@ scenario('first-file-old-caller', `first contact, the caller on the build before
     const ackShown = W6DEF.logs.slice(l0).some((l) => /snr-old-caller\.json/.test(l.text) && /[Dd]elivered|confirmed/.test(l.text));
     check(ackShown, `W6DEF (old) shows the file delivered: ${W6DEF.logs.slice(l0).filter((l) => /snr-old-caller/.test(l.text)).map((l) => l.text).join(' | ')}`);
     check(W6DEF.state.snr && W6DEF.state.snr.tx !== null, `W6DEF (old) knows how W6ABC hears it: TX ${W6DEF.state.snr && W6DEF.state.snr.tx}`);
+    await sleep(3000); // a reply to the old caller's first report would be out by now
+    const fr = freshReplies(W6ABC, t0, Date.now());
+    check(fr.ok && fr.fresh >= 1, fr.what);
     await disconnect(W6DEF, W6ABC);
+    const lineA = W6ABC.logs.slice(lA).filter((l) => /^S\/N with /.test(l.text));
+    check(lineA.length === 1 && /^S\/N with W6DEF: RX \(I heard them\) min [\d.]+ \/ avg [\d.]+ \/ max [\d.]+ dB; TX \(they heard me\) min [\d.]+ \/ avg [\d.]+ \/ max [\d.]+ dB$/.test(lineA[0].text),
+      `W6ABC (new): ${lineA.map((l) => l.text).join(' | ') || 'no S/N line'}`);
     const line = W6DEF.logs.slice(l0).filter((l) => /^S\/N with /.test(l.text));
     check(line.length === 1 && /^S\/N with W6ABC: RX \(I heard them\) min [\d.]+ \/ avg [\d.]+ \/ max [\d.]+ dB; TX \(they heard me\) min [\d.]+ \/ avg [\d.]+ \/ max [\d.]+ dB$/.test(line[0].text),
       `W6DEF (old): ${line.map((l) => l.text).join(' | ') || 'no S/N line'}`);
@@ -1023,6 +1059,31 @@ scenario('report-reply-busy', 'a report arrives just before a file: the answerer
   await disconnect(N3LO, W6ABC);
 });
 
+scenario('report-reply-stale', 'the answerer\'s last report (with its ACK) over 3 s old: it still replies to the caller\'s next report, 1.5 s after it arrives', async () => {
+  await ensureMock();
+  await connect(N3LO, W6ABC);
+  const from = Date.now();
+  await sleep(3000);
+  const d0 = dataLog.length;
+  const r = await api(N3LO, 'POST', '/api/sendfile', Buffer.from('{"snr":"stale"}\n'), { 'Content-Type': 'application/octet-stream', 'X-Filename': 'snr-stale.json' });
+  check(r.status === 200, `small file -> ${r.status}`);
+  await waitFor(() => ctrlFrom(d0, 'W6ABC', /^ACK$/).length, 15000, 'W6ABC ACK');
+  const ackAt = Date.now();
+  // N3LO's next report after the ACK, then time for the reply.
+  await waitFor(() => ctrlEvents(W6ABC, ackAt + 3000, Infinity).some((e) => e.dir === '<' && /^SNR /.test(e.text)), 20000, 'N3LO\'s next report, over 3 s after the ACK');
+  await sleep(3000);
+  const ev = ctrlEvents(W6ABC, from - 5000, Date.now());
+  const ackSnr = ev.filter((e) => e.dir === '>' && /^SNR /.test(e.text) && e.at >= ackAt - 2000 && e.at <= ackAt + 500).pop();
+  const next = ev.find((e) => e.dir === '<' && /^SNR /.test(e.text) && e.at >= ackAt + 3000);
+  const lastOwn = next && ev.filter((e) => e.dir === '>' && /^SNR /.test(e.text) && e.at <= next.at).pop();
+  const age = next && lastOwn ? next.at - lastOwn.at : null;
+  check(ackSnr, `W6ABC reported with its ACK (${ackSnr ? ackSnr.text : 'none'})`);
+  check(age !== null && age >= SNR_REPLY_FRESH_MS, `N3LO's next report came ${age} ms after W6ABC's own last SNR (wanted >= ${SNR_REPLY_FRESH_MS})`);
+  const reply = next && ev.find((e) => e.dir === '>' && /^SNR /.test(e.text) && e.at - next.at >= SNR_REPLY_MS - 300 && e.at - next.at <= SNR_REPLY_MS + 1000);
+  check(reply, `W6ABC replied ${reply ? `${reply.at - next.at} ms` : 'nothing'} after it`);
+  await disconnect(N3LO, W6ABC);
+});
+
 scenario('relay-call', 'Send File while not connected (relay engine call and hang-up): our SNR reaches the peer before DISCONNECT, every run', async () => {
   await ensureMock();
   // N3LO -> W6ABC three times, K2OLD -> N3LO once (a station with no UNPROTO SN),
@@ -1037,6 +1098,7 @@ scenario('relay-call', 'Send File while not connected (relay engine call and han
     const d0 = dataLog.length;
     const m0 = mockLog.length;
     const l0 = to.logs.length;
+    const tRun = Date.now();
     const name = `snr-relay-${i + 1}.json`;
     const r = await api(from, 'POST', '/api/sendfile', Buffer.from(`{"snr":"relay ${i + 1}"}\n`), {
       'Content-Type': 'application/octet-stream', 'X-Filename': name, 'X-To': to.call, 'X-Via1': '', 'X-Via2': '',
@@ -1053,6 +1115,8 @@ scenario('relay-call', 'Send File while not connected (relay engine call and han
     if (lag) check(ours.length && disc.at - ours[ours.length - 1].at < 1000 && ours[ours.length - 1].at > ack.at + 1000, `run ${i + 1}: the report went at the hang-up, not with the ACK (${ours.length ? ours[ours.length - 1].at - ack.at : '?'} ms after the ACK)`);
     const line = to.logs.slice(l0).filter((l) => new RegExp(`^S/N with ${from.call}: `).test(l.text));
     check(line.length === 1 && /TX \(they heard me\) min [\d.]+ /.test(line[0].text), `run ${i + 1}: ${to.call}: ${line.map((l) => l.text).join(' | ')}`);
+    const fr = freshReplies(to, tRun, Date.now());
+    check(fr.ok && fr.fresh >= 1, `run ${i + 1}: ${fr.what}`);
     const fl = from.logs.filter((l) => l.text && l.text.includes(name));
     check(fl.length, `run ${i + 1}: ${from.call} sent ${name}`);
   }
