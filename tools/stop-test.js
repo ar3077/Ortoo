@@ -63,6 +63,7 @@
 //                     STOP_AFTER_OWN_TX_MS after our PTT OFF (no SN)
 //   no-reply-burst-in-busy  the peer not heard, its BUSY at the timeout; our burst in it, BUSY
 //                     OFF just after our PTT OFF: ABORT only STOP_AFTER_OWN_TX_MS after PTT OFF
+//   second-stop-fallback-busy  a second Stop in the fallback's BUSY wait: forced, ABORT at BUSY OFF
 //   (each: one DISCONNECT only)
 // VARA FM (fake modem):
 //   vara-same         Stop while calling, connected idle, data queued, sending a file,
@@ -1129,6 +1130,32 @@ async function run() {
       await waitFor(() => idle(st), 5000, `${st.call} idle`).catch(() => null);
       const line = fbEnd(st, f, s0);
       check(line.length === 1 && line[0].text === 'Link aborted (no reply to disconnect)', `log: ${fmtLines(line)}`);
+    } finally { await fakeDone(st, f); }
+  });
+
+  await scenario('second-stop-fallback-busy', 'no reply, the fallback\'s BUSY wait (our burst in it); a second Stop then: forced, ABORT at BUSY OFF', async () => {
+    const st = FB;
+    const f = await fakeStation(st);
+    try {
+      const s0 = await fbStop(st, f);
+      await sleepUntil(s0 + FB_MAX_MS - 500);
+      f.busyOn(); // the peer's BUSY over the timeout: the fallback's BUSY wait (to FB_MAX_MS + BUSY_MS)
+      await sleepUntil(s0 + FB_MAX_MS + 600);
+      f.pttOn(); // our burst in it: the fallback won't ABORT within FB_AFTER_TX_MS of its end
+      await sleepUntil(s0 + FB_MAX_MS + 1200);
+      f.pttOff();
+      await sleep(100);
+      check(!f.abort, `no ABORT yet (${f.abort ? secs(f.abort.at - s0) : 'none'})`);
+      const s1 = Date.now();
+      await stop(st); // the second Stop, still in that BUSY wait
+      await sleepUntil(s0 + FB_MAX_MS + 1600);
+      const offAt = Date.now();
+      f.busyOff();
+      await waitFor(() => f.abort, 3000, 'ABORT').catch(() => null);
+      check(f.abort && f.abort.at >= offAt && f.abort.at - offAt <= 150,
+        `ABORT ${f.abort ? `${f.abort.at - offAt} ms after BUSY OFF, ${f.abort.at - s1} ms after the 2nd Stop` : 'never'} (wanted just after BUSY OFF: forced)`);
+      await waitFor(() => idle(st), 5000, `${st.call} idle`).catch(() => null);
+      fbEnd(st, f, s0);
     } finally { await fakeDone(st, f); }
   });
 
