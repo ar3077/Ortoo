@@ -14,6 +14,8 @@
 //     session S/N and the Ortoo-to-Ortoo "they hear me" exchange (also on a
 //     chat-only first contact), and a non-Ortoo peer (a raw data-port client)
 //     that gets only our one hello when we call it, and nothing when it calls;
+//     the hello's roles: only the caller sends it first, the answerer replies
+//     once (also with one side on the build before that, BASELINE_REV);
 //   - a fake VARA FM (8660-8662): nothing of this is ever sent to it.
 // Prints PASS/FAIL per scenario; exits 0 only if all pass.
 
@@ -25,10 +27,12 @@ const net = require('net');
 const path = require('path');
 const http = require('http');
 const zlib = require('zlib');
-const { spawn } = require('child_process');
+const { spawn, execFileSync } = require('child_process');
 const { startMockNet } = require('./mock-net');
 
-const SERVER_JS = path.join(__dirname, '..', 'server.js');
+const REPO = path.join(__dirname, '..');
+const SERVER_JS = path.join(REPO, 'server.js');
+const BASELINE_REV = '0dffb7b'; // the last build where both ends of a call sent the hello at connect
 const AFTER_FILE_QUIET_MS = 2000; // ORTOO_AFTER_FILE_QUIET_MS (first-quick): the 10 s would outlast the report timer
 const args = process.argv.slice(2);
 const onlyArg = args.indexOf('--only');
@@ -103,20 +107,26 @@ function startOrtoo(st) {
     downloadDir: st.files, kissHost: '127.0.0.1', kissPort: st.port + 2, // never 8100
     ...(st.extra || {}),
   }, null, 2));
+  spawnOrtoo(st, SERVER_JS);
+}
+
+// Starts (again) the Ortoo of st with the settings.json it has now (its ortooPeers kept).
+function spawnOrtoo(st, serverJs) {
   st.logs = [];
   st.state = null;
+  st.gen = (st.gen || 0) + 1;
   const outFile = fs.openSync(path.join(st.dir, 'server.out'), 'a');
-  st.proc = spawn(process.execPath, [SERVER_JS], {
+  st.proc = spawn(process.execPath, [serverJs], {
     env: { ...process.env, ORTOO_SETTINGS: st.settingsPath, PORT: String(st.http), ORTOO_AFTER_FILE_QUIET_MS: String(AFTER_FILE_QUIET_MS) },
     stdio: ['ignore', outFile, outFile],
     windowsHide: true,
   });
-  procs.push(st);
-  watch(st);
+  if (!procs.includes(st)) procs.push(st);
+  watch(st, st.gen);
 }
 
-function watch(st) {
-  const retry = () => { if (!finished && st.proc) setTimeout(() => watch(st), 300); };
+function watch(st, gen) {
+  const retry = () => { if (!finished && st.proc && st.gen === gen) setTimeout(() => watch(st, gen), 300); };
   const req = http.get({ host: '127.0.0.1', port: st.http, path: '/api/events' }, (res) => {
     let buf = '';
     res.setEncoding('utf8');
@@ -130,6 +140,7 @@ function watch(st) {
         const data = /^data: (.*)$/m.exec(block);
         if (!ev || !data) continue;
         const d = JSON.parse(data[1]);
+        if (st.gen !== gen) continue; // a watcher of a process since restarted
         if (ev[1] === 'init') { st.state = d.state; st.logs = d.log.slice(); }
         if (ev[1] === 'state') st.state = d;
         if (ev[1] === 'log') st.logs.push(d);
@@ -143,6 +154,32 @@ function watch(st) {
 
 function stopOrtoo(st) {
   if (st.proc) { st.proc.kill(); st.proc = null; }
+}
+
+// The Ortoo of st on another build (serverJs), or back on this one; online again before it returns.
+async function restartOrtoo(st, serverJs) {
+  const p = st.proc;
+  stopOrtoo(st);
+  if (p && p.exitCode === null) await new Promise((r) => { p.once('exit', r); });
+  spawnOrtoo(st, serverJs);
+  await waitFor(() => st.state && st.state.vara === 'online' && st.state.kiss === 'online', 30000, `${st.call} online again`);
+  await sleep(1000);
+}
+
+// server.js and what it loads at BASELINE_REV, in the workdir; returns its server.js.
+let baselineJs = null;
+function baselineServer() {
+  if (baselineJs) return baselineJs;
+  const dir = path.join(workdir, `baseline-${BASELINE_REV}`);
+  const files = execFileSync('git', ['ls-tree', '-r', '--name-only', BASELINE_REV], { cwd: REPO, encoding: 'utf8' }).split('\n').filter(Boolean);
+  for (const f of files) {
+    if (!/^(server\.js|deliveries\.js|relay-store\.js|form-loader\.js|package\.json|settings\.default\.json|public\/|forms\/)/.test(f)) continue;
+    const to = path.join(dir, f);
+    fs.mkdirSync(path.dirname(to), { recursive: true });
+    fs.writeFileSync(to, execFileSync('git', ['show', `${BASELINE_REV}:${f}`], { cwd: REPO }));
+  }
+  baselineJs = path.join(dir, 'server.js');
+  return baselineJs;
 }
 
 function api(st, method, p, body, headers = {}) {
@@ -529,12 +566,14 @@ scenario('chat-first', 'first contact, chat only: our call sends the hello, the 
   check(N3LO.state.snr === null, 'status bar S/N gone after disconnect');
 });
 
-scenario('session-known', 'remembered Ortoo peer: hello at connect, reports both ways; none while a file is in flight', async () => {
+scenario('session-known', 'remembered Ortoo peer: the caller\'s hello at connect, the answer after it, reports both ways; none while a file is in flight', async () => {
   await ensureMock();
   const d0 = dataLog.length;
   await connect(N3LO, W6ABC);
-  await sleep(1500);
-  check(ctrlFrom(d0, 'N3LO', /^ORTOO$/).length === 1 && ctrlFrom(d0, 'W6ABC', /^ORTOO$/).length === 1, 'hello from both right at connect');
+  await waitFor(() => ctrlFrom(d0, 'W6ABC', /^ORTOO$/).length, 5000, 'W6ABC\'s hello').catch(() => null);
+  await sleep(500);
+  const roles = helloRoles(d0, N3LO, W6ABC);
+  check(roles.ok, `hellos: ${roles.what}`);
   await api(W6ABC, 'POST', '/api/send', { text: 'x' });
   await api(N3LO, 'POST', '/api/send', { text: 'y' });
   await waitFor(() => N3LO.state.snr.tx !== null && W6ABC.state.snr.tx !== null, 15000, 'TX known both ways without any file');
@@ -556,6 +595,87 @@ scenario('session-known', 'remembered Ortoo peer: hello at connect, reports both
   const afterAck = ctrlFrom(f0, 'W6ABC', /^SNR$/).filter((x) => x.at >= ackAt && x.at - ackAt < 500);
   check(afterAck.length === 1, 'W6ABC sent one SNR right with its ACK');
   await disconnect(N3LO, W6ABC);
+});
+
+// The hello's roles on a call from caller to answerer since dataLog index d0: the
+// caller's one hello at connect; nothing \x01 from the answerer before it; then
+// exactly one hello from the answerer, about SNR_REPLY_MS after the caller's (the
+// reply pause). Times are data-port writes as mock-net saw them.
+const SNR_REPLY_MS = 1500;
+function helloRoles(d0, caller, answerer) {
+  const hc = ctrlFrom(d0, caller.call, /^ORTOO$/);
+  const ha = ctrlFrom(d0, answerer.call, /^ORTOO$/);
+  const firstA = ctrlFrom(d0, answerer.call, /./)[0];
+  const gap = hc[0] && ha[0] ? ha[0].at - hc[0].at : null;
+  const lo = SNR_REPLY_MS - 300;
+  const hi = SNR_REPLY_MS + 2000;
+  const firstIsHello = !!firstA && !!ha[0] && firstA.at === ha[0].at && firstA.tag === 'ORTOO';
+  const ok = hc.length === 1 && ha.length === 1 && firstIsHello && gap >= lo && gap <= hi;
+  return {
+    ok,
+    what: `${caller.call} (caller) sent ${hc.length}, ${answerer.call} (answerer) ${ha.length}; the answer `
+      + `${gap === null ? 'missing' : `${gap} ms after the caller's`} (wanted ${lo}-${hi} ms)`
+      + `${firstA && !firstIsHello ? `; ${answerer.call}'s first \\x01 was ${firstA.tag}` : ''}`,
+  };
+}
+
+scenario('hello-answerer-waits', 'both remember each other: only the caller greets at connect; the answerer replies once, after the pause', async () => {
+  await ensureMock();
+  check(savedSettings(N3LO).ortooPeers.includes('W6ABC') && savedSettings(W6ABC).ortooPeers.includes('N3LO'), 'N3LO and W6ABC remember each other');
+  for (const [caller, answerer] of [[N3LO, W6ABC], [W6ABC, N3LO]]) {
+    const d0 = dataLog.length;
+    await connect(caller, answerer);
+    const upAt = Date.now();
+    await waitFor(() => ctrlFrom(d0, answerer.call, /^ORTOO$/).length, 5000, `${answerer.call}'s hello`).catch(() => null);
+    await sleep(1500);
+    const hc = ctrlFrom(d0, caller.call, /^ORTOO$/);
+    check(hc.length && hc[0].at - upAt < 1000, `${caller.call} calls: its hello right at connect (+${hc[0] ? hc[0].at - upAt : '?'} ms)`);
+    const early = ctrlFrom(d0, answerer.call, /./).filter((x) => hc[0] && x.at < hc[0].at + 300);
+    check(!early.length, `${answerer.call} sent nothing with \\x01 at connect (${early.map((x) => `${x.tag} +${x.at - upAt} ms`).join(', ') || 'none'})`);
+    const roles = helloRoles(d0, caller, answerer);
+    check(roles.ok, roles.what);
+    await disconnect(caller, answerer);
+  }
+});
+
+scenario('hello-old-caller', `the caller on the build before (${BASELINE_REV}), the answerer new: the answerer still replies once, after the pause`, async () => {
+  await ensureMock();
+  await restartOrtoo(N3LO, baselineServer());
+  try {
+    const d0 = dataLog.length;
+    await connect(N3LO, W6ABC);
+    await waitFor(() => ctrlFrom(d0, 'W6ABC', /^ORTOO$/).length, 5000, 'W6ABC\'s hello').catch(() => null);
+    await sleep(1500);
+    const roles = helloRoles(d0, N3LO, W6ABC);
+    check(roles.ok, roles.what);
+    await waitFor(() => N3LO.state.snr && N3LO.state.snr.tx !== null && W6ABC.state.snr && W6ABC.state.snr.tx !== null, 20000, 'TX known both ways').catch(() => null);
+    check(N3LO.state.snr && N3LO.state.snr.tx !== null && W6ABC.state.snr && W6ABC.state.snr.tx !== null,
+      `S/N both ways: N3LO TX ${N3LO.state.snr && N3LO.state.snr.tx}, W6ABC TX ${W6ABC.state.snr && W6ABC.state.snr.tx}`);
+    await disconnect(N3LO, W6ABC);
+  } finally {
+    await restartOrtoo(N3LO, SERVER_JS);
+  }
+});
+
+scenario('hello-old-answerer', `the answerer on the build before (${BASELINE_REV}): it still greets at connect (known, unchanged); the new caller sends one hello, S/N both ways`, async () => {
+  await ensureMock();
+  await restartOrtoo(W6ABC, baselineServer());
+  try {
+    const d0 = dataLog.length;
+    await connect(N3LO, W6ABC);
+    const upAt = Date.now();
+    await sleep(2500);
+    const hc = ctrlFrom(d0, 'N3LO', /^ORTOO$/);
+    const ha = ctrlFrom(d0, 'W6ABC', /^ORTOO$/);
+    check(hc.length === 1 && hc[0].at - upAt < 1000, `N3LO (new caller): one hello, at connect (${hc.length})`);
+    check(ha.length === 1, `W6ABC (old answerer): one hello (${ha.length}${ha[0] ? `, +${ha[0].at - upAt} ms` : ''}); the old build sends it at connect`);
+    await waitFor(() => N3LO.state.snr && N3LO.state.snr.tx !== null && W6ABC.state.snr && W6ABC.state.snr.tx !== null, 20000, 'TX known both ways').catch(() => null);
+    check(N3LO.state.snr && N3LO.state.snr.tx !== null && W6ABC.state.snr && W6ABC.state.snr.tx !== null,
+      `S/N both ways: N3LO TX ${N3LO.state.snr && N3LO.state.snr.tx}, W6ABC TX ${W6ABC.state.snr && W6ABC.state.snr.tx}`);
+    await disconnect(N3LO, W6ABC);
+  } finally {
+    await restartOrtoo(W6ABC, SERVER_JS);
+  }
 });
 
 scenario('non-ortoo', 'a non-Ortoo peer: one hello when we call it, nothing more; nothing at all when it calls us; RX smoothing', async () => {
