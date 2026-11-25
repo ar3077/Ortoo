@@ -2069,6 +2069,7 @@ function takeAwaiting(name, { oldestIfNoMatch = false } = {}) {
 }
 
 function onControlMessage(text) {
+  if (snrSess) snrSess.heardThisSession = true; // an incoming call: our hello may go now (snrFlush)
   handleControlMessage(text.replace(/[\r\n]+$/, '')); // the hello ends in CR (see "Ortoo peers")
   snrFlush(); // a peer just proven Ortoo: hello and S/N now, once nothing is in flight
 }
@@ -2248,11 +2249,14 @@ const parkedRowStatus = (item) => (item.parked === 'stopped' ? 'stopped' : 'canc
 // in this session or an earlier one (such callsigns are remembered in
 // settings.ortooPeers). The hello
 //   \x01ORTOO 1<CR>     (protocol version 1): "9 \x01ORTOO 1\r", 11 bytes
-// goes at connect to a remembered peer, and to any peer on a call WE placed
-// (manual Connect, Send File, relay calls), so two Ortoos that never met find
-// each other even in a chat-only session. On an incoming call we stay quiet
-// until the caller proves itself (a Pat or VARA Chat-style caller gets
-// nothing), then send it. A peer that never answers the hello stays unknown
+// goes at connect only on a call WE placed (manual Connect, Send File, relay
+// calls), to a remembered peer or not, so two Ortoos that never met find each
+// other even in a chat-only session. On an incoming call we stay quiet, even
+// to a remembered peer, until the caller sends a \x01 message of its own in
+// this session (a Pat or VARA Chat-style caller gets nothing); then our hello
+// and first report go once, SNR_REPLY_DELAY_MS later, so they don't key into
+// the caller's next burst (both ends greeting at once kept two stations
+// retrying in lockstep on air). A peer that never answers the hello stays unknown
 // and gets nothing more. The CR inside the counted text ends the line for a
 // client that splits on line endings instead of the "<count> " prefix, so our
 // next chat line isn't glued to it; Ortoo strips it (older builds match
@@ -2266,6 +2270,8 @@ const SNR_HANGUP_LEAD_MS = 250; // relayHangUp: our report's head start over DIS
 const UNPROTO_SN_WINDOW_MS = 2000;
 const ORTOO_PEERS_MAX = 200;
 const ORTOO_HELLO = 'ORTOO 1\r';
+// The answerer's pause before its hello and first report (ORTOO_SNR_REPLY_DELAY_MS for tests).
+const SNR_REPLY_DELAY_MS = Number(process.env.ORTOO_SNR_REPLY_DELAY_MS) > 0 ? Number(process.env.ORTOO_SNR_REPLY_DELAY_MS) : 1500;
 
 // The current session: { peer, rx: [{ at, db }], tx: [{ at, db }], lastTx,
 // rxStats, txStats, ortoo, helloSent, lastReportAt, tick }. rx/tx: last 60 s.
@@ -2409,6 +2415,9 @@ function startSnrSession(peer, { outgoing = false, route = [] } = {}) {
     peer, route: [...route], rx: [], tx: [], lastTx: null, rxStats: newStats(), txStats: newStats(),
     ortoo: false, helloSent: false, reportDue: false, provenNow: false, lastReportAt: 0, tick: null,
     holdTimer: null, holdRetry: null, holdDone: false,
+    // outgoing: we placed the call. heardThisSession: a \x01 from the peer on this link.
+    // replyAt / replyTimer: an incoming call's hello and first report, once heard.
+    outgoing, heardThisSession: false, replyAt: 0, replyTimer: null,
   };
   setState({ snr: { rx: null, tx: null, txAt: null } });
   snrSess.tick = setInterval(snrTick, SNR_TICK_MS);
@@ -2429,6 +2438,7 @@ function endSnrSession(peer, { later = false } = {}) {
   snrSess = null;
   clearInterval(s.tick);
   clearTimeout(s.holdTimer);
+  clearTimeout(s.replyTimer);
   if (state.snr) setState({ snr: null });
   if (!peer) return;
   const part = (st, what) => (st.n
@@ -2499,11 +2509,25 @@ function snrTick() {
 // first, so the report still reaches the peer before the link ends.
 function snrFlush({ hangUp = false } = {}) {
   const s = snrSess;
-  if (!s || !s.ortoo || !snrOn() || state.session !== 'connected' || snrBusy({ ignoreBuffer: hangUp })) return false;
+  if (!s || !s.ortoo || !snrOn() || state.session !== 'connected' || !snrAnswerReady(s) || snrBusy({ ignoreBuffer: hangUp })) return false;
   let sent = false;
   if (!s.helloSent) { s.helloSent = true; sent = sendControl(ORTOO_HELLO); }
   if (s.reportDue) sent = sendSnrReport(hangUp ? 'before hang-up' : 'first') || sent;
   return sent;
+}
+
+// An incoming call: nothing from us until the caller's own \x01 has arrived,
+// then SNR_REPLY_DELAY_MS more (one timer; snrFlush runs again when it fires).
+// Outgoing calls, and once our hello has gone: always ready.
+function snrAnswerReady(s) {
+  if (s.outgoing || s.helloSent) return true;
+  if (!s.heardThisSession) return false;
+  if (!s.replyAt) {
+    s.replyAt = Date.now() + SNR_REPLY_DELAY_MS;
+    debug(`S/N: ${s.peer} called us and has sent a control message; our hello in ${SNR_REPLY_DELAY_MS} ms`);
+    s.replyTimer = setTimeout(() => { s.replyTimer = null; if (snrSess === s) snrFlush(); }, SNR_REPLY_DELAY_MS);
+  }
+  return Date.now() >= s.replyAt;
 }
 
 // Auto-disconnect right after we first learned the peer runs Ortoo: it only
@@ -2534,6 +2558,7 @@ function snrBusy({ ignoreBuffer = false } = {}) {
 function sendSnrReport(why) {
   const s = snrSess;
   if (!s || !s.ortoo || !snrOn() || state.session !== 'connected') return false;
+  if (!s.outgoing && !s.helloSent) return false; // an incoming call: our hello goes first (snrAnswerReady)
   const rx = rxSmoothed();
   if (rx === null) return false; // a first report waits for a reading (reportDue stays set)
   if (why !== 'with the ACK' && snrBusy({ ignoreBuffer: why === 'before hang-up' })) return false; // tried again next tick
