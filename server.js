@@ -952,7 +952,22 @@ function linkReady() {
 function sendLine(text) {
   const buf = Buffer.from(`${text.length} ${text}`, 'utf8');
   debugData('>', buf);
-  dataSock.write(buf);
+  if (lineBatch) lineBatch.push(buf);
+  else dataSock.write(buf);
+}
+
+// Every sendLine() inside fn() goes to the modem as one write (oneWrite), so
+// the frames share a burst: the answerer's ACK with its hello and first report.
+let lineBatch = null;
+function oneWrite(fn) {
+  lineBatch = [];
+  try {
+    fn();
+  } finally {
+    const bufs = lineBatch;
+    lineBatch = null;
+    if (bufs.length && dataSock) dataSock.write(Buffer.concat(bufs));
+  }
 }
 
 // Typed chat (POST /api/send, /api/broadcast) can hold control characters, a
@@ -1922,8 +1937,15 @@ function finishRxFile() {
   const fileRef = { file: dest, delivery: f.deliveryId, fileName: name };
   if (inSessionAck()) {
     // The sender waits for this. Receiving a file never disconnects ("Disconnect after my file is delivered").
-    const sent = sendControl(`ACK ${crc32Hex(content)} ${content.length} ${name}`);
-    if (sent) sendSnrReport('with the ACK'); // rides in the same burst; skipped during transfers
+    const ack = `ACK ${crc32Hex(content)} ${content.length} ${name}`;
+    let sent;
+    if (snrReplyPending()) {
+      // An incoming call, our reply pause not up yet: hello and first report go now, after the ACK, in one write.
+      oneWrite(() => { sent = sendControl(ack); if (sent) snrReplyWithAck(); });
+    } else {
+      sent = sendControl(ack);
+      if (sent) sendSnrReport('with the ACK'); // rides in the same burst; skipped during transfers
+    }
     if (f.fwd) relay.seen.set(f.fwd.msgid, { role: 'dest', from: f.fwd.from, origin: f.fwd.origin, deliveryId: f.deliveryId });
     deliveries.update(f.deliveryId, { name, size: content.length, path: dest, status: sent ? 'saved' : 'savedunconfirmed' });
     addLog('sys', `Received file ${name} (${fmtBytes(content.length)}) from ${fromText}, saved to ${dest}, `
@@ -2528,6 +2550,23 @@ function snrAnswerReady(s) {
     s.replyTimer = setTimeout(() => { s.replyTimer = null; if (snrSess === s) snrFlush(); }, SNR_REPLY_DELAY_MS);
   }
   return Date.now() >= s.replyAt;
+}
+
+// An incoming call whose hello and first report wait out the reply pause.
+function snrReplyPending() {
+  const s = snrSess;
+  return !!s && !s.outgoing && !s.helloSent && s.heardThisSession && s.ortoo && snrOn() && state.session === 'connected';
+}
+// Our ACK is going out anyway: the pending hello and first report ride in its
+// burst (the caller of this batches them into the ACK's write); the pause ends.
+function snrReplyWithAck() {
+  const s = snrSess;
+  clearTimeout(s.replyTimer);
+  s.replyTimer = null;
+  s.helloSent = true;
+  debug(`S/N: hello to ${s.peer} with our ACK (reply pause cut short)`);
+  sendControl(ORTOO_HELLO);
+  sendSnrReport('with the ACK');
 }
 
 // Auto-disconnect right after we first learned the peer runs Ortoo: it only
