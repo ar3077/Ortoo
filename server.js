@@ -829,7 +829,7 @@ function handleVaraLine(line) {
       ownBusyPtt(on);
       linkEndPtt(on);
       setState({ ptt: on });
-      if (on) stopOnOwnBusy();
+      if (on) stopOnOwnBusy(); else stopOnPttOff();
       break;
     }
     case 'BUSY': {
@@ -910,6 +910,7 @@ function handleVaraLine(line) {
     }
     case 'SN':
       stopOnSn(); // first: the ACK slot is short
+      stopLastSnAt = Date.now();
       linkEndSn();
       onSessionSn(rest[0]);
       break;
@@ -2845,8 +2846,18 @@ function abortCall() {
 // decodes (vardefm-link lib.rs:687, CHAT ON). So Stop:
 //   nothing queued, or only a few bytes of ours (STOP_SMALL_QUEUE_BYTES: a chat
 //     line, our S/N report) -> DISCONNECT ("Disconnecting from X…"), which
-//     sends them first; no DISCONNECTED
-//     within STOP_DISCONNECT_MAX_MS -> ABORT once the channel is clear
+//     sends them first; no DISCONNECTED within STOP_DISCONNECT_MAX_MS -> the
+//     fallback (stopFallback), never a second DISCONNECT:
+//       our PTT on: nothing yet; at our PTT OFF as just below
+//       our PTT OFF under STOP_AFTER_OWN_TX_MS ago: ABORT on the peer's next SN,
+//         or once clear and PTT off if none comes by STOP_AFTER_OWN_TX_MS after it
+//       the peer heard (an SN within STOP_SN_WAIT_MS) and our BUFFER lower than
+//         at the last look: wait STOP_DISCONNECT_EXTEND_MS more, up to
+//         STOP_DISCONNECT_CAP_MS from Stop
+//       the peer heard, BUFFER not falling (or the cap): ABORT on the next SN,
+//         or once clear and PTT off if none within STOP_SN_WAIT_MS
+//       the peer not heard: ABORT once the channel is clear and our PTT off
+//     each shows "Link aborted (no reply to disconnect)"
 //   a file going either way, or more of our data queued -> "Stopping: waiting for a
 //     gap from X…", ABORT on the next SN line: the modem drops the answer it
 //     was about to send and its one Disc goes in that slot. No SN within
@@ -2860,14 +2871,20 @@ function abortCall() {
 // refused and the queue doesn't call. Stop before CONNECTED, Stop during the
 // drain after DISCONNECTED, and every Stop on VARA FM send ABORT at once, as before.
 // ORTOO_STOP_DISCONNECT_MAX_MS / ORTOO_STOP_ABORT_BUSY_WAIT_MS /
-// ORTOO_STOP_SN_WAIT_MS / ORTOO_STOP_SMALL_QUEUE_BYTES (read at startup)
-// override the four for tests. Each Stop on VardeFM logs one debug line
+// ORTOO_STOP_SN_WAIT_MS / ORTOO_STOP_SMALL_QUEUE_BYTES / ORTOO_STOP_AFTER_OWN_TX_MS /
+// ORTOO_STOP_DISCONNECT_EXTEND_MS / ORTOO_STOP_DISCONNECT_CAP_MS (read at startup)
+// override the seven for tests. Each Stop on VardeFM logs one debug line
 // (stopPressedLine): BUFFER, the file going, the queue, the path.
 const envMs = (name, dflt) => { const n = Number(process.env[name]); return Number.isFinite(n) && n > 0 ? n : dflt; };
 const STOP_DISCONNECT_MAX_MS = envMs('ORTOO_STOP_DISCONNECT_MAX_MS', 10000);
 const STOP_ABORT_BUSY_WAIT_MS = envMs('ORTOO_STOP_ABORT_BUSY_WAIT_MS', 3000);
 const STOP_SN_WAIT_MS = envMs('ORTOO_STOP_SN_WAIT_MS', 6000);
-let stopping = null; // { peer, phase: 'disconnect'|'sn'|'busy', why, noReply, timer, startedAt }
+const STOP_AFTER_OWN_TX_MS = envMs('ORTOO_STOP_AFTER_OWN_TX_MS', 2000);
+const STOP_DISCONNECT_EXTEND_MS = envMs('ORTOO_STOP_DISCONNECT_EXTEND_MS', 5000);
+const STOP_DISCONNECT_CAP_MS = envMs('ORTOO_STOP_DISCONNECT_CAP_MS', 30000);
+// fallback: the DISCONNECT went unanswered (stopFallback); lastBuffer: BUFFER at its last look.
+let stopping = null; // { peer, phase: 'disconnect'|'sn'|'ptt'|'busy', why, noReply, fallback, lastBuffer, timer, startedAt }
+let stopLastSnAt = 0; // the last SN line (the peer heard)
 
 // Something still to go over the air, or coming in: DISCONNECT would send
 // (or wait for) it first. A file only waiting for its ACK doesn't count, nor
@@ -3017,22 +3034,77 @@ function gentleStop() {
 // DISCONNECT; ABORT once the channel is clear if no DISCONNECTED comes within STOP_DISCONNECT_MAX_MS.
 function stopDisconnect(peer, why) {
   const startedAt = stopping ? stopping.startedAt : Date.now();
-  stopping = { peer, phase: 'disconnect', why, noReply: false, timer: null, startedAt };
-  debug(`Stop (${why}): DISCONNECT, ABORT if no DISCONNECTED within ${STOP_DISCONNECT_MAX_MS} ms`);
+  stopping = { peer, phase: 'disconnect', why, noReply: false, fallback: false, lastBuffer: state.buffer, timer: null, startedAt };
+  debug(`Stop (${why}): DISCONNECT, the fallback if no DISCONNECTED within ${STOP_DISCONNECT_MAX_MS} ms`);
   varaSend('DISCONNECT');
   setState({ session: 'disconnecting' });
   addLog('sys', `Disconnecting from ${peer}…`);
   stopping.timer = setTimeout(() => {
     if (!stopping || stopping.phase !== 'disconnect') return;
     debug(`Stop: the disconnect wait timed out (no DISCONNECTED within ${STOP_DISCONNECT_MAX_MS} ms)`);
-    Object.assign(stopping, { phase: 'busy', noReply: true, why: 'no reply to disconnect', timer: null });
-    stopAbortWhenClear();
+    stopFallback();
   }, STOP_DISCONNECT_MAX_MS);
+}
+
+// The DISCONNECT unanswered (at STOP_DISCONNECT_MAX_MS, or an extension over):
+// the fallback (header above). Never a second DISCONNECT.
+function stopFallback() {
+  const s = stopping;
+  if (!s || s.phase !== 'disconnect') return;
+  s.timer = null;
+  const now = Date.now();
+  const elapsed = now - s.startedAt;
+  Object.assign(s, { noReply: true, fallback: true, why: 'no reply to disconnect' });
+  if (state.ptt) { stopWaitPttOff('our PTT on'); return; }
+  const sinceOff = ownBusy.pttOffAt ? now - ownBusy.pttOffAt : Infinity;
+  if (sinceOff < STOP_AFTER_OWN_TX_MS) { stopFallbackGap(STOP_AFTER_OWN_TX_MS - sinceOff, `our PTT OFF ${sinceOff} ms ago`); return; }
+  const sinceSn = stopLastSnAt ? now - stopLastSnAt : Infinity;
+  if (sinceSn < STOP_SN_WAIT_MS) {
+    const falling = state.buffer < s.lastBuffer;
+    const left = STOP_DISCONNECT_CAP_MS - elapsed;
+    if (falling && left > 50) {
+      const step = Math.min(STOP_DISCONNECT_EXTEND_MS, left);
+      debug(`Stop: no DISCONNECTED yet, but the peer heard ${sinceSn} ms ago and our BUFFER down ${s.lastBuffer} -> ${state.buffer}: waiting ${step} ms more (${elapsed} ms after Stop, cap ${STOP_DISCONNECT_CAP_MS})`);
+      Object.assign(s, { noReply: false, fallback: false, lastBuffer: state.buffer, why: 'DISCONNECT, extended' });
+      s.timer = setTimeout(stopFallback, step);
+      return;
+    }
+    stopFallbackGap(STOP_SN_WAIT_MS, `the peer heard ${sinceSn} ms ago, ${falling ? `the ${STOP_DISCONNECT_CAP_MS} ms cap` : `BUFFER not falling (${state.buffer})`}`);
+    return;
+  }
+  s.phase = 'busy';
+  debug(`Stop (${s.why}): the peer not heard (${sinceSn === Infinity ? 'no SN line' : `last SN ${sinceSn} ms ago`})`);
+  stopAbortWhenClear();
+}
+// The fallback's gap path: ABORT on the peer's next SN line (the ACK slot); none
+// within ms -> once the channel is clear and our PTT off.
+function stopFallbackGap(ms, why) {
+  const s = stopping;
+  clearTimeout(s.timer);
+  Object.assign(s, { phase: 'sn', timer: null });
+  debug(`Stop (${s.why}; ${why}): ABORT on the next SN line, at most ${ms} ms; then once clear and our PTT off`);
+  s.timer = setTimeout(stopSnTimedOut, ms);
+}
+// The fallback with our PTT on: nothing until PTT OFF (stopOnPttOff).
+function stopWaitPttOff(why) {
+  const s = stopping;
+  clearTimeout(s.timer);
+  Object.assign(s, { phase: 'ptt', timer: null });
+  debug(`Stop (${s.why}): ${why}; deciding at our PTT OFF`);
+}
+function stopOnPttOff() {
+  if (stopping && stopping.phase === 'ptt') stopFallbackGap(STOP_AFTER_OWN_TX_MS, 'just after our PTT OFF');
 }
 
 // No SN within STOP_SN_WAIT_MS: the peer has gone quiet.
 function stopSnTimedOut() {
   if (!stopping || stopping.phase !== 'sn') return;
+  if (stopping.fallback) {
+    debug(`Stop (${stopping.why}): no SN line in the gap wait`);
+    Object.assign(stopping, { phase: 'busy', timer: null });
+    stopAbortWhenClear();
+    return;
+  }
   debug(`Stop: the SN wait timed out (no SN line within ${STOP_SN_WAIT_MS} ms)`);
   // A few bytes of ours (up to STOP_SMALL_QUEUE_BYTES) don't count: DISCONNECT sends them first.
   if (!stopOursQueued()) { stopDisconnect(stopping.peer, `the peer quiet, ${state.buffer ? `only ${state.buffer} bytes of ours queued` : 'nothing of ours queued'}`); return; }
@@ -3046,7 +3118,7 @@ function stopOnSn() {
   const s = stopping;
   abortCall(); // clears stopping
   debug(`Stop (${s.why}): ABORT ${Date.now() - snAt} ms after the SN line (the ACK slot), ${snAt - s.startedAt} ms after Stop`);
-  addLog('sys', 'Link aborted');
+  addLog('sys', s.noReply ? 'Link aborted (no reply to disconnect)' : 'Link aborted');
 }
 // Our PTT ON just showed that the BUSY before it was ours.
 function stopOnOwnBusy() {
@@ -3069,6 +3141,7 @@ function stopOnBusyOff() {
 function stopAbort(when) {
   const s = stopping;
   if (!s) return;
+  if (s.fallback && state.ptt) { stopWaitPttOff(`clear (${when}), but our PTT on`); return; } // never into our own burst
   debug(`Stop (${s.why}): ABORT (${when}) ${Date.now() - s.startedAt} ms after Stop`);
   abortCall(); // clears stopping; idle
   addLog('sys', s.noReply ? 'Link aborted (no reply to disconnect)' : 'Link aborted');
