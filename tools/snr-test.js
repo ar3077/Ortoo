@@ -15,7 +15,8 @@
 //     chat-only first contact), and a non-Ortoo peer (a raw data-port client)
 //     that gets only our one hello when we call it, and nothing when it calls;
 //     the hello's roles: only the caller sends it first, the answerer replies
-//     once (also with one side on the build before that, BASELINE_REV);
+//     once (also with one side on the build before that, BASELINE_REV), in
+//     the burst of its ACK when a file comes first;
 //   - a fake VARA FM (8660-8662): nothing of this is ever sent to it.
 // Prints PASS/FAIL per scenario; exits 0 only if all pass.
 
@@ -157,10 +158,16 @@ function stopOrtoo(st) {
 }
 
 // The Ortoo of st on another build (serverJs), or back on this one; online again before it returns.
-async function restartOrtoo(st, serverJs) {
+// forget: call signs taken out of its settings ortooPeers while it is down (a first contact again).
+async function restartOrtoo(st, serverJs, { forget = [] } = {}) {
   const p = st.proc;
   stopOrtoo(st);
   if (p && p.exitCode === null) await new Promise((r) => { p.once('exit', r); });
+  if (forget.length) {
+    const cfg = savedSettings(st);
+    cfg.ortooPeers = (cfg.ortooPeers || []).filter((c) => !forget.includes(c));
+    fs.writeFileSync(st.settingsPath, JSON.stringify(cfg, null, 2));
+  }
   spawnOrtoo(st, serverJs);
   await waitFor(() => st.state && st.state.vara === 'online' && st.state.kiss === 'online', 30000, `${st.call} online again`);
   await sleep(1000);
@@ -831,6 +838,44 @@ scenario('first-quick', 'first contact, file then auto-disconnect: hello at conn
       `${st.call}: ${line.map((l) => l.text).join(' | ')}`);
   }
   await api(W6DEF, 'POST', '/api/settings', { autoDisconnectAfterFile: false });
+});
+
+// The first data-port write of st's since dataLog index d0 that holds its ACK,
+// and the control tags in it in order (e.g. ['ACK', 'ORTOO', 'SNR']).
+function ackWrite(d0, call) {
+  const w = dataLog.slice(d0).find((d) => d.from === call && /\x01ACK /.test(d.text));
+  return w ? { at: w.at, tags: [...w.text.matchAll(/(\d{1,6}) \x01([A-Z]+)/g)].map((m) => m[2]) } : null;
+}
+
+scenario('first-file-old-caller', `first contact, the caller on the build before (${BASELINE_REV}) sends a file: the answerer's ACK, hello and report go in one write; the old caller's S/N line is complete`, async () => {
+  await ensureMock();
+  await restartOrtoo(W6ABC, SERVER_JS, { forget: ['W6DEF'] });
+  await restartOrtoo(W6DEF, baselineServer(), { forget: ['W6ABC'] });
+  try {
+    check(!savedSettings(W6DEF).ortooPeers.includes('W6ABC') && !savedSettings(W6ABC).ortooPeers.includes('W6DEF'), 'W6DEF (old) and W6ABC (new) have never met');
+    const d0 = dataLog.length;
+    const l0 = W6DEF.logs.length;
+    await connect(W6DEF, W6ABC);
+    const r = await api(W6DEF, 'POST', '/api/sendfile', Buffer.from('{"snr":"old caller"}\n'), { 'Content-Type': 'application/octet-stream', 'X-Filename': 'snr-old-caller.json' });
+    check(r.status === 200, `file -> ${r.status}`);
+    await waitFor(() => ctrlFrom(d0, 'W6ABC', /^ACK$/).length, 15000, 'W6ABC ACK').catch(() => null);
+    await waitFor(() => W6DEF.state.snr && W6DEF.state.snr.tx !== null, 8000, 'W6DEF TX known').catch(() => null);
+    await sleep(500);
+    const w = ackWrite(d0, 'W6ABC');
+    check(w && w.tags.join(' ') === 'ACK ORTOO SNR', `W6ABC: ACK, hello and report in one write, in that order (${w ? w.tags.join(' ') : 'no ACK'})`);
+    const ha = ctrlFrom(d0, 'W6ABC', /^ORTOO$/);
+    const sa = ctrlFrom(d0, 'W6ABC', /^SNR$/);
+    check(ha.length === 1 && sa.length >= 1, `W6ABC sent ${ha.length} hello, ${sa.length} SNR`);
+    const ackShown = W6DEF.logs.slice(l0).some((l) => /snr-old-caller\.json/.test(l.text) && /[Dd]elivered|confirmed/.test(l.text));
+    check(ackShown, `W6DEF (old) shows the file delivered: ${W6DEF.logs.slice(l0).filter((l) => /snr-old-caller/.test(l.text)).map((l) => l.text).join(' | ')}`);
+    check(W6DEF.state.snr && W6DEF.state.snr.tx !== null, `W6DEF (old) knows how W6ABC hears it: TX ${W6DEF.state.snr && W6DEF.state.snr.tx}`);
+    await disconnect(W6DEF, W6ABC);
+    const line = W6DEF.logs.slice(l0).filter((l) => /^S\/N with /.test(l.text));
+    check(line.length === 1 && /^S\/N with W6ABC: RX \(I heard them\) min [\d.]+ \/ avg [\d.]+ \/ max [\d.]+ dB; TX \(they heard me\) min [\d.]+ \/ avg [\d.]+ \/ max [\d.]+ dB$/.test(line[0].text),
+      `W6DEF (old): ${line.map((l) => l.text).join(' | ') || 'no S/N line'}`);
+  } finally {
+    await restartOrtoo(W6DEF, SERVER_JS);
+  }
 });
 
 scenario('relay-call', 'Send File while not connected (relay engine call and hang-up): our SNR reaches the peer before DISCONNECT, every run', async () => {
