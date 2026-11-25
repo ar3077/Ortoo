@@ -44,6 +44,7 @@ const RECHECK = 1000; // the wait looks again every second
 const LATE = 700;     // timers, sockets, the S/N report's head start
 const FOREVER = QUIET + RECHECK + LATE + 500; // a wait that wasn't held would have ended by then
 const STOP_MAX = 3000; // ORTOO_STOP_DISCONNECT_MAX_MS
+const STOP_SN = 2000;  // ORTOO_STOP_SN_WAIT_MS: under STOP_MAX, as the defaults (6 s / 10 s), so an SN from before Stop never counts as "the peer heard" at the timeout
 const DEAD_KISS = 7839;
 const DONE = 'File delivered; disconnecting (Settings: disconnect after file)';
 const OLD_LINE = /^Disconnecting automatically after file transfer/;
@@ -105,7 +106,7 @@ function startOrtoo({ call, port, http: httpPort, kissPort = DEAD_KISS, settings
     ...settings,
   }, null, 2));
   const fullEnv = {
-    ...process.env, ORTOO_AFTER_FILE_QUIET_MS: String(QUIET), ORTOO_STOP_DISCONNECT_MAX_MS: String(STOP_MAX),
+    ...process.env, ORTOO_AFTER_FILE_QUIET_MS: String(QUIET), ORTOO_STOP_DISCONNECT_MAX_MS: String(STOP_MAX), ORTOO_STOP_SN_WAIT_MS: String(STOP_SN),
     ORTOO_TIME_SCALE: '1', ...env, ORTOO_SETTINGS: file, PORT: String(httpPort),
   };
   for (const [k, v] of Object.entries(fullEnv)) if (v === null) delete fullEnv[k];
