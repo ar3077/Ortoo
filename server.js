@@ -537,6 +537,7 @@ function varaSend(cmd) {
   expectReply(cmd);
   if (/^(CQFRAME|CONNECT) /i.test(cmd)) { lastOwnTxAt = Date.now(); ownTxPending = true; }
   if (linkEnd && (cmd === 'ABORT' || cmd === 'DISCONNECT')) linkEnd.ours = true; // VardeFM session (see linkEndClassify)
+  if (cmd === 'ABORT' || cmd === 'DISCONNECT') snrDropReply(`our ${cmd}`);
   debug(`CMD > ${cmd.length > 200 ? cmd.slice(0, 200) + '…' : cmd}`);
   cmdSock.write(cmd + '\r', 'utf8');
   return true;
@@ -819,6 +820,7 @@ function handleVaraLine(line) {
     case 'DISCONNECTED':
       ownTxPending = false;
       clearStop('DISCONNECTED'); // the link is down: no ABORT for it
+      snrDropReply('DISCONNECTED');
       linkEndClassify(); // VardeFM: ours / the peer's / lost, from the lines before it
       startDrain(); // finalized by finishDrain() once the data port goes quiet
       break;
@@ -1942,6 +1944,9 @@ function finishRxFile() {
     if (snrReplyPending()) {
       // An incoming call, our reply pause not up yet: hello and first report go now, after the ACK, in one write.
       oneWrite(() => { sent = sendControl(ack); if (sent) snrReplyWithAck(); });
+    } else if (snrAnswerPending()) {
+      // A reply to the peer's report still waiting: it rides with the ACK, in one write.
+      oneWrite(() => { sent = sendControl(ack); if (sent) sendSnrReport('with the ACK'); });
     } else {
       sent = sendControl(ack);
       if (sent) sendSnrReport('with the ACK'); // rides in the same burst; skipped during transfers
@@ -2440,6 +2445,8 @@ function startSnrSession(peer, { outgoing = false, route = [] } = {}) {
     // outgoing: we placed the call. heardThisSession: a \x01 from the peer on this link.
     // replyAt / replyTimer: an incoming call's hello and first report, once heard.
     outgoing, heardThisSession: false, replyAt: 0, replyTimer: null,
+    // answerDue / answerAt / answerTimer: the answerer's pending reply to a report.
+    answerDue: false, answerAt: 0, answerTimer: null,
   };
   setState({ snr: { rx: null, tx: null, txAt: null } });
   snrSess.tick = setInterval(snrTick, SNR_TICK_MS);
@@ -2461,6 +2468,7 @@ function endSnrSession(peer, { later = false } = {}) {
   clearInterval(s.tick);
   clearTimeout(s.holdTimer);
   clearTimeout(s.replyTimer);
+  clearTimeout(s.answerTimer);
   if (state.snr) setState({ snr: null });
   if (!peer) return;
   const part = (st, what) => (st.n
@@ -2520,7 +2528,8 @@ function onSessionSn(arg) {
 function snrTick() {
   updateSnrState();
   snrFlush();
-  if (snrSess && Date.now() - snrSess.lastReportAt >= SNR_REPORT_MS) sendSnrReport('periodic');
+  // Only the caller keeps time; the answerer replies to each report (onPeerSnr).
+  if (snrSess && snrSess.outgoing && Date.now() - snrSess.lastReportAt >= SNR_REPORT_MS) sendSnrReport('periodic');
 }
 
 // A newly known Ortoo peer: our hello and a first report, as soon as nothing
@@ -2535,7 +2544,25 @@ function snrFlush({ hangUp = false } = {}) {
   let sent = false;
   if (!s.helloSent) { s.helloSent = true; sent = sendControl(ORTOO_HELLO); }
   if (s.reportDue) sent = sendSnrReport(hangUp ? 'before hang-up' : 'first') || sent;
+  else if (s.answerDue && !hangUp && Date.now() >= s.answerAt) sent = sendSnrReport('reply') || sent;
   return sent;
+}
+
+// The answerer's reply to a report: one pending at most, SNR_REPLY_DELAY_MS after
+// the report arrived (snrFlush sends it, again each tick while snrBusy), or in
+// the write of an ACK we send before then (snrAnswerPending). Dropped when the
+// session closes: DISCONNECTED, or our own DISCONNECT / ABORT (snrDropReply).
+function snrAnswerPending() {
+  const s = snrSess;
+  return !!s && s.answerDue;
+}
+function snrDropReply(why) {
+  const s = snrSess;
+  if (!s || !s.answerDue) return;
+  s.answerDue = false;
+  clearTimeout(s.answerTimer);
+  s.answerTimer = null;
+  debug(`S/N: reply to ${s.peer}'s report dropped (${why})`);
 }
 
 // An incoming call: nothing from us until the caller's own \x01 has arrived,
@@ -2601,8 +2628,10 @@ function sendSnrReport(why) {
   const rx = rxSmoothed();
   if (rx === null) return false; // a first report waits for a reading (reportDue stays set)
   if (why !== 'with the ACK' && snrBusy({ ignoreBuffer: why === 'before hang-up' })) return false; // tried again next tick
+  if (why === 'reply' && stopping) return false; // closing: snrDropReply clears it
   s.lastReportAt = Date.now();
   s.reportDue = false;
+  if (s.answerDue) { s.answerDue = false; clearTimeout(s.answerTimer); s.answerTimer = null; } // any report answers it
   return sendControl(`SNR ${fmtDb(rx)}`);
 }
 
@@ -2623,6 +2652,13 @@ function onPeerSnr(db) {
     s.holdTimer = null;
     s.holdDone = true;
     setImmediate(s.holdRetry);
+  }
+  // The answerer replies to each report, once, after a pause; the caller never
+  // does (its own timer). Before our hello the report with it is the reply.
+  if (!s.outgoing && s.helloSent && state.session === 'connected' && !stopping && !s.answerDue) {
+    s.answerDue = true;
+    s.answerAt = now + SNR_REPLY_DELAY_MS;
+    s.answerTimer = setTimeout(() => { s.answerTimer = null; if (snrSess === s) snrFlush(); }, SNR_REPLY_DELAY_MS);
   }
   return undefined;
 }
