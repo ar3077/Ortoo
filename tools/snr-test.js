@@ -893,25 +893,30 @@ function ctrlEvents(st, from = 0, to = Infinity) {
   }
   return ev;
 }
-// The answerer's SNRs from..to, each paired with a report it got SNR_REPLY_MS
-// (1200-2500 ms) before. The report that goes with its hello isn't a reply.
+// The answerer's SNRs, each paired with a report it got SNR_REPLY_MS (1200-2500 ms)
+// before. Reports from..to are judged; its SNRs up to 3 s later, so the last
+// report's reply counts (and a reply to a report after `to` isn't unprompted).
+// The SNR that goes with its hello is the reply to a report that came before
+// it (an older caller reports at connect), else it isn't counted.
 // unprompted: sent with no report to answer; missing: reports left unanswered.
 function replyRoles(answerer, from, to) {
   const ev = ctrlEvents(answerer, from, to + 3000);
-  const got = ev.filter((e) => e.dir === '<' && /^SNR /.test(e.text) && e.at <= to);
-  const sent = ev.filter((e, i) => e.dir === '>' && /^SNR /.test(e.text) && e.at <= to + 3000
-    && !ev.slice(0, i).reverse().some((p) => p.dir === '>' && /^ORTOO/.test(p.text) && e.at - p.at < 50));
+  const got = ev.filter((e) => e.dir === '<' && /^SNR /.test(e.text));
+  const sentAll = ev.filter((e) => e.dir === '>' && /^SNR /.test(e.text));
+  const withHello = (e) => ev.some((p) => p.dir === '>' && /^ORTOO/.test(p.text) && e.at >= p.at && e.at - p.at < 50);
   const used = new Set();
   const gaps = [];
   const unprompted = [];
-  for (const s of sent) {
-    const g = got.filter((x) => !used.has(x) && s.at - x.at >= SNR_REPLY_MS - 300 && s.at - x.at <= SNR_REPLY_MS + 1000).pop();
-    if (g) { used.add(g); gaps.push(s.at - g.at); } else unprompted.push(Math.round((s.at - from) / 100) / 10);
+  for (const x of sentAll) {
+    const hello = withHello(x);
+    const g = got.filter((r) => !used.has(r) && x.at - r.at >= (hello ? 0 : SNR_REPLY_MS - 300) && x.at - r.at <= SNR_REPLY_MS + 1000).pop();
+    if (g) { used.add(g); gaps.push(`${x.at - g.at}${hello ? ' (with its hello)' : ''}`); } else if (!hello) unprompted.push(Math.round((x.at - from) / 100) / 10);
   }
-  const missing = got.filter((x) => !used.has(x)).map((x) => Math.round((x.at - from) / 100) / 10);
+  const judged = got.filter((r) => r.at <= to);
+  const missing = judged.filter((r) => !used.has(r)).map((r) => Math.round((r.at - from) / 100) / 10);
   return {
-    ok: !unprompted.length && !missing.length && got.length >= 2,
-    what: `${answerer.call} got ${got.length} reports, sent ${sent.length} SNR (hello's not counted): replies ${gaps.join('/') || '-'} ms after a report`
+    ok: !unprompted.length && !missing.length && judged.length >= 2,
+    what: `${answerer.call} got ${judged.length} reports, sent ${sentAll.length} SNR: replies ${gaps.join(' / ') || '-'} ms after a report`
       + `${unprompted.length ? `; unprompted at +${unprompted.join(', +')} s` : ''}${missing.length ? `; unanswered reports from +${missing.join(', +')} s` : ''}`,
   };
 }
