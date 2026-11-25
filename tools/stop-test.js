@@ -47,6 +47,16 @@
 //                     is ours: ABORT at that PTT ON, not at BUSY OFF or the wait's end
 //   own-busy-post-ptt BUSY wait: a BUSY ON within 300 ms after our PTT OFF is ours: ABORT at once
 //   peer-busy-cap     ... still on 400 ms after PTT OFF: the peer's: ABORT just after BUSY OFF
+// VardeFM (scripted fake modem N0FBK, short timers; the modem never answers
+// DISCONNECT, so the fallback at STOP_DISCONNECT_MAX_MS decides):
+//   no-reply-ptt      our PTT on at the timeout: no ABORT while it is on; after PTT OFF,
+//                     ABORT on the peer's SN; "Link aborted (no reply to disconnect)"
+//   no-reply-after-own-burst  our burst ended just before the timeout: no ABORT at once;
+//                     ABORT on the peer's SN, or STOP_AFTER_OWN_TX_MS after PTT OFF if none
+//   no-reply-progress the peer heard, our BUFFER falling: extended; DISCONNECTED, no ABORT
+//   no-reply-cap      ... falling all the time: ABORT on the first SN after STOP_DISCONNECT_CAP_MS
+//   no-reply-stall    the peer heard, BUFFER flat: ABORT on the first SN after the timeout
+//   (each: one DISCONNECT only)
 // VARA FM (fake modem):
 //   vara-same         Stop while calling, connected idle, data queued, sending a file,
 //                     receiving a file, and during Disconnect: the same command / data
@@ -57,7 +67,7 @@
 //
 // Scratch ports only: mock-net 9700 / 9710 / 9720 (+1 data, +2 KISS), fake VARA FM
 // 9750/9751, fake VardeFM 9760/9761 (Go Box) and 9770/9771 (Beelink), dead KISS port
-// 9759, Ortoo HTTP 3311-3317. Your settings.json is never
+// 9759, fake VardeFM 9780/9781 (N0FBK), Ortoo HTTP 3311-3318. Your settings.json is never
 // touched and no server is pointed at KISS port 8100.
 //
 // mock-net: N3LO hears W6ABC, W6ABC hears K6DEF. N3LO and W6ABC run with
@@ -65,6 +75,7 @@
 // with neither (10000 / 3000). The mock's opt-in switches: setIgnoreDisconnect (a
 // peer that missed the Disc) and setForcedBusy (BUSY ON while the peer transmits).
 // N0GBX runs with those two and ORTOO_STOP_SN_WAIT_MS=2000; N0BLK with none (6 s).
+// N0FBK: see FB (all of the fallback's timers short).
 
 'use strict';
 
@@ -90,6 +101,19 @@ const D = { call: 'K6DEF', port: 9720, http: 3315 }; // defaults
 const SN_MS = 2000;   // ORTOO_STOP_SN_WAIT_MS for N0GBX
 const GB = { call: 'N0GBX', port: 9760, http: 3316, kissPort: DEAD_KISS, goBox: true, env: { ...STOP_ENV, ORTOO_STOP_SN_WAIT_MS: String(SN_MS) } };
 const BL = { call: 'N0BLK', port: 9770, http: 3317, kissPort: DEAD_KISS, goBox: false }; // defaults
+// The DISCONNECT fallback's timers, short (Beelink-like: no BUSY of our own).
+const FB_MAX_MS = 4000;      // ORTOO_STOP_DISCONNECT_MAX_MS
+const FB_AFTER_TX_MS = 1000; // ORTOO_STOP_AFTER_OWN_TX_MS
+const FB_EXTEND_MS = 2000;   // ORTOO_STOP_DISCONNECT_EXTEND_MS
+const FB_CAP_MS = 10000;     // ORTOO_STOP_DISCONNECT_CAP_MS
+const FB_SN_MS = 3000;       // ORTOO_STOP_SN_WAIT_MS ("the peer heard": an SN within it)
+const FB = {
+  call: 'N0FBK', port: 9780, http: 3318, kissPort: DEAD_KISS, goBox: false,
+  env: {
+    ORTOO_STOP_DISCONNECT_MAX_MS: String(FB_MAX_MS), ORTOO_STOP_ABORT_BUSY_WAIT_MS: String(BUSY_MS), ORTOO_STOP_SN_WAIT_MS: String(FB_SN_MS),
+    ORTOO_STOP_AFTER_OWN_TX_MS: String(FB_AFTER_TX_MS), ORTOO_STOP_DISCONNECT_EXTEND_MS: String(FB_EXTEND_MS), ORTOO_STOP_DISCONNECT_CAP_MS: String(FB_CAP_MS),
+  },
+};
 const VNEW = { call: 'V0ARA', name: 'V0ARA-now', port: 9750, http: 3313, kissPort: DEAD_KISS };
 const VOLD = { call: 'V0ARA', name: 'V0ARA-before', port: 9750, http: 3314, kissPort: DEAD_KISS };
 
@@ -846,6 +870,155 @@ async function run() {
     } finally { await fakeDone(st, f); }
   });
 
+  // ---- the DISCONNECT fallback (N0FBK, short timers: see FB) -------------
+  // The modem never answers DISCONNECT (answerDisconnect off), so the fallback
+  // timer runs out at FB_MAX_MS. The peer's bursts are SN lines from the test.
+  const peerSn = (f) => { f.lastDecode = Date.now(); f.slotEnd = f.lastDecode + 200; f.say('SN 15.0'); f.mark('decode'); };
+  // SN every `every` ms from `start` (ms after now) until stopped or the link ends;
+  // buffer(i): the BUFFER to report with the i-th SN (null: none).
+  const peerTalks = (f, { start = 500, every = 1000, buffer = null } = {}) => {
+    let on = true;
+    const done = (async () => {
+      await sleep(start);
+      for (let i = 0; on && !f.ended; i++) {
+        peerSn(f);
+        const b = buffer ? buffer(i) : null;
+        if (b !== null) { f.pending = b; f.say(`BUFFER ${b}`); }
+        await sleep(every);
+      }
+    })();
+    return { stop: async () => { on = false; await done; } };
+  };
+  // Connected, our few bytes in the modem (a chat line: the disconnect path), Stop.
+  const fbStop = async (st, f, buffer = 0) => {
+    await fakeLink(st, f);
+    f.answerDisconnect = false;
+    f.holdBuffer = true;
+    if (buffer) { f.pending = buffer; f.say(`BUFFER ${buffer}`); await sleep(200); }
+    const s0 = Date.now();
+    await stop(st);
+    await sleep(150);
+    check(f.disconnects.length === 1 && !f.abort && showsDisconnecting(st, 'K1PER'), `Stop: DISCONNECT (BUFFER ${st.state.buffer}), session ${st.state.session}`);
+    return s0;
+  };
+  const fbEnd = (st, f, s0) => {
+    check(f.disconnects.length === 1, `one DISCONNECT only (${f.disconnects.length})`);
+    const line = logsSince(st, s0, /^Link aborted/);
+    return line;
+  };
+
+  await scenario('no-reply-ptt', 'no reply at FB_MAX_MS, our PTT on then: no ABORT while it is on; at PTT OFF the gap path, ABORT on the peer\'s SN', async () => {
+    const st = FB;
+    const f = await fakeStation(st);
+    try {
+      const s0 = await fbStop(st, f);
+      await sleepUntil(s0 + FB_MAX_MS - 300);
+      f.pttOn(); // our burst over the timeout
+      await sleepUntil(s0 + FB_MAX_MS + 1500);
+      check(!f.abort, `no ABORT while our PTT is on (${f.abort ? `ABORT ${secs(f.abort.at - s0)} after Stop, PTT ${f.abort.ptt ? 'on' : 'off'}` : 'none'})`);
+      f.pttOff();
+      const offAt = Date.now();
+      await sleep(400);
+      peerSn(f); // the peer's answer to our burst
+      const snAt = Date.now();
+      await waitFor(() => f.abort, 3000, 'ABORT').catch(() => null);
+      check(f.abort && f.abort.at >= snAt && f.abort.at - snAt <= 100 && !f.abort.ptt,
+        `ABORT ${f.abort ? `${f.abort.at - snAt} ms after the peer's SN, ${f.abort.at - offAt} ms after our PTT OFF` : 'never'} (wanted on that SN)`);
+      await waitFor(() => idle(st), 5000, `${st.call} idle`).catch(() => null);
+      const line = fbEnd(st, f, s0);
+      check(line.length === 1 && line[0].text === 'Link aborted (no reply to disconnect)', `log: ${fmtLines(line)}`);
+    } finally { await fakeDone(st, f); }
+  });
+
+  await scenario('no-reply-after-own-burst', 'no reply, our burst ended just before FB_MAX_MS: no ABORT at once; ABORT on the peer\'s SN, or FB_AFTER_TX_MS after our PTT OFF', async () => {
+    const st = FB;
+    const f = await fakeStation(st);
+    try {
+      // a) the peer answers our burst 500 ms after it: ABORT on that SN.
+      let s0 = await fbStop(st, f);
+      await sleepUntil(s0 + FB_MAX_MS - 1200);
+      f.pttOn();
+      await sleepUntil(s0 + FB_MAX_MS - 100);
+      f.pttOff();
+      let offAt = Date.now();
+      await sleepUntil(offAt + 500);
+      check(!f.abort, `a) no ABORT in the 500 ms after our PTT OFF (${f.abort ? `ABORT ${f.abort.at - offAt} ms after it` : 'none'}); the timeout was ${s0 + FB_MAX_MS - offAt} ms after it`);
+      peerSn(f);
+      const snAt = Date.now();
+      await waitFor(() => f.abort, 3000, 'ABORT').catch(() => null);
+      check(f.abort && f.abort.at >= snAt && f.abort.at - snAt <= 100, `a) ABORT ${f.abort ? `${f.abort.at - snAt} ms after the peer's SN` : 'never'} (wanted on it)`);
+      await waitFor(() => idle(st), 5000, `${st.call} idle`).catch(() => null);
+      await fakeDone(st, f);
+      // b) no answer from the peer: ABORT FB_AFTER_TX_MS after our PTT OFF.
+      s0 = await fbStop(st, f);
+      await sleepUntil(s0 + FB_MAX_MS - 1200);
+      f.pttOn();
+      await sleepUntil(s0 + FB_MAX_MS - 100);
+      f.pttOff();
+      offAt = Date.now();
+      await waitFor(() => f.abort, FB_AFTER_TX_MS + 3000, 'ABORT').catch(() => null);
+      check(f.abort && f.abort.at - offAt >= FB_AFTER_TX_MS - 100 && f.abort.at - offAt <= FB_AFTER_TX_MS + 400,
+        `b) no SN: ABORT ${f.abort ? `${f.abort.at - offAt} ms` : 'never'} after our PTT OFF (wanted ${FB_AFTER_TX_MS})`);
+      await waitFor(() => idle(st), 5000, `${st.call} idle`).catch(() => null);
+      fbEnd(st, f, s0);
+    } finally { await fakeDone(st, f); }
+  });
+
+  await scenario('no-reply-progress', 'no reply, the peer heard and our BUFFER falling: the wait is extended; DISCONNECTED comes, no ABORT', async () => {
+    const st = FB;
+    const f = await fakeStation(st);
+    let talk = null;
+    try {
+      const s0 = await fbStop(st, f, 280);
+      talk = peerTalks(f, { start: 500, every: 1000, buffer: (i) => Math.max(0, 280 - 40 * (i + 1)) });
+      await sleepUntil(s0 + FB_MAX_MS + 2500);
+      check(!f.abort, `no ABORT ${secs(Date.now() - s0)} after Stop (timeout ${secs(FB_MAX_MS)}; BUFFER now ${st.state.buffer})`);
+      await talk.stop();
+      f.down(); // the modem's DISCONNECTED at last
+      await waitFor(() => idle(st), 5000, `${st.call} idle`).catch(() => null);
+      await sleep(FB_EXTEND_MS + 500);
+      check(!f.abort, `no ABORT after DISCONNECTED either (${f.abort ? secs(f.abort.at - s0) : 'none'})`);
+      const line = fbEnd(st, f, s0);
+      check(!line.length && logsSince(st, s0, /^Disconnected from K1PER$/).length === 1, `log: ${fmtLines(logsSince(st, s0))}`);
+    } finally { if (talk) await talk.stop(); await fakeDone(st, f); }
+  });
+
+  await scenario('no-reply-cap', 'no reply, the peer heard and our BUFFER falling the whole time: extended up to FB_CAP_MS, then ABORT on the peer\'s next SN', async () => {
+    const st = FB;
+    const f = await fakeStation(st);
+    let talk = null;
+    try {
+      const s0 = await fbStop(st, f, 280);
+      talk = peerTalks(f, { start: 500, every: 1000, buffer: (i) => Math.max(1, 280 - 10 * (i + 1)) });
+      await sleepUntil(s0 + FB_CAP_MS - 300);
+      check(!f.abort, `no ABORT before the cap (${f.abort ? `ABORT ${secs(f.abort.at - s0)} after Stop` : `none, ${secs(Date.now() - s0)}`})`);
+      await waitFor(() => f.abort, 4000, 'ABORT').catch(() => null);
+      check(f.abort && f.abort.at - s0 >= FB_CAP_MS && f.abort.at - s0 <= FB_CAP_MS + 1200 && f.abort.sinceDecode <= 100,
+        `ABORT ${f.abort ? `${secs(f.abort.at - s0)} after Stop, ${f.abort.sinceDecode} ms after an SN` : 'never'} (wanted on the first SN after ${secs(FB_CAP_MS)})`);
+      await talk.stop();
+      await waitFor(() => idle(st), 5000, `${st.call} idle`).catch(() => null);
+      const line = fbEnd(st, f, s0);
+      check(line.length === 1 && line[0].text === 'Link aborted (no reply to disconnect)', `log: ${fmtLines(line)}`);
+    } finally { if (talk) await talk.stop(); await fakeDone(st, f); }
+  });
+
+  await scenario('no-reply-stall', 'no reply, the peer heard but our BUFFER not falling: at FB_MAX_MS the gap path, ABORT on the peer\'s next SN', async () => {
+    const st = FB;
+    const f = await fakeStation(st);
+    let talk = null;
+    try {
+      const s0 = await fbStop(st, f, 280);
+      talk = peerTalks(f, { start: 500, every: 1000, buffer: () => 280 }); // SN at +0.5, +1.5 … s: none at the timeout itself
+      await waitFor(() => f.abort, FB_MAX_MS + 3000, 'ABORT').catch(() => null);
+      check(f.abort && f.abort.at - s0 >= FB_MAX_MS && f.abort.at - s0 <= FB_MAX_MS + 1200 && f.abort.sinceDecode <= 100,
+        `ABORT ${f.abort ? `${secs(f.abort.at - s0)} after Stop, ${f.abort.sinceDecode} ms after an SN` : 'never'} (wanted on the first SN after ${secs(FB_MAX_MS)})`);
+      await talk.stop();
+      await waitFor(() => idle(st), 5000, `${st.call} idle`).catch(() => null);
+      const line = fbEnd(st, f, s0);
+      check(line.length === 1 && line[0].text === 'Link aborted (no reply to disconnect)', `log: ${fmtLines(line)}`);
+    } finally { if (talk) await talk.stop(); await fakeDone(st, f); }
+  });
+
   await scenario('vara-same','VARA FM: Stop in every state sends what it sent at 69643fb, ABORT at once', async () => {
     const git = (...a) => execFileSync('git', a, { cwd: REPO, encoding: 'utf8' }).trim();
     const dir = path.join(workdir, `baseline-${BASELINE_REV}`);
@@ -952,7 +1125,7 @@ async function main() {
   let fatal = null;
   try { await run(); } catch (err) { fatal = err; }
   finished = true;
-  await Promise.all([A, B, D, GB, BL, VNEW, VOLD].map(stopOrtoo));
+  await Promise.all([A, B, D, GB, BL, FB, VNEW, VOLD].map(stopOrtoo));
   mock.stop();
   Object.values(fakeVardes).forEach((x) => x.stop());
   fs.writeFileSync(path.join(workdir, 'mock-net.log'), `${mockLog.join('\n')}\n`);
