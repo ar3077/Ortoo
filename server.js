@@ -3007,7 +3007,9 @@ function stopPressedLine(path) {
 
 // The Stop button on a live VardeFM link (session connected or disconnecting, no drain).
 function gentleStop() {
-  if (stopping && stopping.phase === 'busy') { stopPressedLine('force'); debug('Stop: already waiting for a clear channel to ABORT'); return; }
+  // The fallback's BUSY wait can lead back to a gap wait (our PTT OFF just before it), so a
+  // second Stop then is forced, as in its other phases.
+  if (stopping && stopping.phase === 'busy' && !stopping.fallback) { stopPressedLine('force'); debug('Stop: already waiting for a clear channel to ABORT'); return; }
   const peer = state.peer;
   stopPressedLine(state.session === 'disconnecting' ? 'force' : stopDataQueued() ? 'gap' : 'disconnect');
   if (state.session === 'disconnecting') {
