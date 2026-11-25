@@ -934,10 +934,16 @@ function ctrlEvents(st, from = 0, to = Infinity) {
 // report's reply counts (and a reply to a report after `to` isn't unprompted).
 // The SNR that goes with its hello is the reply to a report that came before
 // it (an older caller reports at connect), else it isn't counted.
+// A report that came while the answerer's own last SNR was under
+// SNR_REPLY_FRESH_MS old gets no reply (and must not): a reply paired with it
+// counts as unprompted, and it is never missing.
 // unprompted: sent with no report to answer; missing: reports left unanswered.
 function replyRoles(answerer, from, to) {
   const ev = ctrlEvents(answerer, from, to + 3000);
-  const got = ev.filter((e) => e.dir === '<' && /^SNR /.test(e.text));
+  const evOwn = ctrlEvents(answerer, from - 10000, to + 3000).filter((e) => e.dir === '>' && /^SNR /.test(e.text));
+  const isFresh = (r) => { const last = evOwn.filter((e) => e.at <= r.at).pop(); return !!last && r.at - last.at < SNR_REPLY_FRESH_MS; };
+  const got = ev.filter((e) => e.dir === '<' && /^SNR /.test(e.text) && !isFresh(e));
+  const freshN = ev.filter((e) => e.dir === '<' && /^SNR /.test(e.text) && e.at <= to && isFresh(e)).length;
   const sentAll = ev.filter((e) => e.dir === '>' && /^SNR /.test(e.text));
   const withHello = (e) => ev.some((p) => p.dir === '>' && /^ORTOO/.test(p.text) && e.at >= p.at && e.at - p.at < 50);
   const used = new Set();
@@ -952,7 +958,7 @@ function replyRoles(answerer, from, to) {
   const missing = judged.filter((r) => !used.has(r)).map((r) => Math.round((r.at - from) / 100) / 10);
   return {
     ok: !unprompted.length && !missing.length && judged.length >= 2,
-    what: `${answerer.call} got ${judged.length} reports, sent ${sentAll.length} SNR: replies ${gaps.join(' / ') || '-'} ms after a report`
+    what: `${answerer.call} got ${judged.length} reports to answer (+${freshN} under ${SNR_REPLY_FRESH_MS} ms after its own), sent ${sentAll.length} SNR: replies ${gaps.join(' / ') || '-'} ms after a report`
       + `${unprompted.length ? `; unprompted at +${unprompted.join(', +')} s` : ''}${missing.length ? `; unanswered reports from +${missing.join(', +')} s` : ''}`,
   };
 }
