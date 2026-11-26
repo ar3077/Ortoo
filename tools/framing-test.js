@@ -584,14 +584,25 @@ hashTest('hold-snr', 'rule 4: no S/N report while held',
     await sleep(300);
     h.f.sendData(bytes(frame(HELLO)));
     await waitFor(() => wrote(h, /\x01SNR /), 6000, 'the first report');
+    const firstAt = Date.now();
+    // R0LAY is the answerer: it reports only in reply to the caller's reports.
+    // K1PER's report over SNR_REPLY_FRESH_MS (3 s) after R0LAY's first, so the
+    // freshness rule doesn't skip the reply; then, inside the 1.5 s reply delay,
+    // the held line (a control frame after it would decide it: no hold).
+    await sleep(3500);
+    h.f.say('SN 15.0');
+    h.f.sendData(bytes(frame('\x01SNR 12.0')));
+    const gap = Date.now() - firstAt;
+    h.check(gap > 3000, `K1PER's report ${gap} ms after R0LAY's first (over 3000 ms)`);
+    await sleep(500);
     h.f.sendData(bytes(HELD_LINE));
     await sleep(200);
     h.f.data.length = 0;
     await sleep(12500);
-    h.check(!wrote(h, /\x01SNR /), 'no report in 12.5 s while held (they go every 10 s)');
+    h.check(!wrote(h, /\x01SNR /), 'no report in 12.5 s while held, though K1PER reported');
     h.f.say('SN 15.0');
     h.f.sendData(bytes('4 test'));
-    await waitFor(() => wrote(h, /\x01SNR /), 5000, 'the report, once decided');
+    await waitFor(() => wrote(h, /\x01SNR /), 5000, "the reply to K1PER's report, once decided");
   }],
   { ...VARDE_ONLY, chat: ['73#', 'test'] });
 
