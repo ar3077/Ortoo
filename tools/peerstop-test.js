@@ -22,8 +22,10 @@
 //   lost-direct       ... on the link: "✗ Not completed: link lost", no "sent,
 //                     waiting" line, no "? no confirmation"
 //   own-disconnect    a file fully ACKed (BUFFER 0 while connected), then our
-//                     Disconnect, answered SN + DISCONNECTED with no PTT: today's
-//                     "? No confirmation (link lost)", not "Stopped by"
+//                     Disconnect: it waits for the file's ACK (stop-ui-proposal-v2
+//                     Q4); none comes: "? No confirmation" at CONFIRM_TIMEOUT_MS,
+//                     then the DISCONNECT, answered SN + DISCONNECTED with no PTT;
+//                     never "Stopped by"
 //   acked-delivered   fully ACKed and confirmed, then the peer's Disc: "✓ Delivered"
 //                     stays, not "Stopped by", no call
 //   acked-noconfirm   fully ACKed, not confirmed, then the peer's Disc: today's
@@ -408,7 +410,7 @@ async function run() {
     check(!logsSince(st, s0, /stopped by|cancelled/i).length, `not "stopped" or "cancelled": ${fmtLines(logsSince(st, s0, /stopped by|cancelled/i)) || 'none'}`);
   });
 
-  await scenario('own-disconnect', 'fully ACKed, then our Disconnect (SN, DISCONNECTED, no PTT): today\'s "? No confirmation (link lost)"', async () => {
+  await scenario('own-disconnect', 'fully ACKed, then our Disconnect: waits for the ACK (30 s), "? No confirmation", then DISCONNECT; not "Stopped by"', async () => {
     const st = P; const f = await fresh(st, 'own-disconnect');
     const name = 'own-disc.bin';
     await directTo(st, f, name, noise(60000, 53));
@@ -419,9 +421,12 @@ async function run() {
     f.discReplySn = true;
     const r = await api(st, 'POST', '/api/disconnect', {});
     check(r.status === 200, `Disconnect: ${r.status}`);
+    await sleep(1000);
+    check(!f.disconnects.some((t) => t >= s0) && st.state.session === 'connected', `awaiting the ACK: no DISCONNECT yet (session ${st.state.session})`);
+    await waitFor(() => f.disconnects.some((t) => t >= s0), 35000, 'the DISCONNECT after the confirmation timeout');
     await afterEnd(st);
     const row = rowOf(st, name);
-    check(row && row.status === 'linklost', `row: ${fmtRow(st, row)}`);
+    check(row && row.status === 'noconfirm', `row: ${fmtRow(st, row)}`);
     check(!logsSince(st, s0, /stopped by/i).length, `no "stopped by": ${fmtLines(logsSince(st, s0))}`);
   });
 
