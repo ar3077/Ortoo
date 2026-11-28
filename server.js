@@ -222,7 +222,9 @@ const state = {
   ptt: false,
   busy: false,
   buffer: 0,
-  transfer: null,         // { direction: 'tx'|'rx', name, size, done }
+  transfer: null,         // { direction: 'tx'|'rx', name, size, done, deliveryId }
+  transfers: [],          // every file in flight, both ways: [{ deliveryId, direction, name, size, done }] (transfersNow)
+  closing: null,          // how the link is closing: null | { mode, by, since, timedOut, deliveryId, why } (closingNow)
   varaError: null,        // plain-language reason the modem link is down
   kiss: 'offline',        // modem KISS port (unconnected broadcasts): offline | connecting | online
   modem: null,            // { name, label, how: detected|manual|assumed, caps } once the link is up
@@ -267,6 +269,13 @@ function broadcast(event, data) {
 }
 
 function setState(patch) {
+  // The row of the file shown in the progress line (a file's own Stop names it).
+  if (patch.transfer && patch.transfer.deliveryId === undefined) {
+    const f = patch.transfer.direction === 'tx' ? txFile : rxFile;
+    patch.transfer = { ...patch.transfer, deliveryId: (f && f.deliveryId) || null };
+  }
+  if (patch.session === 'disconnecting' && state.session !== 'disconnecting') closingDisconnecting();
+  else if (patch.session && patch.session !== 'disconnecting') closingDisconnectingEnded(patch.session);
   const sessionEnded = patch.session === 'idle' && state.session !== 'idle';
   const sessionStarted = !!patch.session && patch.session !== 'idle' && state.session === 'idle';
   Object.assign(state, patch);
@@ -274,6 +283,8 @@ function setState(patch) {
   if (sessionStarted) uiRelaySessionStarted();
   if (sessionEnded) uiRelaySessionEnded();
   if (patch.session === 'idle' && !('route' in patch)) state.route = []; // a session's path ends with it
+  state.transfers = transfersNow();
+  state.closing = closingNow();
   broadcast('state', state);
 }
 
@@ -1966,6 +1977,7 @@ function finishRxFile() {
 
   if (settings.autoDisconnectAfterFile && state.session === 'connected') {
     addLog('sys', 'Disconnecting automatically after file transfer');
+    discBy = 'afterFile';
     varaSend('DISCONNECT');
     setState({ session: 'disconnecting' });
   }
@@ -2052,6 +2064,7 @@ function finishTxFile() {
 function varaDisconnectAfterSend() {
   if (!settings.autoDisconnectAfterFile || state.session !== 'connected') return;
   addLog('sys', 'Disconnecting automatically after file transfer');
+  discBy = 'afterFile';
   varaSend('DISCONNECT');
   setState({ session: 'disconnecting' });
 }
@@ -2883,7 +2896,15 @@ const STOP_AFTER_OWN_TX_MS = envMs('ORTOO_STOP_AFTER_OWN_TX_MS', 2000);
 const STOP_DISCONNECT_EXTEND_MS = envMs('ORTOO_STOP_DISCONNECT_EXTEND_MS', 5000);
 const STOP_DISCONNECT_CAP_MS = envMs('ORTOO_STOP_DISCONNECT_CAP_MS', 30000);
 // fallback: the DISCONNECT went unanswered (stopFallback); lastBuffer: BUFFER at its last look.
-let stopping = null; // { peer, phase: 'disconnect'|'sn'|'ptt'|'busy', why, noReply, fallback, lastBuffer, timer, startedAt }
+// by: who started it ('stop' | 'file-stop' | 'operator'); deliveryId: the file a file's
+// Stop was for; guard: Force disconnect, which ABORTs by the fallback's rules (never
+// during our PTT, nor within STOP_AFTER_OWN_TX_MS of its PTT OFF); noCap: the
+// operator's Disconnect, extended while our BUFFER keeps falling with no cap;
+// phase 'wait': that Disconnect waiting for files and ACKs before its DISCONNECT.
+let stopping = null; // { peer, phase: 'wait'|'disconnect'|'sn'|'ptt'|'busy', why, by, deliveryId, guard, noCap, noReply, fallback, lastBuffer, timer, startedAt }
+// Who sent a DISCONNECT that has no `stopping` (state.closing.by): 'operator' |
+// 'queue' | 'afterFile'; '' once idle.
+let discBy = '';
 let stopLastSnAt = 0; // the last SN line (the peer heard)
 
 // Something still to go over the air, or coming in: DISCONNECT would send
@@ -3005,38 +3026,42 @@ function stopPressedLine(path) {
     + `${items.length} queued, ${awaitingConfirm.length} awaiting an ACK; path ${path}`);
 }
 
-// The Stop button on a live VardeFM link (session connected or disconnecting, no drain).
-function gentleStop() {
+// The Stop button on a live VardeFM link (session connected or disconnecting, no drain);
+// a file's own Stop too (by 'file-stop', its deliveryId, path 'file-stop').
+function gentleStop({ by = 'stop', deliveryId = null, path = null } = {}) {
+  // The operator's Disconnect still waiting for files / ACKs: Stop takes over.
+  if (stopping && stopping.phase === 'wait') { clearTimeout(stopping.timer); stopping = null; }
   // The fallback's BUSY wait can lead back to a gap wait (our PTT OFF just before it), so a
   // second Stop then is forced, as in its other phases.
   if (stopping && stopping.phase === 'busy' && !stopping.fallback) { stopPressedLine('force'); debug('Stop: already waiting for a clear channel to ABORT'); return; }
   const peer = state.peer;
-  stopPressedLine(state.session === 'disconnecting' ? 'force' : stopDataQueued() ? 'gap' : 'disconnect');
+  stopPressedLine(path || (state.session === 'disconnecting' ? 'force' : stopDataQueued() ? 'gap' : 'disconnect'));
   if (state.session === 'disconnecting') {
     const why = !stopping ? 'Stop while a disconnect was going'
       : stopping.phase === 'sn' ? 'second Stop while waiting for a gap' : 'second Stop while disconnecting';
     const startedAt = stopping ? stopping.startedAt : Date.now();
     if (stopping) clearTimeout(stopping.timer);
-    stopping = { peer, phase: 'busy', why, noReply: false, timer: null, startedAt };
+    stopping = { peer, phase: 'busy', why, by, deliveryId, noReply: false, timer: null, startedAt };
     stopAbortWhenClear();
     return;
   }
   if (stopDataQueued()) {
     const what = [state.buffer > 0 && `buffer ${state.buffer}`, txFile && 'sending a file', rxFile && 'receiving a file', held && 'held data, maybe a file', digitsUnshown() && 'digits, maybe a header', ctlWait && 'a control message cut short'].filter(Boolean).join(', ');
-    stopping = { peer, phase: 'sn', why: `data queued (${what})`, noReply: false, timer: null, startedAt: Date.now() };
+    stopping = { peer, phase: 'sn', why: `data queued (${what})`, by, deliveryId, noReply: false, timer: null, startedAt: Date.now() };
     debug(`Stop (${stopping.why}): ABORT on the next SN line (the ACK slot), at most ${STOP_SN_WAIT_MS} ms`);
     setState({ session: 'disconnecting' });
     addLog('sys', `Stopping: waiting for a gap from ${peer}…`);
     stopping.timer = setTimeout(stopSnTimedOut, STOP_SN_WAIT_MS);
     return;
   }
-  stopDisconnect(peer, state.buffer ? `only ${state.buffer} bytes of ours queued` : 'nothing queued');
+  stopDisconnect(peer, state.buffer ? `only ${state.buffer} bytes of ours queued` : 'nothing queued', { by });
 }
 
 // DISCONNECT; ABORT once the channel is clear if no DISCONNECTED comes within STOP_DISCONNECT_MAX_MS.
-function stopDisconnect(peer, why) {
+// by: who asked (state.closing.by); noCap: extend with no cap while our BUFFER keeps falling.
+function stopDisconnect(peer, why, { by = (stopping && stopping.by) || 'stop', noCap = false } = {}) {
   const startedAt = stopping ? stopping.startedAt : Date.now();
-  stopping = { peer, phase: 'disconnect', why, noReply: false, fallback: false, lastBuffer: state.buffer, timer: null, startedAt };
+  stopping = { peer, phase: 'disconnect', why, by, noCap, noReply: false, fallback: false, lastBuffer: state.buffer, timer: null, startedAt };
   debug(`Stop (${why}): DISCONNECT, the fallback if no DISCONNECTED within ${STOP_DISCONNECT_MAX_MS} ms`);
   varaSend('DISCONNECT');
   setState({ session: 'disconnecting' });
@@ -3063,12 +3088,13 @@ function stopFallback() {
   const sinceSn = stopLastSnAt ? now - stopLastSnAt : Infinity;
   if (sinceSn < STOP_SN_WAIT_MS) {
     const falling = state.buffer < s.lastBuffer;
-    const left = STOP_DISCONNECT_CAP_MS - elapsed;
+    const left = (s.noCap ? Infinity : STOP_DISCONNECT_CAP_MS) - elapsed; // the operator's Disconnect: no cap (it all goes)
     if (falling && left > 50) {
       const step = Math.min(STOP_DISCONNECT_EXTEND_MS, left);
-      debug(`Stop: no DISCONNECTED yet, but the peer heard ${sinceSn} ms ago and our BUFFER down ${s.lastBuffer} -> ${state.buffer}: waiting ${step} ms more (${elapsed} ms after Stop, cap ${STOP_DISCONNECT_CAP_MS})`);
+      debug(`Stop: no DISCONNECTED yet, but the peer heard ${sinceSn} ms ago and our BUFFER down ${s.lastBuffer} -> ${state.buffer}: waiting ${step} ms more (${elapsed} ms after Stop, ${s.noCap ? 'no cap' : `cap ${STOP_DISCONNECT_CAP_MS}`})`);
       Object.assign(s, { noReply: false, fallback: false, lastBuffer: state.buffer, why: 'DISCONNECT, extended' });
       s.timer = setTimeout(stopFallback, step);
+      syncClosing();
       return;
     }
     stopFallbackGap(STOP_SN_WAIT_MS, `the peer heard ${sinceSn} ms ago, ${falling ? `the ${STOP_DISCONNECT_CAP_MS} ms cap` : `BUFFER not falling (${state.buffer})`}`);
@@ -3086,6 +3112,7 @@ function stopFallbackGap(ms, why) {
   Object.assign(s, { phase: 'sn', timer: null });
   debug(`Stop (${s.why}; ${why}): ABORT on the next SN line, at most ${ms} ms; then once clear and our PTT off`);
   s.timer = setTimeout(stopSnTimedOut, ms);
+  syncClosing();
 }
 // The fallback with our PTT on: nothing until PTT OFF (stopOnPttOff).
 function stopWaitPttOff(why) {
@@ -3093,6 +3120,7 @@ function stopWaitPttOff(why) {
   clearTimeout(s.timer);
   Object.assign(s, { phase: 'ptt', timer: null });
   debug(`Stop (${s.why}): ${why}; deciding at our PTT OFF`);
+  syncClosing();
 }
 function stopOnPttOff() {
   if (stopping && stopping.phase === 'ptt') stopFallbackGap(STOP_AFTER_OWN_TX_MS, 'just after our PTT OFF');
@@ -3101,7 +3129,7 @@ function stopOnPttOff() {
 // No SN within STOP_SN_WAIT_MS: the peer has gone quiet.
 function stopSnTimedOut() {
   if (!stopping || stopping.phase !== 'sn') return;
-  if (stopping.fallback) {
+  if (stopping.fallback || stopping.guard) {
     debug(`Stop (${stopping.why}): no SN line in the gap wait`);
     Object.assign(stopping, { phase: 'busy', timer: null });
     stopAbortWhenClear();
@@ -3130,6 +3158,7 @@ function stopOnOwnBusy() {
 // ABORT now if the channel is clear (no BUSY but our own), else at BUSY OFF (stopOnBusyOff) or
 // after STOP_ABORT_BUSY_WAIT_MS, whichever comes first.
 function stopAbortWhenClear() {
+  syncClosing();
   if (!peerBusy()) { stopAbort(state.busy ? 'channel clear but for our own BUSY' : 'channel clear'); return; }
   debug(`Stop (${stopping.why}): channel BUSY; ABORT at BUSY OFF, at most ${STOP_ABORT_BUSY_WAIT_MS} ms`);
   stopping.timer = setTimeout(() => {
@@ -3143,14 +3172,168 @@ function stopOnBusyOff() {
 function stopAbort(when) {
   const s = stopping;
   if (!s) return;
-  if (s.fallback && state.ptt) { stopWaitPttOff(`clear (${when}), but our PTT on`); return; } // never into our own burst
+  // The fallback and Force disconnect (guard): never into our own burst
+  const ruled = s.fallback || s.guard;
+  if (ruled && state.ptt) { stopWaitPttOff(`clear (${when}), but our PTT on`); return; }
   // Nor just after it (a burst keyed during the gap or BUSY wait): the peer may
   // answer it; the gap path for the rest of STOP_AFTER_OWN_TX_MS first.
   const sinceOff = ownBusy.pttOffAt ? Date.now() - ownBusy.pttOffAt : Infinity;
-  if (s.fallback && sinceOff < STOP_AFTER_OWN_TX_MS) { stopFallbackGap(STOP_AFTER_OWN_TX_MS - sinceOff, `clear (${when}), but our PTT OFF ${sinceOff} ms ago`); return; }
+  if (ruled && sinceOff < STOP_AFTER_OWN_TX_MS) { stopFallbackGap(STOP_AFTER_OWN_TX_MS - sinceOff, `clear (${when}), but our PTT OFF ${sinceOff} ms ago`); return; }
   debug(`Stop (${s.why}): ABORT (${when}) ${Date.now() - s.startedAt} ms after Stop`);
   abortCall(); // clears stopping; idle
   addLog('sys', s.noReply ? 'Link aborted (no reply to disconnect)' : 'Link aborted');
+}
+
+// ---- Link controls (stop-ui-proposal-v2): Cancel call, Disconnect, Force --
+//
+// The page's one link button and each file's own Stop call these (POST
+// /api/call/cancel, /api/disconnect [{force}], /api/file/stop); POST /api/abort
+// is Stop as it was (legacyAbort). VARA FM: every action sends what Stop or the
+// dialog's Disconnect sent before (ABORT at once / DISCONNECT); only
+// state.closing is new there.
+
+// VardeFM, a live link (connected or disconnecting, not the drain).
+const gentleLink = () => !drain && !!state.modem && !!state.modem.caps.gentleStop && ['connected', 'disconnecting'].includes(state.session);
+
+// Stop as it was before the link controls.
+function legacyAbort() {
+  afterFileCancel('Stop');
+  // VardeFM: a file of ours cut off by this Stop is "Cancelled" (linkEndClassify).
+  if (linkEnd && !drain && ['connected', 'disconnecting'].includes(state.session)) linkEnd.stop = true;
+  // VardeFM, a live link: disconnect first, or ABORT on a clear channel (gentleStop).
+  if (gentleLink()) { gentleStop(); return; }
+  if (state.modem && state.modem.caps.gentleStop) stopPressedLine('force'); // VardeFM: calling, or the drain
+  if (drain) finishDrain('abort');
+  const c = abortCall(); // ABORT; idle; no call or Connect path left over
+  addLog('sys', c ? `Call to ${c.target} cancelled` : 'Link aborted'); // c: Stop before it connected
+  if (relayJob && relayJob.phase === 'calling') relayFail('call stopped by the operator');
+}
+
+// What the operator's Disconnect waits for before its DISCONNECT: a file either
+// way, an upload from the page, or the ACK of a file of ours (stop-ui-proposal-v2
+// Q4; an entry leaves awaitingConfirm at the latest after CONFIRM_TIMEOUT_MS).
+// Queued text doesn't count: DISCONNECT sends it first.
+function disconnectBlocked(peer) {
+  if (uploads) return 'a file being uploaded';
+  if (txFile) return `"${txFile.name}" still going to ${peer}`;
+  if (rxFile) return `"${rxFile.name}" still coming in from ${peer}`;
+  if (receivingFile()) return `data still coming in from ${peer}`;
+  const e = awaitingConfirm.find((x) => sameCall(x.peer, peer)) || awaitingConfirm[0];
+  if (e) return `${peer}'s confirmation of "${e.name}"`;
+  return '';
+}
+const DISCONNECT_RECHECK_MS = 250;
+
+// Disconnect on a connected VardeFM link. Returns the closing mode.
+function operatorDisconnect() {
+  if (stopping) { forceDisconnect(); return 'force'; } // a Disconnect, or a Stop, already going: force it
+  afterFileCancel('Disconnect');
+  const peer = state.peer;
+  stopPressedLine('operator-disconnect');
+  const why = disconnectBlocked(peer);
+  if (!why) { stopDisconnect(peer, 'Disconnect', { by: 'operator', noCap: true }); return 'disconnect'; }
+  stopping = { peer, phase: 'wait', why, by: 'operator', noReply: false, timer: null, startedAt: Date.now() };
+  debug(`Disconnect: waiting before DISCONNECT (${why})`);
+  stopping.timer = setTimeout(disconnectWaitCheck, DISCONNECT_RECHECK_MS);
+  syncClosing();
+  return 'wait';
+}
+function disconnectWaitCheck() {
+  const s = stopping;
+  if (!s || s.phase !== 'wait') return;
+  if (state.session !== 'connected' || drain) { clearStop(`session ${state.session}`); syncClosing(); return; }
+  const why = disconnectBlocked(s.peer);
+  if (why) {
+    if (why !== s.why) { s.why = why; debug(`Disconnect: waiting (${why})`); syncClosing(); }
+    s.timer = setTimeout(disconnectWaitCheck, DISCONNECT_RECHECK_MS);
+    return;
+  }
+  debug(`Disconnect: nothing left to wait for after ${Date.now() - s.startedAt} ms`);
+  stopDisconnect(s.peer, 'Disconnect', { by: 'operator', noCap: true });
+}
+
+// Force disconnect (VardeFM, a live link): ABORT once the channel is clear, by
+// the fallback's rules (stopAbort: never during our PTT, nor within
+// STOP_AFTER_OWN_TX_MS of its PTT OFF). A file of ours cut off: "Cancelled".
+function forceDisconnect() {
+  afterFileCancel('Force disconnect');
+  if (linkEnd) linkEnd.stop = true;
+  const s = stopping;
+  if (s && s.guard) { debug('Force disconnect: already forcing'); return; }
+  stopPressedLine('force-disconnect');
+  if (s) clearTimeout(s.timer);
+  stopping = {
+    peer: state.peer, phase: 'busy', why: s ? `Force disconnect (${s.why})` : 'Force disconnect', by: 'operator', guard: true,
+    deliveryId: (s && s.deliveryId) || null, noReply: !!(s && s.noReply), fallback: false, timer: null, startedAt: s ? s.startedAt : Date.now(),
+  };
+  if (state.session !== 'disconnecting') setState({ session: 'disconnecting' });
+  stopAbortWhenClear();
+}
+function forceEndpoint(res) {
+  if (drain) return sendJson(res, 409, { error: 'The link is already closed' });
+  if (state.session === 'connecting') return sendJson(res, 409, { error: 'Not linked yet: use Cancel call' });
+  if (state.session === 'idle') return sendJson(res, 409, { error: 'Not connected' });
+  if (!gentleLink()) { legacyAbort(); return sendJson(res, 200, { ok: true }); } // VARA FM: ABORT at once, as Stop
+  forceDisconnect();
+  return sendJson(res, 200, { ok: true, mode: closingMode() || 'force' });
+}
+
+// state.transfers: every file in flight, ours and the peer's (each row's Stop).
+function transfersNow() {
+  const list = [];
+  if (txFile) {
+    list.push({ deliveryId: txFile.deliveryId || null, direction: 'tx', name: txFile.name, size: txFile.size,
+      done: Math.max(0, txFile.size - (txFile.lastBuffer ?? txFile.size)) });
+  }
+  if (rxFile) list.push({ deliveryId: rxFile.deliveryId || null, direction: 'rx', name: rxFile.name, size: rxFile.size, done: rxFile.got });
+  return list;
+}
+
+// state.closing: how the link is closing, for the page's link button and status.
+//   wait        the operator's Disconnect waiting for files / ACKs (why says which)
+//   disconnect  DISCONNECT sent, waiting for DISCONNECTED (also the queue's,
+//               after-file's, and VARA FM's)
+//   gap         Stop (or a file's Stop): ABORT on the peer's next SN line
+//   fallback    DISCONNECT unanswered: ABORT once clear
+//   force       Force disconnect, or a second Stop
+//   drain       DISCONNECTED; the last data still being read
+// timedOut: no DISCONNECTED within STOP_DISCONNECT_MAX_MS (VARA FM: the label only).
+let disconnectingSince = 0;
+let closingTimer = null;
+function closingDisconnecting() {
+  disconnectingSince = Date.now();
+  clearTimeout(closingTimer);
+  closingTimer = setTimeout(syncClosing, STOP_DISCONNECT_MAX_MS + 20);
+}
+function closingDisconnectingEnded(session) {
+  clearTimeout(closingTimer);
+  closingTimer = null;
+  disconnectingSince = 0;
+  if (session === 'idle') discBy = '';
+}
+function closingMode() {
+  const s = stopping;
+  if (!s) return state.session === 'disconnecting' ? 'disconnect' : null;
+  if (s.phase === 'wait') return 'wait';
+  if (s.phase === 'disconnect') return 'disconnect';
+  if (s.guard) return 'force';
+  if (s.fallback) return 'fallback';
+  if (s.phase === 'sn') return 'gap';
+  return 'force'; // a second Stop: ABORT once clear
+}
+function closingNow() {
+  if (state.session === 'idle') return null;
+  if (drain) return { mode: 'drain', by: discBy || 'peer', since: drain.startedAt, timedOut: false, deliveryId: null, why: '' };
+  const s = stopping;
+  const mode = closingMode();
+  if (!mode) return null;
+  const since = s ? s.startedAt : disconnectingSince;
+  const timedOut = !!(s && s.fallback) || (mode === 'disconnect' && since > 0 && Date.now() - since >= STOP_DISCONNECT_MAX_MS);
+  return { mode, by: (s && s.by) || discBy || 'operator', since, timedOut, deliveryId: (s && s.deliveryId) || null, why: (s && s.phase === 'wait' && s.why) || '' };
+}
+// Sends the state if the closing changed without a setState (a Stop phase moved on).
+function syncClosing() {
+  if (JSON.stringify(closingNow()) !== JSON.stringify(state.closing)) setState({});
 }
 
 // ---- Settings: "Disconnect after my file is delivered" (VardeFM) ---------
@@ -3178,7 +3361,7 @@ let uploads = 0;      // /api/sendfile bodies still arriving from the page
 let linkPlacedByQueue = false;
 
 function afterFileStart() {
-  if (!settings.autoDisconnectAfterFile || !inSessionAck() || state.session !== 'connected' || linkPlacedByQueue) return;
+  if (!settings.autoDisconnectAfterFile || !inSessionAck() || state.session !== 'connected' || linkPlacedByQueue || stopping) return;
   if (!afterFile) {
     afterFile = { quietFrom: 0, timer: null, why: '' };
     debug(`after file: delivered; disconnecting once nothing is going and ${AFTER_FILE_QUIET_MS} ms are quiet`);
@@ -3240,6 +3423,7 @@ function afterFileCheck() {
   if (snrHoldDisconnect(afterFileCheck)) { afterFileLater(AFTER_FILE_RECHECK_MS); return; }
   afterFileCancel('disconnecting');
   addLog('sys', 'File delivered; disconnecting (Settings: disconnect after file)');
+  discBy = 'afterFile';
   varaSend('DISCONNECT');
   setState({ session: 'disconnecting' });
 }
@@ -3562,7 +3746,7 @@ function pumpRelay() {
   const due = (i) => i.status === 'queued' && (i.nextAt || 0) <= now;
   if (state.session === 'connected') {
     // A link with the next hop is up (ours or theirs): use it.
-    if (txFile || awaitingConfirm.length || receivingFile()) return;
+    if (txFile || awaitingConfirm.length || receivingFile() || stopping) return; // stopping: the link is being closed
     const item = relay.items().find((i) => due(i) && sameCall(i.nextHop, state.peer));
     if (item) startRelaySend(item);
     return;
@@ -3725,7 +3909,7 @@ const HANGUP_QUIET_MS = 1500;
 let hangUpTimer = null;
 function relayHangUp() {
   clearTimeout(hangUpTimer);
-  if (!relayLinkOurs || state.session !== 'connected' || !sameCall(state.peer, relayLinkOurs)) return;
+  if (!relayLinkOurs || state.session !== 'connected' || !sameCall(state.peer, relayLinkOurs) || stopping) return; // stopping: the operator closes it
   const quietFor = Date.now() - lastDataInAt;
   if (relayJob || txFile || awaitingConfirm.length || receivingFile() || quietFor < HANGUP_QUIET_MS) {
     hangUpTimer = setTimeout(relayHangUp, Math.max(250, HANGUP_QUIET_MS - quietFor));
@@ -3740,6 +3924,7 @@ function relayHangUp() {
   // port: give the report a head start so the modem has it queued first.
   if (snrFlush({ hangUp: true })) { hangUpTimer = setTimeout(relayHangUp, SNR_HANGUP_LEAD_MS); return; }
   debug(`relay: done with ${relayLinkOurs}; disconnecting`);
+  discBy = 'queue';
   varaSend('DISCONNECT');
   setState({ session: 'disconnecting' });
 }
@@ -4785,29 +4970,57 @@ const routes = {
     sendJson(res, 200, { ok: true });
   },
 
-  'POST /api/disconnect': (req, res) => {
+  // Disconnect (link controls): polite. VardeFM, connected: operatorDisconnect
+  // (waits for files going and their ACKs, then DISCONNECT with the fallback);
+  // already disconnecting: force. {force: true}: Force disconnect. VARA FM, and
+  // VardeFM while calling or in the drain: as before (DISCONNECT), same answer.
+  'POST /api/disconnect': async (req, res) => {
+    const body = await readBody(req).catch(() => ({}));
+    if (body && body.force) return forceEndpoint(res);
     if (state.session === 'idle') return sendJson(res, 409, { error: 'Not connected' });
+    if (gentleLink() && state.session === 'connected') return sendJson(res, 200, { ok: true, mode: operatorDisconnect() });
+    if (gentleLink()) { forceDisconnect(); return sendJson(res, 200, { ok: true, mode: 'force' }); }
     afterFileCancel('Disconnect');
+    discBy = 'operator';
     varaSend('DISCONNECT');
     setState({ session: 'disconnecting' });
     sendJson(res, 200, { ok: true });
   },
 
+  // Stop as it was (the page's Stop button until the link controls replace it).
   'POST /api/abort': (req, res) => {
-    afterFileCancel('Stop');
-    // VardeFM: a file of ours cut off by this Stop is "Cancelled" (linkEndClassify).
-    if (linkEnd && !drain && ['connected', 'disconnecting'].includes(state.session)) linkEnd.stop = true;
-    // VardeFM, a live link: disconnect first, or ABORT on a clear channel (gentleStop).
-    if (!drain && state.modem && state.modem.caps.gentleStop && ['connected', 'disconnecting'].includes(state.session)) {
-      gentleStop();
-      return sendJson(res, 200, { ok: true });
-    }
-    if (state.modem && state.modem.caps.gentleStop) stopPressedLine('force'); // VardeFM: calling, or the drain
-    if (drain) finishDrain('abort');
-    const c = abortCall(); // ABORT; idle; no call or Connect path left over
-    addLog('sys', c ? `Call to ${c.target} cancelled` : 'Link aborted'); // c: Stop before it connected
-    if (relayJob && relayJob.phase === 'calling') relayFail('call stopped by the operator');
+    legacyAbort();
     sendJson(res, 200, { ok: true });
+  },
+
+  // Cancel call: our call or the queue's, before CONNECTED (both modems: ABORT at once).
+  'POST /api/call/cancel': (req, res) => {
+    if (state.session !== 'connecting' || drain) return sendJson(res, 409, { error: 'Not calling' });
+    afterFileCancel('Cancel call');
+    if (state.modem && state.modem.caps.gentleStop) stopPressedLine('cancel-call');
+    const c = abortCall();
+    addLog('sys', c ? `Call to ${c.target} cancelled` : 'Link aborted');
+    if (relayJob && relayJob.phase === 'calling') relayFail('call stopped by the operator');
+    sendJson(res, 200, { ok: true, mode: 'idle' });
+  },
+
+  // A file's own Stop (its Deliveries row or progress line): only while that file
+  // is going either way. Ends the link (a modem can't drop one file): VardeFM the
+  // gap path (ABORT in our ACK slot), VARA FM ABORT at once, as Stop did.
+  'POST /api/file/stop': async (req, res) => {
+    const body = await readBody(req).catch(() => ({}));
+    const id = String((body && body.id) || '');
+    const inFlight = !!id && ((txFile && txFile.deliveryId === id) || (rxFile && rxFile.deliveryId === id));
+    if (!inFlight || drain || !['connected', 'disconnecting'].includes(state.session)) {
+      return sendJson(res, 409, { error: 'That file is not being sent or received now' });
+    }
+    if (!gentleLink()) { legacyAbort(); return sendJson(res, 200, { ok: true }); }
+    if (stopping && stopping.deliveryId === id) return sendJson(res, 200, { ok: true, mode: closingMode() });
+    if (state.session === 'disconnecting') return sendJson(res, 409, { error: 'The link is already closing: use Force disconnect' });
+    afterFileCancel('Stop');
+    if (linkEnd) linkEnd.stop = true; // a file of ours cut off: "Cancelled" (linkEndClassify)
+    gentleStop({ by: 'file-stop', deliveryId: id, path: 'file-stop' });
+    sendJson(res, 200, { ok: true, mode: closingMode() });
   },
 
   'POST /api/send': async (req, res) => {
