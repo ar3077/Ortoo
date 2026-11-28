@@ -51,6 +51,11 @@ button, input { font: inherit; color: inherit; }
 .menubar button:active:not(:disabled) { background: var(--border); }
 .menubar button:disabled { color: var(--off); cursor: default; }
 .menubar button.active { color: var(--rx); }
+/* The link button (app.js applyLinkButton): every label in one grid cell, only
+   the current one visible, so the button keeps the widest label's width. */
+.menubar #m-connect { display: inline-grid; justify-items: center; }
+.menubar #m-connect > span { grid-area: 1 / 1; visibility: hidden; }
+.menubar #m-connect > span.on { visibility: visible; }
 /* Own call at the right end; line-height 1 keeps the bar's height. */
 .menubar .mycall { margin-left: auto; align-self: center; padding: 0 8px; font: 700 17px/1 var(--mono); color: var(--text); white-space: nowrap; }
 

@@ -95,12 +95,73 @@ function toast(text) {
 
 // ------------------------------------------------------------- render --
 
+// ---- The link button (stop-ui-proposal-v2 section 3) -----------------------
+// One button follows the link: Connect -> Cancel call -> Disconnect ->
+// Disconnecting... (a press forces) -> Force disconnect (no reply in time, or
+// the gap wait after a file's Stop) -> Connect. linkButton() only decides; the
+// page (or a later layout) applies it. state.closing: server.js closingNow().
+// action: 'connect' (the Connect dialog) | 'cancelCall' | 'disconnect' | 'force' | null.
+const LINK_LABELS = ['Connect', 'Cancel call', 'Disconnect', 'Disconnecting…', 'Force disconnect'];
+function linkButton(s, { serverUp: up = true } = {}) {
+  const peer = s.peer || 'the station';
+  const c = s.closing || null;
+  if (!up || s.vara !== 'online') {
+    return { label: 'Connect', action: null, disabled: true, title: up ? 'Modem not connected' : `${appName} server not reachable` };
+  }
+  if (s.session === 'idle') return { label: 'Connect', action: 'connect', disabled: false, title: 'Call a station' };
+  if (s.session === 'connecting') return { label: 'Cancel call', action: 'cancelCall', disabled: false, title: `Stop calling ${peer}` };
+  if (c && (c.mode === 'force' || c.mode === 'drain')) {
+    return { label: 'Disconnecting…', action: null, disabled: true,
+      title: c.mode === 'drain' ? 'The link is closed; reading the last data' : `Closing the link to ${peer} at the next clear channel` };
+  }
+  if (c && (c.timedOut || c.mode === 'gap')) {
+    return { label: 'Force disconnect', action: 'force', disabled: false,
+      title: `Close the link to ${peer} now, at the next clear channel (a file still going is cut)` };
+  }
+  if (c || s.session === 'disconnecting') {
+    return { label: 'Disconnecting…', action: 'force', disabled: false,
+      title: `Disconnecting from ${peer}. Press again to force it: the link closes at the next clear channel` };
+  }
+  return { label: 'Disconnect', action: 'disconnect', disabled: false, title: `Close the link to ${peer} politely: anything going finishes first` };
+}
+
+// Every label in the same grid cell, only one visible: the button is as wide as
+// the widest, so nothing after it moves when the label changes.
+ui.mConnect.replaceChildren(...LINK_LABELS.map((l) => Object.assign(document.createElement('span'), { textContent: l })));
+function applyLinkButton() {
+  const lb = linkButton(state, { serverUp });
+  for (const sp of ui.mConnect.children) sp.classList.toggle('on', sp.textContent === lb.label);
+  ui.mConnect.disabled = lb.disabled;
+  ui.mConnect.title = lb.title;
+  ui.mConnect.setAttribute('aria-label', lb.label);
+  ui.mConnect.dataset.action = lb.action || '';
+}
+
+// Status bar while the link closes (state.closing; section 5).
+function closingText(c, s) {
+  const peer = s.peer || 'the station';
+  switch (c.mode) {
+    case 'wait': return `Disconnecting from ${peer}: waiting for ${c.why || 'the transfer'}…`;
+    case 'disconnect': return c.timedOut ? `No reply from ${peer} yet; Force disconnect closes the link` : `Disconnecting from ${peer}…`;
+    case 'gap': {
+      const f = (s.transfers || []).find((t) => t.deliveryId === c.deliveryId) || (c.deliveryId && deliveries.get(c.deliveryId));
+      return `Stopping${f && f.name ? ` ${f.name}` : ''}: waiting for a gap from ${peer}…`;
+    }
+    case 'fallback': return `No reply from ${peer}; closing the link when the channel is clear…`;
+    case 'force': return `Closing the link to ${peer} when the channel is clear…`;
+    case 'drain': return 'Disconnected; reading the last data…';
+    default: return '';
+  }
+}
+
 function statusText() {
   if (!serverUp) return `Lost connection to ${appName} server. Reconnecting…`;
   if (state.vara === 'connecting') return 'Connecting to modem…';
   if (state.vara !== 'online') return state.varaError
     ? `Modem offline: ${state.varaError}`
     : 'Modem offline. Is VARA FM (or VardeFM) running? Retrying every 5 s.';
+  const closing = state.session !== 'idle' && state.closing ? closingText(state.closing, state) : '';
+  if (closing) return closing;
   const me = state.mycall || '';
   switch (state.session) {
     case 'connecting': return `${me} calling ${state.peer}…`;
@@ -257,7 +318,7 @@ function renderState() {
   $('relayq').hidden = !state.relayQueue;
   $('relayq').textContent = state.relayQueue ? `Relay queue: ${state.relayQueue}` : '';
 
-  ui.mConnect.disabled = !online;
+  applyLinkButton();
   ui.mConnect.classList.toggle('active', connected);
   ui.mStop.disabled = !online || idle;
   const sending = !!(state.transfer && state.transfer.direction === 'tx');
@@ -788,7 +849,20 @@ function openConnect({ callsign = '', via1 = '', via2 = '' } = {}) {
   else $('target').focus();
 }
 
-$('m-connect').addEventListener('click', () => openConnect());
+// The link button. Q2: a press within LINK_PRESS_GUARD_MS of the last one that
+// sent something is ignored (a double click doesn't turn Disconnect into a force).
+const LINK_PRESS_GUARD_MS = 1500;
+let linkPressAt = 0;
+const LINK_REQUESTS = { cancelCall: ['/api/call/cancel', {}], disconnect: ['/api/disconnect', {}], force: ['/api/disconnect', { force: true }] };
+$('m-connect').addEventListener('click', () => {
+  const lb = linkButton(state, { serverUp });
+  if (lb.disabled || !lb.action) return;
+  if (lb.action === 'connect') { openConnect(); return; }
+  const now = Date.now();
+  if (now - linkPressAt < LINK_PRESS_GUARD_MS) return;
+  linkPressAt = now;
+  api(...LINK_REQUESTS[lb.action]).catch((err) => toast(err.message));
+});
 
 // Send File → Recent (store-and-forward only, where To exists), newest first:
 //   1. settings.recentSendTo: Send Files delivered before, with the relays
@@ -938,6 +1012,7 @@ $('form-connect').addEventListener('submit', async (e) => {
 });
 
 $('btn-disconnect').addEventListener('click', async () => {
+  linkPressAt = Date.now(); // the link button's guard counts this press too
   try { await api('/api/disconnect', {}); ui.dlgConnect.close(); }
   catch (err) { $('connect-error').textContent = err.message; $('connect-error').hidden = false; }
 });
