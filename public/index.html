@@ -32,6 +32,8 @@
     <button role="menuitem" id="m-sendfile" title="Send a file to the connected station">Send File</button>
     <button role="menuitem" id="m-deliveries" aria-pressed="false" title="Show or hide the list of files sent and received">Deliveries</button>
     <button role="menuitem" id="m-help">Help</button>
+    <!-- Own call, so two stations' pages can't be mistaken for each other (app.js renderState) -->
+    <span class="mycall" id="mycall" title="Your call sign" hidden></span>
   </nav>
 
   <div class="workarea">

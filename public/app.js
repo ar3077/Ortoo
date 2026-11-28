@@ -304,7 +304,11 @@ function renderState() {
   ui.message.disabled = !connected;
   ui.message.placeholder = connected ? `Message to ${state.peer}, then Enter` : '';
 
-  document.title = connected ? `${appName} · ${state.peer}` : appName;
+  // Own call first: two stations' tabs must not look alike (Stop on the wrong one).
+  const me = myCallsign();
+  document.title = [me, appName, connected && state.peer].filter(Boolean).join(' · ');
+  $('mycall').textContent = me;
+  $('mycall').hidden = !me;
 
   if (ui.dlgConnect.open) syncConnectDialog();
   // By the row, not storeForward(): a modem that drops out still has to re-enable the Vias.

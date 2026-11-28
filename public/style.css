@@ -51,6 +51,8 @@ button, input { font: inherit; color: inherit; }
 .menubar button:active:not(:disabled) { background: var(--border); }
 .menubar button:disabled { color: var(--off); cursor: default; }
 .menubar button.active { color: var(--rx); }
+/* Own call at the right end; line-height 1 keeps the bar's height. */
+.menubar .mycall { margin-left: auto; align-self: center; padding: 0 8px; font: 700 17px/1 var(--mono); color: var(--text); white-space: nowrap; }
 
 /* ------------------------------------------------------ message screen -- */
 

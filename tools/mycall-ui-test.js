@@ -156,8 +156,8 @@ let edge;
       check(await becomes(() => evalIn("settings.callsign === 'W6ABC'"), 2000), 'the page got the new call (settings event)');
       check(await becomes(async () => (await title()) === 'W6ABC · Ortoo', 2000), `title "${await title()}"`);
       check(await becomes(async () => (await barCall()) === 'W6ABC', 1000), `top bar "${await barCall()}"`);
-      // Linked (as the 'state' event would say; no modem here): the peer goes after the app name.
-      const linked = await evalIn("(() => { const was = state; state = { ...state, session: 'connected', peer: 'K1ABC' }; renderState(); const t = document.title; state = was; renderState(); return [t, document.title]; })()");
+      // Linked (as the 'state' event would say; no modem here, so the modem is marked online too): the peer goes after the app name.
+      const linked = await evalIn("(() => { const was = state; state = { ...state, vara: 'online', session: 'connected', peer: 'K1ABC' }; renderState(); const t = document.title; state = was; renderState(); return [t, document.title]; })()");
       check(linked[0] === 'W6ABC · Ortoo · K1ABC', `linked: title "${linked[0]}"`);
       check(linked[1] === 'W6ABC · Ortoo', `link over: title "${linked[1]}"`);
     });
@@ -205,7 +205,7 @@ let edge;
         const rect = (k) => { const r = k.getBoundingClientRect(); return [Math.round(r.left), Math.round(r.top), Math.round(r.width), Math.round(r.height)].join(','); };
         const buttons = () => [...bar.querySelectorAll(':scope > button, :scope > .menu > button')].map(rect);
         const el = bar.querySelector('#mycall');
-        const withCall = { buttons: buttons(), barH: bar.offsetHeight, tops: kids.map((k) => k.getBoundingClientRect().top), call: el ? el.getBoundingClientRect() : null, scrollW: document.documentElement.scrollWidth };
+        const withCall = { buttons: buttons(), barH: bar.offsetHeight, rows: kids.map((k) => { const r = k.getBoundingClientRect(); return [r.top, r.bottom]; }), call: el ? el.getBoundingClientRect().right : null, scrollW: document.documentElement.scrollWidth };
         if (el) el.style.display = 'none';
         const without = { buttons: buttons(), barH: bar.offsetHeight };
         if (el) el.style.display = '';
@@ -213,11 +213,12 @@ let edge;
       })()`);
       check(lay.width === 900, `window ${lay.width} px`);
       check(lay.shown, 'the call is shown');
-      const tops = new Set(lay.withCall.tops.map((t) => Math.round(t)));
-      check(tops.size === 1, `one row (tops ${[...tops].join(', ')})`);
+      // One row: every item overlaps the first button's line (the call is centred in it, not top-aligned).
+      const [top0, bottom0] = lay.withCall.rows[0];
+      check(lay.withCall.rows.every(([t, b]) => t < bottom0 && b > top0), `one row (${lay.withCall.rows.map(([t, b]) => `${Math.round(t)}-${Math.round(b)}`).join(' ')})`);
       check(lay.withCall.barH === lay.without.barH, `bar height ${lay.withCall.barH} px, ${lay.without.barH} px without the call`);
       check(JSON.stringify(lay.withCall.buttons) === JSON.stringify(lay.without.buttons), 'menu buttons in the same place with and without the call');
-      check(lay.withCall.call && lay.withCall.call.right <= 900 && lay.withCall.scrollW <= 900, `call inside the window (right ${lay.withCall.call && Math.round(lay.withCall.call.right)}, page ${lay.withCall.scrollW} px)`);
+      check(lay.withCall.call !== null && lay.withCall.call <= 900 && lay.withCall.scrollW <= 900, `call inside the window (right ${Math.round(lay.withCall.call)}, page ${lay.withCall.scrollW} px)`);
     });
   } catch (err) {
     out(`setup failed: ${err.stack || err.message}`);
