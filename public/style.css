@@ -86,6 +86,7 @@ button, input { font: inherit; color: inherit; }
 .line.rx .who { color: var(--scr-rx); }
 .line.sys { font-style: italic; }
 .line.tone-ok { color: var(--scr-ok); font-weight: 700; }
+.line .link-up { color: var(--scr-ok); } /* "Connected" / "Link established" (app.js linkUpParts) */
 .line.tone-fail { color: var(--scr-fail); font-weight: 700; }
 .line.tone-warn { color: var(--scr-warn); font-weight: 700; }
 .line[class*="tone-"] .ts { font-weight: 400; }

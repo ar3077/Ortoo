@@ -338,6 +338,20 @@ function updateLine(entry) {
   if (old) old.replaceWith(renderLine(entry));
 }
 
+// A link-up line (server.js onConnected, both modems): "Connected to X[ via …][ (NARROW)]"
+// or "Incoming connection from X[ via …]. Link established". Returns [before, word, after]
+// with the word the page shows in the OK colour, else null. Never "Disconnected" or
+// the modem/KISS lines ("Connected to VARA FM at …"): X must be a callsign the whole way.
+const LINK_UP_CALL = '[A-Z0-9/]+(?:-[0-9]{1,2})?';
+const LINK_UP_OUT_RE = new RegExp(String.raw`^(Connected)( to ${LINK_UP_CALL}(?: via ${LINK_UP_CALL}(?:,? ${LINK_UP_CALL})*)?(?: \([A-Z]+\))?)$`);
+const LINK_UP_IN_RE = new RegExp(String.raw`^(Incoming connection from ${LINK_UP_CALL}(?: via ${LINK_UP_CALL}(?: ${LINK_UP_CALL})*)?\. )(Link established)$`);
+function linkUpParts(text) {
+  let m = LINK_UP_OUT_RE.exec(text);
+  if (m) return ['', m[1], m[2]];
+  m = LINK_UP_IN_RE.exec(text);
+  return m ? [m[1], m[2], ''] : null;
+}
+
 // The element for one log entry (data-log-id = its id).
 function renderLine(entry) {
   // A marker that arrived as a message/packet of its own (KISS broadcast or
@@ -363,7 +377,10 @@ function renderLine(entry) {
     // A file line (received, sending/sent, delivery result) carries its delivery id and file name (server.js
     // finishRxFile, sentRef): the name becomes a link to the quick view.
     const at = entry.delivery && entry.fileName ? entry.text.indexOf(entry.fileName) : -1;
-    if (at === -1) {
+    const up = at === -1 ? linkUpParts(entry.text) : null;
+    if (up) {
+      p.append(`*** ${up[0]}`, Object.assign(document.createElement('span'), { className: 'link-up', textContent: up[1] }), up[2]);
+    } else if (at === -1) {
       p.appendChild(document.createTextNode(`*** ${entry.text}`));
     } else {
       p.append(`*** ${entry.text.slice(0, at)}`, fileLink(entry.fileName, entry.delivery), entry.text.slice(at + entry.fileName.length));
@@ -400,17 +417,18 @@ function renderLine(entry) {
 const FONT_SIZES = [10, 11, 12, 14, 16, 18, 20];
 // link: [colour, hover] for file names, a blue/violet set apart in hue from
 // the theme's text (never green/red/amber: those are the delivery tones);
-// all at least 5.9:1 against the background.
+// all at least 5.9:1 against the background. ok: the OK/success colour
+// ("✓ Delivered", the word "Connected" of a link-up line), at least 4.5:1.
 const THEMES = [
-  { id: 'black', name: 'Black', bg: '#000000', text: '#ffffff', link: ['#a5b4fc', '#c7d2fe'] },
-  { id: 'white', name: 'White', bg: '#ffffff', text: '#000000', link: ['#4338ca', '#5b50e6'] },
-  { id: 'dark-green', name: 'Dark Green', bg: '#0d1a0d', text: '#00ff00', link: ['#a5b4fc', '#c7d2fe'] },
-  { id: 'dark-blue', name: 'Dark Blue', bg: '#0a0a2e', text: '#00cfff', link: ['#c4b5fd', '#ddd6fe'] },
-  { id: 'solarized-dark', name: 'Solarized Dark', bg: '#002b36', text: '#839496', link: ['#a5b4fc', '#c7d2fe'] },
-  { id: 'monokai', name: 'Monokai', bg: '#272822', text: '#f8f8f2', link: ['#b4a7ff', '#cfc6ff'] },
-  { id: 'dracula', name: 'Dracula', bg: '#282a36', text: '#f8f8f2', link: ['#bd93f9', '#d4b8ff'] },
-  { id: 'nord', name: 'Nord', bg: '#2e3440', text: '#d8dee9', link: ['#c4b5fd', '#ddd6fe'] },
-  { id: 'gruvbox-dark', name: 'Gruvbox Dark', bg: '#282828', text: '#ebdbb2', link: ['#a5b4fc', '#c7d2fe'] },
+  { id: 'black', name: 'Black', bg: '#000000', text: '#ffffff', link: ['#a5b4fc', '#c7d2fe'], ok: '#4dff88' },
+  { id: 'white', name: 'White', bg: '#ffffff', text: '#000000', link: ['#4338ca', '#5b50e6'], ok: '#13702f' },
+  { id: 'dark-green', name: 'Dark Green', bg: '#0d1a0d', text: '#00ff00', link: ['#a5b4fc', '#c7d2fe'], ok: '#4dff88' },
+  { id: 'dark-blue', name: 'Dark Blue', bg: '#0a0a2e', text: '#00cfff', link: ['#c4b5fd', '#ddd6fe'], ok: '#4dff88' },
+  { id: 'solarized-dark', name: 'Solarized Dark', bg: '#002b36', text: '#839496', link: ['#a5b4fc', '#c7d2fe'], ok: '#4dff88' },
+  { id: 'monokai', name: 'Monokai', bg: '#272822', text: '#f8f8f2', link: ['#b4a7ff', '#cfc6ff'], ok: '#4dff88' },
+  { id: 'dracula', name: 'Dracula', bg: '#282a36', text: '#f8f8f2', link: ['#bd93f9', '#d4b8ff'], ok: '#4dff88' },
+  { id: 'nord', name: 'Nord', bg: '#2e3440', text: '#d8dee9', link: ['#c4b5fd', '#ddd6fe'], ok: '#4dff88' },
+  { id: 'gruvbox-dark', name: 'Gruvbox Dark', bg: '#282828', text: '#ebdbb2', link: ['#a5b4fc', '#c7d2fe'], ok: '#4dff88' },
 ];
 // Custom colours: whichever of these contrasts more with the background.
 const LINK_ON_DARK = ['#a5b4fc', '#c7d2fe'];
@@ -439,7 +457,7 @@ function luminance(hex) {
 
 // Colours one message area (the real one, or the Custom Colour preview).
 // Callsign colours (red = sent, green = received) get darker on light backgrounds.
-function paintScreen(el, bg, text, size, link) {
+function paintScreen(el, bg, text, size, link, ok) {
   const light = luminance(bg) > 0.45;
   const [linkColour, linkHover] = link
     || (contrast(LINK_ON_DARK[0], bg) >= contrast(LINK_ON_LIGHT[0], bg) ? LINK_ON_DARK : LINK_ON_LIGHT);
@@ -451,8 +469,9 @@ function paintScreen(el, bg, text, size, link) {
   el.style.setProperty('--scr-rx', light ? '#1b7a3d' : '#45d483');
   // Delivery-line colours: of a bright and a dark variant, whichever contrasts
   // more with this background (all built-in themes get at least 4.5:1).
+  // A scheme's own OK colour wins (Custom has none).
   for (const [tone, bright, dark] of TONE_COLOURS) {
-    el.style.setProperty(`--scr-${tone}`, contrast(bright, bg) >= contrast(dark, bg) ? bright : dark);
+    el.style.setProperty(`--scr-${tone}`, tone === 'ok' && ok ? ok : contrast(bright, bg) >= contrast(dark, bg) ? bright : dark);
   }
   el.style.fontSize = `${size}px`;
 }
@@ -470,10 +489,10 @@ function contrast(a, b) {
 }
 
 function applyDisplay() {
-  const { bg, text, link } = currentColours();
-  paintScreen(ui.screen, bg, text, currentFontSize(), link);
+  const { bg, text, link, ok } = currentColours();
+  paintScreen(ui.screen, bg, text, currentFontSize(), link, ok);
   // Deliveries panel: same theme and status colours as the display, own (smaller) font size.
-  paintScreen($('deliveries'), bg, text, 12, link);
+  paintScreen($('deliveries'), bg, text, 12, link, ok);
   buildFontMenu();
   buildColourMenu();
 }
