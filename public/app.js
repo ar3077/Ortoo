@@ -135,6 +135,10 @@ function applyLinkButton() {
   ui.mConnect.title = lb.title;
   ui.mConnect.setAttribute('aria-label', lb.label);
   ui.mConnect.dataset.action = lb.action || '';
+  // Orange while a link is being made, up or closing (as the transfer bar);
+  // red for Force disconnect (as errors); Connect as any menu-bar button.
+  ui.mConnect.classList.toggle('link-busy', lb.label !== 'Connect' && lb.label !== 'Force disconnect');
+  ui.mConnect.classList.toggle('link-force', lb.label === 'Force disconnect');
 }
 
 // Status bar while the link closes (state.closing; section 5).
@@ -319,7 +323,6 @@ function renderState() {
   $('relayq').textContent = state.relayQueue ? `Relay queue: ${state.relayQueue}` : '';
 
   applyLinkButton();
-  ui.mConnect.classList.toggle('active', connected);
   ui.mStop.disabled = !online || idle;
   const sending = !!(state.transfer && state.transfer.direction === 'tx');
   const needLink = connected ? '' : ' (connect to a station first)';

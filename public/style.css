@@ -56,6 +56,13 @@ button, input { font: inherit; color: inherit; }
 .menubar #m-connect { display: inline-grid; justify-items: center; }
 .menubar #m-connect > span { grid-area: 1 / 1; visibility: hidden; }
 .menubar #m-connect > span.on { visibility: visible; }
+/* Its colour (applyLinkButton): the transfer bar's orange while calling, linked
+   or disconnecting, disabled or not; the error red for Force disconnect, which
+   keeps the bar's background on hover (red on --chrome-hi is under 4.5:1). */
+.menubar #m-connect.link-busy, .menubar #m-connect.link-busy:disabled { color: var(--warn); }
+.menubar #m-connect.link-force { color: var(--tx); }
+.menubar #m-connect.link-force:hover:not(:disabled),
+.menubar #m-connect.link-force:focus-visible { background: var(--chrome); }
 /* Own call at the right end; line-height 1 keeps the bar's height. */
 .menubar .mycall { margin-left: auto; align-self: center; padding: 0 8px; font: 700 17px/1 var(--mono); color: var(--text); white-space: nowrap; }
 
