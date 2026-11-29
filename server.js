@@ -948,6 +948,13 @@ function handleVaraLine(line) {
 function linkReady() {
   return state.vara === 'online' && state.session === 'connected' && !!dataSock;
 }
+// CQ / Broadcast refused while a link is being set up or closed: what to press
+// instead (stop-ui-proposal-v2 section 6).
+function linkBusyText() {
+  if (state.session === 'connecting') return 'Link is connecting. Wait for it, or Cancel call.';
+  if (state.session === 'disconnecting') return 'Link is disconnecting. Wait for it to finish, or use Force disconnect.';
+  return `Link is ${state.session}. Wait for it to finish.`;
+}
 
 
 // ------------------------------------------------- VARA Chat text framing --
@@ -2199,7 +2206,7 @@ function abortTransfers(reason, { sendNack = true, end = null } = {}) {
     const f = txFile;
     clearTimeout(f.fallback);
     txFile = null;
-    if (end && (end.cause === 'stop' || end.cause === 'peer') && parkTxFile(f, end.cause, end.by)) {
+    if (end && (end.cause === 'stop' || end.cause === 'peer') && parkTxFile(f, end.cause, end.by, end.stop)) {
       // parked (or, relayed for another station, given up)
     } else if (f.relayItem) {
       relayLost = true;
@@ -2227,8 +2234,10 @@ function abortTransfers(reason, { sendNack = true, end = null } = {}) {
 // that station again (through the same digipeaters) and sends it the same way.
 // A file relayed for another station: our Stop leaves it to the queue as
 // before (false); stopped by the next station, it is undeliverable at once and
-// the notice goes back. Returns false when nothing was done.
-function parkTxFile(f, cause, by) {
+// the notice goes back. Returns false when nothing was done. how: what we
+// pressed (linkEnd.stop): 'Stop' (the file's own Stop, /api/abort) or 'Force
+// disconnect', named in the message line.
+function parkTxFile(f, cause, by, how) {
   const item = f.relayItem ? relay.get(f.relayItem) : null;
   if (f.relayItem && (!item || (!item.own && cause === 'stop'))) return false;
   if (relayJob && f.relayItem && relayJob.item.id === f.relayItem) { clearTimeout(relayJob.timer); relayJob = null; }
@@ -2246,7 +2255,7 @@ function parkTxFile(f, cause, by) {
   }
   deliveries.update(f.deliveryId, { status: parked, by: by || undefined, parked: !!it, hop: it ? it.nextHop : undefined, nextAt: null });
   if (cause === 'stop') {
-    addLog('sys', `${f.name}: cancelled (Stop)`, sentRef(f.deliveryId, f.name));
+    addLog('sys', `${f.name}: cancelled (${typeof how === 'string' ? how : 'Stop'})`, sentRef(f.deliveryId, f.name));
   } else {
     const kb = (n) => (Math.max(0, n) / 1024).toFixed(1);
     addLog('sys', `${f.name}: stopped by ${by} (about ${kb(f.size - f.lastBuffer)} of ${kb(f.size)} KB acknowledged); not retried.`
@@ -2972,6 +2981,8 @@ const PEER_DISC_TURN_MIN_MS = envMs('ORTOO_PEER_DISC_TURN_MIN_MS', 150);
 const PEER_DISC_TURN_MAX_MS = envMs('ORTOO_PEER_DISC_TURN_MAX_MS', 400);
 const PEER_DISC_BURST_MAX_MS = envMs('ORTOO_PEER_DISC_BURST_MAX_MS', 1000);
 const PEER_DISC_CLOSE_MAX_MS = envMs('ORTOO_PEER_DISC_CLOSE_MAX_MS', 100);
+// stop: what we pressed that cuts a file of ours ('Stop' | 'Force disconnect'; the
+// first one counts), false if nothing.
 let linkEnd = null; // this VardeFM session: { stop, ours, snAt, burst: { gap, onAt, offAt }, cause, by }
 
 function linkEndStart() { linkEnd = inSessionAck() ? { stop: false, ours: false, snAt: 0, burst: null, cause: null, by: null } : null; }
@@ -3026,7 +3037,7 @@ function stopPressedLine(path) {
     + `${items.length} queued, ${awaitingConfirm.length} awaiting an ACK; path ${path}`);
 }
 
-// The Stop button on a live VardeFM link (session connected or disconnecting, no drain);
+// /api/abort (the old main-bar Stop) on a live VardeFM link (connected or disconnecting, no drain);
 // a file's own Stop too (by 'file-stop', its deliveryId, path 'file-stop').
 function gentleStop({ by = 'stop', deliveryId = null, path = null } = {}) {
   // The operator's Disconnect still waiting for files / ACKs: Stop takes over.
@@ -3199,7 +3210,7 @@ const gentleLink = () => !drain && !!state.modem && !!state.modem.caps.gentleSto
 function legacyAbort() {
   afterFileCancel('Stop');
   // VardeFM: a file of ours cut off by this Stop is "Cancelled" (linkEndClassify).
-  if (linkEnd && !drain && ['connected', 'disconnecting'].includes(state.session)) linkEnd.stop = true;
+  if (linkEnd && !drain && ['connected', 'disconnecting'].includes(state.session)) linkEnd.stop = linkEnd.stop || 'Stop';
   // VardeFM, a live link: disconnect first, or ABORT on a clear channel (gentleStop).
   if (gentleLink()) { gentleStop(); return; }
   if (state.modem && state.modem.caps.gentleStop) stopPressedLine('force'); // VardeFM: calling, or the drain
@@ -3262,7 +3273,7 @@ function rxStoppedByUs() { if (rxFile) rxFile.stoppedByUs = true; }
 
 function forceDisconnect() {
   afterFileCancel('Force disconnect');
-  if (linkEnd) linkEnd.stop = true;
+  if (linkEnd) linkEnd.stop = linkEnd.stop || 'Force disconnect';
   rxStoppedByUs();
   const s = stopping;
   if (s && s.guard) { debug('Force disconnect: already forcing'); return; }
@@ -4993,7 +5004,7 @@ const routes = {
     sendJson(res, 200, { ok: true });
   },
 
-  // Stop as it was (the page's Stop button until the link controls replace it).
+  // Stop as it was (the old main-bar Stop; the page no longer sends it).
   'POST /api/abort': (req, res) => {
     legacyAbort();
     sendJson(res, 200, { ok: true });
@@ -5006,7 +5017,7 @@ const routes = {
     if (state.modem && state.modem.caps.gentleStop) stopPressedLine('cancel-call');
     const c = abortCall();
     addLog('sys', c ? `Call to ${c.target} cancelled` : 'Link aborted');
-    if (relayJob && relayJob.phase === 'calling') relayFail('call stopped by the operator');
+    if (relayJob && relayJob.phase === 'calling') relayFail('call cancelled (Cancel call)');
     sendJson(res, 200, { ok: true, mode: 'idle' });
   },
 
@@ -5025,7 +5036,7 @@ const routes = {
     if (stopping && stopping.deliveryId === id) return sendJson(res, 200, { ok: true, mode: closingMode() });
     if (state.session === 'disconnecting') return sendJson(res, 409, { error: 'The link is already closing: use Force disconnect' });
     afterFileCancel('Stop');
-    if (linkEnd) linkEnd.stop = true; // a file of ours cut off: "Cancelled" (linkEndClassify)
+    if (linkEnd) linkEnd.stop = linkEnd.stop || 'Stop'; // a file of ours cut off: "Cancelled" (linkEndClassify)
     gentleStop({ by: 'file-stop', deliveryId: id, path: 'file-stop' });
     sendJson(res, 200, { ok: true, mode: closingMode() });
   },
@@ -5059,7 +5070,7 @@ const routes = {
       return sendJson(res, 200, { ok: true, via: 'link' });
     }
     if (state.session !== 'idle') {
-      return sendJson(res, 409, { error: `Link is ${state.session}. Wait for it to finish, or press Stop.` });
+      return sendJson(res, 409, { error: linkBusyText() });
     }
     const caps = modemCaps();
     if (!kissUsable() && !caps.cqframe) return sendJson(res, 409, { error: noKissText() });
@@ -5143,7 +5154,7 @@ const routes = {
     // No link: unconnected AX.25 UI broadcast to ALL through the KISS port.
     if (!linkReady()) {
       if (state.vara === 'online' && state.session !== 'idle') {
-        return sendJson(res, 409, { error: `Link is ${state.session}. Wait for it to finish, or press Stop.` });
+        return sendJson(res, 409, { error: linkBusyText() });
       }
       if (!kissUsable()) return sendJson(res, 409, { error: noKissText() });
       if (!kissReady()) {
