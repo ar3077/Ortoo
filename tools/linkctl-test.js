@@ -659,7 +659,7 @@ async function run() {
       const offAt = Date.now();
       await waitFor(() => f.abort, LT.AFTER_TX + 3000, 'ABORT').catch(() => null);
       check(f.abort && !f.abort.ptt && f.abort.at - offAt >= LT.AFTER_TX - 100 && f.abort.at - offAt <= LT.AFTER_TX + 400,
-        `ABORT ${f.abort ? `${f.abort.at - offAt} ms after our PTT OFF` : 'never'} (wanted ${LT.AFTER_TX}: no SN came)`);
+        `ABORT ${f.abort ? `${f.abort.at - offAt} ms after our PTT OFF` : 'never'} (wanted ${LT.AFTER_TX}: the peer heard, no answer to our burst)`);
     } finally { await fakeDone(f); }
   });
 
@@ -710,6 +710,7 @@ async function run() {
     const f = await fakeStation();
     await fakeLink(f);
     try {
+      await sleep(LT.SN); // no SN of an earlier scenario within LT.SN: the peer unheard on purpose
       f.answerDisconnect = false;
       await disconnect(FX);
       await sleep(200);
@@ -732,6 +733,7 @@ async function run() {
     const f = await fakeStation();
     await fakeLink(f);
     try {
+      await sleep(LT.SN); // no SN of an earlier scenario within LT.SN: the peer unheard on purpose
       f.answerDisconnect = false;
       await disconnect(FX);
       await sleep(200);

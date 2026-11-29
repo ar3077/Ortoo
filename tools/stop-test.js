@@ -66,6 +66,7 @@
 //   no-reply-burst-in-busy  the peer not heard, its BUSY at the timeout; an SN in that wait,
 //                     our burst in it, BUSY OFF just after our PTT OFF: ABORT only
 //                     STOP_AFTER_OWN_TX_MS after PTT OFF
+//   no-reply-dead-busy  ... the same with the peer never heard: ABORT just after BUSY OFF
 //   no-reply-dead-ptt our modem retrying into a dead link (T5b), no SN ever, our PTT on at
 //                     the timeout: ABORT at that burst's PTT OFF
 //   no-reply-dead-gap ... the timeout 300 ms after a PTT OFF: ABORT at the timeout
@@ -1163,7 +1164,31 @@ async function run() {
       f.busyOff();
       await waitFor(() => f.abort, FB_AFTER_TX_MS + 3000, 'ABORT').catch(() => null);
       check(f.abort && !f.abort.ptt && f.abort.at - offAt >= FB_AFTER_TX_MS - 100 && f.abort.at - offAt <= FB_AFTER_TX_MS + 400,
-        `ABORT ${f.abort ? `${f.abort.at - offAt} ms after our PTT OFF (BUSY OFF 20 ms after it)` : 'never'} (wanted ${FB_AFTER_TX_MS}: no SN came)`);
+        `ABORT ${f.abort ? `${f.abort.at - offAt} ms after our PTT OFF (BUSY OFF 20 ms after it)` : 'never'} (wanted ${FB_AFTER_TX_MS}: the peer heard, no answer to our burst)`);
+      await waitFor(() => idle(st), 5000, `${st.call} idle`).catch(() => null);
+      const line = fbEnd(st, f, s0);
+      check(line.length === 1 && line[0].text === 'Link aborted (no reply to disconnect)', `log: ${fmtLines(line)}`);
+    } finally { await fakeDone(st, f); }
+  });
+
+  await scenario('no-reply-dead-busy', 'no reply, the peer never heard, its BUSY on at the timeout; our burst during it, BUSY OFF 20 ms after our PTT OFF: ABORT just after BUSY OFF', async () => {
+    const st = FB;
+    const f = await fakeStation(st);
+    try {
+      const s0 = await fbStop(st, f);
+      await sleepUntil(s0 + FB_MAX_MS - 500);
+      f.busyOn(); // someone else's signal over the timeout: the BUSY wait
+      await sleepUntil(s0 + FB_MAX_MS + 400);
+      check(!f.abort, `no ABORT while BUSY (${f.abort ? secs(f.abort.at - s0) : 'none'})`);
+      f.pttOn(); // our burst while that BUSY lasts
+      await sleep(500);
+      f.pttOff();
+      await sleep(20);
+      const busyOffAt = Date.now();
+      f.busyOff();
+      await waitFor(() => f.abort, FB_AFTER_TX_MS + 3000, 'ABORT').catch(() => null);
+      check(f.abort && !f.abort.ptt && f.abort.at >= busyOffAt && f.abort.at - busyOffAt <= 150,
+        `ABORT ${f.abort ? `${f.abort.at - busyOffAt} ms after BUSY OFF` : 'never'} (wanted just after it: the peer not heard, no STOP_AFTER_OWN_TX_MS wait)`);
       await waitFor(() => idle(st), 5000, `${st.call} idle`).catch(() => null);
       const line = fbEnd(st, f, s0);
       check(line.length === 1 && line[0].text === 'Link aborted (no reply to disconnect)', `log: ${fmtLines(line)}`);
@@ -1263,7 +1288,7 @@ async function run() {
       await sleepUntil(s0 + FB_MAX_MS - 500);
       f.busyOn(); // the peer's BUSY over the timeout: the fallback's BUSY wait (to FB_MAX_MS + BUSY_MS)
       await sleepUntil(s0 + FB_MAX_MS + 600);
-      f.pttOn(); // our burst in it: the fallback won't ABORT within FB_AFTER_TX_MS of its end
+      f.pttOn(); // our burst in it: the peer's BUSY still holds the ABORT
       await sleepUntil(s0 + FB_MAX_MS + 1200);
       f.pttOff();
       await sleep(100);
