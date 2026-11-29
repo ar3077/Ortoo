@@ -564,6 +564,7 @@ function scheduleReconnect() {
 
 function teardownVara() {
   clearStop('modem connection closed'); // no late ABORT into the next connection
+  snSeenOnConn = false; // the next connection must show its SN lines again (peerQuiet)
   if (drain) finishDrain('VARA link closed'); // no waiting: the data socket is going away
   if (endCall() && relayJob && relayJob.phase === 'calling') relayFail('the modem connection was lost');
   endSnrSession(snrSess && snrSess.peer, { later: true }); // link lost: after the problem line
@@ -922,6 +923,7 @@ function handleVaraLine(line) {
     case 'SN':
       stopOnSn(); // first: the ACK slot is short
       stopLastSnAt = Date.now();
+      if (!snSeenOnConn) { snSeenOnConn = true; debug('S/N: first SN line on this modem connection: a Stop can skip its wait after our PTT OFF once the peer is quiet'); }
       linkEndSn();
       onSessionSn(rest[0]);
       break;
@@ -2873,8 +2875,8 @@ function abortCall() {
 //       our PTT on: nothing yet; at our PTT OFF as just below
 //       our PTT OFF under STOP_AFTER_OWN_TX_MS ago: ABORT on the peer's next SN,
 //         or once clear and PTT off if none comes by STOP_AFTER_OWN_TX_MS after it;
-//         but the peer not heard for STOP_SN_WAIT_MS (peerQuiet): no such wait,
-//         ABORT at our PTT OFF once clear (T5 / T5b, 29 Nov)
+//         but the peer not heard for STOP_SN_WAIT_MS on a modem that sends SN lines
+//         (peerQuiet): no such wait, ABORT at our PTT OFF once clear (T5 / T5b, 29 Nov)
 //       the peer heard (an SN within STOP_SN_WAIT_MS) and our BUFFER lower than
 //         at the last look: wait STOP_DISCONNECT_EXTEND_MS more, up to
 //         STOP_DISCONNECT_CAP_MS from Stop
@@ -2926,7 +2928,12 @@ let stopLastSnAt = 0; // the last SN line (the peer heard)
 // Accepted risk: on a one-way link (the peer hears us, we don't hear it) our ABORT can
 // land on the peer's ACK; VardeFM 0.3.2-ortoo.5's repeated Disc covers that (older
 // builds send one Disc: not covered there).
-const peerQuiet = () => !stopLastSnAt || Date.now() - stopLastSnAt >= STOP_SN_WAIT_MS;
+// Only on a modem that sends session SN lines at all (the ortoo fork's; stock VardeFM
+// sends none, and its ABORT has the single Disc): snSeenOnConn, set by the first SN line
+// on this modem connection, cleared when it drops (teardownVara). Never set -> "not
+// heard" means nothing: the guard as before (the 11-24 T2 protection).
+let snSeenOnConn = false;
+const peerQuiet = () => snSeenOnConn && Date.now() - stopLastSnAt >= STOP_SN_WAIT_MS;
 const peerUnheard = () => (stopLastSnAt ? `the peer not heard for ${Date.now() - stopLastSnAt} ms` : 'the peer never heard');
 
 // Something still to go over the air, or coming in: DISCONNECT would send
