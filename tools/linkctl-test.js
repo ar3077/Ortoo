@@ -15,7 +15,10 @@
 //                     POST /api/file/stop {id} during our data burst: today's gap path,
 //                     ABORT in the ACK slot, closing.mode 'gap' with that id, no
 //                     DISCONNECT, the row "Cancelled" (parked)
-//   file-stop-rx      the peer's file: the same, from our ACK
+//   file-stop-rx      the peer's file: the same, from our ACK; the row "Stopped by
+//                     you" (warn), not "Incomplete, discarded" (Q10)
+//   rx-stopped-by     the peer's file cut by Force disconnect: "Stopped by you";
+//                     by /api/abort (as before): "Incomplete, discarded"
 //   file-stop-late    a file already sent (awaiting its ACK), or an id not in flight:
 //                     409, nothing sent, the link stays up
 //   cancel-call       POST /api/call/cancel while calling: ABORT at once, "Call to K1PER
@@ -46,7 +49,8 @@
 //   file-stop-relay   W6ABC relaying N3LO's file to K6DEF: its row's Stop: ABORT (no
 //                     DISCONNECT), the item back in W6ABC's queue
 // VARA FM (fake):
-//   vara-actions      each new action sends what today's matching one sent at 7f47821:
+//   vara-actions      the received file's Stop: its row "Stopped by you" (7f47821:
+//                     "Incomplete, discarded"); each new action sends what today's matching one sent at 7f47821:
 //                     cancel call = Stop while calling, file stop and force = Stop on a
 //                     live link, Disconnect (also twice) = the dialog's Disconnect;
 //                     command / data bytes and log lines identical; after
@@ -276,7 +280,7 @@ const ackFor = (name, data) => `\x01ACK ${zlib.crc32(data).toString(16).padStart
 
 async function run() {
   const fakeNames = ['file-stop-tx', 'file-stop-rx', 'file-stop-late', 'cancel-call', 'disconnect-idle', 'disconnect-waits', 'disconnect-ack-cap',
-    'disconnect-no-reply', 'disconnect-text', 'force-second-press', 'force-guard-ptt', 'force-guard-busy', 'force-in-gap', 'drain-nothing', 'abort-compat'];
+    'disconnect-no-reply', 'disconnect-text', 'force-second-press', 'force-guard-ptt', 'force-guard-busy', 'force-in-gap', 'drain-nothing', 'abort-compat', 'rx-stopped-by'];
 
   await scenario('file-stop-tx', 'our file going: state.transfers has its row; its Stop takes today\'s gap path (ABORT in the ACK slot)', async () => {
     const f = await fakeStation();
@@ -333,7 +337,32 @@ async function run() {
       check(!discsSince(f, s0), 'no DISCONNECT');
       await waitFor(() => idle(FX), 5000, 'idle');
       check(modesSince(FX, s0)[0] === 'gap', `closing modes: ${modesSince(FX, s0).join(' -> ')}`);
+      // The row settles at the drain's end (finishDrain, <= DRAIN_MAX_MS after DISCONNECTED).
+      await waitFor(() => row && (FX.rows.get(row.id) || {}).status !== 'receiving', 4000, 'the row settled').catch(() => null);
+      const after = row && FX.rows.get(row.id);
+      check(after && after.status === 'stoppedbyyou' && after.text === 'Stopped by you' && after.tone === 'warn',
+        `row: ${after && `${after.status} "${after.text}" (${after.tone})`} (wanted "Stopped by you", warn)`);
     } finally { await fakeDone(f); await script; }
+  });
+
+  await scenario('rx-stopped-by', 'the peer\'s file cut: Force disconnect -> "Stopped by you"; /api/abort (as before) -> "Incomplete, discarded"', async () => {
+    for (const [how, want] of [['force', ['stoppedbyyou', 'Stopped by you', 'warn']], ['abort', ['incomplete', '✗ Incomplete, discarded', 'fail']]]) {
+      const f = await fakeStation();
+      await fakeLink(f);
+      const script = f.rxScript(frameChunks(`rx-${how}-by.bin`, 40000, 1500, how === 'force' ? 41 : 43));
+      try {
+        await waitFor(() => (FX.state.transfers || []).some((t) => t.direction === 'rx'), 15000, 'receiving');
+        await sleep(300);
+        const id = FX.state.transfers.find((t) => t.direction === 'rx').deliveryId;
+        const s = how === 'force' ? await force(FX) : await legacyStop(FX);
+        check(s.status === 200, `${how === 'force' ? 'Force disconnect' : '/api/abort'}: ${res(s)}`);
+        await waitFor(() => idle(FX), 10000, 'idle');
+        await waitFor(() => (FX.rows.get(id) || {}).status !== 'receiving', 4000, 'the row settled').catch(() => null);
+        const row = FX.rows.get(id);
+        check(row && row.status === want[0] && row.text === want[1] && row.tone === want[2],
+          `${how}: row ${row && `${row.status} "${row.text}" (${row.tone})`} (wanted "${want[1]}", ${want[2]})`);
+      } finally { await fakeDone(f); await script; }
+    }
   });
 
   await scenario('file-stop-late', 'a file already sent, or an id not in flight: 409, nothing sent, the link stays up', async () => {
@@ -760,10 +789,13 @@ async function run() {
       f.sendData(Buffer.concat([Buffer.from('5000#', 'latin1'), noise(1200, 5)]));
       await waitFor(() => st.state.transfer && st.state.transfer.direction === 'rx', 3000, 'receiving').catch(() => null);
       await sleep(200);
+      const rxRowId = idOf('rx') || ([...st.rows.values()].filter((x) => x.dir === 'rx').pop() || {}).id;
       await step(now ? '/api/file/stop' : '/api/abort', now ? { id: idOf('rx') } : {});
       await settleIdle();
       await sleep(500);
+      const rxRow = st.rows.get(rxRowId) || {};
       const rec = {
+        rxRow: `${rxRow.status} "${rxRow.text}" (${rxRow.tone})`,
         cmd: f.lines.map((x) => x.l),
         data: Buffer.concat(f.data).toString('hex'),
         log: st.logs.filter((l) => l.kind !== 'sys' || !/KISS/.test(l.text)).map((l) => `${l.kind}${l.tone ? `/${l.tone}` : ''}: ${l.text}`),
@@ -782,6 +814,8 @@ async function run() {
         const same = JSON.stringify(a[k]) === JSON.stringify(b[k]);
         check(same, `${k}: ${same ? `identical (${Array.isArray(a[k]) ? `${a[k].length} entries` : `${a[k].length} chars`})` : `differ\n      before: ${JSON.stringify(a[k])}\n      now:    ${JSON.stringify(b[k])}`}`);
       }
+      check(a.rxRow === 'incomplete "✗ Incomplete, discarded" (fail)' && b.rxRow === 'stoppedbyyou "Stopped by you" (warn)',
+        `the received file's row after its Stop: before ${a.rxRow}, now ${b.rxRow}`);
       check(b.timedOut && b.timedOut.mode === 'disconnect' && b.timedOut.timedOut === true,
         `Disconnect unanswered ${secs(VMAX + 600)}: closing ${JSON.stringify(b.timedOut)} (only the label; nothing sent)`);
     } finally { f.stop(); }

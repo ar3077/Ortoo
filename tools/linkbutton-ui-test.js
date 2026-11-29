@@ -20,7 +20,16 @@
 //   status      the status bar per closing mode
 //   narrow      at 900 px, every label: one row, the button the same width, the
 //               buttons after it in the same place, the label not cut off
-//   stop-kept   #m-stop still there and enabled while linked (stage 3 replaces it)
+//   file-stop-where  stage 3: fileStop(state, row) and a "Stop" on each Deliveries
+//               row whose id is in state.transfers (ours, the peer's, relayed) and
+//               by the #transfer line; none for awaiting-ACK, queued, parked, done,
+//               VARA FM "sent", nor while the link closes some other way or drains;
+//               titles per section 4 (VardeFM: Cancelled / Retry now)
+//   file-stop-after  a row's or the line's Stop -> POST /api/file/stop {id}, then
+//               "Stopping…" disabled (one request); the main bar Force disconnect
+//               in the gap; gone once the file is no longer in flight
+//   two-files   both rows' Stop; each title names the other file, cut too
+//   no-main-stop  #m-stop gone; Help has no Stop entry, says how files are stopped
 //   colours     Cancel call / Disconnect / Disconnecting...: the file-transfer
 //               bar's orange (var(--warn), as #transfer); Force disconnect: the
 //               error red (var(--tx), as .error); Connect as a plain menu-bar
@@ -161,6 +170,41 @@ const COLOUR_HELPERS = `(() => {
     const cs = getComputedStyle(b); const o = { color: cs.color, bg: cs.backgroundColor, weight: cs.fontWeight, border: cs.borderColor }; b.remove(); return o; };
   window.__look = () => { const b = document.getElementById('m-connect'); const sp = b.querySelector('span.on') || b; const cs = getComputedStyle(b);
     return { label: b.innerText.trim(), color: getComputedStyle(sp).color, btnColor: cs.color, bg: cs.backgroundColor, effBg: __bgOf(b), weight: cs.fontWeight, border: cs.borderColor, disabled: b.disabled }; };
+  return true;
+})()`;
+
+// Stage 3: Deliveries rows (T-*) and the cases for a file's own Stop.
+const TEST_ROWS = [
+  { id: 'T-tx', ts: 9e12 + 9, dir: 'tx', peer: 'W6ABC', name: 'a.bin', size: 1000, status: 'sending', text: 'Sending…', tone: 'pending' },
+  { id: 'T-rx', ts: 9e12 + 8, dir: 'rx', peer: 'W6ABC', name: 'b.bin', size: 2000, status: 'receiving', text: 'Receiving…', tone: 'pending' },
+  { id: 'T-relay', ts: 9e12 + 7, dir: 'relay', peer: 'N3LO', to: 'K6DEF', hop: 'W6ABC', name: 'c.bin', size: 3000, status: 'rsending', text: 'Relaying…', tone: 'pending' },
+  { id: 'T-await', ts: 9e12 + 6, dir: 'tx', peer: 'W6ABC', name: 'd.bin', size: 10, status: 'awaiting', text: 'Sent, awaiting confirmation…', tone: 'pending' },
+  { id: 'T-queued', ts: 9e12 + 5, dir: 'tx', peer: 'K6DEF', hop: 'K6DEF', to: 'K6DEF', name: 'e.bin', size: 10, status: 'queued', text: 'Queued', tone: 'pending' },
+  { id: 'T-parked', ts: 9e12 + 4, dir: 'tx', peer: 'W6ABC', hop: 'W6ABC', name: 'f.bin', size: 10, status: 'cancelled', parked: true, text: '✗ Cancelled', tone: 'fail' },
+  { id: 'T-done', ts: 9e12 + 3, dir: 'tx', peer: 'W6ABC', name: 'g.bin', size: 10, status: 'delivered', text: '✓ Delivered', tone: 'ok' },
+  { id: 'T-sent', ts: 9e12 + 2, dir: 'tx', peer: 'W6ABC', name: 'h.bin', size: 10, status: 'sent', text: 'Sent', tone: 'pending' },
+  { id: 'T-saved', ts: 9e12 + 1, dir: 'rx', peer: 'W6ABC', name: 'i.bin', size: 10, status: 'saved', text: '✓ Saved, confirmation sent', tone: 'ok' },
+];
+const TX_T = { deliveryId: 'T-tx', direction: 'tx', name: 'a.bin', size: 1000, done: 100 };
+const RX_T = { deliveryId: 'T-rx', direction: 'rx', name: 'b.bin', size: 2000, done: 300 };
+const RELAY_T = { deliveryId: 'T-relay', direction: 'tx', name: 'c.bin', size: 3000, done: 0 };
+const linked = (t, extra = {}) => ({ session: 'connected', peer: 'W6ABC', closing: null, transfer: t, transfers: t ? [t] : [], ...extra });
+const WHERE = [
+  { name: 'our file going', patch: linked(TX_T), stop: ['T-tx'], title: /^Stop sending a\.bin\. This ends the link to W6ABC/, varde: /Cancelled.*Retry now/ },
+  { name: 'the peer\'s file coming in', patch: linked(RX_T), stop: ['T-rx'], title: /^Stop receiving b\.bin\. This ends the link to W6ABC\.$/ },
+  { name: 'a file relayed', patch: linked(RELAY_T), stop: ['T-relay'], title: /^Stop relaying c\.bin now\. This ends the link.*tried again later/ },
+  { name: 'linked, nothing in flight (awaiting ACK, queued, parked, done, sent)', patch: linked(null), stop: [] },
+  { name: 'the queue disconnecting, our file still going', patch: linked(TX_T, { session: 'disconnecting', closing: cl('disconnect', { by: 'queue' }) }), stop: [] },
+  { name: 'the drain', patch: linked(RX_T, { session: 'disconnecting', closing: cl('drain', { by: 'peer' }) }), stop: [] },
+];
+const FILE_HELPERS = `(() => {
+  window.__rows = (list) => {
+    for (const id of [...deliveries.keys()]) if (id.startsWith('T-')) { deliveries.delete(id); const li = dlBody.querySelector('li[data-id="' + id + '"]'); if (li) li.remove(); }
+    for (const d of list) { deliveries.set(d.id, d); renderDelivery(d); }
+  };
+  const info = (b) => (b ? { text: b.textContent.trim(), disabled: b.disabled, title: b.title } : null);
+  window.__stopOf = (id) => { const li = dlBody.querySelector('li[data-id="' + id + '"]'); return info(li && li.querySelector('button.dl-stop')); };
+  window.__lineStop = () => { const b = document.getElementById('transfer-stop'); return b && !b.hidden && !document.getElementById('transfer').hidden ? info(b) : null; };
   return true;
 })()`;
 
@@ -360,9 +404,77 @@ let edge; let fv; let fa;
         await send('Emulation.setDeviceMetricsOverride', { width: 1100, height: 760, deviceScaleFactor: 1, mobile: false });
       });
 
-      await scenario(`stop-kept-${m === 'VardeFM' ? 'varde' : 'vara'}`, `${m}: #m-stop still there (stage 3 replaces it)`, async () => {
-        const r = await evalIn(`(() => { __set(${JSON.stringify(ROWS[4].patch)}); const s = document.getElementById('m-stop'); return s ? { text: s.textContent.trim(), disabled: s.disabled } : null; })()`);
-        check(r && r.text === 'Stop' && !r.disabled, `#m-stop while linked: ${JSON.stringify(r)}`);
+      const tag = m === 'VardeFM' ? 'varde' : 'vara';
+      await evalIn(FILE_HELPERS);
+      await evalIn(`__rows(${JSON.stringify(TEST_ROWS)})`);
+
+      await scenario(`file-stop-where-${tag}`, `${m}: a Stop only on rows in state.transfers, and by the progress line`, async () => {
+        const has = await evalIn("typeof fileStop === 'function'");
+        check(has, 'fileStop is a function');
+        for (const c of WHERE) {
+          const r = await evalIn(`(() => { __set(${JSON.stringify(c.patch)}); return { rows: Object.fromEntries(${JSON.stringify(TEST_ROWS.map((x) => x.id))}.map((id) => [id, __stopOf(id)])),
+            line: __lineStop(), pure: typeof fileStop === 'function' ? Object.fromEntries(${JSON.stringify(TEST_ROWS.map((x) => x.id))}.map((id) => [id, fileStop(state, deliveries.get(id))])) : null }; })()`);
+          const shown = Object.entries(r.rows).filter(([, b]) => b).map(([id]) => id);
+          check(JSON.stringify(shown) === JSON.stringify(c.stop) && Object.values(r.rows).every((b) => !b || (b.text === 'Stop' && !b.disabled)),
+            `${c.name}: Stop on ${shown.join(', ') || 'no row'} (wanted ${c.stop.join(', ') || 'none'})`);
+          check(c.stop.length ? r.line && r.line.text === 'Stop' && !r.line.disabled && r.line.title === r.rows[c.stop[0]].title : !r.line,
+            `${c.name}: progress line ${r.line ? `"${r.line.text}" "${r.line.title}"` : 'no Stop'}`);
+          const pureShown = r.pure ? Object.entries(r.pure).filter(([, v]) => v).map(([id]) => id) : null;
+          check(r.pure && JSON.stringify(pureShown) === JSON.stringify(c.stop) && pureShown.every((id) => r.pure[id].label === 'Stop' && r.pure[id].disabled === false && r.pure[id].title === r.rows[id].title),
+            `${c.name}: fileStop() ${pureShown ? `non-null for ${pureShown.join(', ') || 'none'}` : 'missing'}`);
+          if (c.title) {
+            const t = c.stop.length && r.rows[c.stop[0]] ? r.rows[c.stop[0]].title : '';
+            const okTitle = c.title.test(t) && (m === 'VardeFM' ? !c.varde || c.varde.test(t) : !c.varde || !c.varde.test(t));
+            check(okTitle, `${c.name}: title "${t}"`);
+          }
+        }
+      });
+
+      await scenario(`file-stop-after-${tag}`, `${m}: Stop -> POST /api/file/stop {id}; then "Stopping…", disabled; main bar Force disconnect`, async () => {
+        const one = (patch, sel) => evalIn(`(() => {
+          __reqs.length = 0;
+          __set(${JSON.stringify(patch)});
+          const b = ${sel};
+          if (!b) return { missing: true };
+          b.click(); b.click();
+          return new Promise((ok) => setTimeout(() => ok({ reqs: __reqs.map((q) => [q.url, q.body]) }), 150));
+        })()`);
+        const a = await one(WHERE[0].patch, "document.querySelector('li[data-id=\"T-tx\"] button.dl-stop')");
+        check(!a.missing && JSON.stringify(a.reqs) === JSON.stringify([['/api/file/stop', { id: 'T-tx' }]]), `row Stop clicked twice: ${JSON.stringify(a)}`);
+        let r = await evalIn('({ row: __stopOf("T-tx"), line: __lineStop() })');
+        check(r.row && /^Stopping(…|\.\.\.)$/.test(r.row.text) && r.row.disabled && r.line && /^Stopping/.test(r.line.text) && r.line.disabled,
+          `right after: row ${JSON.stringify(r.row)}, line ${JSON.stringify(r.line)}`);
+        const gap = { ...WHERE[0].patch, session: 'disconnecting', closing: cl('gap', { by: 'file-stop', deliveryId: 'T-tx' }) };
+        r = await evalIn(`(() => { __set(${JSON.stringify(gap)}); return { row: __stopOf('T-tx'), line: __lineStop(), main: __read().label }; })()`);
+        check(r.row && /^Stopping/.test(r.row.text) && r.row.disabled && r.line && r.line.disabled && r.main === 'Force disconnect',
+          `in the gap: row ${JSON.stringify(r.row)}, line ${JSON.stringify(r.line)}, main bar "${r.main}"`);
+        r = await evalIn(`(() => { __set(${JSON.stringify({ session: 'idle', peer: null, closing: null, transfer: null, transfers: [] })}); return { row: __stopOf('T-tx'), line: __lineStop() }; })()`);
+        check(!r.row && !r.line, `idle again: row ${JSON.stringify(r.row)}, line ${JSON.stringify(r.line)}`);
+        const b = await one(WHERE[1].patch, "(() => { const x = document.getElementById('transfer-stop'); return x && !x.hidden ? x : null; })()");
+        check(!b.missing && JSON.stringify(b.reqs) === JSON.stringify([['/api/file/stop', { id: 'T-rx' }]]), `progress line's Stop clicked twice: ${JSON.stringify(b)}`);
+        r = await evalIn('({ row: __stopOf("T-rx"), line: __lineStop() })');
+        check(r.row && /^Stopping/.test(r.row.text) && r.row.disabled && r.line && r.line.disabled, `after the line's Stop: row ${JSON.stringify(r.row)}, line ${JSON.stringify(r.line)}`);
+        await evalIn(`__set(${JSON.stringify({ session: 'idle', peer: null, closing: null, transfer: null, transfers: [] })})`);
+      });
+
+      await scenario(`two-files-${tag}`, `${m}: two files in flight: both rows' Stop, each title names the other`, async () => {
+        const patch = { session: 'connected', peer: 'W6ABC', closing: null, transfer: TX_T, transfers: [TX_T, RX_T] };
+        const r = await evalIn(`(() => { __set(${JSON.stringify(patch)}); return { tx: __stopOf('T-tx'), rx: __stopOf('T-rx') }; })()`);
+        check(r.tx && !r.tx.disabled && /^Stop sending a\.bin\./.test(r.tx.title) && /b\.bin \(coming in\) is cut too/.test(r.tx.title), `a.bin's Stop: ${JSON.stringify(r.tx)}`);
+        check(r.rx && !r.rx.disabled && /^Stop receiving b\.bin\./.test(r.rx.title) && /a\.bin \(going out\) is cut too/.test(r.rx.title), `b.bin's Stop: ${JSON.stringify(r.rx)}`);
+        await evalIn(`__set(${JSON.stringify({ session: 'idle', peer: null, closing: null, transfer: null, transfers: [] })})`);
+      });
+
+      await scenario(`no-main-stop-${tag}`, `${m}: no Stop on the main bar; Help has no Stop entry`, async () => {
+        const r = await evalIn(`(() => {
+          const dts = [...document.querySelectorAll('#dlg-help dt, dialog dt')].map((x) => x.textContent.trim());
+          const dds = [...document.querySelectorAll('dialog dd')].map((x) => x.textContent);
+          return { stop: !!document.getElementById('m-stop'), bar: [...document.querySelectorAll('.menubar > button')].map((x) => x.innerText.trim()),
+            dts, files: dds.some((t) => /Stop button/.test(t) && /ends the link/.test(t)), connect: dds.find((t) => /Cancel call/.test(t) && /Force disconnect/.test(t)) || '' };
+        })()`);
+        check(!r.stop && !r.bar.includes('Stop'), `#m-stop ${r.stop ? 'still there' : 'gone'}; main bar: ${r.bar.join(' | ')}`);
+        check(r.dts.length > 0 && !r.dts.includes('Stop'), `Help entries: ${r.dts.join(', ')}`);
+        check(r.files && !!r.connect, `Help explains a file's Stop: ${r.files}; Connect entry: "${r.connect.slice(0, 80)}"`);
       });
 
       await evalIn('window.fetch = window.__realFetch; delete window.__realFetch; true');
