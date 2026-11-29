@@ -2872,7 +2872,9 @@ function abortCall() {
 //     fallback (stopFallback), never a second DISCONNECT:
 //       our PTT on: nothing yet; at our PTT OFF as just below
 //       our PTT OFF under STOP_AFTER_OWN_TX_MS ago: ABORT on the peer's next SN,
-//         or once clear and PTT off if none comes by STOP_AFTER_OWN_TX_MS after it
+//         or once clear and PTT off if none comes by STOP_AFTER_OWN_TX_MS after it;
+//         but the peer not heard for STOP_SN_WAIT_MS (peerQuiet): no such wait,
+//         ABORT at our PTT OFF once clear (T5 / T5b, 29 Nov)
 //       the peer heard (an SN within STOP_SN_WAIT_MS) and our BUFFER lower than
 //         at the last look: wait STOP_DISCONNECT_EXTEND_MS more, up to
 //         STOP_DISCONNECT_CAP_MS from Stop
@@ -2907,7 +2909,8 @@ const STOP_DISCONNECT_CAP_MS = envMs('ORTOO_STOP_DISCONNECT_CAP_MS', 30000);
 // fallback: the DISCONNECT went unanswered (stopFallback); lastBuffer: BUFFER at its last look.
 // by: who started it ('stop' | 'file-stop' | 'operator'); deliveryId: the file a file's
 // Stop was for; guard: Force disconnect, which ABORTs by the fallback's rules (never
-// during our PTT, nor within STOP_AFTER_OWN_TX_MS of its PTT OFF); noCap: the
+// during our PTT, nor within STOP_AFTER_OWN_TX_MS of its PTT OFF unless the peer has
+// not been heard for STOP_SN_WAIT_MS); noCap: the
 // operator's Disconnect, extended while our BUFFER keeps falling with no cap;
 // phase 'wait': that Disconnect waiting for files and ACKs before its DISCONNECT.
 let stopping = null; // { peer, phase: 'wait'|'disconnect'|'sn'|'ptt'|'busy', why, by, deliveryId, guard, noCap, noReply, fallback, lastBuffer, timer, startedAt }
@@ -2915,6 +2918,15 @@ let stopping = null; // { peer, phase: 'wait'|'disconnect'|'sn'|'ptt'|'busy', wh
 // 'queue' | 'afterFile'; '' once idle.
 let discBy = '';
 let stopLastSnAt = 0; // the last SN line (the peer heard)
+// The peer not heard (no SN line) for STOP_SN_WAIT_MS: the fallback and Force disconnect
+// skip their STOP_AFTER_OWN_TX_MS wait after our PTT OFF (stopFallback, stopOnPttOff,
+// stopAbort), judged at each decision from the last SN line; still never during our PTT.
+// T5 / T5b (29 Nov): our modem retrying into a dead link (the peer's radio off) keys
+// again after 1.2-1.6 s, so that 2 s of quiet never came and no ABORT went.
+// Accepted risk: on a one-way link (the peer hears us, we don't hear it) our ABORT can
+// land on the peer's ACK; VardeFM 0.3.2-ortoo.5's repeated Disc covers that.
+const peerQuiet = () => !stopLastSnAt || Date.now() - stopLastSnAt >= STOP_SN_WAIT_MS;
+const peerUnheard = () => (stopLastSnAt ? `the peer not heard for ${Date.now() - stopLastSnAt} ms` : 'the peer never heard');
 
 // Something still to go over the air, or coming in: DISCONNECT would send
 // (or wait for) it first. A file only waiting for its ACK doesn't count, nor
@@ -3095,7 +3107,8 @@ function stopFallback() {
   Object.assign(s, { noReply: true, fallback: true, why: 'no reply to disconnect' });
   if (state.ptt) { stopWaitPttOff('our PTT on'); return; }
   const sinceOff = ownBusy.pttOffAt ? now - ownBusy.pttOffAt : Infinity;
-  if (sinceOff < STOP_AFTER_OWN_TX_MS) { stopFallbackGap(STOP_AFTER_OWN_TX_MS - sinceOff, `our PTT OFF ${sinceOff} ms ago`); return; }
+  // The peer not heard for STOP_SN_WAIT_MS: no wait; "the peer not heard" below.
+  if (sinceOff < STOP_AFTER_OWN_TX_MS && !peerQuiet()) { stopFallbackGap(STOP_AFTER_OWN_TX_MS - sinceOff, `our PTT OFF ${sinceOff} ms ago`); return; }
   const sinceSn = stopLastSnAt ? now - stopLastSnAt : Infinity;
   if (sinceSn < STOP_SN_WAIT_MS) {
     const falling = state.buffer < s.lastBuffer;
@@ -3133,8 +3146,16 @@ function stopWaitPttOff(why) {
   debug(`Stop (${s.why}): ${why}; deciding at our PTT OFF`);
   syncClosing();
 }
+// Our PTT OFF: the peer not heard for STOP_SN_WAIT_MS -> ABORT now if clear; else the gap path.
 function stopOnPttOff() {
-  if (stopping && stopping.phase === 'ptt') stopFallbackGap(STOP_AFTER_OWN_TX_MS, 'just after our PTT OFF');
+  if (!stopping || stopping.phase !== 'ptt') return;
+  if (peerQuiet()) {
+    debug(`Stop (${stopping.why}; our PTT OFF, ${peerUnheard()}): ABORT once clear`);
+    stopping.phase = 'busy';
+    stopAbortWhenClear();
+    return;
+  }
+  stopFallbackGap(STOP_AFTER_OWN_TX_MS, 'just after our PTT OFF');
 }
 
 // No SN within STOP_SN_WAIT_MS: the peer has gone quiet.
@@ -3187,9 +3208,13 @@ function stopAbort(when) {
   const ruled = s.fallback || s.guard;
   if (ruled && state.ptt) { stopWaitPttOff(`clear (${when}), but our PTT on`); return; }
   // Nor just after it (a burst keyed during the gap or BUSY wait): the peer may
-  // answer it; the gap path for the rest of STOP_AFTER_OWN_TX_MS first.
+  // answer it; the gap path for the rest of STOP_AFTER_OWN_TX_MS first. Not when the
+  // peer hasn't been heard for STOP_SN_WAIT_MS (peerQuiet): no answer is coming.
   const sinceOff = ownBusy.pttOffAt ? Date.now() - ownBusy.pttOffAt : Infinity;
-  if (ruled && sinceOff < STOP_AFTER_OWN_TX_MS) { stopFallbackGap(STOP_AFTER_OWN_TX_MS - sinceOff, `clear (${when}), but our PTT OFF ${sinceOff} ms ago`); return; }
+  if (ruled && sinceOff < STOP_AFTER_OWN_TX_MS) {
+    if (!peerQuiet()) { stopFallbackGap(STOP_AFTER_OWN_TX_MS - sinceOff, `clear (${when}), but our PTT OFF ${sinceOff} ms ago`); return; }
+    debug(`Stop (${s.why}): our PTT OFF ${sinceOff} ms ago, but ${peerUnheard()}: no wait`);
+  }
   debug(`Stop (${s.why}): ABORT (${when}) ${Date.now() - s.startedAt} ms after Stop`);
   abortCall(); // clears stopping; idle
   addLog('sys', s.noReply ? 'Link aborted (no reply to disconnect)' : 'Link aborted');
@@ -3265,7 +3290,8 @@ function disconnectWaitCheck() {
 
 // Force disconnect (VardeFM, a live link): ABORT once the channel is clear, by
 // the fallback's rules (stopAbort: never during our PTT, nor within
-// STOP_AFTER_OWN_TX_MS of its PTT OFF). A file of ours cut off: "Cancelled".
+// STOP_AFTER_OWN_TX_MS of its PTT OFF while the peer is heard; the peer not heard for
+// STOP_SN_WAIT_MS: at once, or at our PTT OFF). A file of ours cut off: "Cancelled".
 // A file coming in, cut by a file's Stop or Force disconnect: its row "Stopped by
 // you" (stop-ui-proposal-v2 Q10) instead of "Incomplete, discarded". The log
 // line and the NACK stay as they were; /api/abort doesn't set it.
