@@ -66,7 +66,7 @@
 //   no-reply-burst-in-busy  the peer not heard, its BUSY at the timeout; an SN in that wait,
 //                     our burst in it, BUSY OFF just after our PTT OFF: ABORT only
 //                     STOP_AFTER_OWN_TX_MS after PTT OFF
-//   no-reply-dead-busy  ... the same with the peer never heard: ABORT just after BUSY OFF
+//   no-reply-dead-busy  ... the same with the peer not heard for STOP_SN_WAIT_MS: ABORT just after BUSY OFF
 //   no-reply-dead-ptt our modem retrying into a dead link (T5b), no SN ever, our PTT on at
 //                     the timeout: ABORT at that burst's PTT OFF
 //   no-reply-dead-gap ... the timeout 300 ms after a PTT OFF: ABORT at the timeout
@@ -74,7 +74,7 @@
 //                     STOP_AFTER_OWN_TX_MS wait holds; once unheard for STOP_SN_WAIT_MS,
 //                     ABORT at the next PTT OFF
 //   no-reply-dead-gobox  Go Box N0GBX (own BUSY, default 2000 ms): as no-reply-dead-ptt
-//   (the dead-peer tests send one SN at link-up: "not heard" needs an SN on the modem
+//   (the dead-peer tests send one SN just after Stop: "not heard" needs an SN on the modem
 //   connection first, the ortoo fork's session SN)
 //   no-sn-modem-guard  no SN ever on this modem connection (stock VardeFM): the guard as
 //                     before, our PTT on at the timeout or our burst just before it
@@ -1187,7 +1187,7 @@ async function run() {
     } finally { await fakeDone(st, f); }
   });
 
-  await scenario('no-reply-dead-busy', 'no reply, the peer never heard, its BUSY on at the timeout; our burst during it, BUSY OFF 20 ms after our PTT OFF: ABORT just after BUSY OFF', async () => {
+  await scenario('no-reply-dead-busy', 'no reply, the peer not heard for STOP_SN_WAIT_MS, its BUSY on at the timeout; our burst during it, BUSY OFF 20 ms after our PTT OFF: ABORT just after BUSY OFF', async () => {
     const st = FB;
     const f = await fakeStation(st);
     try {
@@ -1215,7 +1215,7 @@ async function run() {
   // ---- the peer not heard for STOP_SN_WAIT_MS: no STOP_AFTER_OWN_TX_MS wait ----
   // T5 / T5b (29 Nov): N3LO-7's radio off, our modem retrying its S/N report with
   // 1.2-1.6 s gaps; the old fallback never found 2 s of quiet and never ABORTed.
-  await scenario('no-reply-dead-ptt', 'no reply, the peer never heard, our modem retrying (PTT 1 s on, 0.7 s off), our PTT on at FB_MAX_MS: ABORT at that burst\'s PTT OFF', async () => {
+  await scenario('no-reply-dead-ptt', 'no reply, the peer not heard for STOP_SN_WAIT_MS, our modem retrying (PTT 1 s on, 0.7 s off), our PTT on at FB_MAX_MS: ABORT at that burst\'s PTT OFF', async () => {
     const st = FB;
     const f = await fakeStation(st);
     let rt = null;
@@ -1235,7 +1235,7 @@ async function run() {
     } finally { if (rt) await rt.stop(); await fakeDone(st, f); }
   });
 
-  await scenario('no-reply-dead-gap', 'no reply, the peer never heard, our modem retrying, FB_MAX_MS 300 ms after a PTT OFF: ABORT at the timeout', async () => {
+  await scenario('no-reply-dead-gap', 'no reply, the peer not heard for STOP_SN_WAIT_MS, our modem retrying, FB_MAX_MS 300 ms after a PTT OFF: ABORT at the timeout', async () => {
     const st = FB;
     const f = await fakeStation(st);
     let rt = null;
@@ -1280,7 +1280,7 @@ async function run() {
     } finally { if (rt) await rt.stop(); await fakeDone(st, f); }
   });
 
-  await scenario('no-reply-dead-gobox', 'Go Box (own BUSY, STOP_AFTER_OWN_TX_MS 2000): no reply, the peer never heard, our modem retrying (PTT 1 s on, 1.3 s off), our PTT on at the timeout: ABORT at that PTT OFF', async () => {
+  await scenario('no-reply-dead-gobox', 'Go Box (own BUSY, STOP_AFTER_OWN_TX_MS 2000): no reply, the peer not heard for STOP_SN_WAIT_MS, our modem retrying (PTT 1 s on, 1.3 s off), our PTT on at the timeout: ABORT at that PTT OFF', async () => {
     const st = GB;
     const f = await fakeStation(st);
     let rt = null;

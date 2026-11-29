@@ -43,8 +43,8 @@
 //                     closing 'force', ABORT at once on a clear channel
 //   force-guard-ptt   force with our PTT on, the peer heard ~1 s before its PTT OFF: no
 //                     ABORT during it, nor within STOP_AFTER_OWN_TX_MS of its PTT OFF
-//   force-dead-ptt    ... the peer never heard: ABORT at that PTT OFF
-//   force-dead-gap    force 580 ms after our PTT OFF, the peer never heard (T5b's click):
+//   force-dead-ptt    ... the peer not heard for STOP_SN_WAIT_MS: ABORT at that PTT OFF
+//   force-dead-gap    force 580 ms after our PTT OFF, the peer not heard for STOP_SN_WAIT_MS (T5b's click):
 //                     ABORT at once
 //   force-guard-heard ... the peer heard 1.6 s before: ABORT only STOP_AFTER_OWN_TX_MS
 //                     after our PTT OFF
@@ -708,7 +708,7 @@ async function run() {
 
   // The peer not heard for STOP_SN_WAIT_MS (T5b, 29 Nov: N3LO-7's radio off): no
   // STOP_AFTER_OWN_TX_MS wait after our PTT OFF; still never during our PTT.
-  await scenario('force-dead-ptt', 'force with our PTT on, the peer never heard: no ABORT during it; ABORT at its PTT OFF', async () => {
+  await scenario('force-dead-ptt', 'force with our PTT on, the peer not heard for STOP_SN_WAIT_MS: no ABORT during it; ABORT at its PTT OFF', async () => {
     const f = await fakeStation();
     await fakeLink(f);
     try {
@@ -732,7 +732,7 @@ async function run() {
     } finally { await fakeDone(f); }
   });
 
-  await scenario('force-dead-gap', 'force 580 ms after our PTT OFF, the peer never heard (T5b\'s click): ABORT at once', async () => {
+  await scenario('force-dead-gap', 'force 580 ms after our PTT OFF, the peer not heard for STOP_SN_WAIT_MS (T5b\'s click): ABORT at once', async () => {
     const f = await fakeStation();
     await fakeLink(f);
     try {

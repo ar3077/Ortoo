@@ -3115,7 +3115,8 @@ function stopFallback() {
   Object.assign(s, { noReply: true, fallback: true, why: 'no reply to disconnect' });
   if (state.ptt) { stopWaitPttOff('our PTT on'); return; }
   const sinceOff = ownBusy.pttOffAt ? now - ownBusy.pttOffAt : Infinity;
-  // The peer not heard for STOP_SN_WAIT_MS: no wait; "the peer not heard" below.
+  // The peer not heard for STOP_SN_WAIT_MS on a modem that sends SN (peerQuiet): no wait;
+  // "the peer not heard" below.
   if (sinceOff < STOP_AFTER_OWN_TX_MS && !peerQuiet()) { stopFallbackGap(STOP_AFTER_OWN_TX_MS - sinceOff, `our PTT OFF ${sinceOff} ms ago`); return; }
   const sinceSn = stopLastSnAt ? now - stopLastSnAt : Infinity;
   if (sinceSn < STOP_SN_WAIT_MS) {
@@ -3217,7 +3218,7 @@ function stopAbort(when) {
   if (ruled && state.ptt) { stopWaitPttOff(`clear (${when}), but our PTT on`); return; }
   // Nor just after it (a burst keyed during the gap or BUSY wait): the peer may
   // answer it; the gap path for the rest of STOP_AFTER_OWN_TX_MS first. Not when the
-  // peer hasn't been heard for STOP_SN_WAIT_MS (peerQuiet): no answer is coming.
+  // peer hasn't been heard for STOP_SN_WAIT_MS on a modem that sends SN (peerQuiet).
   const sinceOff = ownBusy.pttOffAt ? Date.now() - ownBusy.pttOffAt : Infinity;
   if (ruled && sinceOff < STOP_AFTER_OWN_TX_MS) {
     if (!peerQuiet()) { stopFallbackGap(STOP_AFTER_OWN_TX_MS - sinceOff, `clear (${when}), but our PTT OFF ${sinceOff} ms ago`); return; }
