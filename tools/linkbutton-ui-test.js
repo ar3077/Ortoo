@@ -21,6 +21,10 @@
 //   narrow      at 900 px, every label: one row, the button the same width, the
 //               buttons after it in the same place, the label not cut off
 //   stop-kept   #m-stop still there and enabled while linked (stage 3 replaces it)
+//   colours     Cancel call / Disconnect / Disconnecting...: the file-transfer
+//               bar's orange (var(--warn), as #transfer); Force disconnect: the
+//               error red (var(--tx), as .error); Connect as a plain menu-bar
+//               button (no green); >= 4.5:1 on its background, at rest and on hover
 
 'use strict';
 
@@ -136,6 +140,29 @@ const clickRow = (row) => evalIn(`(() => {
   document.getElementById('m-connect').click();
   return new Promise((r) => setTimeout(() => r({ reqs: __reqs.slice(), dialog: document.getElementById('dlg-connect').open }), 150));
 })()`);
+
+// Each row's colour: the variable it must use ('connect': a plain menu-bar button).
+const COLOUR = {
+  'server down': 'connect', 'modem offline': 'connect', idle: 'connect',
+  connecting: 'warn', connected: 'warn', 'wait (Disconnect waiting for a file)': 'warn', disconnect: 'warn', "disconnect, the queue's": 'warn',
+  'disconnect, timed out': 'tx', fallback: 'tx', 'gap after a file Stop': 'tx',
+  'force running': 'warn', drain: 'warn',
+};
+// In the page: parse a computed colour; WCAG contrast; a colour's own background
+// (the first ancestor with one).
+const COLOUR_HELPERS = `(() => {
+  window.__rgb = (c) => { const m = String(c).match(/[0-9.]+/g).map(Number); return { r: m[0], g: m[1], b: m[2], a: m.length > 3 ? m[3] : 1 }; };
+  const lum = ({ r, g, b }) => [r, g, b].map((v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }).reduce((a, v, i) => a + v * [0.2126, 0.7152, 0.0722][i], 0);
+  window.__contrast = (a, b) => { const [x, y] = [lum(__rgb(a)), lum(__rgb(b))].sort((p, q) => q - p); return (x + 0.05) / (y + 0.05); };
+  window.__bgOf = (el) => { for (let e = el; e; e = e.parentElement) { const c = getComputedStyle(e).backgroundColor; if (__rgb(c).a > 0) return c; } return getComputedStyle(document.body).backgroundColor; };
+  window.__varColour = (v) => { const d = document.createElement('span'); d.style.color = 'var(--' + v + ')'; document.body.append(d); const c = getComputedStyle(d).color; d.remove(); return c; };
+  // A plain menu-bar button, enabled or not: what Connect looks like.
+  window.__plain = (disabled) => { const b = document.createElement('button'); b.textContent = 'X'; b.disabled = disabled; document.querySelector('.menubar').append(b);
+    const cs = getComputedStyle(b); const o = { color: cs.color, bg: cs.backgroundColor, weight: cs.fontWeight, border: cs.borderColor }; b.remove(); return o; };
+  window.__look = () => { const b = document.getElementById('m-connect'); const sp = b.querySelector('span.on') || b; const cs = getComputedStyle(b);
+    return { label: b.innerText.trim(), color: getComputedStyle(sp).color, btnColor: cs.color, bg: cs.backgroundColor, effBg: __bgOf(b), weight: cs.fontWeight, border: cs.borderColor, disabled: b.disabled }; };
+  return true;
+})()`;
 
 // ------------------------------------------------------------- servers --
 const procs = [];
@@ -274,6 +301,37 @@ let edge; let fv; let fa;
           const r = await evalIn(`(() => { __set(${JSON.stringify(patch)}); return __read(); })()`);
           check(re.test(r.status), `${patch.closing ? patch.closing.mode + (patch.closing.timedOut ? ' (timed out)' : '') : 'linked'}: "${r.status}"`);
         }
+      });
+
+      await scenario(`colours-${m === 'VardeFM' ? 'varde' : 'vara'}`, `${m}: orange while linking / linked / disconnecting, red for Force disconnect, Connect as before; >= 4.5:1`, async () => {
+        await evalIn(COLOUR_HELPERS);
+        await send('DOM.enable');
+        await send('CSS.enable');
+        const doc = await send('DOM.getDocument', { depth: 0 });
+        const { nodeId } = await send('DOM.querySelector', { nodeId: doc.root.nodeId, selector: '#m-connect' });
+        const vars = await evalIn("({ warn: __varColour('warn'), tx: __varColour('tx'), rx: __varColour('rx') })");
+        const plain = { on: await evalIn('__plain(false)'), off: await evalIn('__plain(true)') };
+        check(vars.warn !== vars.tx && vars.warn !== vars.rx, `variables: --warn ${vars.warn}, --tx ${vars.tx}, --rx ${vars.rx}`);
+        for (const row of ROWS) {
+          const want = COLOUR[row.name];
+          for (const hover of [false, true]) {
+            await send('CSS.forcePseudoState', { nodeId, forcedPseudoClasses: hover ? ['hover'] : [] });
+            const l = await evalIn(`(() => { __set(${JSON.stringify(row.patch)}, ${row.serverUp !== false}); return __look(); })()`);
+            const tag = `${row.name}${hover ? ', hover' : ''}: "${l.label}" ${l.color} on ${l.effBg}`;
+            if (want === 'connect') {
+              const ref = plain[l.disabled ? 'off' : 'on'];
+              // Hover: compare only at rest (the probe isn't hovered); a plain button's colour either way.
+              const same = l.color === ref.color && l.btnColor === ref.color && l.weight === ref.weight && (hover || (l.bg === ref.bg && l.border === ref.border));
+              check(same && l.color !== vars.rx, `${tag}: as a plain menu-bar button (${ref.color}${hover ? '' : ` on ${ref.bg}`})`);
+            } else {
+              const c = await evalIn(`__contrast(${JSON.stringify(l.color)}, ${JSON.stringify(l.effBg)})`);
+              check(l.color === vars[want] && c >= 4.5, `${tag}: var(--${want}) ${vars[want]}, contrast ${c.toFixed(2)}:1`);
+            }
+          }
+        }
+        await send('CSS.forcePseudoState', { nodeId, forcedPseudoClasses: [] });
+        const t = await evalIn("(() => { const e = document.getElementById('transfer'); const h = e.hidden; e.hidden = false; const c = getComputedStyle(e).color; e.hidden = h; return c; })()");
+        check(t === vars.warn, `#transfer's colour is var(--warn) too: ${t}`);
       });
 
       await scenario(`narrow-${m === 'VardeFM' ? 'varde' : 'vara'}`, `${m}: at 900 px every label fits, one row, nothing after it moves`, async () => {
