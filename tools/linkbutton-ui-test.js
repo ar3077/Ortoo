@@ -431,17 +431,20 @@ let edge; let fv; let fa;
       });
 
       await scenario(`file-stop-after-${tag}`, `${m}: Stop -> POST /api/file/stop {id}; then "Stopping…", disabled; main bar Force disconnect`, async () => {
-        const one = (patch, sel) => evalIn(`(() => {
+        // Set, click twice and read the row and the line in one step (a server
+        // event in between would replace the injected state).
+        const one = (patch, sel, id) => evalIn(`(() => {
           __reqs.length = 0;
           __set(${JSON.stringify(patch)});
           const b = ${sel};
           if (!b) return { missing: true };
           b.click(); b.click();
-          return new Promise((ok) => setTimeout(() => ok({ reqs: __reqs.map((q) => [q.url, q.body]) }), 150));
+          const seen = { row: __stopOf(${JSON.stringify(id)}), line: __lineStop() };
+          return new Promise((ok) => setTimeout(() => ok({ reqs: __reqs.map((q) => [q.url, q.body]), ...seen }), 150));
         })()`);
-        const a = await one(WHERE[0].patch, "document.querySelector('li[data-id=\"T-tx\"] button.dl-stop')");
-        check(!a.missing && JSON.stringify(a.reqs) === JSON.stringify([['/api/file/stop', { id: 'T-tx' }]]), `row Stop clicked twice: ${JSON.stringify(a)}`);
-        let r = await evalIn('({ row: __stopOf("T-tx"), line: __lineStop() })');
+        const a = await one(WHERE[0].patch, "document.querySelector('li[data-id=\"T-tx\"] button.dl-stop')", 'T-tx');
+        check(!a.missing && JSON.stringify(a.reqs) === JSON.stringify([['/api/file/stop', { id: 'T-tx' }]]), `row Stop clicked twice: ${JSON.stringify(a.reqs)}`);
+        let r = a;
         check(r.row && /^Stopping(…|\.\.\.)$/.test(r.row.text) && r.row.disabled && r.line && /^Stopping/.test(r.line.text) && r.line.disabled,
           `right after: row ${JSON.stringify(r.row)}, line ${JSON.stringify(r.line)}`);
         const gap = { ...WHERE[0].patch, session: 'disconnecting', closing: cl('gap', { by: 'file-stop', deliveryId: 'T-tx' }) };
@@ -450,9 +453,9 @@ let edge; let fv; let fa;
           `in the gap: row ${JSON.stringify(r.row)}, line ${JSON.stringify(r.line)}, main bar "${r.main}"`);
         r = await evalIn(`(() => { __set(${JSON.stringify({ session: 'idle', peer: null, closing: null, transfer: null, transfers: [] })}); return { row: __stopOf('T-tx'), line: __lineStop() }; })()`);
         check(!r.row && !r.line, `idle again: row ${JSON.stringify(r.row)}, line ${JSON.stringify(r.line)}`);
-        const b = await one(WHERE[1].patch, "(() => { const x = document.getElementById('transfer-stop'); return x && !x.hidden ? x : null; })()");
-        check(!b.missing && JSON.stringify(b.reqs) === JSON.stringify([['/api/file/stop', { id: 'T-rx' }]]), `progress line's Stop clicked twice: ${JSON.stringify(b)}`);
-        r = await evalIn('({ row: __stopOf("T-rx"), line: __lineStop() })');
+        const b = await one(WHERE[1].patch, "(() => { const x = document.getElementById('transfer-stop'); return x && !x.hidden ? x : null; })()", 'T-rx');
+        check(!b.missing && JSON.stringify(b.reqs) === JSON.stringify([['/api/file/stop', { id: 'T-rx' }]]), `progress line's Stop clicked twice: ${JSON.stringify(b.reqs)}`);
+        r = b;
         check(r.row && /^Stopping/.test(r.row.text) && r.row.disabled && r.line && r.line.disabled, `after the line's Stop: row ${JSON.stringify(r.row)}, line ${JSON.stringify(r.line)}`);
         await evalIn(`__set(${JSON.stringify({ session: 'idle', peer: null, closing: null, transfer: null, transfers: [] })})`);
       });

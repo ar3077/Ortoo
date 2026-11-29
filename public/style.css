@@ -190,6 +190,8 @@ button, input { font: inherit; color: inherit; }
 }
 .dl-l2 .act button:hover { border-color: var(--scr-muted); }
 .dl-l2 .act button + button { margin-left: 4px; }
+.dl-l2 .act button.dl-stop { color: var(--scr-warn); }
+.dl-l2 .act button:disabled { cursor: default; opacity: .7; }
 .dl-empty { margin: 10px; color: var(--scr-muted); font-family: "Segoe UI", system-ui, sans-serif; }
 
 /* ------------------------------------------------------- quick view -- */
@@ -354,6 +356,10 @@ dialog input[type="color"] {
 .snr-none { color: var(--muted); }
 .statusbar .relayq { font-family: var(--mono); color: var(--warn); white-space: nowrap; }
 .statusbar .transfer { display: flex; align-items: center; gap: 6px; font-family: var(--mono); color: var(--warn); }
+/* The progress line's Stop (app.js renderFileStops): small, the line's orange. */
+.statusbar #transfer-stop { background: none; border: 1px solid var(--border); border-radius: 3px; color: var(--warn); font: inherit; padding: 0 6px; line-height: 1.3; cursor: pointer; }
+.statusbar #transfer-stop:hover:not(:disabled) { border-color: var(--warn); }
+.statusbar #transfer-stop:disabled { cursor: default; opacity: .7; }
 .statusbar .bar { width: 120px; height: 8px; background: #111214; border: 1px solid var(--border); border-radius: 4px; overflow: hidden; }
 .statusbar .bar span { display: block; height: 100%; width: 0; background: var(--warn); transition: width .3s; }
 

@@ -1625,7 +1625,7 @@ function finishDrain(why) {
     const f = rxFile;
     rxFile = null;
     addLog('sys', `File ${partialFileName(f)} incomplete: received ${f.got} of ${f.size} bytes, discarded`);
-    deliveries.update(f.deliveryId, { name: partialFileName(f), status: 'incomplete' });
+    deliveries.update(f.deliveryId, { name: partialFileName(f), status: f.stoppedByUs ? 'stoppedbyyou' : 'incomplete' });
     if (d.peer) sendFileAck('NACK', d.peer, `(${fmtBytes(f.got)} of ${fmtBytes(f.size)})`, 'INCOMPLETE');
   }
   clearTimeout(partialTimer);
@@ -2213,7 +2213,7 @@ function abortTransfers(reason, { sendNack = true, end = null } = {}) {
   if (relayJob && relayJob.phase !== 'calling' && (relayLost || relayJob.item.kind !== 'file')) relayFail(reason, { stopped: stoppedRelay });
   if (rxFile) {
     addLog('sys', `Incoming file ${rxFile.name} incomplete (${fmtBytes(rxFile.got)} of ${fmtBytes(rxFile.size)}): ${reason}. Discarded.`);
-    deliveries.update(rxFile.deliveryId, { name: partialFileName(rxFile), status: 'incomplete' });
+    deliveries.update(rxFile.deliveryId, { name: partialFileName(rxFile), status: rxFile.stoppedByUs ? 'stoppedbyyou' : 'incomplete' });
     if (sendNack && state.peer) sendFileAck('NACK', state.peer, `(${fmtBytes(rxFile.got)} of ${fmtBytes(rxFile.size)})`, 'INCOMPLETE');
     rxFile = null;
   }
@@ -3255,9 +3255,15 @@ function disconnectWaitCheck() {
 // Force disconnect (VardeFM, a live link): ABORT once the channel is clear, by
 // the fallback's rules (stopAbort: never during our PTT, nor within
 // STOP_AFTER_OWN_TX_MS of its PTT OFF). A file of ours cut off: "Cancelled".
+// A file coming in, cut by a file's Stop or Force disconnect: its row "Stopped by
+// you" (stop-ui-proposal-v2 Q10) instead of "Incomplete, discarded". The log
+// line and the NACK stay as they were; /api/abort doesn't set it.
+function rxStoppedByUs() { if (rxFile) rxFile.stoppedByUs = true; }
+
 function forceDisconnect() {
   afterFileCancel('Force disconnect');
   if (linkEnd) linkEnd.stop = true;
+  rxStoppedByUs();
   const s = stopping;
   if (s && s.guard) { debug('Force disconnect: already forcing'); return; }
   stopPressedLine('force-disconnect');
@@ -3273,7 +3279,7 @@ function forceEndpoint(res) {
   if (drain) return sendJson(res, 409, { error: 'The link is already closed' });
   if (state.session === 'connecting') return sendJson(res, 409, { error: 'Not linked yet: use Cancel call' });
   if (state.session === 'idle') return sendJson(res, 409, { error: 'Not connected' });
-  if (!gentleLink()) { legacyAbort(); return sendJson(res, 200, { ok: true }); } // VARA FM: ABORT at once, as Stop
+  if (!gentleLink()) { rxStoppedByUs(); legacyAbort(); return sendJson(res, 200, { ok: true }); } // VARA FM: ABORT at once, as Stop
   forceDisconnect();
   return sendJson(res, 200, { ok: true, mode: closingMode() || 'force' });
 }
@@ -5014,6 +5020,7 @@ const routes = {
     if (!inFlight || drain || !['connected', 'disconnecting'].includes(state.session)) {
       return sendJson(res, 409, { error: 'That file is not being sent or received now' });
     }
+    rxStoppedByUs(); // the file coming in is cut too, whichever row's Stop it was
     if (!gentleLink()) { legacyAbort(); return sendJson(res, 200, { ok: true }); }
     if (stopping && stopping.deliveryId === id) return sendJson(res, 200, { ok: true, mode: closingMode() });
     if (state.session === 'disconnecting') return sendJson(res, 409, { error: 'The link is already closing: use Force disconnect' });

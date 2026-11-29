@@ -69,6 +69,7 @@ const STATUS = {
   nacked: (e) => [`✗ ${e.reason}, NACK sent`, 'fail'],
   failed: (e) => [`✗ ${e.reason}, NACK not sent`, 'fail'],
   incomplete: () => ['✗ Incomplete, discarded', 'fail'],
+  stoppedbyyou: () => ['Stopped by you', 'warn'], // cut by our file Stop / Force disconnect (server.js rxStoppedByUs)
   savedbroadcast: () => ['Saved, broadcast ACK sent', 'ok'],
   savednokiss: () => ['Saved, ACK not sent (no KISS)', 'pending'],
   savedplain: () => ['Saved', 'ok'], // VARA FM: no ACK for non-JSON files

@@ -61,7 +61,6 @@ const ui = {
   status: $('status'),
   buffer: $('buffer'),
   mConnect: $('m-connect'),
-  mStop: $('m-stop'),
   dlgConnect: $('dlg-connect'),
   dlgSettings: $('dlg-settings'),
   dlgHelp: $('dlg-help'),
@@ -124,6 +123,60 @@ function linkButton(s, { serverUp: up = true } = {}) {
   }
   return { label: 'Disconnect', action: 'disconnect', disabled: false, title: `Close the link to ${peer} politely: anything going finishes first` };
 }
+
+// ---- A file's own Stop (stop-ui-proposal-v2 section 4) --------------------
+// For a Deliveries row (or the progress line's file) in state.transfers, while
+// the link is up: { label, disabled, title }, else null (awaiting its ACK,
+// queued, parked, done, VARA FM after "sent": none of those is in flight; nor
+// while the link closes some other way, or drains). pressed: the id whose Stop
+// this page just sent (shown "Stopping…" until the state says so).
+// A file goes to the modem whole, so stopping one always ends the link.
+function fileStop(s, d, { pressed = null } = {}) {
+  const list = s.transfers || [];
+  const t = d && list.find((x) => x.deliveryId === d.id);
+  if (!t) return null;
+  const peer = s.peer || 'the station';
+  const name = t.name || d.name;
+  const c = s.closing || null;
+  if (pressed === d.id || (c && c.deliveryId === d.id && c.mode !== 'drain')) {
+    return { label: 'Stopping…', disabled: true, title: `Stopping ${name}: the link to ${peer} is closing` };
+  }
+  if (s.session !== 'connected' || (c && c.mode !== 'wait')) return null;
+  const gentle = !!(s.modem && s.modem.caps && s.modem.caps.gentleStop);
+  let title = d.dir === 'relay' ? `Stop relaying ${name} now. This ends the link to ${peer}; it is tried again later.`
+    : t.direction === 'rx' ? `Stop receiving ${name}. This ends the link to ${peer}.`
+      : `Stop sending ${name}. This ends the link to ${peer} (the modem can't drop one file).${gentle ? ' It is marked Cancelled; Retry now sends it again.' : ''}`;
+  const other = list.find((x) => x !== t);
+  if (other) title += ` ${other.name} (${other.direction === 'rx' ? 'coming in' : 'going out'}) is cut too.`;
+  return { label: 'Stop', disabled: false, title };
+}
+let fileStopPressed = null; // the id whose Stop this page sent; cleared once it is no longer in flight
+function stopFile(id) {
+  if (!id || fileStopPressed === id) return;
+  fileStopPressed = id;
+  renderFileStops();
+  api('/api/file/stop', { id }).catch((err) => { fileStopPressed = null; renderFileStops(); toast(err.message); });
+}
+// The rows and the progress line follow the state: re-render a row when its Stop changes.
+let fileStopShown = new Map(); // id -> JSON of fileStop() last rendered
+function renderFileStops() {
+  const ids = new Set([...(state.transfers || []).map((t) => t.deliveryId), ...fileStopShown.keys()]);
+  if (fileStopPressed && !(state.transfers || []).some((t) => t.deliveryId === fileStopPressed)) fileStopPressed = null;
+  for (const id of ids) {
+    const d = id && deliveries.get(id);
+    const now = d ? JSON.stringify(fileStop(state, d, { pressed: fileStopPressed })) : 'null';
+    if ((fileStopShown.get(id) || 'null') !== now && d) renderDelivery(d);
+    if (now === 'null') fileStopShown.delete(id); else fileStopShown.set(id, now);
+  }
+  const t = state.transfer;
+  const d = t && t.deliveryId && (deliveries.get(t.deliveryId) || { id: t.deliveryId, dir: t.direction, name: t.name });
+  const fs = d ? fileStop(state, d, { pressed: fileStopPressed }) : null;
+  const b = $('transfer-stop');
+  b.hidden = !fs;
+  if (fs) Object.assign(b, { textContent: fs.label, disabled: fs.disabled, title: fs.title });
+  b.dataset.id = fs ? d.id : '';
+}
+$('transfer-stop').addEventListener('click', (e) => stopFile(e.currentTarget.dataset.id));
 
 // Every label in the same grid cell, only one visible: the button is as wide as
 // the widest, so nothing after it moves when the label changes.
@@ -323,7 +376,6 @@ function renderState() {
   $('relayq').textContent = state.relayQueue ? `Relay queue: ${state.relayQueue}` : '';
 
   applyLinkButton();
-  ui.mStop.disabled = !online || idle;
   const sending = !!(state.transfer && state.transfer.direction === 'tx');
   const needLink = connected ? '' : ' (connect to a station first)';
   const transitional = state.session === 'connecting' || state.session === 'disconnecting';
@@ -364,6 +416,7 @@ function renderState() {
     $('transfer-label').textContent = `${t.direction === 'tx' ? '↑' : '↓'} ${t.name} ${pct}%`;
     $('transfer-fill').style.width = `${pct}%`;
   }
+  renderFileStops();
 
   ui.message.disabled = !connected;
   ui.message.placeholder = connected ? `Message to ${state.peer}, then Enter` : '';
@@ -1351,8 +1404,7 @@ $('form-sendfile').addEventListener('submit', async (e) => {
   }
 });
 
-// Stop / Clear / Help
-$('m-stop').addEventListener('click', () => api('/api/abort', {}).catch((err) => toast(err.message)));
+// Clear / Help
 $('m-clear').addEventListener('click', () => api('/api/clear', {}).catch((err) => toast(err.message)));
 $('m-help').addEventListener('click', () => ui.dlgHelp.showModal());
 
@@ -1465,6 +1517,13 @@ function renderDelivery(d) {
   name.title = d.path ? `${d.name}\n${d.path}\nClick to view`
     : d.dir === 'tx' ? `${d.name}\nNo saved copy (sent before this version)` : d.name;
   const act = span('act', '');
+  const fs = fileStop(state, d, { pressed: fileStopPressed });
+  if (fs) {
+    const b = Object.assign(document.createElement('button'), { type: 'button', textContent: fs.label, className: 'dl-stop', disabled: fs.disabled, title: fs.title });
+    b.addEventListener('click', () => stopFile(d.id));
+    act.append(b);
+    fileStopShown.set(d.id, JSON.stringify(fs));
+  }
   if (d.path) {
     const b = Object.assign(document.createElement('button'), { type: 'button', textContent: 'Open folder', title: d.path });
     b.addEventListener('click', () => openFolder(d.id));

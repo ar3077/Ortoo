@@ -27,7 +27,6 @@
     <button role="menuitem" id="m-heard" title="Stations heard recently">Heard</button>
     <button role="menuitem" id="m-cq" title="Send CQ">CQ</button>
     <button role="menuitem" id="m-broadcast" title="Send a long message, split into pages">Broadcast</button>
-    <button role="menuitem" id="m-stop" title="Stop the call or close the link. On VardeFM a connected link closes politely, which can take several seconds; click Stop again to force it.">Stop</button>
     <button role="menuitem" id="m-clear" title="Clear the message display">Clear</button>
     <button role="menuitem" id="m-sendfile" title="Send a file to the connected station">Send File</button>
     <button role="menuitem" id="m-deliveries" aria-pressed="false" title="Show or hide the list of files sent and received">Deliveries</button>
@@ -64,6 +63,7 @@
     <span class="transfer" id="transfer" hidden>
       <span id="transfer-label"></span>
       <span class="bar"><span id="transfer-fill"></span></span>
+      <button type="button" id="transfer-stop" hidden>Stop</button>
     </span>
     <span class="snr" id="snr" hidden><span id="snr-rx"></span> / <span id="snr-tx"></span></span>
     <span class="relayq" id="relayq" hidden title="Store-and-forward files and receipts waiting to go out (Deliveries)"></span>
@@ -299,11 +299,11 @@
       <dl>
         <dt>Settings</dt><dd><em>Chat Setup</em> (<kbd>Ctrl+S</kbd>): your callsign and the modem's host and ports. <em>Font Size</em> and <em>Colour</em>: how the message display looks.</dd>
         <dt>Audio Level Check</dt><dd>Settings → <em>Audio Level Check...</em>: set the receive audio level for VardeFM (needs VardeFM 0.3.2-ortoo.2 or later). Ask another station to send something (a chat line, CQ or broadcast), then move the Windows recording slider until the arrow, the level of the last signal decoded, sits in the green band: -10 to -6 dBFS. Trust the arrow, not the bar: on a radio with the squelch open the bar may only be showing hiss. Turn off Microphone Boost, AGC and sound enhancements in Windows. Plug the Digirig (USB sound card) into the same USB port every time: Windows treats a different port as a new device, with its own default recording level. After any re-plug, open the Audio Level Check again.</dd>
-        <dt>Connect</dt><dd>Call a station, or disconnect the current link.</dd>
+        <dt>Connect</dt><dd>Call a station. The same button cancels the call while it's going (<em>Cancel call</em>) and closes the link while you're connected (<em>Disconnect</em>): polite, anything you typed still goes first. If the other station doesn't answer, it turns into <em>Force disconnect</em>; press it to close the link at the next clear channel.</dd>
         <dt>Heard</dt><dd>Stations heard recently, newest first, with the digipeaters they came through. Click one to fill in the Connect dialog. On VardeFM, <em>Send file…</em> in its row opens Send File with that station as <em>To</em>. On VardeFM it also shows the S/N: <em>I hear them</em> is how strong their signal was here (for a repeated frame, the station that repeated it), <em>They hear me</em> is how strong yours was there, as reported by their Ortoo during a session. The status bar shows both while connected (RX / TX: green 10 dB or more, amber 5 to 10, red below 5).</dd>
         <dt>CQ</dt><dd>With no link: transmits an unconnected CQ frame carrying your callsign, which any listening station can decode. While connected: sends <code>CQ DE &lt;your call&gt; K</code> to that station.</dd>
         <dt>Broadcast</dt><dd>Each line you type is sent as its own packet (empty lines are ignored). With no link: sent to ALL as unconnected packets through the modem's KISS port (VARA FM; VardeFM only in a build with a KISS port) (up to 77 bytes each; a longer line is split between words; no delivery confirmation). While connected: sent to that station over the data link. Broadcasts from other stations show as <em>Broadcast from &lt;call&gt;</em>.</dd>
-        <dt>Stop</dt><dd>Stop the current call, or close the current link. On VardeFM a connected link is closed politely, which can take several seconds; click Stop again to force it closed.</dd>
+        <dt>Files</dt><dd>Each file being sent or received has a Stop button, in Deliveries and by the progress bar. Stopping a file ends the link, since the modem can't drop one file. On VardeFM a file of yours stopped this way is marked Cancelled; <em>Retry now</em> sends it again.</dd>
         <dt>Clear</dt><dd>Clear the message display.</dd>
         <dt>Send File</dt><dd>Send a file (up to 1 MB). Received files are saved to the folder set in Settings. On VardeFM, enter <em>To</em> (or pick a station you called before from <em>Recent</em>) and up to two relays (<em>Via 1</em>, <em>Via 2</em>): <span data-app-name>Ortoo</span> calls the first station itself, hands the file over and hangs up; each relay stores it and passes it on when the channel is clear, and a receipt comes back the same way. Deliveries shows its progress. <em>Disconnect after my file is delivered</em> (in Settings → <em>Chat Setup</em>): <span id="help-afterfile"></span></dd>
       </dl>
