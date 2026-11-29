@@ -51,6 +51,8 @@
 //   peer-busy-cap     ... still on 400 ms after PTT OFF: the peer's: ABORT just after BUSY OFF
 // VardeFM (scripted fake modem N0FBK, short timers; the modem never answers
 // DISCONNECT, so the fallback at STOP_DISCONNECT_MAX_MS decides):
+// "Heard": an SN within STOP_SN_WAIT_MS. Only then the STOP_AFTER_OWN_TX_MS wait after our
+// PTT OFF applies; the guard tests below hear the peer ~1 s before that PTT OFF.
 //   no-reply-ptt      our PTT on at the timeout: no ABORT while it is on; after PTT OFF,
 //                     ABORT on the peer's SN; "Link aborted (no reply to disconnect)"
 //   no-reply-after-own-burst  our burst ended just before the timeout: no ABORT at once;
@@ -59,10 +61,18 @@
 //   no-reply-cap      ... falling all the time: ABORT on the first SN after STOP_DISCONNECT_CAP_MS
 //   no-reply-stall    the peer heard, BUFFER flat: ABORT on the first SN after the timeout
 //   no-reply-heard-then-quiet  ... then no SN for STOP_SN_WAIT_MS: ABORT when clear (BUSY OFF)
-//   no-reply-burst-in-gap   our burst ends just before that gap wait runs out: ABORT only
-//                     STOP_AFTER_OWN_TX_MS after our PTT OFF (no SN)
-//   no-reply-burst-in-busy  the peer not heard, its BUSY at the timeout; our burst in it, BUSY
-//                     OFF just after our PTT OFF: ABORT only STOP_AFTER_OWN_TX_MS after PTT OFF
+//   no-reply-burst-in-gap   our burst ends just before that gap wait runs out: the peer
+//                     unheard for STOP_SN_WAIT_MS by then, so ABORT as the wait runs out
+//   no-reply-burst-in-busy  the peer not heard, its BUSY at the timeout; an SN in that wait,
+//                     our burst in it, BUSY OFF just after our PTT OFF: ABORT only
+//                     STOP_AFTER_OWN_TX_MS after PTT OFF
+//   no-reply-dead-ptt our modem retrying into a dead link (T5b), no SN ever, our PTT on at
+//                     the timeout: ABORT at that burst's PTT OFF
+//   no-reply-dead-gap ... the timeout 300 ms after a PTT OFF: ABORT at the timeout
+//   no-reply-heard-guard  ... the peer heard 1.6 s before the PTT OFF: the
+//                     STOP_AFTER_OWN_TX_MS wait holds; once unheard for STOP_SN_WAIT_MS,
+//                     ABORT at the next PTT OFF
+//   no-reply-dead-gobox  Go Box N0GBX (own BUSY, default 2000 ms): as no-reply-dead-ptt
 //   second-stop-fallback-busy  a second Stop in the fallback's BUSY wait: forced, ABORT at BUSY OFF
 //   (each: one DISCONNECT only)
 // VARA FM (fake modem):
@@ -928,6 +938,23 @@ async function run() {
     })();
     return { stop: async () => { on = false; await done; } };
   };
+  // Our modem retrying into a dead link (T5b, 29 Nov: its un-acked S/N report): one burst
+  // of `on` ms every `on + off` ms from now (Go Box: its own BUSY around each, ourBurst),
+  // until stopped or the link ends. No SN: the peer is not heard.
+  const ownRetries = (f, { on = 1000, off = 700 } = {}) => {
+    let go = true;
+    const t1 = Date.now();
+    const done = (async () => {
+      for (let k = 0; go && !f.ended; k++) {
+        await sleepUntil(t1 + k * (on + off));
+        if (!go || f.ended) break;
+        await f.ourBurst(on);
+      }
+    })();
+    return { stop: async () => { go = false; await done; } };
+  };
+  // The first PTT OFF at or after `t` (null: none yet).
+  const offAfter = (f, t) => { const e = f.events.find((x) => x.kind === 'pttOff' && x.at >= t); return e ? e.at : null; };
   // Connected, our few bytes in the modem (a chat line: the disconnect path), Stop.
   const fbStop = async (st, f, buffer = 0) => {
     await fakeLink(st, f);
@@ -951,7 +978,9 @@ async function run() {
     const f = await fakeStation(st);
     try {
       const s0 = await fbStop(st, f);
-      await sleepUntil(s0 + FB_MAX_MS - 300);
+      await sleepUntil(s0 + FB_MAX_MS - 400);
+      peerSn(f); // the peer heard (within FB_SN_MS of our PTT OFF below): the guard applies
+      await sleep(100);
       f.pttOn(); // our burst over the timeout
       await sleepUntil(s0 + FB_MAX_MS + 1500);
       check(!f.abort, `no ABORT while our PTT is on (${f.abort ? `ABORT ${secs(f.abort.at - s0)} after Stop, PTT ${f.abort.ptt ? 'on' : 'off'}` : 'none'})`);
@@ -975,6 +1004,8 @@ async function run() {
     try {
       // a) the peer answers our burst 500 ms after it: ABORT on that SN.
       let s0 = await fbStop(st, f);
+      await sleepUntil(s0 + FB_MAX_MS - 1300);
+      peerSn(f); // the peer heard ~1.2 s before our PTT OFF: the guard applies
       await sleepUntil(s0 + FB_MAX_MS - 1200);
       f.pttOn();
       await sleepUntil(s0 + FB_MAX_MS - 100);
@@ -990,6 +1021,8 @@ async function run() {
       await fakeDone(st, f);
       // b) no answer from the peer: ABORT FB_AFTER_TX_MS after our PTT OFF.
       s0 = await fbStop(st, f);
+      await sleepUntil(s0 + FB_MAX_MS - 1300);
+      peerSn(f); // heard ~1.2 s before our PTT OFF, as in a)
       await sleepUntil(s0 + FB_MAX_MS - 1200);
       f.pttOn();
       await sleepUntil(s0 + FB_MAX_MS - 100);
@@ -1084,7 +1117,9 @@ async function run() {
     } finally { if (talk) await talk.stop(); await fakeDone(st, f); }
   });
 
-  await scenario('no-reply-burst-in-gap', 'no reply, the peer heard then quiet (gap path), our burst ends just before the gap wait runs out: ABORT only FB_AFTER_TX_MS after our PTT OFF', async () => {
+  // The gap wait here is FB_SN_MS long from the timeout and any SN in it ABORTs, so at
+  // its end the peer is always unheard for FB_SN_MS: no STOP_AFTER_OWN_TX_MS wait then.
+  await scenario('no-reply-burst-in-gap', 'no reply, the peer heard then quiet (gap path), our burst ends just before the gap wait runs out: by then the peer not heard for FB_SN_MS: ABORT as the gap wait runs out', async () => {
     const st = FB;
     const f = await fakeStation(st);
     let talk = null;
@@ -1101,21 +1136,23 @@ async function run() {
       f.pttOff();
       const offAt = Date.now();
       await waitFor(() => f.abort, FB_AFTER_TX_MS + 3000, 'ABORT').catch(() => null);
-      check(f.abort && !f.abort.ptt && f.abort.at - offAt >= FB_AFTER_TX_MS - 100 && f.abort.at - offAt <= FB_AFTER_TX_MS + 400,
-        `ABORT ${f.abort ? `${f.abort.at - offAt} ms after our PTT OFF (the gap wait ran out ${gapEnd - offAt} ms after it)` : 'never'} (wanted ${FB_AFTER_TX_MS}: no SN came)`);
+      check(f.abort && !f.abort.ptt && f.abort.at >= gapEnd - 50 && f.abort.at - gapEnd <= 200,
+        `ABORT ${f.abort ? `${f.abort.at - offAt} ms after our PTT OFF, ${f.abort.at - gapEnd} ms after the gap wait ran out` : 'never'} (wanted as it runs out: the peer not heard for ${FB_SN_MS} ms)`);
       await waitFor(() => idle(st), 5000, `${st.call} idle`).catch(() => null);
       const line = fbEnd(st, f, s0);
       check(line.length === 1 && line[0].text === 'Link aborted (no reply to disconnect)', `log: ${fmtLines(line)}`);
     } finally { if (talk) await talk.stop(); await fakeDone(st, f); }
   });
 
-  await scenario('no-reply-burst-in-busy', 'no reply, the peer not heard, its BUSY on at the timeout; our burst during it, BUSY OFF just after our PTT OFF: ABORT only FB_AFTER_TX_MS after our PTT OFF', async () => {
+  await scenario('no-reply-burst-in-busy', 'no reply, the peer not heard at the timeout, its BUSY on; an SN in that BUSY wait, our burst during it, BUSY OFF just after our PTT OFF: ABORT only FB_AFTER_TX_MS after our PTT OFF', async () => {
     const st = FB;
     const f = await fakeStation(st);
     try {
       const s0 = await fbStop(st, f);
       await sleepUntil(s0 + FB_MAX_MS - 500);
       f.busyOn(); // someone else's signal over the timeout: the BUSY wait
+      await sleepUntil(s0 + FB_MAX_MS + 100);
+      peerSn(f); // the peer heard ~0.8 s before our PTT OFF: the guard applies
       await sleepUntil(s0 + FB_MAX_MS + 400);
       check(!f.abort, `no ABORT while BUSY (${f.abort ? secs(f.abort.at - s0) : 'none'})`);
       f.pttOn(); // our burst while that BUSY lasts
@@ -1133,7 +1170,92 @@ async function run() {
     } finally { await fakeDone(st, f); }
   });
 
-  await scenario('second-stop-fallback-busy', 'no reply, the fallback\'s BUSY wait (our burst in it); a second Stop then: forced, ABORT at BUSY OFF', async () => {
+  // ---- the peer not heard for STOP_SN_WAIT_MS: no STOP_AFTER_OWN_TX_MS wait ----
+  // T5 / T5b (29 Nov): N3LO-7's radio off, our modem retrying its S/N report with
+  // 1.2-1.6 s gaps; the old fallback never found 2 s of quiet and never ABORTed.
+  await scenario('no-reply-dead-ptt', 'no reply, the peer never heard, our modem retrying (PTT 1 s on, 0.7 s off), our PTT on at FB_MAX_MS: ABORT at that burst\'s PTT OFF', async () => {
+    const st = FB;
+    const f = await fakeStation(st);
+    let rt = null;
+    try {
+      const s0 = await fbStop(st, f);
+      await sleepUntil(s0 + 1800);
+      rt = ownRetries(f); // PTT on +1.8-2.8, +3.5-4.5 (over the timeout), +5.2-6.2 … s
+      await waitFor(() => f.abort, FB_MAX_MS + 6000 - (Date.now() - s0), 'ABORT').catch(() => null);
+      const off = offAfter(f, s0 + FB_MAX_MS);
+      check(f.abort && off && !f.abort.ptt && f.abort.at >= off && f.abort.at - off <= 150,
+        `ABORT ${f.abort ? `${secs(f.abort.at - s0)} after Stop, ${off ? `${f.abort.at - off} ms after the first PTT OFF past the timeout` : 'no PTT OFF past the timeout'}, PTT ${f.abort.ptt ? 'on' : 'off'}` : 'never'} (wanted at that PTT OFF: the peer not heard)`);
+      await rt.stop(); rt = null;
+      await waitFor(() => idle(st), 5000, `${st.call} idle`).catch(() => null);
+      const line = fbEnd(st, f, s0);
+      check(line.length === 1 && line[0].text === 'Link aborted (no reply to disconnect)', `log: ${fmtLines(line)}`);
+    } finally { if (rt) await rt.stop(); await fakeDone(st, f); }
+  });
+
+  await scenario('no-reply-dead-gap', 'no reply, the peer never heard, our modem retrying, FB_MAX_MS 300 ms after a PTT OFF: ABORT at the timeout', async () => {
+    const st = FB;
+    const f = await fakeStation(st);
+    let rt = null;
+    try {
+      const s0 = await fbStop(st, f);
+      await sleepUntil(s0 + 1000);
+      rt = ownRetries(f); // PTT on +1.0-2.0, +2.7-3.7, +4.4-5.4 … s: the timeout 300 ms into a gap
+      await waitFor(() => f.abort, FB_MAX_MS + 6000 - (Date.now() - s0), 'ABORT').catch(() => null);
+      const due = s0 + FB_MAX_MS;
+      check(f.abort && !f.abort.ptt && f.abort.at >= due - 50 && f.abort.at - due <= 200,
+        `ABORT ${f.abort ? `${f.abort.at - due} ms after the timeout, PTT ${f.abort.ptt ? 'on' : 'off'}` : 'never'} (wanted at it: the peer not heard)`);
+      await rt.stop(); rt = null;
+      await waitFor(() => idle(st), 5000, `${st.call} idle`).catch(() => null);
+      const line = fbEnd(st, f, s0);
+      check(line.length === 1 && line[0].text === 'Link aborted (no reply to disconnect)', `log: ${fmtLines(line)}`);
+    } finally { if (rt) await rt.stop(); await fakeDone(st, f); }
+  });
+
+  await scenario('no-reply-heard-guard', 'no reply, our modem retrying, the peer heard 1.6 s before the PTT OFF after FB_MAX_MS: no ABORT within FB_AFTER_TX_MS of it; once unheard for FB_SN_MS, ABORT at the next PTT OFF', async () => {
+    const st = FB;
+    const f = await fakeStation(st);
+    let rt = null;
+    try {
+      const s0 = await fbStop(st, f);
+      await sleepUntil(s0 + 1800);
+      rt = ownRetries(f); // PTT on +1.8-2.8, +3.5-4.5, +5.2-6.2, +6.9-7.9 … s
+      await sleepUntil(s0 + 2900);
+      peerSn(f); // in the gap before the burst over the timeout
+      const snAt = Date.now();
+      const off1 = await waitFor(() => offAfter(f, s0 + FB_MAX_MS), 3000, 'PTT OFF past the timeout').catch(() => null);
+      await sleepUntil((off1 || Date.now()) + FB_AFTER_TX_MS - 100);
+      check(off1 && !f.abort, `no ABORT within ${FB_AFTER_TX_MS} ms of that PTT OFF, the peer heard ${off1 ? off1 - snAt : '?'} ms before it (${f.abort ? `ABORT ${f.abort.at - off1} ms after it` : 'none'})`);
+      await waitFor(() => f.abort, 6000, 'ABORT').catch(() => null);
+      const off2 = offAfter(f, snAt + FB_SN_MS);
+      check(f.abort && off2 && !f.abort.ptt && f.abort.at >= off2 && f.abort.at - off2 <= 150,
+        `ABORT ${f.abort ? `${secs(f.abort.at - s0)} after Stop, ${off2 ? `${f.abort.at - off2} ms after the first PTT OFF with the peer unheard for ${FB_SN_MS} ms` : 'no such PTT OFF'}` : 'never'} (wanted at that PTT OFF)`);
+      await rt.stop(); rt = null;
+      await waitFor(() => idle(st), 5000, `${st.call} idle`).catch(() => null);
+      const line = fbEnd(st, f, s0);
+      check(line.length === 1 && line[0].text === 'Link aborted (no reply to disconnect)', `log: ${fmtLines(line)}`);
+    } finally { if (rt) await rt.stop(); await fakeDone(st, f); }
+  });
+
+  await scenario('no-reply-dead-gobox', 'Go Box (own BUSY, STOP_AFTER_OWN_TX_MS 2000): no reply, the peer never heard, our modem retrying (PTT 1 s on, 1.3 s off), our PTT on at the timeout: ABORT at that PTT OFF', async () => {
+    const st = GB;
+    const f = await fakeStation(st);
+    let rt = null;
+    try {
+      const s0 = await fbStop(st, f);
+      await sleepUntil(s0 + 1015);
+      rt = ownRetries(f, { on: 1000, off: 1300 }); // BUSY ON, PTT on 185 ms later: +1.2-2.2, +3.5-4.5 … s
+      await waitFor(() => f.abort, MAX_MS + 7000 - (Date.now() - s0), 'ABORT').catch(() => null);
+      const off = offAfter(f, s0 + MAX_MS);
+      check(f.abort && off && !f.abort.ptt && f.abort.at >= off && f.abort.at - off <= 150,
+        `ABORT ${f.abort ? `${secs(f.abort.at - s0)} after Stop, ${off ? `${f.abort.at - off} ms after the first PTT OFF past the timeout` : 'no PTT OFF past the timeout'}, PTT ${f.abort.ptt ? 'on' : 'off'}` : 'never'} (wanted at that PTT OFF: our own BUSY doesn't hold it)`);
+      await rt.stop(); rt = null;
+      await waitFor(() => idle(st), 5000, `${st.call} idle`).catch(() => null);
+      const line = fbEnd(st, f, s0);
+      check(line.length === 1 && line[0].text === 'Link aborted (no reply to disconnect)', `log: ${fmtLines(line)}`);
+    } finally { if (rt) await rt.stop(); await fakeDone(st, f); }
+  });
+
+  await scenario('second-stop-fallback-busy','no reply, the fallback\'s BUSY wait (our burst in it); a second Stop then: forced, ABORT at BUSY OFF', async () => {
     const st = FB;
     const f = await fakeStation(st);
     try {

@@ -41,8 +41,13 @@
 //                     falling no ABORT past STOP_DISCONNECT_CAP_MS (Q3: it all goes)
 //   force-second-press  a second /api/disconnect, or {force:true}, while disconnecting:
 //                     closing 'force', ABORT at once on a clear channel
-//   force-guard-ptt   force with our PTT on: no ABORT during it, nor within
-//                     STOP_AFTER_OWN_TX_MS of its PTT OFF (no SN came)
+//   force-guard-ptt   force with our PTT on, the peer heard ~1 s before its PTT OFF: no
+//                     ABORT during it, nor within STOP_AFTER_OWN_TX_MS of its PTT OFF
+//   force-dead-ptt    ... the peer never heard: ABORT at that PTT OFF
+//   force-dead-gap    force 580 ms after our PTT OFF, the peer never heard (T5b's click):
+//                     ABORT at once
+//   force-guard-heard ... the peer heard 1.6 s before: ABORT only STOP_AFTER_OWN_TX_MS
+//                     after our PTT OFF
 //   force-guard-busy  force with the channel BUSY: ABORT just after BUSY OFF
 //   force-in-gap      force during a file Stop's gap wait, our ACK on the air: never
 //                     during our PTT; no DISCONNECT
@@ -281,11 +286,14 @@ const pttOns = (f) => f.events.filter((e) => e.kind === 'pttOn').length;
 const lastPttOff = (f) => { const e = f.events.filter((x) => x.kind === 'pttOff').pop(); return e ? e.at : null; };
 const slotText = (a) => (a ? `${a.sinceDecode} ms after the peer's burst was decoded, ${a.inSlot ? 'in the ACK slot' : `not in the ACK slot${a.ptt ? ' (our PTT on)' : ''}`}` : 'no ABORT');
 const discsSince = (f, s0) => f.disconnects.filter((t) => t >= s0).length;
+// A burst of the peer's decoded: the peer heard (stop-test's peerSn).
+const peerSn = (f) => { f.lastDecode = Date.now(); f.slotEnd = f.lastDecode + 200; f.say('SN 15.0'); f.mark('decode'); };
 const ackFor = (name, data) => `\x01ACK ${zlib.crc32(data).toString(16).padStart(8, '0')} ${data.length} ${name}`;
 
 async function run() {
   const fakeNames = ['file-stop-tx', 'file-stop-rx', 'file-stop-late', 'cancel-call', 'disconnect-idle', 'disconnect-waits', 'disconnect-ack-cap',
-    'disconnect-no-reply', 'disconnect-text', 'force-second-press', 'force-guard-ptt', 'force-guard-busy', 'force-in-gap', 'drain-nothing', 'abort-compat', 'rx-stopped-by', 'force-names', 'busy-409'];
+    'disconnect-no-reply', 'disconnect-text', 'force-second-press', 'force-guard-ptt', 'force-guard-busy', 'force-in-gap',
+    'force-dead-ptt', 'force-dead-gap', 'force-guard-heard', 'drain-nothing', 'abort-compat', 'rx-stopped-by', 'force-names', 'busy-409'];
 
   await scenario('file-stop-tx', 'our file going: state.transfers has its row; its Stop takes today\'s gap path (ABORT in the ACK slot)', async () => {
     const f = await fakeStation();
@@ -632,13 +640,14 @@ async function run() {
     await twoPresses('POST /api/disconnect {force:true}', () => force(FX));
   });
 
-  await scenario('force-guard-ptt', 'force with our PTT on: no ABORT during it, nor within STOP_AFTER_OWN_TX_MS of PTT OFF', async () => {
+  await scenario('force-guard-ptt', 'force with our PTT on, the peer heard ~1 s before its PTT OFF: no ABORT during it, nor within STOP_AFTER_OWN_TX_MS of PTT OFF', async () => {
     const f = await fakeStation();
     await fakeLink(f);
     try {
       f.answerDisconnect = false;
       await disconnect(FX);
       await sleep(200);
+      peerSn(f); // the peer heard: the guard applies
       f.pttOn();
       await sleep(100);
       const s1 = Date.now();
@@ -695,7 +704,75 @@ async function run() {
     } finally { await fakeDone(f); await script; }
   });
 
-  await scenario('drain-nothing', 'the drain after DISCONNECTED: closing \'drain\'; force, file stop, cancel call: 409, nothing sent', async () => {
+  // The peer not heard for STOP_SN_WAIT_MS (T5b, 29 Nov: N3LO-7's radio off): no
+  // STOP_AFTER_OWN_TX_MS wait after our PTT OFF; still never during our PTT.
+  await scenario('force-dead-ptt', 'force with our PTT on, the peer never heard: no ABORT during it; ABORT at its PTT OFF', async () => {
+    const f = await fakeStation();
+    await fakeLink(f);
+    try {
+      f.answerDisconnect = false;
+      await disconnect(FX);
+      await sleep(200);
+      f.pttOn();
+      await sleep(100);
+      const s1 = Date.now();
+      const r = await force(FX);
+      check(r.status === 200 && r.json && r.json.mode === 'force', `force: ${res(r)}`);
+      await sleep(700);
+      check(!f.abort, `our PTT on: ${f.abort ? `ABORT ${secs(f.abort.at - s1)}` : 'no ABORT'}`);
+      f.pttOff();
+      const offAt = Date.now();
+      await waitFor(() => f.abort, LT.AFTER_TX + 3000, 'ABORT').catch(() => null);
+      check(f.abort && !f.abort.ptt && f.abort.at >= offAt && f.abort.at - offAt <= 150,
+        `ABORT ${f.abort ? `${f.abort.at - offAt} ms after our PTT OFF` : 'never'} (wanted at it: the peer not heard)`);
+    } finally { await fakeDone(f); }
+  });
+
+  await scenario('force-dead-gap', 'force 580 ms after our PTT OFF, the peer never heard (T5b\'s click): ABORT at once', async () => {
+    const f = await fakeStation();
+    await fakeLink(f);
+    try {
+      f.answerDisconnect = false;
+      await disconnect(FX);
+      await sleep(200);
+      f.pttOn();
+      await sleep(800);
+      f.pttOff();
+      const offAt = Date.now();
+      await sleepUntil(offAt + 580);
+      const s1 = Date.now();
+      const r = await force(FX);
+      check(r.status === 200 && r.json && r.json.mode === 'force', `force: ${res(r)}`);
+      await waitFor(() => f.abort, LT.AFTER_TX + 3000, 'ABORT').catch(() => null);
+      check(f.abort && !f.abort.ptt && f.abort.at >= s1 && f.abort.at - s1 <= 150,
+        `ABORT ${f.abort ? `${f.abort.at - s1} ms after Force, ${f.abort.at - offAt} ms after our PTT OFF` : 'never'} (wanted at once: the peer not heard)`);
+    } finally { await fakeDone(f); }
+  });
+
+  await scenario('force-guard-heard', 'force 580 ms after our PTT OFF, the peer heard 1.6 s before: ABORT only STOP_AFTER_OWN_TX_MS after that PTT OFF', async () => {
+    const f = await fakeStation();
+    await fakeLink(f);
+    try {
+      f.answerDisconnect = false;
+      await disconnect(FX);
+      await sleep(200);
+      peerSn(f);
+      const snAt = Date.now();
+      await sleep(200);
+      f.pttOn();
+      await sleep(800);
+      f.pttOff();
+      const offAt = Date.now();
+      await sleepUntil(offAt + 580);
+      const r = await force(FX);
+      check(r.status === 200 && r.json && r.json.mode === 'force', `force: ${res(r)}`);
+      await waitFor(() => f.abort, LT.AFTER_TX + 3000, 'ABORT').catch(() => null);
+      check(f.abort && !f.abort.ptt && f.abort.at - offAt >= LT.AFTER_TX - 100 && f.abort.at - offAt <= LT.AFTER_TX + 400,
+        `ABORT ${f.abort ? `${f.abort.at - offAt} ms after our PTT OFF, the peer heard ${offAt - snAt} ms before it` : 'never'} (wanted ${LT.AFTER_TX}: the guard)`);
+    } finally { await fakeDone(f); }
+  });
+
+  await scenario('drain-nothing','the drain after DISCONNECTED: closing \'drain\'; force, file stop, cancel call: 409, nothing sent', async () => {
     const f = await fakeStation();
     await fakeLink(f);
     const s0 = Date.now();
