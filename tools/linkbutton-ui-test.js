@@ -29,7 +29,8 @@
 //               "Stopping…" disabled (one request); the main bar Force disconnect
 //               in the gap; gone once the file is no longer in flight
 //   two-files   both rows' Stop; each title names the other file, cut too
-//   no-main-stop  #m-stop gone; Help has no Stop entry, says how files are stopped
+//   no-main-stop  #m-stop gone; Help has no Stop entry, says how files are stopped;
+//                 no page text, tooltip, Help line or server string says "press Stop"
 //   colours     Cancel call / Disconnect / Disconnecting...: the file-transfer
 //               bar's orange (var(--warn), as #transfer); Force disconnect: the
 //               error red (var(--tx), as .error); Connect as a plain menu-bar
@@ -478,6 +479,20 @@ let edge; let fv; let fa;
         check(!r.stop && !r.bar.includes('Stop'), `#m-stop ${r.stop ? 'still there' : 'gone'}; main bar: ${r.bar.join(' | ')}`);
         check(r.dts.length > 0 && !r.dts.includes('Stop'), `Help entries: ${r.dts.join(', ')}`);
         check(r.files && !!r.connect, `Help explains a file's Stop: ${r.files}; Connect entry: "${r.connect.slice(0, 80)}"`);
+        // No text sends the operator to a Stop button that is gone (stage 4): the page
+        // with its dialogs and Help (hidden too), every tooltip and label, and the
+        // strings the page and the server can show (toasts, 409s, message lines).
+        const OLD_STOP = /\b(press(ing)?|click(ing)?|use) (the )?Stop\b|\bStop again\b|\bStop button on the (main|menu) bar\b/i;
+        const p = await evalIn(`(() => {
+          const attrs = [...document.querySelectorAll('[title], [aria-label], [placeholder]')]
+            .flatMap((x) => ['title', 'aria-label', 'placeholder'].map((a) => x.getAttribute(a)).filter(Boolean));
+          return [document.documentElement.textContent, ...attrs];
+        })()`);
+        const pageHits = p.filter((t) => OLD_STOP.test(t)).map((t) => t.match(OLD_STOP)[0]);
+        check(!pageHits.length, `page text and tooltips: ${pageHits.length ? `still say ${JSON.stringify(pageHits)}` : 'no "press Stop"'}`);
+        const srcHits = ['server.js', 'public/app.js', 'public/index.html'].flatMap((fl) => fs.readFileSync(path.join(REPO, fl), 'utf8').split(/\r?\n/)
+          .map((l, i) => ({ fl, i: i + 1, l })).filter((x) => !/^\s*(\/\/|\*|<!--)/.test(x.l) && OLD_STOP.test(x.l)));
+        check(!srcHits.length, `strings the page / server show: ${srcHits.length ? srcHits.map((x) => `${x.fl}:${x.i} "${x.l.match(OLD_STOP)[0]}"`).join(', ') : 'no "press Stop"'}`);
       });
 
       await evalIn('window.fetch = window.__realFetch; delete window.__realFetch; true');

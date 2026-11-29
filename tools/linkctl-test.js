@@ -19,10 +19,15 @@
 //                     you" (warn), not "Incomplete, discarded" (Q10)
 //   rx-stopped-by     the peer's file cut by Force disconnect: "Stopped by you";
 //                     by /api/abort (as before): "Incomplete, discarded"
+//   force-names       our file cut by Force disconnect: "<file>: cancelled (Force
+//                     disconnect)"; by its own Stop or /api/abort: "(Stop)" (stage 4)
+//   busy-409          CQ / Broadcast while calling: "Link is connecting. Wait for it, or
+//                     Cancel call."; while disconnecting: "... or use Force disconnect."
 //   file-stop-late    a file already sent (awaiting its ACK), or an id not in flight:
 //                     409, nothing sent, the link stays up
 //   cancel-call       POST /api/call/cancel while calling: ABORT at once, "Call to K1PER
-//                     cancelled"; idle: 409; the queue's call: ABORT, the item stays queued
+//                     cancelled"; idle: 409; the queue's call: ABORT, the item stays queued,
+//                     its line "call cancelled (Cancel call)"
 //   disconnect-idle   POST /api/disconnect: one DISCONNECT, no ABORT, closing 'disconnect'
 //                     by 'operator', "Disconnecting from K1PER…"
 //   disconnect-waits  a file of ours going, then its ACK awaited: closing 'wait' (says
@@ -280,7 +285,7 @@ const ackFor = (name, data) => `\x01ACK ${zlib.crc32(data).toString(16).padStart
 
 async function run() {
   const fakeNames = ['file-stop-tx', 'file-stop-rx', 'file-stop-late', 'cancel-call', 'disconnect-idle', 'disconnect-waits', 'disconnect-ack-cap',
-    'disconnect-no-reply', 'disconnect-text', 'force-second-press', 'force-guard-ptt', 'force-guard-busy', 'force-in-gap', 'drain-nothing', 'abort-compat', 'rx-stopped-by'];
+    'disconnect-no-reply', 'disconnect-text', 'force-second-press', 'force-guard-ptt', 'force-guard-busy', 'force-in-gap', 'drain-nothing', 'abort-compat', 'rx-stopped-by', 'force-names', 'busy-409'];
 
   await scenario('file-stop-tx', 'our file going: state.transfers has its row; its Stop takes today\'s gap path (ABORT in the ACK slot)', async () => {
     const f = await fakeStation();
@@ -314,6 +319,8 @@ async function run() {
       await waitFor(() => (rowOf(FX, name) || {}).parked, 3000, 'parked').catch(() => null);
       const after = rowOf(FX, name);
       check(after && after.parked && after.status === 'cancelled', `row: ${after && after.status}, parked ${after && after.parked}`);
+      check(logsSince(FX, s0, /: cancelled \(/).map((l) => l.text).join(' | ') === `${name}: cancelled (Stop)`,
+        `message line: ${fmtLines(logsSince(FX, s0, /: cancelled \(/))} (wanted "${name}: cancelled (Stop)")`);
       check(Array.isArray(FX.state.transfers) && FX.state.transfers.length === 0 && FX.state.closing === null,
         `idle: transfers ${JSON.stringify(FX.state.transfers)}, closing ${JSON.stringify(FX.state.closing)}`);
     } finally { await fakeDone(f); await script; }
@@ -363,6 +370,58 @@ async function run() {
           `${how}: row ${row && `${row.status} "${row.text}" (${row.tone})`} (wanted "${want[1]}", ${want[2]})`);
       } finally { await fakeDone(f); await script; }
     }
+  });
+
+  await scenario('force-names', 'our file cut: Force disconnect -> "cancelled (Force disconnect)"; its Stop, /api/abort -> "cancelled (Stop)"', async () => {
+    for (const [how, word] of [['force', 'Force disconnect'], ['abort', 'Stop']]) {
+      const f = await fakeStation();
+      await fakeLink(f);
+      f.holdBuffer = true;
+      const name = `tx-${how}-names.bin`;
+      const r = await sendFileRaw(FX, name, noise(60000, how === 'force' ? 17 : 19));
+      check(r.status === 200, `sendfile: ${res(r)}`);
+      await waitFor(() => f.pending > 20000 && FX.state.buffer > 0, 5000, 'the file in the modem buffer');
+      const script = f.txScript();
+      try {
+        await waitFor(() => pttOns(f) >= 2 && f.ptt, 15000, 'our 2nd data burst on the air');
+        await sleep(300);
+        const s0 = Date.now();
+        const s = how === 'force' ? await force(FX) : await legacyStop(FX);
+        check(s.status === 200, `${how === 'force' ? 'Force disconnect' : '/api/abort'}: ${res(s)}`);
+        await waitFor(() => idle(FX), 10000, 'idle');
+        await waitFor(() => (rowOf(FX, name) || {}).parked, 3000, 'parked').catch(() => null);
+        const row = rowOf(FX, name);
+        check(row && row.parked && row.status === 'cancelled', `${how}: row ${row && row.status}, parked ${row && row.parked}`);
+        const lines = logsSince(FX, s0, /: cancelled \(/).map((l) => l.text);
+        check(lines.join(' | ') === `${name}: cancelled (${word})`, `${how}: message line ${JSON.stringify(lines)} (wanted "${name}: cancelled (${word})")`);
+      } finally { await fakeDone(f); await script; }
+    }
+  });
+
+  await scenario('busy-409', 'CQ / Broadcast while calling or disconnecting: 409 naming Cancel call / Force disconnect', async () => {
+    const CONNECTING = 'Link is connecting. Wait for it, or Cancel call.';
+    const DISCONNECTING = 'Link is disconnecting. Wait for it to finish, or use Force disconnect.';
+    const both = async (want, when) => {
+      for (const [p, body] of [['/api/cq', {}], ['/api/broadcast', { text: 'hello all' }]]) {
+        const a = await post(FX, p, body);
+        check(a.status === 409 && a.json && a.json.error === want, `${when}: ${p}: ${res(a)} (wanted 409 "${want}")`);
+      }
+    };
+    const f = await fakeStation();
+    await waitFor(() => idle(FX), 15000, 'idle');
+    await sleep(2500);
+    f.reset();
+    await post(FX, '/api/connect', { callsign: 'K1PER' });
+    await waitFor(() => f.calling && FX.state.session === 'connecting', 3000, 'calling');
+    await both(CONNECTING, 'calling');
+    await cancelCall(FX);
+    await fakeLink(f);
+    try {
+      f.answerDisconnect = false;
+      await disconnect(FX);
+      await waitFor(() => FX.state.session === 'disconnecting', 3000, 'disconnecting');
+      await both(DISCONNECTING, 'disconnecting');
+    } finally { f.answerDisconnect = true; await force(FX).catch(() => null); await fakeDone(f); }
   });
 
   await scenario('file-stop-late', 'a file already sent, or an id not in flight: 409, nothing sent, the link stays up', async () => {
@@ -426,6 +485,9 @@ async function run() {
     await sleep(1000);
     const row = rowOf(FX, name);
     check(row && row.status === 'queued', `the item stays queued: ${row && `${row.status} "${row.text}"`}`);
+    const qLines = logsSince(FX, s0, /call cancelled \(Cancel call\)|stopped by the operator/);
+    check(qLines.length === 1 && /: call cancelled \(Cancel call\); next try at /.test(qLines[0].text),
+      `the queue's line: ${fmtLines(qLines)} (wanted "...: call cancelled (Cancel call); next try at ...")`);
     if (row) await post(FX, '/api/relay/cancel', { id: row.id });
   });
 
