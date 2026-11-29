@@ -2857,8 +2857,8 @@ function abortCall() {
 // ---- Stop on a live link (VardeFM: modemCaps gentleStop) ------------------
 //
 // VardeFM's ABORT sends one Disc burst at once, whatever the channel, never
-// repeats it, and reports DISCONNECTED at once: a peer still transmitting
-// misses it and keeps resending for 18-30 s. Its DISCONNECT waits for a clear
+// repeats it (builds before 0.3.2-ortoo.5; that one repeats it, see peerQuiet),
+// and reports DISCONNECTED at once: a peer still transmitting misses it and keeps resending for 18-30 s. Its DISCONNECT waits for a clear
 // channel and for queued data to be acked, then repeats Disc until DiscAck
 // (4 tries: ~2 s with the peer there, ~8.7 s without), but sends all queued
 // data first, and while the peer keeps sending we keep ACKing: its Disc goes
@@ -2924,7 +2924,8 @@ let stopLastSnAt = 0; // the last SN line (the peer heard)
 // T5 / T5b (29 Nov): our modem retrying into a dead link (the peer's radio off) keys
 // again after 1.2-1.6 s, so that 2 s of quiet never came and no ABORT went.
 // Accepted risk: on a one-way link (the peer hears us, we don't hear it) our ABORT can
-// land on the peer's ACK; VardeFM 0.3.2-ortoo.5's repeated Disc covers that.
+// land on the peer's ACK; VardeFM 0.3.2-ortoo.5's repeated Disc covers that (older
+// builds send one Disc: not covered there).
 const peerQuiet = () => !stopLastSnAt || Date.now() - stopLastSnAt >= STOP_SN_WAIT_MS;
 const peerUnheard = () => (stopLastSnAt ? `the peer not heard for ${Date.now() - stopLastSnAt} ms` : 'the peer never heard');
 
