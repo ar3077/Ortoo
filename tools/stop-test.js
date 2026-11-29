@@ -74,6 +74,12 @@
 //                     STOP_AFTER_OWN_TX_MS wait holds; once unheard for STOP_SN_WAIT_MS,
 //                     ABORT at the next PTT OFF
 //   no-reply-dead-gobox  Go Box N0GBX (own BUSY, default 2000 ms): as no-reply-dead-ptt
+//   (the dead-peer tests send one SN at link-up: "not heard" needs an SN on the modem
+//   connection first, the ortoo fork's session SN)
+//   no-sn-modem-guard  no SN ever on this modem connection (stock VardeFM): the guard as
+//                     before, our PTT on at the timeout or our burst just before it
+//   no-sn-reconnect   an SN on this connection then quiet: ABORT at our PTT OFF; after the
+//                     modem reconnects (fake kick), no SN on it: the guard again
 //   second-stop-fallback-busy  a second Stop in the fallback's BUSY wait: forced, ABORT at BUSY OFF
 //   (each: one DISCONNECT only)
 // VARA FM (fake modem):
@@ -968,6 +974,16 @@ async function run() {
     check(f.disconnects.length === 1 && !f.abort && showsDisconnecting(st, 'K1PER'), `Stop: DISCONNECT (BUFFER ${st.state.buffer}), session ${st.state.session}`);
     return s0;
   };
+  // The modem connection dropped and back (fake kick): Ortoo has seen no SN line on it.
+  const modemReconnect = async (st, f) => {
+    f.kick();
+    await waitFor(() => !online(st), 5000, `${st.call} offline`);
+    await waitFor(() => online(st) && st.state.modem.name === 'VardeFM', 20000, `${st.call} back on VardeFM`);
+    await sleep(1500);
+  };
+  // ABORT FB_AFTER_TX_MS after our PTT OFF (the guard: no SN came after it).
+  const guardAbort = (f, offAt, label) => check(f.abort && !f.abort.ptt && f.abort.at - offAt >= FB_AFTER_TX_MS - 100 && f.abort.at - offAt <= FB_AFTER_TX_MS + 400,
+    `${label}ABORT ${f.abort ? `${f.abort.at - offAt} ms after our PTT OFF` : 'never'} (wanted ${FB_AFTER_TX_MS}: the guard)`);
   const fbEnd = (st, f, s0) => {
     check(f.disconnects.length === 1, `one DISCONNECT only (${f.disconnects.length})`);
     const line = logsSince(st, s0, /^Link aborted/);
@@ -1176,6 +1192,7 @@ async function run() {
     const f = await fakeStation(st);
     try {
       const s0 = await fbStop(st, f);
+      peerSn(f); // an SN on this modem connection (VardeFM with session SN), then the peer quiet
       await sleepUntil(s0 + FB_MAX_MS - 500);
       f.busyOn(); // someone else's signal over the timeout: the BUSY wait
       await sleepUntil(s0 + FB_MAX_MS + 400);
@@ -1204,6 +1221,7 @@ async function run() {
     let rt = null;
     try {
       const s0 = await fbStop(st, f);
+      peerSn(f); // an SN on this modem connection (VardeFM with session SN), then the peer quiet
       await sleepUntil(s0 + 1800);
       rt = ownRetries(f); // PTT on +1.8-2.8, +3.5-4.5 (over the timeout), +5.2-6.2 … s
       await waitFor(() => f.abort, FB_MAX_MS + 6000 - (Date.now() - s0), 'ABORT').catch(() => null);
@@ -1223,6 +1241,7 @@ async function run() {
     let rt = null;
     try {
       const s0 = await fbStop(st, f);
+      peerSn(f); // an SN on this modem connection (VardeFM with session SN), then the peer quiet
       await sleepUntil(s0 + 1000);
       rt = ownRetries(f); // PTT on +1.0-2.0, +2.7-3.7, +4.4-5.4 … s: the timeout 300 ms into a gap
       await waitFor(() => f.abort, FB_MAX_MS + 6000 - (Date.now() - s0), 'ABORT').catch(() => null);
@@ -1267,6 +1286,7 @@ async function run() {
     let rt = null;
     try {
       const s0 = await fbStop(st, f);
+      peerSn(f); // an SN on this modem connection (VardeFM with session SN), then the peer quiet
       await sleepUntil(s0 + 1015);
       rt = ownRetries(f, { on: 1000, off: 1300 }); // BUSY ON, PTT on 185 ms later: +1.2-2.2, +3.5-4.5 … s
       await waitFor(() => f.abort, MAX_MS + 7000 - (Date.now() - s0), 'ABORT').catch(() => null);
@@ -1301,6 +1321,72 @@ async function run() {
       await waitFor(() => f.abort, 3000, 'ABORT').catch(() => null);
       check(f.abort && f.abort.at >= offAt && f.abort.at - offAt <= 150,
         `ABORT ${f.abort ? `${f.abort.at - offAt} ms after BUSY OFF, ${f.abort.at - s1} ms after the 2nd Stop` : 'never'} (wanted just after BUSY OFF: forced)`);
+      await waitFor(() => idle(st), 5000, `${st.call} idle`).catch(() => null);
+      fbEnd(st, f, s0);
+    } finally { await fakeDone(st, f); }
+  });
+
+  // ---- a modem that sends no SN at all (stock VardeFM: session SN lines are the ortoo
+  // fork's): "not heard" means nothing there, so the guard stays --------------------
+  await scenario('no-sn-modem-guard', 'no SN line ever on this modem connection (stock VardeFM): the STOP_AFTER_OWN_TX_MS guard as before: a) our PTT on at the timeout, b) our burst just before it: ABORT FB_AFTER_TX_MS after PTT OFF', async () => {
+    const st = FB;
+    const f = await fakeStation(st);
+    try {
+      await modemReconnect(st, f);
+      // a) our burst over the timeout
+      let s0 = await fbStop(st, f);
+      await sleepUntil(s0 + FB_MAX_MS - 300);
+      f.pttOn();
+      await sleepUntil(s0 + FB_MAX_MS + 700);
+      f.pttOff();
+      let offAt = Date.now();
+      await waitFor(() => f.abort, FB_AFTER_TX_MS + 3000, 'ABORT').catch(() => null);
+      guardAbort(f, offAt, 'a) ');
+      await waitFor(() => idle(st), 5000, `${st.call} idle`).catch(() => null);
+      fbEnd(st, f, s0);
+      await fakeDone(st, f);
+      // b) our burst ends 100 ms before the timeout
+      s0 = await fbStop(st, f);
+      await sleepUntil(s0 + FB_MAX_MS - 1200);
+      f.pttOn();
+      await sleepUntil(s0 + FB_MAX_MS - 100);
+      f.pttOff();
+      offAt = Date.now();
+      await waitFor(() => f.abort, FB_AFTER_TX_MS + 3000, 'ABORT').catch(() => null);
+      guardAbort(f, offAt, 'b) ');
+      await waitFor(() => idle(st), 5000, `${st.call} idle`).catch(() => null);
+      fbEnd(st, f, s0);
+    } finally { await fakeDone(st, f); }
+  });
+
+  await scenario('no-sn-reconnect', 'an SN earlier on this modem connection, then quiet: ABORT at our PTT OFF; the modem reconnects (no SN on the new one): the guard again', async () => {
+    const st = FB;
+    const f = await fakeStation(st);
+    try {
+      // a) an SN on this connection, then none for FB_SN_MS: the new rule
+      let s0 = await fbStop(st, f);
+      peerSn(f);
+      await sleepUntil(s0 + FB_MAX_MS - 300);
+      f.pttOn();
+      await sleepUntil(s0 + FB_MAX_MS + 700);
+      f.pttOff();
+      let offAt = Date.now();
+      await waitFor(() => f.abort, FB_AFTER_TX_MS + 3000, 'ABORT').catch(() => null);
+      check(f.abort && !f.abort.ptt && f.abort.at >= offAt && f.abort.at - offAt <= 150,
+        `a) ABORT ${f.abort ? `${f.abort.at - offAt} ms after our PTT OFF` : 'never'} (wanted at it: an SN seen, the peer quiet)`);
+      await waitFor(() => idle(st), 5000, `${st.call} idle`).catch(() => null);
+      fbEnd(st, f, s0);
+      await fakeDone(st, f);
+      // b) the modem connection drops and comes back: no SN on it
+      await modemReconnect(st, f);
+      s0 = await fbStop(st, f);
+      await sleepUntil(s0 + FB_MAX_MS - 300);
+      f.pttOn();
+      await sleepUntil(s0 + FB_MAX_MS + 700);
+      f.pttOff();
+      offAt = Date.now();
+      await waitFor(() => f.abort, FB_AFTER_TX_MS + 3000, 'ABORT').catch(() => null);
+      guardAbort(f, offAt, 'b) after the reconnect: ');
       await waitFor(() => idle(st), 5000, `${st.call} idle`).catch(() => null);
       fbEnd(st, f, s0);
     } finally { await fakeDone(st, f); }

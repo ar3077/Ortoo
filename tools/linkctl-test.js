@@ -48,6 +48,8 @@
 //                     ABORT at once
 //   force-guard-heard ... the peer heard 1.6 s before: ABORT only STOP_AFTER_OWN_TX_MS
 //                     after our PTT OFF
+//   force-no-sn-guard the modem reconnected, no SN on it (stock VardeFM): force 580 ms
+//                     after our PTT OFF: the guard, ABORT STOP_AFTER_OWN_TX_MS after it
 //   force-guard-busy  force with the channel BUSY: ABORT just after BUSY OFF
 //   force-in-gap      force during a file Stop's gap wait, our ACK on the air: never
 //                     during our PTT; no DISCONNECT
@@ -293,7 +295,7 @@ const ackFor = (name, data) => `\x01ACK ${zlib.crc32(data).toString(16).padStart
 async function run() {
   const fakeNames = ['file-stop-tx', 'file-stop-rx', 'file-stop-late', 'cancel-call', 'disconnect-idle', 'disconnect-waits', 'disconnect-ack-cap',
     'disconnect-no-reply', 'disconnect-text', 'force-second-press', 'force-guard-ptt', 'force-guard-busy', 'force-in-gap',
-    'force-dead-ptt', 'force-dead-gap', 'force-guard-heard', 'drain-nothing', 'abort-compat', 'rx-stopped-by', 'force-names', 'busy-409'];
+    'force-dead-ptt', 'force-dead-gap', 'force-guard-heard', 'force-no-sn-guard', 'drain-nothing', 'abort-compat', 'rx-stopped-by', 'force-names', 'busy-409'];
 
   await scenario('file-stop-tx', 'our file going: state.transfers has its row; its Stop takes today\'s gap path (ABORT in the ACK slot)', async () => {
     const f = await fakeStation();
@@ -710,7 +712,8 @@ async function run() {
     const f = await fakeStation();
     await fakeLink(f);
     try {
-      await sleep(LT.SN); // no SN of an earlier scenario within LT.SN: the peer unheard on purpose
+      peerSn(f); // an SN on this modem connection (VardeFM with session SN)...
+      await sleep(LT.SN); // ... then none within LT.SN: the peer unheard on purpose
       f.answerDisconnect = false;
       await disconnect(FX);
       await sleep(200);
@@ -733,7 +736,8 @@ async function run() {
     const f = await fakeStation();
     await fakeLink(f);
     try {
-      await sleep(LT.SN); // no SN of an earlier scenario within LT.SN: the peer unheard on purpose
+      peerSn(f); // an SN on this modem connection (VardeFM with session SN)...
+      await sleep(LT.SN); // ... then none within LT.SN: the peer unheard on purpose
       f.answerDisconnect = false;
       await disconnect(FX);
       await sleep(200);
@@ -774,7 +778,31 @@ async function run() {
     } finally { await fakeDone(f); }
   });
 
-  await scenario('drain-nothing','the drain after DISCONNECTED: closing \'drain\'; force, file stop, cancel call: 409, nothing sent', async () => {
+  await scenario('force-no-sn-guard', 'the modem reconnected, no SN on it (stock VardeFM): force 580 ms after our PTT OFF: ABORT only STOP_AFTER_OWN_TX_MS after it', async () => {
+    const f = await fakeStation();
+    f.kick(); // a new modem connection: no SN line on it
+    await waitFor(() => !online(FX), 5000, 'N0LNK offline');
+    await waitFor(() => online(FX) && FX.state.modem.name === 'VardeFM', 20000, 'N0LNK back on VardeFM');
+    await sleep(1500);
+    await fakeLink(f);
+    try {
+      f.answerDisconnect = false;
+      await disconnect(FX);
+      await sleep(200);
+      f.pttOn();
+      await sleep(800);
+      f.pttOff();
+      const offAt = Date.now();
+      await sleepUntil(offAt + 580);
+      const r = await force(FX);
+      check(r.status === 200 && r.json && r.json.mode === 'force', `force: ${res(r)}`);
+      await waitFor(() => f.abort, LT.AFTER_TX + 3000, 'ABORT').catch(() => null);
+      check(f.abort && !f.abort.ptt && f.abort.at - offAt >= LT.AFTER_TX - 100 && f.abort.at - offAt <= LT.AFTER_TX + 400,
+        `ABORT ${f.abort ? `${f.abort.at - offAt} ms after our PTT OFF` : 'never'} (wanted ${LT.AFTER_TX}: no SN on this modem connection, the guard)`);
+    } finally { await fakeDone(f); }
+  });
+
+  await scenario('drain-nothing', 'the drain after DISCONNECTED: closing \'drain\'; force, file stop, cancel call: 409, nothing sent', async () => {
     const f = await fakeStation();
     await fakeLink(f);
     const s0 = Date.now();

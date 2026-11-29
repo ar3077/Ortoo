@@ -258,7 +258,9 @@ function fakeVarde(port, { goBox }) {
   f.sendChat = (text) => f.sendData(Buffer.from(`${text.length} ${text}`, 'utf8'));
   f.count = (re, since = 0) => f.lines.filter((x) => x.at >= since && re.test(x.l)).length;
   f.find = (re, since = 0) => f.lines.find((x) => x.at >= since && re.test(x.l)) || null;
-  f.stop = () => { if (f.sock) f.sock.destroy(); if (f.dataSock) f.dataSock.destroy(); f.servers.forEach((s) => s.close()); };
+  // Drop the modem connection (Ortoo reconnects): a new connection, no SN line on it yet.
+  f.kick = () => { if (f.sock) f.sock.destroy(); if (f.dataSock) f.dataSock.destroy(); };
+  f.stop = () => { f.kick(); f.servers.forEach((s) => s.close()); };
   return f;
 }
 
