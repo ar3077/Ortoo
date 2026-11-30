@@ -106,7 +106,8 @@ function GitBytes($spec) {
 }
 
 Say '=== Rebuild Ortoo bundle ===' 'Cyan'
-if ($TestMode -and ($Bundle -ieq 'C:\OrtooBundle' -or $Repo -ieq 'C:\apps\Ortoo' -or -not $Stick)) {
+function SamePath($a, $b) { [IO.Path]::GetFullPath($a).TrimEnd('\') -ieq [IO.Path]::GetFullPath($b).TrimEnd('\') }
+if ($TestMode -and ((SamePath $Bundle 'C:\OrtooBundle') -or (SamePath $Repo 'C:\apps\Ortoo') -or -not $Stick)) {
     Fail 'Test mode: give -Bundle, -Repo and -Stick away from the real ones.'
 }
 if (-not (Test-Path "$Repo\.git")) { Fail "This is for the dev PC only ($Repo not found). On a station use update-station.cmd." }

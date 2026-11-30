@@ -88,6 +88,7 @@ function ModemText($exe) { if ($TestMode) { Get-Content $exe -First 1 } else { (
 function Close-Countdown {
     Say 'You can remove the stick now.' 'Green'
     if ($NoWait) { exit 0 }
+    Clear-Typed   # a key pressed during the start-up waits doesn't close it unread
     for ($i = 10; $i -gt 0; $i--) {
         Write-Host "`rClosing in $i s (any key closes it now) " -NoNewline
         $until = (Get-Date).AddSeconds(1)
@@ -101,7 +102,8 @@ function Close-Countdown {
 }
 
 Say '=== Ortoo station update ===' 'Cyan'
-if ($TestMode -and ($Dst -ieq 'C:\OrtooBundle' -or $portList -contains 3000 -or $portList -contains 8300)) {
+function SamePath($a, $b) { [IO.Path]::GetFullPath($a).TrimEnd('\') -ieq [IO.Path]::GetFullPath($b).TrimEnd('\') }
+if ($TestMode -and ((SamePath $Dst 'C:\OrtooBundle') -or $portList -contains 3000 -or $portList -contains 8300)) {
     Fail 'Test mode: give -Dst and -Ports away from the real ones.'
 }
 
