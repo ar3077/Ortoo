@@ -217,7 +217,7 @@ scenario('probe', 'VardeFM: LEVELS OFF once after UNPROTO SN ON; each OK / WRONG
   check(await sn(K2OLD) === 'unsupported', `K2OLD (WRONG, WRONG): unprotoSn ${await sn(K2OLD)}`);
   check(await sn(K3MID) === 'on', `K3MID (OK, WRONG): unprotoSn ${await sn(K3MID)} (the probe's WRONG is not UNPROTO SN's)`);
   check(await sn(N3LO) === 'on', `N3LO (OK, OK): unprotoSn ${await sn(N3LO)}`);
-  check((debugLog(K2OLD).match(/UNPROTO SN ON rejected/g) || []).length === 1, 'K2OLD debug: UNPROTO SN ON rejected, once');
+  check((debugLog(K2OLD).match(/^\[[^\]]*\] UNPROTO SN ON rejected/gm) || []).length === 1, 'K2OLD debug: UNPROTO SN ON rejected, once');
   check(!/UNPROTO SN ON rejected/.test(debugLog(K3MID)), 'K3MID debug: UNPROTO SN ON not rejected');
   check(/LEVELS: not available/.test(debugLog(K3MID)) && /LEVELS: not available/.test(debugLog(K2OLD)), 'K2OLD / K3MID debug: LEVELS not available');
   check(/LEVELS: available/.test(debugLog(N3LO)), 'N3LO debug: LEVELS available');
@@ -447,7 +447,7 @@ scenario('no-answer', 'a VardeFM that answers VERSION only: no levels, reply que
     for (let i = 0; i < 10; i++) await api(MUTE, 'POST', '/api/settings', { listen: true });
     await sleep(500);
     check(lines.length >= 25, `${lines.length} commands sent, none answered`);
-    const n = (debugLog(MUTE).match(/awaitReply: more than 20 commands without an answer.*cleared/g) || []).length;
+    const n = (debugLog(MUTE).match(/^\[[^\]]*\] awaitReply: more than 20 commands without an answer.*cleared/gm) || []).length;
     check(n === 1, `debug: the reply queue cleared once (${n})`);
   } finally {
     await stopOrtoo(MUTE);

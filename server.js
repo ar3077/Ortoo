@@ -22,6 +22,17 @@ const { createConsoleWriter } = require('./console-writer');
 // in Select mode (a click in a conhost window) or an Electron that doesn't read
 // the pipe only holds up that thread, not the server (console-writer.js).
 const consoleOut = createConsoleWriter();
+// Every exit (registered first, so it covers start-up too): the log files are
+// closed and the console gets what is waiting, at most CONSOLE_EXIT_WAIT_MS.
+// If it is still blocked then (Select mode, a pipe nobody reads), the writer
+// thread is stuck in a write and Node's exit would wait for that thread
+// forever: the process ends itself instead (TerminateProcess; exit code 1 on
+// Windows, also after a normal shutdown).
+const CONSOLE_EXIT_WAIT_MS = 1000;
+process.on('exit', () => {
+  try { closeLogFiles(); } catch { /* exit before the log files exist */ }
+  if (!consoleOut.flushSync(CONSOLE_EXIT_WAIT_MS)) process.kill(process.pid, 'SIGKILL');
+});
 
 // ---------------------------------------------------------------- settings --
 
@@ -532,33 +543,24 @@ function crash(origin, err) {
   const line = `[${new Date().toISOString()}] CRASH (${origin}): ${err && err.stack ? err.stack : util.inspect(err)}`;
   debugWrite(line);
   console.error(line);
-  process.exit(1); // 'exit' below gives the console up to CONSOLE_EXIT_WAIT_MS
+  process.exit(1); // the 'exit' handler gives the console up to CONSOLE_EXIT_WAIT_MS
 }
 process.on('uncaughtException', (err) => crash('uncaughtException', err));
 process.on('unhandledRejection', (reason) => crash('unhandledRejection', reason));
-
-// Every exit: the log files are closed and the console gets what is waiting,
-// at most CONSOLE_EXIT_WAIT_MS. If it is still blocked then (Select mode, a
-// pipe nobody reads), the writer thread is stuck in a write and Node's exit
-// would wait for that thread forever: the process ends itself instead
-// (TerminateProcess; exit code 1 on Windows, also after a normal shutdown).
-const CONSOLE_EXIT_WAIT_MS = 1000;
-process.on('exit', () => {
-  closeLogFiles();
-  if (!consoleOut.flushSync(CONSOLE_EXIT_WAIT_MS)) process.kill(process.pid, 'SIGKILL');
-});
 
 // Stall detector: a timer every STALL_TICK_MS; when it fires more than
 // STALL_MS late, something held the server up (a long synchronous handler, a
 // disk or antivirus stall): one debug line with the delay and the lines before it.
 const STALL_MS = Number(process.env.ORTOO_STALL_MS) || 250;
 const STALL_TICK_MS = 25;
+const STALL_SLEEP_MS = 30000;
 let stallLastTick = Date.now();
 setInterval(() => {
   const now = Date.now();
   const late = now - stallLastTick - STALL_TICK_MS;
   stallLastTick = now;
-  if (late > STALL_MS) debug(`stall: the server was held up ${late} ms; the lines before it: ${recentDebug.join(' | ')}`);
+  // Over STALL_SLEEP_MS: the PC slept (the clock jumped), not a stall.
+  if (late > STALL_MS && late < STALL_SLEEP_MS) debug(`stall: the server was held up ${late} ms; the lines before it: ${recentDebug.join(' | ')}`);
 }, STALL_TICK_MS).unref();
 
 // Deliveries panel: every file sent/received and its confirmation status,
@@ -5533,7 +5535,11 @@ const routes = {
     const linkChanged = ['varaHost', 'varaCmdPort', 'varaDataPort', 'modem'].some((k) => next[k] !== settings[k]);
     const kissChanged = ['kissHost', 'kissPort'].some((k) => next[k] !== settings[k]);
     const logSwitchedOn = !settings.saveLog && next.saveLog;
+    // The day's log file is held open: let it go when it is no longer written
+    // there, so the folder (a USB stick, say) can be renamed or removed.
+    const logLetGo = !next.saveLog || next.downloadDir !== settings.downloadDir;
     settings = next;
+    if (logLetGo) heldClose(chatLogFile);
     if (!settings.autoDisconnectAfterFile) afterFileCancel('setting turned off');
     try { saveSettings(settings); } catch (err) { return sendJson(res, 500, { error: `Could not save: ${err.message}` }); }
     broadcast('settings', settings);

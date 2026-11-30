@@ -41,7 +41,11 @@ const writeText = (fd, text) => new Promise((resolve) => {
   try { fs.writeSync(fd, text); } catch { /* closed or gone: best effort */ }
   resolve();
 });
-parentPort.on('message', async (batch) => {
+// One batch after another: a batch posted while one is being written (at exit)
+// must not start in its gaps.
+let chain = Promise.resolve();
+parentPort.on('message', (batch) => { chain = chain.then(() => writeBatch(batch)); });
+async function writeBatch(batch) {
   // Consecutive lines for the same fd in one write.
   for (let i = 0; i < batch.length;) {
     const fd = batch[i][0];
@@ -54,7 +58,7 @@ parentPort.on('message', async (batch) => {
     i = j;
   }
   parentPort.postMessage(batch.length);
-});
+}
 `;
 
 function createConsoleWriter({ maxLines = 5000, maxBytes = 2 * 1024 * 1024, batchLines = 200 } = {}) {
