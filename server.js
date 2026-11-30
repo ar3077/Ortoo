@@ -1129,6 +1129,7 @@ function rememberPath({ target: rawTarget, vias: rawVias }) {
 function onConnected(tokens) {
   const { calls, digis, bw } = parseConnected(tokens);
   const outgoing = state.session === 'connecting';
+  linkOutgoing = outgoing;
   if (call) { clearTimeout(call.timer); call = null; } // connected: no timeout (pendingConnect is used below)
   if (drain) finishDrain('new link'); // finish the old link before this one replaces it
   const peer = pickPeer(calls) || 'UNKNOWN';
@@ -2840,7 +2841,13 @@ const ABORT_SETTLE_MS = 2000; // the modem's DISCONNECTED for an aborted call ar
 // ORTOO_ABORT_WAIT_1VIA_MS, ORTOO_ABORT_WAIT_2VIA_MS). A call within that time of our
 // ABORT gets callTimeoutMs(hops) + what is left of it (startCall), so our own ABORT
 // doesn't cut a call the modem hasn't started yet. Only after an ABORT of a live link:
-// an aborted call, or an answer not yet sent, has no Disc exchange (lib.rs abort).
+// an aborted call, or the drain after DISCONNECTED, has no Disc exchange (lib.rs abort).
+// Not seen from here: an incoming link whose ConnectAck hasn't gone out yet (VardeFM
+// reports CONNECTED first) has none either; it gets the wait anyway (a longer
+// backstop only). An incoming link's route comes later (\x01VIA, onPeerVia), or never
+// (a direct link, a peer without Ortoo): unknown, it gets the 2-Via wait, the worst case.
+// Builds before 0.3.2-ortoo.5 start the CONNECT at once: there the longer timeout is
+// only a later backstop (the modem ends an unanswered call itself, before ours).
 const abortWaitEnv = (name, dflt) => { const n = Number(process.env[name]); return Number.isFinite(n) && n > 0 ? n : dflt; };
 const ABORT_WAIT_MS = [abortWaitEnv('ORTOO_ABORT_WAIT_DIRECT_MS', 60000), abortWaitEnv('ORTOO_ABORT_WAIT_1VIA_MS', 60000),
   abortWaitEnv('ORTOO_ABORT_WAIT_2VIA_MS', 97000)];
@@ -2848,6 +2855,7 @@ let call = null;   // { target, vias, startedAt, clearSeen, timer, timeoutMs }
 let lastBusyAt = 0; // last BUSY ON/OFF report: the channel was busy then
 let abortedAt = 0;
 let abortWait = null; // { at, ms, hops }: our last ABORT of a live VardeFM link
+let linkOutgoing = false; // the link up now (or last) was our call (onConnected)
 
 function startCall(target, vias = []) {
   endCall(); // the caller sets pendingConnect afterwards (Connect dialog only)
@@ -2872,11 +2880,12 @@ function endCall() {
 function abortCall() {
   clearStop('ABORT sent');
   // A live VardeFM link: its Disc exchange may hold the next CONNECT (ABORT_WAIT_MS).
-  const live = !modemCaps().via && ['connected', 'disconnecting'].includes(state.session);
+  const live = !modemCaps().via && !drain && ['connected', 'disconnecting'].includes(state.session);
   varaSend('ABORT');
   abortedAt = Date.now();
   if (live) {
-    const hops = Math.min((state.route || []).length, ABORT_WAIT_MS.length - 1);
+    const known = (state.route || []).length;
+    const hops = !linkOutgoing && !known ? ABORT_WAIT_MS.length - 1 : Math.min(known, ABORT_WAIT_MS.length - 1);
     abortWait = { at: abortedAt, ms: ABORT_WAIT_MS[hops], hops };
   }
   // Stop on a live link: its S/N line, after the caller's "Link aborted".
