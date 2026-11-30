@@ -20,10 +20,14 @@
 //                    the lines before it and the CRASH line (stack) in the debug log
 //   exit-flush       Electron's "shutdown" message right after 500 lines: exit 0,
 //                    every line in the debug log and on the console, "shutdown (message)"
+//                    and with the console slow at exit (read 300 ms later): exit 0, all of it
 //   signals          SIGHUP (console window closed) and SIGBREAK run shutdown()
 //   chatlog-order    "Save Log File": 1500 lines across a Download folder change go
-//                    to the two day files in order; the write-failure warning once
+//                    to the two day files in order, and back to the first one (its file
+//                    there already); the write-failure warning once
 //                    per failure (again after a success in between)
+//   chatlog-release  Save Log File off, or another Download folder: the old Logs
+//                    folder can be renamed at once (the file is not held)
 //   stall-detector   a 400 ms hold: one "stall" debug line with the delay and the
 //                    lines before it; a 100 ms hold: none
 
@@ -98,7 +102,7 @@ async function startStation({ mode = 'read', ipc = false, hooks = false, saveLog
   st.files = path.join(st.dir, 'files');
   fs.mkdirSync(st.files, { recursive: true });
   st.port = await freePorts(3);
-  st.http = await freePorts(1);
+  do { st.http = await freePorts(1); } while (st.http >= st.port && st.http <= st.port + 2);
   st.settingsPath = path.join(st.dir, 'settings.json');
   fs.writeFileSync(st.settingsPath, JSON.stringify({
     callsign: 'N0LOG', varaHost: '127.0.0.1', varaCmdPort: st.port, varaDataPort: st.port + 1, kissHost: '127.0.0.1', kissPort: st.port + 2,
@@ -204,6 +208,36 @@ async function run() {
     check(ex && ex.code === 0, `exit ${ex ? ex.code : 'none within 8 s'}`);
     check(inOrder(bufferNums(debugText(st)), 500) && /shutdown \(message\)/.test(debugText(st)), `debug log: ${describe(bufferNums(debugText(st)), 500)}; "shutdown (message)" ${/shutdown \(message\)/.test(debugText(st)) ? 'there' : 'missing'}`);
     check(inOrder(bufferNums(st.console), 500) && /shutdown \(message\)/.test(st.console), `console: ${describe(bufferNums(st.console), 500)}; "shutdown (message)" ${/shutdown \(message\)/.test(st.console) ? 'there' : 'missing'}`);
+    // The console slow at exit (its reader paused, 3000 lines waiting): the exit waits for it.
+    const st2 = await startStation({ mode: 'blocked', ipc: true });
+    await sendBuffers(st2, 1, 3000, 200);
+    await waitFor(() => debugText(st2).includes('CMD < BUFFER 3000'), 10000, 'BUFFER 3000 in the debug log');
+    st2.proc.send({ type: 'shutdown' });
+    setTimeout(() => st2.readConsole(), 300);
+    const ex2 = await Promise.race([st2.exit, sleep(8000).then(() => null)]);
+    await sleep(300);
+    const shown = bufferNums(st2.console);
+    check(ex2 && ex2.code === 0, `console read only 300 ms after the shutdown: exit ${ex2 ? ex2.code : 'none within 8 s'}`);
+    check(inOrder(shown, 3000) && /shutdown \(message\)/.test(st2.console), `that console: ${describe(shown, 3000)}; "shutdown (message)" ${/shutdown \(message\)/.test(st2.console) ? 'there' : 'missing'}`);
+  });
+
+  await scenario('chatlog-release', 'the chat log file is let go: Save Log File off, or another Download folder -> the old Logs folder can be renamed at once', async () => {
+    const st = await startStation({ saveLog: true });
+    const logs = path.join(st.files, 'Logs');
+    const rename = () => { try { fs.renameSync(logs, `${logs}-moved`); fs.renameSync(`${logs}-moved`, logs); return 'ok'; } catch (err) { return err.code || err.message; } };
+    for (let i = 1; i <= 10; i++) st.fake.say(`KEEP-${i}`);
+    await waitFor(() => fs.existsSync(logs) && fs.readdirSync(logs).some((f) => /\.log$/.test(f) && /KEEP-10/.test(fs.readFileSync(path.join(logs, f), 'utf8'))), 5000, 'KEEP-10 in the log').catch(() => null);
+    let r = await api(st, 'POST', '/api/settings', { saveLog: false });
+    check(r.status === 200, `Save Log File off: ${r.status}`);
+    check(rename() === 'ok', `Logs renamed right after Save Log File off: ${rename()}`);
+    r = await api(st, 'POST', '/api/settings', { saveLog: true });
+    for (let i = 11; i <= 20; i++) st.fake.say(`KEEP-${i}`);
+    await sleep(500);
+    const second = path.join(st.dir, 'files2');
+    fs.mkdirSync(second, { recursive: true });
+    r = await api(st, 'POST', '/api/settings', { downloadDir: second });
+    check(r.status === 200, `Download folder changed: ${r.status}`);
+    check(rename() === 'ok', `the old Logs renamed right after the Download folder change: ${rename()}`);
   });
 
   await scenario('signals', 'SIGHUP (console window closed) and SIGBREAK (Ctrl+Break) run shutdown(): exit 0, "shutdown (SIGHUP)" in the debug log', async () => {
@@ -234,22 +268,29 @@ async function run() {
     await say(751, 1500);
     await waitFor(() => logLines(second).includes(1500), 5000, 'NOTE-1500 in the second log').catch(() => null);
     const a = logLines(st.files); const b = logLines(second);
-    check(a.length === 750 && a.every((v, i) => v === i + 1), `first folder: ${describe(a, 750)}`);
     check(b.length === 750 && b.every((v, i) => v === i + 751), `second folder: ${b.length} lines, ${b[0]}..${b[b.length - 1]}`);
+    // Back to the first folder, whose day file is there already: the lines go there again.
+    await api(st, 'POST', '/api/settings', { downloadDir: st.files });
+    await say(1501, 1550);
+    await waitFor(() => logLines(st.files).includes(1550), 5000, 'NOTE-1550 in the first log again').catch(() => null);
+    const a2 = logLines(st.files);
+    const want = [...Array.from({ length: 750 }, (_, i) => i + 1), ...Array.from({ length: 50 }, (_, i) => i + 1501)];
+    check(JSON.stringify(a2) === JSON.stringify(want) && logLines(second).length === 750,
+      `first folder: ${a2.length} lines (wanted 1..750 then 1501..1550); second folder still ${logLines(second).length}`);
     // Logs made a file: writes fail (warn once), then work again, then fail again (warn again).
     const third = path.join(st.dir, 'files3');
     fs.mkdirSync(third, { recursive: true });
     fs.writeFileSync(path.join(third, 'Logs'), 'not a folder');
     await api(st, 'POST', '/api/settings', { downloadDir: third });
-    await say(1501, 1505);
+    await say(1551, 1555);
     await sleep(500);
     fs.unlinkSync(path.join(third, 'Logs'));
-    await say(1506, 1507);
-    await waitFor(() => logLines(third).includes(1507), 3000, 'NOTE-1507 after the fix').catch(() => null);
-    const ok1 = logLines(third).includes(1507);
+    await say(1556, 1557);
+    await waitFor(() => logLines(third).includes(1557), 3000, 'NOTE-1557 after the fix').catch(() => null);
+    const ok1 = logLines(third).includes(1557);
     fs.rmSync(path.join(third, 'Logs'), { recursive: true, force: true });
     fs.writeFileSync(path.join(third, 'Logs'), 'not a folder again');
-    await say(1508, 1510);
+    await say(1558, 1560);
     await sleep(800);
     const st2 = await api(st, 'GET', '/api/state');
     const warns = ((st2.json && st2.json.log) || []).filter((l) => /Could not write the log file/.test(l.text)).length;
@@ -262,7 +303,8 @@ async function run() {
     st.fake.say('BUFFER 7');
     st.fake.say('ORTOO-TEST-STALL 400');
     await sleep(1500);
-    const stallLines = () => debugText(st).split(/\r?\n/).filter((l) => /\] stall: /.test(l));
+    // Only the stalls the hooks made (a busy machine may add others).
+    const stallLines = () => debugText(st).split(/\r?\n/).filter((l) => /\] stall: /.test(l) && /CMD < ORTOO-TEST-STALL/.test(l));
     let stalls = stallLines();
     const m = stalls[0] && stalls[0].match(/held up (\d+) ms/);
     check(stalls.length === 1 && m && Number(m[1]) >= 350 && Number(m[1]) < 1000, `400 ms hold: ${stalls.length} stall line(s): ${stalls[0] || '(none)'}`);
