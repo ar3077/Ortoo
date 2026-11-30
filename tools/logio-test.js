@@ -262,13 +262,14 @@ async function run() {
     st.fake.say('BUFFER 7');
     st.fake.say('ORTOO-TEST-STALL 400');
     await sleep(1500);
-    let stalls = debugText(st).split(/\r?\n/).filter((l) => /\bstall\b/i.test(l) && !/ORTOO-TEST-STALL/.test(l));
+    const stallLines = () => debugText(st).split(/\r?\n/).filter((l) => /\] stall: /.test(l));
+    let stalls = stallLines();
     const m = stalls[0] && stalls[0].match(/held up (\d+) ms/);
     check(stalls.length === 1 && m && Number(m[1]) >= 350 && Number(m[1]) < 1000, `400 ms hold: ${stalls.length} stall line(s): ${stalls[0] || '(none)'}`);
     check(stalls[0] && /CMD < ORTOO-TEST-STALL 400/.test(stalls[0]) && /BUFFER 7/.test(stalls[0]), 'the stall line lists the lines before it');
     st.fake.say('ORTOO-TEST-STALL 100');
     await sleep(1500);
-    stalls = debugText(st).split(/\r?\n/).filter((l) => /\bstall\b/i.test(l) && !/ORTOO-TEST-STALL/.test(l));
+    stalls = stallLines();
     check(stalls.length === 1, `100 ms hold: no new stall line (${stalls.length} in all)`);
   });
 }
