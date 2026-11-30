@@ -27,6 +27,7 @@
       "server.js",
       "deliveries.js",
       "relay-store.js",
+      "console-writer.js",
       "preload.js",
       "form-loader.js",
       "forms/**/*",

@@ -13,8 +13,15 @@ const path = require('path');
 const { execFile } = require('child_process');
 const zlib = require('zlib');
 const crypto = require('crypto');
+const util = require('util');
 const { createDeliveries } = require('./deliveries');
 const { createRelayStore } = require('./relay-store');
+const { createConsoleWriter } = require('./console-writer');
+
+// console.log / warn / error from here on go through a worker thread: a console
+// in Select mode (a click in a conhost window) or an Electron that doesn't read
+// the pipe only holds up that thread, not the server (console-writer.js).
+const consoleOut = createConsoleWriter();
 
 // ---------------------------------------------------------------- settings --
 
@@ -318,15 +325,43 @@ function writeLogFile(entry) {
   appendLogLine(day, `[${day} ${time}] ${who} ${text}`);
 }
 
+// A log file kept open (opening and closing it for every line cost ~100 times
+// more): written synchronously, so each line is with Windows before the call
+// returns (nothing to flush at a crash) and the order is the call order.
+// Reopened when the path changes (a new day, another Download folder) and when
+// the file has gone: Windows lets a file held open be deleted, and what is
+// written to it afterwards is lost, so every write checks it is still there
+// (a stat: still far cheaper than an open and close). Throws on failure, the
+// file closed (the next write opens it again).
+function heldFile() { return { file: null, fd: null }; }
+function heldClose(h) {
+  if (h.fd !== null) { try { fs.closeSync(h.fd); } catch { /* already gone */ } }
+  h.fd = null;
+}
+function heldWrite(h, file, text, { mkdir = false } = {}) {
+  if (h.fd !== null && (h.file !== file || !fs.existsSync(file))) heldClose(h);
+  try {
+    if (h.fd === null) {
+      if (mkdir) fs.mkdirSync(path.dirname(file), { recursive: true });
+      h.fd = fs.openSync(file, 'a');
+      h.file = file;
+    }
+    fs.writeSync(h.fd, text);
+  } catch (err) {
+    heldClose(h);
+    throw err;
+  }
+}
+function closeLogFiles() { heldClose(chatLogFile); heldClose(debugFile); }
+
 // Appends one line to that day's log file. A failure is reported once (console
 // and the on-screen log) until a write succeeds again; it never throws.
 let logWarningInProgress = false;
+const chatLogFile = heldFile();
 function appendLogLine(day, line) {
   if (logWarningInProgress) return; // the warning's own addLog(): don't retry the write
   try {
-    const dir = path.join(settings.downloadDir, 'Logs');
-    fs.mkdirSync(dir, { recursive: true });
-    fs.appendFileSync(path.join(dir, `${APP_NAME}-${day}.log`), `${line}\r\n`);
+    heldWrite(chatLogFile, path.join(settings.downloadDir, 'Logs', `${APP_NAME}-${day}.log`), `${line}\r\n`, { mkdir: true });
     logFileWarned = false;
   } catch (err) {
     if (!logFileWarned) {
@@ -469,11 +504,62 @@ let heldNotes = [];           // status lines that arrived during detection, sho
 const DEBUG_LOG = path.join(path.dirname(SETTINGS_PATH), `${APP_NAME.toLowerCase()}-debug.log`);
 try { if (fs.statSync(DEBUG_LOG).size > 2 * 1024 * 1024) fs.renameSync(DEBUG_LOG, DEBUG_LOG + '.old'); } catch { /* none yet */ }
 
+consoleOut.setNote(path.basename(DEBUG_LOG));
+const debugFile = heldFile();
+const recentDebug = []; // the last few lines, for the stall line
+// The file first (synchronous, kept open: every line is in it, in order, even
+// at a crash), then the console (best effort, never blocks: console-writer.js).
+function debugWrite(line) {
+  const text = `${line.replace(/\r?\n/g, '\r\n')}\r\n`;
+  try { heldWrite(debugFile, DEBUG_LOG, text); } catch {
+    try { heldWrite(debugFile, DEBUG_LOG, text); } catch { /* not fatal */ }
+  }
+}
 function debug(msg) {
   const line = `[${new Date().toISOString()}] ${msg}`;
+  debugWrite(line);
   console.log(line);
-  try { fs.appendFileSync(DEBUG_LOG, line + '\r\n'); } catch { /* not fatal */ }
+  recentDebug.push(line);
+  if (recentDebug.length > 5) recentDebug.shift();
 }
+
+// A crash: the stack into the debug log first, then the console, then exit 1
+// (what Node itself does for an uncaught exception, minus the lost lines).
+let crashing = false;
+function crash(origin, err) {
+  if (crashing) process.exit(1);
+  crashing = true;
+  const line = `[${new Date().toISOString()}] CRASH (${origin}): ${err && err.stack ? err.stack : util.inspect(err)}`;
+  debugWrite(line);
+  console.error(line);
+  process.exit(1); // 'exit' below gives the console up to CONSOLE_EXIT_WAIT_MS
+}
+process.on('uncaughtException', (err) => crash('uncaughtException', err));
+process.on('unhandledRejection', (reason) => crash('unhandledRejection', reason));
+
+// Every exit: the log files are closed and the console gets what is waiting,
+// at most CONSOLE_EXIT_WAIT_MS. If it is still blocked then (Select mode, a
+// pipe nobody reads), the writer thread is stuck in a write and Node's exit
+// would wait for that thread forever: the process ends itself instead
+// (TerminateProcess; exit code 1 on Windows, also after a normal shutdown).
+const CONSOLE_EXIT_WAIT_MS = 1000;
+process.on('exit', () => {
+  closeLogFiles();
+  if (!consoleOut.flushSync(CONSOLE_EXIT_WAIT_MS)) process.kill(process.pid, 'SIGKILL');
+});
+
+// Stall detector: a timer every STALL_TICK_MS; when it fires more than
+// STALL_MS late, something held the server up (a long synchronous handler, a
+// disk or antivirus stall): one debug line with the delay and the lines before it.
+const STALL_MS = Number(process.env.ORTOO_STALL_MS) || 250;
+const STALL_TICK_MS = 25;
+let stallLastTick = Date.now();
+setInterval(() => {
+  const now = Date.now();
+  const late = now - stallLastTick - STALL_TICK_MS;
+  stallLastTick = now;
+  if (late > STALL_MS) debug(`stall: the server was held up ${late} ms; the lines before it: ${recentDebug.join(' | ')}`);
+}, STALL_TICK_MS).unref();
 
 // Deliveries panel: every file sent/received and its confirmation status,
 // in deliveries-YYYY-MM-DD.json next to the debug log. Changes go to the
@@ -815,10 +901,23 @@ function onCmdData(chunk) {
   }
 }
 
+// Tests only (tools/logio-test.js, ORTOO_TEST_HOOKS=1): modem lines that crash,
+// leave a rejected promise, hold the main thread or emit a signal.
+const TEST_HOOKS = process.env.ORTOO_TEST_HOOKS === '1';
+function testHook(line) {
+  const [w, arg] = line.split(/\s+/);
+  if (w === 'ORTOO-TEST-CRASH') throw new Error('test crash');
+  if (w === 'ORTOO-TEST-REJECT') { Promise.reject(new Error('test rejection')); return true; }
+  if (w === 'ORTOO-TEST-STALL') { const end = Date.now() + Number(arg); while (Date.now() < end) { /* hold */ } return true; }
+  if (w === 'ORTOO-TEST-SIGNAL') { process.emit(arg, arg); return true; }
+  return false;
+}
+
 function handleVaraLine(line) {
   // About 4 a second while LEVELS is on: not in the debug log, the log pane or 'vara'.
   if (LEVEL_LINE_RE.test(line)) return onLevelLine(line);
   if (line !== 'IAMALIVE') debug(`CMD < ${line}`);
+  if (TEST_HOOKS && testHook(line)) return;
   const [word, ...rest] = line.split(/\s+/);
   if (detecting) {
     const w = word.toUpperCase();
@@ -5668,7 +5767,8 @@ listenFrom(HTTP_PORT, MAX_PORT_TRIES);
 
 // ---------------------------------------------------------------- shutdown --
 
-function shutdown() {
+function shutdown(why) {
+  debug(`shutdown (${why})`);
   if (reconnectTimer) clearTimeout(reconnectTimer);
   if (state.session !== 'idle') varaSend('DISCONNECT');
   for (const res of clients) res.end();
@@ -5679,7 +5779,11 @@ function shutdown() {
   setTimeout(() => process.exit(0), 1500).unref();
 }
 
-process.on('SIGINT', shutdown);
+process.on('SIGINT', shutdown);   // Ctrl+C
 process.on('SIGTERM', shutdown);
-process.on('message', (m) => { if (m && m.type === 'shutdown') shutdown(); });
-process.on('disconnect', shutdown); // parent (Electron) went away
+if (process.platform === 'win32') {
+  process.on('SIGHUP', shutdown);   // the console window closed (X)
+  process.on('SIGBREAK', shutdown); // Ctrl+Break
+}
+process.on('message', (m) => { if (m && m.type === 'shutdown') shutdown('message'); });
+process.on('disconnect', () => shutdown('disconnect')); // parent (Electron) went away
