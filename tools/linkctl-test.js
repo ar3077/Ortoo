@@ -48,6 +48,14 @@
 //                     ABORT at once
 //   force-guard-heard ... the peer heard 1.6 s before: ABORT only STOP_AFTER_OWN_TX_MS
 //                     after our PTT OFF
+//   call-after-abort  a live link aborted (Force), a call 1 s later (VardeFM holds it
+//                     while its Disc repeats): ABORT only at callTimeoutMs + the rest of
+//                     the abort wait (ORTOO_ABORT_WAIT_*_MS), "No answer"
+//   call-after-abort-cancel  Cancel call during that wait: ABORT at once, no later one
+//   call-no-recent-abort  the abort wait over, or only a call aborted (no live link):
+//                     ABORT at callTimeoutMs, as before
+//   queue-after-abort the queue's call 2 s after the ABORT: the same longer timeout
+//   via-after-abort   a 1-Via link aborted, a 1-Via call: 47 s + the rest of its wait
 //   force-no-sn-guard the modem reconnected, no SN on it (stock VardeFM): force 580 ms
 //                     after our PTT OFF: the guard, ABORT STOP_AFTER_OWN_TX_MS after it
 //   force-guard-busy  force with the channel BUSY: ABORT just after BUSY OFF
@@ -88,6 +96,7 @@ const LT = { MAX: 4000, BUSY: 1500, SN: 3000, AFTER_TX: 1000, EXTEND: 2000, CAP:
 const LT_ENV = {
   ORTOO_STOP_DISCONNECT_MAX_MS: String(LT.MAX), ORTOO_STOP_ABORT_BUSY_WAIT_MS: String(LT.BUSY), ORTOO_STOP_SN_WAIT_MS: String(LT.SN),
   ORTOO_STOP_AFTER_OWN_TX_MS: String(LT.AFTER_TX), ORTOO_STOP_DISCONNECT_EXTEND_MS: String(LT.EXTEND), ORTOO_STOP_DISCONNECT_CAP_MS: String(LT.CAP),
+  ORTOO_ABORT_WAIT_DIRECT_MS: '8000', ORTOO_ABORT_WAIT_1VIA_MS: '10000',
 };
 const CONFIRM_MS = 30000; // server.js CONFIRM_TIMEOUT_MS
 const FX = { call: 'N0LNK', port: 7900, http: 3411, kissPort: DEAD_KISS, env: LT_ENV };
@@ -271,6 +280,35 @@ async function fakeLink(f) {
   await waitFor(() => connectedTo(FX, 'K1PER'), 3000, 'N0LNK connected');
   await sleep(800);
 }
+// Force disconnect on the idle live link: ABORT at once (clear channel). Its time.
+async function abortLive(f) {
+  const t = Date.now();
+  const r = await force(FX);
+  if (r.status !== 200) throw new Error(`force: ${res(r)}`);
+  await waitFor(() => abortLines(f, t).length, 3000, 'ABORT');
+  await waitFor(() => idle(FX), 5000, 'N0LNK idle');
+  return abortLines(f, t)[0].at;
+}
+// Connect to K1PER (via `vias`) and wait for its CONNECT; its time.
+async function callNow(f, vias = []) {
+  const n = f.connects.length;
+  const r = await api(FX, 'POST', '/api/connect', { callsign: 'K1PER', via1: vias[0], via2: vias[1] });
+  if (r.status !== 200) throw new Error(`connect: ${res(r)}`);
+  await waitFor(() => f.connects.length > n, 3000, 'CONNECT');
+  return f.connects[f.connects.length - 1].at;
+}
+// Our ABORT of the call `due` ms after CONNECT c0 (none before due - 500), and the "No answer" line.
+async function checkCallTimeout(f, c0, due, why) {
+  await sleepUntil(c0 + due - 500);
+  const early = abortLines(f, c0)[0];
+  check(!early, `no ABORT within ${secs(due - 500)} of CONNECT (${early ? `ABORT ${secs(early.at - c0)} after it` : 'none'})`);
+  await waitFor(() => abortLines(f, c0).length, 3000, 'ABORT').catch(() => null);
+  const a = abortLines(f, c0)[0];
+  check(a && a.at - c0 >= due - 500 && a.at - c0 <= due + 1500, `ABORT ${a ? secs(a.at - c0) : 'never'} after CONNECT (wanted ${secs(due)}: ${why})`);
+  await waitFor(() => idle(FX), 5000, 'N0LNK idle').catch(() => null);
+  const line = logsSince(FX, c0, /No answer from K1PER/);
+  check(line.length === 1, `log: ${fmtLines(logsSince(FX, c0))}`);
+}
 async function fakeDone(f) {
   f.ended = true;
   f.holdBuffer = false;
@@ -288,6 +326,17 @@ const pttOns = (f) => f.events.filter((e) => e.kind === 'pttOn').length;
 const lastPttOff = (f) => { const e = f.events.filter((x) => x.kind === 'pttOff').pop(); return e ? e.at : null; };
 const slotText = (a) => (a ? `${a.sinceDecode} ms after the peer's burst was decoded, ${a.inSlot ? 'in the ACK slot' : `not in the ACK slot${a.ptt ? ' (our PTT on)' : ''}`}` : 'no ABORT');
 const discsSince = (f, s0) => f.disconnects.filter((t) => t >= s0).length;
+// After our ABORT of a live link, VardeFM (PR #80) holds a CONNECT until the abort's
+// Disc exchange ends: N0LNK's ORTOO_ABORT_WAIT_*_MS (short here; 60 / 60 / 97 s by
+// default). callTimeoutMs(0 / 1 Via): 24 / 47 s.
+const AW = { DIRECT: 8000, VIA1: 10000 };
+const CALL_MS = [24000, 47000];
+const abortLines = (f, since) => f.lines.filter((x) => x.at >= since && /^ABORT\b/.test(x.l));
+// The modem's Disc repeats after the ABORT: PTT only (Ortoo starts nothing on them).
+const discBursts = async (f, ms) => {
+  const end = Date.now() + ms;
+  while (Date.now() < end && !f.linked) { f.pttOn(); await sleep(600); f.pttOff(); await sleep(1400); }
+};
 // A burst of the peer's decoded: the peer heard (stop-test's peerSn).
 const peerSn = (f) => { f.lastDecode = Date.now(); f.slotEnd = f.lastDecode + 200; f.say('SN 15.0'); f.mark('decode'); };
 const ackFor = (name, data) => `\x01ACK ${zlib.crc32(data).toString(16).padStart(8, '0')} ${data.length} ${name}`;
@@ -295,7 +344,8 @@ const ackFor = (name, data) => `\x01ACK ${zlib.crc32(data).toString(16).padStart
 async function run() {
   const fakeNames = ['file-stop-tx', 'file-stop-rx', 'file-stop-late', 'cancel-call', 'disconnect-idle', 'disconnect-waits', 'disconnect-ack-cap',
     'disconnect-no-reply', 'disconnect-text', 'force-second-press', 'force-guard-ptt', 'force-guard-busy', 'force-in-gap',
-    'force-dead-ptt', 'force-dead-gap', 'force-guard-heard', 'force-no-sn-guard', 'drain-nothing', 'abort-compat', 'rx-stopped-by', 'force-names', 'busy-409'];
+    'force-dead-ptt', 'force-dead-gap', 'force-guard-heard', 'force-no-sn-guard',
+    'call-after-abort', 'call-after-abort-cancel', 'call-no-recent-abort', 'queue-after-abort', 'via-after-abort', 'drain-nothing', 'abort-compat', 'rx-stopped-by', 'force-names', 'busy-409'];
 
   await scenario('file-stop-tx', 'our file going: state.transfers has its row; its Stop takes today\'s gap path (ABORT in the ACK slot)', async () => {
     const f = await fakeStation();
@@ -802,6 +852,98 @@ async function run() {
     } finally { await fakeDone(f); }
   });
 
+  await scenario('call-after-abort', 'a live link aborted (Force), a call 1 s later, the modem\'s Disc repeats for 8 s: no ABORT before 24 s + the rest of the abort wait; then ABORT, "No answer"', async () => {
+    const f = await fakeStation();
+    await fakeLink(f);
+    try {
+      const ab = await abortLive(f);
+      await sleepUntil(ab + 1000);
+      const c0 = await callNow(f);
+      await discBursts(f, 8000);
+      await checkCallTimeout(f, c0, CALL_MS[0] + (ab + AW.DIRECT - c0), '24 s + the abort wait left at CONNECT');
+    } finally { await fakeDone(f); }
+  });
+
+  await scenario('call-after-abort-cancel', 'Cancel call during that wait: ABORT at once, "Call to K1PER cancelled", no later ABORT', async () => {
+    const f = await fakeStation();
+    await fakeLink(f);
+    try {
+      const ab = await abortLive(f);
+      await sleepUntil(ab + 1000);
+      const c0 = await callNow(f);
+      await sleep(2000);
+      const s1 = Date.now();
+      const r = await api(FX, 'POST', '/api/call/cancel', {});
+      check(r.status === 200, `cancel call: ${res(r)}`);
+      await waitFor(() => abortLines(f, s1).length, 2000, 'ABORT').catch(() => null);
+      const a = abortLines(f, s1)[0];
+      check(a && a.at - s1 <= 300, `ABORT ${a ? `${a.at - s1} ms` : 'never'} after Cancel call (wanted at once)`);
+      await waitFor(() => idle(FX), 5000, 'N0LNK idle').catch(() => null);
+      check(logsSince(FX, s1, /^Call to K1PER cancelled$/).length === 1, `log: ${fmtLines(logsSince(FX, s1))}`);
+      await sleepUntil(c0 + CALL_MS[0] + (ab + AW.DIRECT - c0) + 1000);
+      check(abortLines(f, s1).length === 1, `no later ABORT (${abortLines(f, s1).length} in all)`);
+    } finally { await fakeDone(f); }
+  });
+
+  await scenario('call-no-recent-abort', 'a) the abort wait over; b) only a call aborted (no live link): the call times out at 24 s, as before', async () => {
+    const f = await fakeStation();
+    await fakeLink(f);
+    try {
+      // a) a call after the abort wait has run out
+      const ab = await abortLive(f);
+      await sleepUntil(ab + AW.DIRECT + 500);
+      let c0 = await callNow(f);
+      await checkCallTimeout(f, c0, CALL_MS[0], 'a) the abort wait over: 24 s');
+      await sleep(2500);
+      // b) a call cancelled (ABORT while calling, no Disc exchange), then a call at once
+      await callNow(f);
+      await sleep(1000);
+      await api(FX, 'POST', '/api/call/cancel', {});
+      await waitFor(() => idle(FX), 5000, 'N0LNK idle');
+      await sleep(1500); // the cancelled call's DISCONNECTED first (it would end the next call)
+      c0 = await callNow(f);
+      await checkCallTimeout(f, c0, CALL_MS[0], 'b) no live link aborted: 24 s');
+    } finally { await fakeDone(f); }
+  });
+
+  await scenario('queue-after-abort', 'a live link aborted, then our file queued for K1PER: the queue calls 2 s after the ABORT; its timeout 24 s + the rest of the abort wait, "No answer"', async () => {
+    const f = await fakeStation();
+    await fakeLink(f);
+    const name = 'queued-after-abort.bin';
+    try {
+      const ab = await abortLive(f);
+      const n = f.connects.length;
+      const r = await sendFileRaw(FX, name, noise(2000, 23), 'K1PER');
+      check(r.status === 200, `sendfile to K1PER: ${res(r)}`);
+      await waitFor(() => f.connects.length > n, 8000, 'the queue\'s CONNECT');
+      const c0 = f.connects[f.connects.length - 1].at;
+      check(c0 - ab >= 1900 && c0 - ab <= 4000, `the queue called ${secs(c0 - ab)} after the ABORT (ABORT_SETTLE_MS 2 s)`);
+      await checkCallTimeout(f, c0, CALL_MS[0] + (ab + AW.DIRECT - c0), '24 s + the abort wait left at CONNECT');
+    } finally {
+      const row = rowOf(FX, name);
+      if (row) await api(FX, 'POST', '/api/relay/cancel', { id: row.id }).catch(() => null);
+      await fakeDone(f);
+    }
+  });
+
+  await scenario('via-after-abort', 'a 1-Via link aborted, a 1-Via call 1 s later: no ABORT before 47 s + the rest of its abort wait', async () => {
+    const f = await fakeStation();
+    await waitFor(() => idle(FX), 15000, 'N0LNK idle');
+    await sleep(2500);
+    f.reset();
+    try {
+      await callNow(f, ['W1DIG']);
+      f.connected(FX.call, 'K1PER');
+      await waitFor(() => connectedTo(FX, 'K1PER'), 3000, 'N0LNK connected');
+      check((FX.state.route || []).join(',') === 'W1DIG', `route ${JSON.stringify(FX.state.route)}`);
+      await sleep(800);
+      const ab = await abortLive(f);
+      await sleepUntil(ab + 1000);
+      const c0 = await callNow(f, ['W1DIG']);
+      await checkCallTimeout(f, c0, CALL_MS[1] + (ab + AW.VIA1 - c0), '47 s + the 1-Via abort wait left at CONNECT');
+    } finally { await fakeDone(f); }
+  });
+
   await scenario('drain-nothing', 'the drain after DISCONNECTED: closing \'drain\'; force, file stop, cancel call: 409, nothing sent', async () => {
     const f = await fakeStation();
     await fakeLink(f);
@@ -960,6 +1102,16 @@ async function run() {
       await sleep(200);
       const rxRowId = idOf('rx') || ([...st.rows.values()].filter((x) => x.dir === 'rx').pop() || {}).id;
       await step(now ? '/api/file/stop' : '/api/abort', now ? { id: idOf('rx') } : {});
+      await settleIdle();
+      // a live link aborted (force | Stop), a call right after it, then Cancel call | Stop
+      await linked();
+      await step(now ? '/api/disconnect' : '/api/abort', now ? { force: true } : {});
+      await waitFor(() => idle(st), 3000, 'idle').catch(() => null);
+      await sleep(1500); // the ABORT's DISCONNECTED first (it would end the call)
+      await step('/api/connect', { callsign: 'K1ABC' });
+      await waitFor(() => f.calling, 3000, 'CONNECT').catch(() => null);
+      await sleep(500);
+      await step(now ? '/api/call/cancel' : '/api/abort', {});
       await settleIdle();
       await sleep(500);
       const rxRow = st.rows.get(rxRowId) || {};
