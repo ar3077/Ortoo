@@ -27,6 +27,7 @@
 //                     countdown, the window closes by itself; update-log.txt;
 //                     settings.json kept, modem updated (version stub)
 //   station-ports     stops what listens on -Ports only (test ports, never 3000 / 8300)
+//   test-mode-guards  test mode with the real ports or without -Stick: stops before acting
 
 const fs = require('fs');
 const os = require('os');
@@ -279,7 +280,24 @@ async function runAll() {
     // answers run out: stops, never waits for the keyboard
     const s2 = makeStation({ sameBuild: true });
     const u2 = await updateStation(s2, ['-Ports', String(await freePort()), '-NoStart', '-NoWait', '-Answers', 'maybe'], { timeoutMs: 40000 });
-    check(!u2.timedOut, `answers run out: ${u2.timedOut ? 'waited (timed out)' : `ended, exit ${u2.code}`}`);
+    check(!u2.timedOut && u2.code !== 0 && /No answer left/.test(u2.out), `answers run out: ${u2.timedOut ? 'waited (timed out)' : `exit ${u2.code}: ${tail(u2.out, 2)}`} (wanted a stop, "No answer left")`);
+  });
+
+  await scenario('test-mode-guards', 'test mode with the real ports (update-station) or no -Stick (rebuild-bundle): stops before acting', async () => {
+    if (!hasTestMode(path.join(BUNDLE_SRC, 'update-station.ps1')) || !hasTestMode(path.join(BUNDLE_SRC, 'rebuild-bundle.ps1'))) return;
+    // -Dst a temp station, -Ports left at 3000, 8300; the "n" answers stop it before any change even if the guard failed.
+    const s = makeStation();
+    const u = await run('cmd.exe', ['/c', path.join(s.stick, 'update-station.cmd'), '-Dst', s.st, '-NoStart', '-NoWait', '-Answers', 'n,n,n'],
+      { cwd: s.stick, env: testEnv({ ORTOO_BUNDLE_BROWSER: s.browser }), timeoutMs: 40000 });
+    check(u.code !== 0 && /Test mode/.test(u.out), `update-station with ports 3000, 8300: exit ${u.code}: ${tail(u.out, 2)}`);
+    check(/station old/.test(String(read(path.join(s.st, 'Ortoo', 'server.js')))) && !fs.readdirSync(s.st).some((f) => /backup/.test(f)), 'the station untouched');
+    // rebuild-bundle without -Stick: "n" to the deleted files stops it before the stick even if the guard failed.
+    const repo = makeRepo(REAL_README());
+    const bundle = makeBundle(repo, REAL_README(), '0.3.2-ortoo.5');
+    const before = read(path.join(bundle.b, 'README.txt'));
+    const r = await ps(path.join(bundle.b, 'rebuild-bundle.ps1'), ['-Bundle', bundle.b, '-Repo', repo.dir, '-ForkExe', bundle.fork, '-Answers', 'n', '-NoWait'], { cwd: bundle.b });
+    check(r.code !== 0 && /Test mode/.test(r.out), `rebuild-bundle without -Stick: exit ${r.code}: ${tail(r.out, 2)}`);
+    check(read(path.join(bundle.b, 'README.txt')).equals(before) && !fs.existsSync(`${bundle.b}-backup-${new Date().toISOString().slice(5, 7)}${new Date().toISOString().slice(8, 10)}`), 'the bundle untouched, no backup');
   });
 
   await scenario('station-update', 'update-station.cmd from the stick: modem, Ortoo and browser start in the station folder; the stick free during the countdown; closes by itself', async () => {
