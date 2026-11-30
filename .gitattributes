@@ -1,0 +1,5 @@
+# bundle/: the master copy of the station bundle's scripts and README text
+# (rebuild-bundle takes them from the commit into C:\OrtooBundle). Exact bytes (LF),
+# and not part of the bundle's Ortoo folder (git archive).
+/bundle/** -text export-ignore
+/.gitattributes export-ignore
