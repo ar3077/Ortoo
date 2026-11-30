@@ -68,7 +68,10 @@ function hasTestMode(file) {
   return ok;
 }
 
-const testEnv = (extra = {}) => ({ ...process.env, ORTOO_BUNDLE_TEST: '1', ...extra });
+// Without the PSModulePath inherited from a PowerShell 7 shell (as from Explorer): with it,
+// Windows PowerShell 5.1 loads 7's Archive module and misses its own Utility module.
+const baseEnv = () => { const e = { ...process.env }; for (const k of Object.keys(e)) if (k.toLowerCase() === 'psmodulepath') delete e[k]; return e; };
+const testEnv = (extra = {}) => ({ ...baseEnv(), ORTOO_BUNDLE_TEST: '1', ...extra });
 
 // Run a command; resolve { code, out, timedOut }. onOut(text so far) can react to output.
 function run(cmd, argv, { cwd, env, timeoutMs = 90000, onOut } = {}) {
@@ -302,7 +305,7 @@ async function runAll() {
       check(cwd && same(cwd, s.st), `${w} started in ${cwd || '(not started)'}`);
     }
     const log = String(read(path.join(s.st, 'update-log.txt')) || '');
-    check(/Ortoo:\s+Built from Ortoo bbbbbbb/.test(log) && /Modem:\s+vardefm 0\.3\.2-ortoo\.6 \(updated\)/.test(log) && /You can remove the stick now/.test(log),
+    check(/Ortoo:\s+Built from Ortoo bbbbbbb/.test(log) && /Modem:\s+vardefm 0\.3\.2-ortoo\.6\s+\(updated\)/.test(log) && /You can remove the stick now/.test(log),
       `update-log.txt: ${log.trim().split(/\r?\n/).slice(-6).join(' | ') || '(none)'}`);
     check(/stick new/.test(String(read(path.join(s.st, 'Ortoo', 'server.js')))) && /N0STA/.test(String(read(path.join(s.st, 'Ortoo', 'settings.json')))),
       'Ortoo updated, settings.json kept');
