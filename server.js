@@ -2830,14 +2830,36 @@ const MAX_VIAS = 2;
 const CALL_WINDOW_S = { base: 5 * (1.896 + 0.05 + 1.2 + 0.5), perHop: 5 * (2 * 1.896 + 2 * 0.2 + 0.5) };
 const callTimeoutMs = (hops = 0) => Math.ceil(CALL_WINDOW_S.base + CALL_WINDOW_S.perHop * hops + 5) * 1000;
 const ABORT_SETTLE_MS = 2000; // the modem's DISCONNECTED for an aborted call arrives just after
+// After our ABORT of a live link, VardeFM 0.3.2-ortoo.5 (PR #80) repeats its Disc and
+// holds a CONNECT sent meanwhile (OK, but not started) until that exchange ends, at
+// the abort's deadline at the latest (vardefm-link abort_s): the route's busy timeout
+// or the longest unanswered abort, whichever is longer. Default config, narrow:
+// 60 s direct, 60 s through one digipeater, 84.7 s / 96.8 s through two (we called /
+// we were called; 97 s for both). These assume VardeFM's default --busy-timeout 60:
+// a larger --busy-timeout on the modem needs the override (ORTOO_ABORT_WAIT_DIRECT_MS,
+// ORTOO_ABORT_WAIT_1VIA_MS, ORTOO_ABORT_WAIT_2VIA_MS). A call within that time of our
+// ABORT gets callTimeoutMs(hops) + what is left of it (startCall), so our own ABORT
+// doesn't cut a call the modem hasn't started yet. Only after an ABORT of a live link:
+// an aborted call, or an answer not yet sent, has no Disc exchange (lib.rs abort).
+const abortWaitEnv = (name, dflt) => { const n = Number(process.env[name]); return Number.isFinite(n) && n > 0 ? n : dflt; };
+const ABORT_WAIT_MS = [abortWaitEnv('ORTOO_ABORT_WAIT_DIRECT_MS', 60000), abortWaitEnv('ORTOO_ABORT_WAIT_1VIA_MS', 60000),
+  abortWaitEnv('ORTOO_ABORT_WAIT_2VIA_MS', 97000)];
 let call = null;   // { target, vias, startedAt, clearSeen, timer, timeoutMs }
 let lastBusyAt = 0; // last BUSY ON/OFF report: the channel was busy then
 let abortedAt = 0;
+let abortWait = null; // { at, ms, hops }: our last ABORT of a live VardeFM link
 
 function startCall(target, vias = []) {
   endCall(); // the caller sets pendingConnect afterwards (Connect dialog only)
   call = { target, vias: [...vias], startedAt: Date.now(), clearSeen: !state.busy, timer: null, timeoutMs: callTimeoutMs(vias.length) };
-  if (!modemCaps().via) call.timer = setTimeout(callTimedOut, call.timeoutMs); // VardeFM
+  if (modemCaps().via) return; // VARA FM keeps its own call timing
+  const left = abortWait ? abortWait.at + abortWait.ms - call.startedAt : 0;
+  if (left > 0) {
+    call.timeoutMs += left;
+    debug(`call to ${target}: ${call.startedAt - abortWait.at} ms after our ABORT of a live link (${abortWait.hops} digipeater(s)): `
+      + `the modem may hold the CONNECT up to ${left} ms more; timeout ${call.timeoutMs - left} + ${left} ms`);
+  }
+  call.timer = setTimeout(callTimedOut, call.timeoutMs); // VardeFM
 }
 // Clears the call and the Connect dialog's path, so neither outlives it.
 function endCall() {
@@ -2849,8 +2871,14 @@ function endCall() {
 }
 function abortCall() {
   clearStop('ABORT sent');
+  // A live VardeFM link: its Disc exchange may hold the next CONNECT (ABORT_WAIT_MS).
+  const live = !modemCaps().via && ['connected', 'disconnecting'].includes(state.session);
   varaSend('ABORT');
   abortedAt = Date.now();
+  if (live) {
+    const hops = Math.min((state.route || []).length, ABORT_WAIT_MS.length - 1);
+    abortWait = { at: abortedAt, ms: ABORT_WAIT_MS[hops], hops };
+  }
   // Stop on a live link: its S/N line, after the caller's "Link aborted".
   endSnrSession(snrSess && snrSess.peer, { later: true });
   setState({ session: 'idle', peer: null });
