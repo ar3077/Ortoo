@@ -340,7 +340,7 @@ function startMockNet(config = DEFAULT_CONFIG, { quiet = false } = {}) {
     for (const st of stations.values()) {
       if (!st.link || st.link.silent) continue; // setHear keepLink: nothing heard
       const hop = lastHop(st, st.link);
-      const data = now - st.rxAt < 1000;
+      const data = st.rxAt > (st.snTickAt || 0) && now - st.rxAt < 2000; st.snTickAt = now; // since this station's last tick (one running late: not lost)
       if (data || snTicks % 3 === 0) rxBurst(st, hop); // a data burst, or an idle link's poll
       if (!st.chat) continue;
       const db = snrOf(st, hop); // routed: the last hop, as VardeFM reports it
