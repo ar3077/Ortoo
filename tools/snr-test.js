@@ -1053,9 +1053,11 @@ scenario('hello-answerer-waits', 'both remember each other: only the caller gree
     await sleep(1500);
     const hc = ctrlFrom(d0, caller.call, /^ORTOO$/);
     check(hc.length && hc[0].at - upAt < 1000, `${caller.call} calls: its hello right at connect (+${hc[0] ? hc[0].at - upAt : '?'} ms)`);
-    const got = ctrlEvents(answerer, upAt - 2000, Date.now()).find((e) => e.dir === '<' && /^ORTOO/.test(e.text));
+    // The caller's hello as the answerer got it: from the caller's write on (a
+    // session just before this one has hellos of its own in the log).
+    const got = hc[0] && ctrlEvents(answerer, Math.min(hc[0].at, upAt) - 50, Date.now()).find((e) => e.dir === '<' && /^ORTOO/.test(e.text));
     const early = ctrlFrom(d0, answerer.call, /./).filter((x) => !got || x.at < got.at);
-    check(got && !early.length, `${answerer.call} sent nothing with \\x01 before the caller's hello was in (${early.map((x) => `${x.tag} +${x.at - upAt} ms`).join(', ') || 'none'})`);
+    check(got && !early.length, `${answerer.call} sent nothing with \\x01 before the caller's hello was in (${got ? `in at +${got.at - upAt} ms` : 'not in'}; ${early.map((x) => `${x.tag} +${x.at - upAt} ms`).join(', ') || 'none'})`);
     const roles = helloRoles(d0, caller, answerer);
     check(roles.ok, roles.what);
     await disconnect(caller, answerer);
