@@ -382,6 +382,10 @@ scenario('hello-sn-wait', 'our call to a remembered Ortoo peer: hello and first 
   startOrtoo(FAKE);
   try {
     await waitFor(() => FAKE.state && FAKE.state.vara === 'online' && fake.dataSock, 20000, 'N0CRC online');
+    // A modem that sends SN lines (the fork): one seen on this modem connection,
+    // so our hello waits for the session's first (no-sn-modem: one that sends none).
+    fake.line('SN 10.0');
+    await sleep(200);
     const call = async () => {
       fake.data.length = 0;
       const r = await api(FAKE, 'POST', '/api/connect', { callsign: 'W1XYZ' });
@@ -449,6 +453,22 @@ scenario('hello-sn-wait', 'our call to a remembered Ortoo peer: hello and first 
     check(post.join(' ') === 'ORTOO ACK SNR', `then our ACK and the report (${post.join(' ')})`);
     await hangUp();
 
+    // 2c) Our call; a whole file from the peer right behind the first SN line,
+    // complete while our hello still waits (the 30 ms after the SN line): hello,
+    // report and ACK in one write, and one report only (no second "with the ACK").
+    await call();
+    fake.line('CONNECTED N0CRC W1XYZ NARROW');
+    await sleep(40);
+    const f2c = fileOf('hello-ack.json', '{"hello":"ack"}\n');
+    const t2c = Date.now();
+    await snThenFile(fake, '17.0', f2c);
+    await sleep(1500);
+    const w2c = fake.data.filter((x) => x.at >= t2c && x.text.includes('\x01'));
+    const snr2c = w2c.flatMap((x) => tagsOf(x.text)).filter((x) => x === 'SNR').length;
+    check(snr2c === 1, `one report, not a second one with the ACK (${snr2c}: ${JSON.stringify(w2c.map((x) => x.text))})`);
+    check(w2c.length === 1 && tagsOf(w2c[0].text).join(' ') === 'ORTOO SNR ACK', `hello, report and ACK in one write (${JSON.stringify(w2c.map((x) => x.text))})`);
+    await hangUp();
+
     // 3) A routed call (VardeFM: the path only from our Connect dialog): the VIA
     // goes at CONNECTED, so the peer learns the route even if the session ends
     // at once; our held hello goes ahead of it. The report at the SN line.
@@ -471,6 +491,50 @@ scenario('hello-sn-wait', 'our call to a remembered Ortoo peer: hello and first 
     const rep3 = w3.find((x) => /\x01SNR 9\.5/.test(x.text));
     check(rep3 && rep3.at >= sn3 && rep3.at - sn3 < AT_ONCE_MS, `the report at the SN line (+${rep3 ? rep3.at - sn3 : '?'} ms)`);
     await hangUp();
+  } finally {
+    FAKE.extra = undefined;
+    stopOrtoo(FAKE);
+    fake.stop();
+  }
+});
+
+// A VardeFM that sends no SN lines (stock builds): no SN line seen on this modem
+// connection, so nothing waits for one: our call's hello at CONNECTED, an
+// incoming call's hello at once when the caller's \x01 is in.
+scenario('no-sn-modem', 'a VardeFM that sends no SN lines (fake): our hello at CONNECTED, and at once to a caller\'s hello; no 500 ms wait', async () => {
+  const fake = fakeVardeFM();
+  FAKE.extra = { ortooPeers: ['W1XYZ'] };
+  startOrtoo(FAKE);
+  try {
+    await waitFor(() => FAKE.state && FAKE.state.vara === 'online' && fake.dataSock, 20000, 'N0CRC online');
+    const dl0 = debugLog(FAKE).length; // this modem connection's part of the log
+    await sleep(300);
+    // Our call.
+    fake.data.length = 0;
+    const r = await api(FAKE, 'POST', '/api/connect', { callsign: 'W1XYZ' });
+    check(r.status === 200, `connect -> ${r.status}`);
+    await waitFor(() => fake.cmdLines.some((l) => /^CONNECT N0CRC W1XYZ/.test(l)), 3000, 'CONNECT');
+    let t = Date.now();
+    fake.line('CONNECTED N0CRC W1XYZ NARROW');
+    await sleep(1000);
+    let w = fake.data.filter((x) => x.text.includes('\x01'));
+    check(w.length === 1 && w[0].text === HELLO_BYTES && w[0].at - t < AT_ONCE_MS, `our call: the hello at CONNECTED (${w.map((x) => `+${x.at - t} ms ${JSON.stringify(x.text)}`).join(', ') || 'none'}, wanted < ${AT_ONCE_MS})`);
+    fake.line('DISCONNECTED');
+    await waitFor(() => FAKE.state.session === 'idle', 5000, 'idle');
+    await sleep(800);
+    // A call to us.
+    fake.data.length = 0;
+    fake.line('CONNECTED W1XYZ N0CRC NARROW');
+    await waitFor(() => FAKE.state.session === 'connected', 3000, 'connected');
+    await sleep(300);
+    t = Date.now();
+    fake.dataSock.write(`9 \x01ORTOO 1\r9 \x01SNR 12.5`);
+    await sleep(1000);
+    w = fake.data.filter((x) => x.text.includes('\x01'));
+    check(w.length === 1 && w[0].text === HELLO_BYTES && w[0].at - t < AT_ONCE_MS, `a call to us: our hello at once (${w.map((x) => `+${x.at - t} ms ${JSON.stringify(x.text)}`).join(', ') || 'none'}, wanted < ${AT_ONCE_MS})`);
+    check(!/first SN line on this modem connection/.test(debugLog(FAKE).slice(dl0)), 'no SN line on this modem connection');
+    fake.line('DISCONNECTED');
+    await waitFor(() => FAKE.state.session === 'idle', 5000, 'idle');
   } finally {
     FAKE.extra = undefined;
     stopOrtoo(FAKE);
@@ -613,9 +677,7 @@ scenario('reply-slot', 'a remembered Ortoo calls us (fake VardeFM): our hello + 
     fake.dataSock.write(f5.subarray(6));
     await sleep(1000);
     w = ours(t5);
-    // (this ACK path writes the report right behind the ACK, a separate write in the same ms)
-    check(w.flatMap((x) => tagsOf(x.text)).join(' ') === 'ACK SNR' && w[w.length - 1].at - w[0].at < 50,
-      `ACK, then the report right behind it (${w.map((x) => `+${x.at - w[0].at} ms ${JSON.stringify(x.text)}`).join(', ')})`);
+    check(w.length === 1 && tagsOf(w[0].text).join(' ') === 'ACK SNR', `ACK and report in one write (${JSON.stringify(w.map((x) => x.text))})`);
     await hangUp();
 
     // 6) The caller's hello and the start of a file in one chunk: ours in the file's ACK write.
