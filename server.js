@@ -2074,8 +2074,14 @@ function finishRxFile() {
       // A reply to the peer's report still waiting: it rides with the ACK, in one write.
       oneWrite(() => { sent = sendControl(ack); if (sent && sendSnrReport('with the ACK')) debug('S/N: held write (reply) released by our ACK, +0 ms after it'); });
     } else {
-      sent = sendControl(ack);
-      if (sent) sendSnrReport('with the ACK'); // rides in the same burst; skipped during transfers
+      // Our report rides in the ACK's write (skipped during transfers, and when
+      // one of ours just went: SNR_ACK_RECENT_MS). A report held by the file
+      // (reportDue: the first after a lone hello) goes now.
+      const held = !!(snrSess && snrSess.reportDue);
+      oneWrite(() => {
+        sent = sendControl(ack);
+        if (sent && sendSnrReport('with the ACK') && held) debug('S/N: held write (report) released by our ACK, +0 ms after it');
+      });
     }
     if (f.fwd) relay.seen.set(f.fwd.msgid, { role: 'dest', from: f.fwd.from, origin: f.fwd.origin, deliveryId: f.deliveryId });
     deliveries.update(f.deliveryId, { name, size: content.length, path: dest, status: sent ? 'saved' : 'savedunconfirmed' });
@@ -2460,6 +2466,8 @@ const HELLO_SN_WAIT_MS = 500;
 // a few ms either side of the command-port line. Well inside VardeFM's 0.2 s reply slot (on air a write ~20 ms after
 // the burst's SN line still made it).
 const BUFFER_DATA_WAIT_MS = 30;
+// No report with our ACK when one of ours went less than this ago (sendSnrReport).
+const SNR_ACK_RECENT_MS = 1000;
 // No reply when our own last report is younger than this (ORTOO_SNR_REPLY_FRESH_MS for tests).
 const SNR_REPLY_FRESH_MS = Number(process.env.ORTOO_SNR_REPLY_FRESH_MS) > 0 ? Number(process.env.ORTOO_SNR_REPLY_FRESH_MS) : 3000;
 
@@ -2851,6 +2859,12 @@ function sendSnrReport(why) {
   if (rx === null) return false; // a first report waits for a reading (reportDue stays set)
   if (why !== 'with the ACK' && snrBusy({ ignoreBuffer: why === 'before hang-up' })) return false; // tried again next tick
   if (why === 'reply' && stopping) return false; // closing: snrDropReply clears it
+  // With an ACK: not when one of ours went moments ago (our held hello's, which
+  // the ACK's own sendLine just released into the same write): one is enough.
+  if (why === 'with the ACK' && s.lastReportAt && Date.now() - s.lastReportAt < SNR_ACK_RECENT_MS) {
+    debug(`S/N: no report with the ACK: ours went ${Date.now() - s.lastReportAt} ms ago`);
+    return false;
+  }
   s.lastReportAt = Date.now();
   s.reportDue = false;
   if (s.answerDue) s.answerDue = false; // any report answers it
