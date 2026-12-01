@@ -2072,7 +2072,7 @@ function finishRxFile() {
       oneWrite(() => { sent = sendControl(ack); if (sent) snrReplyWithAck(); });
     } else if (snrAnswerPending()) {
       // A reply to the peer's report still waiting: it rides with the ACK, in one write.
-      oneWrite(() => { sent = sendControl(ack); if (sent) sendSnrReport('with the ACK'); });
+      oneWrite(() => { sent = sendControl(ack); if (sent && sendSnrReport('with the ACK')) debug('S/N: held write (reply) released by our ACK, +0 ms after it'); });
     } else {
       sent = sendControl(ack);
       if (sent) sendSnrReport('with the ACK'); // rides in the same burst; skipped during transfers
@@ -2139,7 +2139,8 @@ function onBuffer(n) {
   // the file's ACK (snrBusy) instead of going out ahead of it.
   if (n === 0 && was > 0 && snrSess) {
     const s = snrSess;
-    setTimeout(() => { if (snrSess === s) snrFlush(); }, BUFFER_DATA_WAIT_MS);
+    const at = Date.now();
+    setTimeout(() => { if (snrSess === s) snrFlush({ rel: { by: 'BUFFER 0', at } }); }, BUFFER_DATA_WAIT_MS);
   }
 }
 
@@ -2240,7 +2241,8 @@ function onControlMessage(text) {
   // nothing is in flight. After the rest of this chunk is read, so a file that
   // starts in the same burst holds it for the file's ACK write (snrBusy).
   const s = snrSess;
-  setImmediate(() => { if (s && snrSess === s) snrFlush(); });
+  const at = Date.now();
+  setImmediate(() => { if (s && snrSess === s) snrFlush({ rel: { by: 'chunk', at } }); });
 }
 
 function handleControlMessage(text) {
@@ -2616,14 +2618,15 @@ function startSnrSession(peer, { outgoing = false, route = [] } = {}) {
   setState({ snr: { rx: null, tx: null, txAt: null } });
   snrSess.tick = setInterval(snrTick, SNR_TICK_MS);
   const s = snrSess;
-  if (outgoing && snrOn()) s.helloTimer = setTimeout(() => { if (snrSess === s) snrHelloNow(`no SN line in ${HELLO_SN_WAIT_MS} ms`); }, HELLO_SN_WAIT_MS);
+  const upAt = Date.now();
+  if (outgoing && snrOn()) s.helloTimer = setTimeout(() => { if (snrSess === s) snrHelloNow(`no SN line in ${HELLO_SN_WAIT_MS} ms`, upAt); }, HELLO_SN_WAIT_MS);
   if ((settings.ortooPeers || []).some((c) => sameCall(c, peer))) peerIsOrtoo('remembered from an earlier session', { remembered: true });
 }
 
 // Our call's hello, held since CONNECTED (helloTimer): now, in one write with
 // our first report when the peer is a remembered Ortoo and a reading is in
 // (else the report goes later, as reportDue). why: what ended the wait.
-function snrHelloNow(why) {
+function snrHelloNow(why, at = Date.now()) {
   const s = snrSess;
   if (!s || !s.helloTimer) return;
   clearTimeout(s.helloTimer);
@@ -2634,6 +2637,7 @@ function snrHelloNow(why) {
     sendControl(ORTOO_HELLO);
     const withReport = s.ortoo && s.reportDue && sendSnrReport('first');
     debug(`S/N: hello to ${s.peer} (our call; ${why})${withReport ? ', with our first report' : s.ortoo ? '' : '; not known to run Ortoo yet'}`);
+    debug(`S/N: held write (hello${withReport ? ' + report' : ''}) released by ${why}, +${Date.now() - at} ms after it`);
   });
 }
 
@@ -2712,8 +2716,8 @@ function onSessionSn(arg) {
     s.snWait = setTimeout(() => {
       s.snWait = null;
       if (snrSess !== s) return;
-      if (s.helloTimer) snrHelloNow('first SN line');
-      else snrFlush();
+      if (s.helloTimer) snrHelloNow('first SN line', now);
+      else snrFlush({ rel: { by: 'SN line', at: now } });
     }, BUFFER_DATA_WAIT_MS);
   }
   return undefined;
@@ -2732,19 +2736,23 @@ function snrTick() {
 // hangUp: just before our DISCONNECT (relayHangUp). Data still in the modem
 // buffer doesn't hold the report back then: DISCONNECT lets queued data go
 // first, so the report still reaches the peer before the link ends.
-function snrFlush({ hangUp = false } = {}) {
+// rel: what released this flush and when ({ by: 'SN line' | 'BUFFER 0' | 'chunk'
+// | 'tick' | …, at }), for the debug line when a held write goes.
+function snrFlush({ hangUp = false, rel = { by: hangUp ? 'hang-up' : 'tick', at: Date.now() } } = {}) {
   const s = snrSess;
   if (!s || !s.ortoo || !snrOn() || state.session !== 'connected' || !snrAnswerReady(s) || snrBusy({ ignoreBuffer: hangUp })) return false;
   if (s.helloTimer) { // our call's hello waits for the first SN line, our first report with it
     if (!hangUp) return false;
-    snrHelloNow('hanging up');
+    snrHelloNow('hang-up', rel.at);
   }
   let sent = false;
+  const what = [];
   oneWrite(() => { // the answerer's hello and first report: one burst
-    if (!s.helloSent) { s.helloSent = true; sent = sendControl(ORTOO_HELLO); }
-    if (s.reportDue) sent = sendSnrReport(hangUp ? 'before hang-up' : 'first') || sent;
-    else if (s.answerDue && !hangUp) sent = sendSnrReport('reply') || sent;
+    if (!s.helloSent) { s.helloSent = true; sent = sendControl(ORTOO_HELLO); if (sent) what.push('hello'); }
+    if (s.reportDue) { if (sendSnrReport(hangUp ? 'before hang-up' : 'first')) { sent = true; what.push('report'); } }
+    else if (s.answerDue && !hangUp && sendSnrReport('reply')) { sent = true; what.push('reply'); }
   });
+  if (what.length) debug(`S/N: held write (${what.join(' + ')}) released by ${rel.by}, +${Date.now() - rel.at} ms after it`);
   return sent;
 }
 
@@ -2776,7 +2784,8 @@ function snrAnswerReady(s) {
   if (!s.replyAt) {
     s.replyAt = Date.now() + HELLO_SN_WAIT_MS;
     debug(`S/N: ${s.peer} called us and has sent a control message; our hello waits for an SN line (at most ${HELLO_SN_WAIT_MS} ms)`);
-    s.replyTimer = setTimeout(() => { s.replyTimer = null; if (snrSess === s) snrFlush(); }, HELLO_SN_WAIT_MS);
+    const at = Date.now();
+    s.replyTimer = setTimeout(() => { s.replyTimer = null; if (snrSess === s) snrFlush({ rel: { by: `no SN line in ${HELLO_SN_WAIT_MS} ms`, at } }); }, HELLO_SN_WAIT_MS);
   }
   return Date.now() >= s.replyAt;
 }
@@ -2795,6 +2804,7 @@ function snrReplyWithAck() {
   s.replyTimer = null;
   s.helloSent = true;
   debug(`S/N: hello to ${s.peer} with our ACK`);
+  debug('S/N: held write (hello + report) released by our ACK, +0 ms after it');
   sendControl(ORTOO_HELLO);
   sendSnrReport('with the ACK');
 }
@@ -2884,7 +2894,8 @@ function peerIsOrtoo(why, { remembered = false } = {}) {
   // Like onControlMessage's: after the rest of the chunk is read (we are called
   // from inside it), so a file that starts in the same burst holds our hello
   // and report for the file's ACK write.
-  setImmediate(() => { if (snrSess === s) snrFlush(); });
+  const at = Date.now();
+  setImmediate(() => { if (snrSess === s) snrFlush({ rel: { by: 'chunk', at } }); });
 }
 
 function unprotoSnReset(mode) {

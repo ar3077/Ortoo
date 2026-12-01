@@ -408,6 +408,8 @@ scenario('hello-sn-wait', 'our call to a remembered Ortoo peer: hello and first 
     check(w[0] && w[0].at >= snAt - 20 && w[0].at - snAt < 300, `it went at the SN line (+${w[0] ? w[0].at - snAt : '?'} ms)`);
     check(/\x01SNR 17\.5/.test(w[0] ? w[0].text : ''), 'the report carries that reading (17.5)');
     check(w.length === 1, `nothing else with \\x01 in the next 2.5 s: no separate first report (${w.length} writes)`);
+    const rel1 = /S\/N: held write \(hello \+ report\) released by first SN line, \+(\d+) ms after it/.exec(debugLog(FAKE));
+    check(rel1 && Number(rel1[1]) < AT_ONCE_MS, `debug log: what released it and when (${rel1 ? rel1[0] : 'no line'})`);
     await hangUp();
 
     // 2) No SN line at all: the hello alone after the wait; the report only after the first reading.
@@ -547,6 +549,8 @@ scenario('reply-slot', 'a remembered Ortoo calls us (fake VardeFM): our hello + 
     w = ours(b0);
     check(w.length === 1 && tagsOf(w[0].text).join(' ') === 'SNR' && w[0].at - b0 < AT_ONCE_MS,
       `then the reply at BUFFER 0 (${w.map((x) => `+${x.at - b0} ms`).join(', ') || 'none'})`);
+    const rel4 = [...debugLog(FAKE).matchAll(/S\/N: held write \(reply\) released by BUFFER 0, \+(\d+) ms after it/g)].pop();
+    check(rel4 && Number(rel4[1]) >= 25 && Number(rel4[1]) < AT_ONCE_MS, `debug log: released by BUFFER 0 after the data wait (${rel4 ? rel4[0] : 'no line'})`);
     await hangUp();
 
     // 5) No SN line yet when the caller's hello comes: ours at the SN line, hello and report in one write.
