@@ -230,7 +230,8 @@ const savedSettings = (st) => JSON.parse(fs.readFileSync(st.settingsPath, 'utf8'
 
 const FAKE = { call: 'N0CRC', port: 8650, http: 3196 };
 
-function fakeVardeFM() {
+// opts.wrong: commands answered WRONG instead of OK (stock VardeFM: UNPROTO SN ON).
+function fakeVardeFM(opts = {}) {
   const fake = { cmdLines: [], cmd: null, kiss: null, dataSock: null, data: [], servers: [] };
   const srv = (port, onConn) => { const s = net.createServer(onConn).listen(port, '127.0.0.1'); fake.servers.push(s); };
   srv(FAKE.port, (sock) => {
@@ -246,7 +247,7 @@ function fakeVardeFM() {
         buf = buf.slice(i + 1);
         if (!l) continue;
         fake.cmdLines.push(l);
-        sock.write('OK\r');
+        sock.write(opts.wrong && opts.wrong.test(l) ? 'WRONG\r' : 'OK\r');
         if (/^VERSION$/i.test(l)) sock.write('VERSION VardeFM 0.3.2-ortoo.1\r');
       }
     });
@@ -384,13 +385,15 @@ const tagsOf = (text) => [...text.matchAll(/(\d{1,6}) \x01([A-Z]+)/g)].map((m) =
 scenario('hello-sn-wait', 'our call to a remembered Ortoo peer: hello and first report in one write at its first SN line; no SN line: the hello alone after the wait (fake VardeFM)', async () => {
   const fake = fakeVardeFM();
   FAKE.extra = { ortooPeers: ['W1XYZ'] };
+  const dl0 = debugLog(FAKE).length; // this run's part of the log
   startOrtoo(FAKE);
   try {
     await waitFor(() => FAKE.state && FAKE.state.vara === 'online' && fake.dataSock, 20000, 'N0CRC online');
-    // A modem that sends SN lines (the fork): one seen on this modem connection,
-    // so our hello waits for the session's first (no-sn-modem: one that sends none).
-    fake.line('SN 10.0');
+    // A modem that sends SN lines (the fork; it answered OK to UNPROTO SN ON)
+    // but none yet on this modem connection: our first call's hello still waits
+    // for the session's first (no-sn-modem: stock, WRONG, sends none).
     await sleep(200);
+    check(!/first SN line on this modem connection/.test(debugLog(FAKE).slice(dl0)), 'no SN line yet on this modem connection');
     const call = async () => {
       fake.data.length = 0;
       const r = await api(FAKE, 'POST', '/api/connect', { callsign: 'W1XYZ' });
@@ -506,12 +509,13 @@ scenario('hello-sn-wait', 'our call to a remembered Ortoo peer: hello and first 
 // A VardeFM that sends no SN lines (stock builds): no SN line seen on this modem
 // connection, so nothing waits for one: our call's hello at CONNECTED, an
 // incoming call's hello at once when the caller's \x01 is in.
-scenario('no-sn-modem', 'a VardeFM that sends no SN lines (fake): our hello at CONNECTED, and at once to a caller\'s hello; no 500 ms wait', async () => {
-  const fake = fakeVardeFM();
+scenario('no-sn-modem', 'a VardeFM that sends no SN lines (fake, WRONG to UNPROTO SN ON as stock): our hello at CONNECTED, and at once to a caller\'s hello; no 500 ms wait', async () => {
+  const fake = fakeVardeFM({ wrong: /^UNPROTO SN ON$/ });
   FAKE.extra = { ortooPeers: ['W1XYZ'] };
   startOrtoo(FAKE);
   try {
     await waitFor(() => FAKE.state && FAKE.state.vara === 'online' && fake.dataSock, 20000, 'N0CRC online');
+    await waitFor(async () => (await api(FAKE, 'GET', '/api/snr')).json.unprotoSn === 'unsupported', 5000, 'unprotoSn unsupported');
     const dl0 = debugLog(FAKE).length; // this modem connection's part of the log
     await sleep(300);
     // Our call.
@@ -558,6 +562,7 @@ scenario('no-sn-modem', 'a VardeFM that sends no SN lines (fake): our hello at C
 scenario('reply-slot', 'a remembered Ortoo calls us (fake VardeFM): our hello + report, and each reply, written at once when its \\x01 is in; fresh skip; BUFFER hold; no SN yet: at the SN line; hello with a file: in the ACK write', async () => {
   const fake = fakeVardeFM();
   FAKE.extra = { ortooPeers: ['W1XYZ'] };
+  const dl0 = debugLog(FAKE).length; // this run's part of the log
   startOrtoo(FAKE);
   const ours = (from) => fake.data.filter((x) => x.at >= from && x.text.includes('\x01'));
   let upAt = 0;
@@ -576,6 +581,23 @@ scenario('reply-slot', 'a remembered Ortoo calls us (fake VardeFM): our hello + 
   };
   try {
     await waitFor(() => FAKE.state && FAKE.state.vara === 'online' && fake.dataSock, 20000, 'N0CRC online');
+
+    // 0) The first call to us on this modem connection (no SN line seen yet, but
+    // the modem answered OK to UNPROTO SN ON): the caller's hello before its
+    // burst's SN line: ours waits for it, hello and report in one write.
+    await incoming(null);
+    check(!/first SN line on this modem connection/.test(debugLog(FAKE).slice(dl0)), 'step 0: no SN line yet on this modem connection');
+    let t0 = Date.now();
+    fake.dataSock.write(`9 \x01ORTOO 1\r9 \x01SNR 12.5`);
+    await sleep(200);
+    check(!ours(t0).length, `step 0: no reading yet: we wait for the SN line (${ours(t0).map((x) => JSON.stringify(x.text)).join(', ')})`);
+    const sn0 = Date.now();
+    fake.line('SN 13.0');
+    await sleep(1000);
+    const w0 = ours(t0);
+    check(w0.length === 1 && tagsOf(w0[0].text).join(' ') === 'ORTOO SNR' && w0[0].at - sn0 < AT_ONCE_MS,
+      `step 0: hello and report at the SN line (${w0.map((x) => `+${x.at - sn0} ms ${JSON.stringify(x.text)}`).join(', ') || 'none'})`);
+    await hangUp();
 
     // 1) The caller's hello + report: ours, one write, at once.
     await incoming('15.0');
