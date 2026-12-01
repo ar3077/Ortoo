@@ -410,6 +410,112 @@ scenario('hello-sn-wait', 'our call to a remembered Ortoo peer: hello and first 
   }
 });
 
+// The answerer writes at once, so its frames ride in the modem's reply slot
+// right after the caller's burst: its hello and first report when the
+// caller's first \x01 message is in (after the burst's SN line, if none yet),
+// each reply when a report is in. Kept: no reply while its own report is under
+// SNR_REPLY_FRESH_MS old; a reply held by data of ours in the modem goes the
+// moment BUFFER 0 comes; a hello that comes with the start of a file rides in
+// the file's ACK write (55a5c59).
+const AT_ONCE_MS = 150;
+scenario('reply-slot', 'a remembered Ortoo calls us (fake VardeFM): our hello + report, and each reply, written at once when its \\x01 is in; fresh skip; BUFFER hold; no SN yet: at the SN line; hello with a file: in the ACK write', async () => {
+  const fake = fakeVardeFM();
+  FAKE.extra = { ortooPeers: ['W1XYZ'] };
+  startOrtoo(FAKE);
+  const ours = (from) => fake.data.filter((x) => x.at >= from && x.text.includes('\x01'));
+  const incoming = async (sn) => {
+    fake.data.length = 0;
+    fake.line('CONNECTED W1XYZ N0CRC NARROW');
+    if (sn) { await sleep(40); fake.line(`SN ${sn}`); }
+    await waitFor(() => FAKE.state.session === 'connected', 3000, 'connected');
+    await sleep(300);
+  };
+  const hangUp = async () => {
+    fake.line('DISCONNECTED');
+    await waitFor(() => FAKE.state.session === 'idle', 5000, 'idle');
+    await sleep(800);
+  };
+  try {
+    await waitFor(() => FAKE.state && FAKE.state.vara === 'online' && fake.dataSock, 20000, 'N0CRC online');
+
+    // 1) The caller's hello + report: ours, one write, at once.
+    await incoming('15.0');
+    check(!ours(0).length, 'nothing from us before the caller\'s \\x01');
+    let t = Date.now();
+    fake.dataSock.write(`9 \x01ORTOO 1\r9 \x01SNR 12.5`);
+    await sleep(1000);
+    let w = ours(t);
+    check(w.length === 1 && w[0].text.startsWith(HELLO_BYTES) && tagsOf(w[0].text).join(' ') === 'ORTOO SNR',
+      `our hello and report in one write (${JSON.stringify(w.map((x) => x.text))})`);
+    check(w[0] && w[0].at - t < AT_ONCE_MS, `at once (+${w[0] ? w[0].at - t : '?'} ms, wanted < ${AT_ONCE_MS})`);
+
+    // 2) A periodic report over 3 s after ours: the reply at once.
+    await sleep(2600);
+    t = Date.now();
+    fake.line('SN 14.0');
+    fake.dataSock.write('9 \x01SNR 11.0');
+    await sleep(2500);
+    w = ours(t);
+    check(w.length === 1 && tagsOf(w[0].text).join(' ') === 'SNR' && w[0].at - t < AT_ONCE_MS,
+      `the reply at once (${w.map((x) => `+${x.at - t} ms ${JSON.stringify(x.text)}`).join(', ') || 'none'})`);
+
+    // 3) Another 1 s after our reply: fresh, no reply.
+    t = Date.now();
+    fake.dataSock.write('9 \x01SNR 10.0');
+    await sleep(2500);
+    check(!ours(t).length, `a report under 3 s after our own: no reply (${ours(t).length})`);
+
+    // 4) Data of ours in the modem: the reply waits, and goes the moment BUFFER 0 comes.
+    await sleep(1000);
+    fake.line('BUFFER 120');
+    await sleep(100);
+    t = Date.now();
+    fake.dataSock.write('9 \x01SNR 10.5');
+    await sleep(2500);
+    check(!ours(t).length, `BUFFER 120: no reply yet (${ours(t).length})`);
+    const b0 = Date.now();
+    fake.line('BUFFER 0');
+    await sleep(1500);
+    w = ours(b0);
+    check(w.length === 1 && tagsOf(w[0].text).join(' ') === 'SNR' && w[0].at - b0 < AT_ONCE_MS,
+      `then the reply at BUFFER 0 (${w.map((x) => `+${x.at - b0} ms`).join(', ') || 'none'})`);
+    await hangUp();
+
+    // 5) No SN line yet when the caller's hello comes: ours at the SN line, hello and report in one write.
+    await incoming(null);
+    t = Date.now();
+    fake.dataSock.write(`9 \x01ORTOO 1\r9 \x01SNR 12.5`);
+    await sleep(200);
+    check(!ours(t).length, `no reading yet: we wait for the SN line (${ours(t).length})`);
+    const sn = Date.now();
+    fake.line('SN 16.0');
+    await sleep(1000);
+    w = ours(t);
+    check(w.length === 1 && tagsOf(w[0].text).join(' ') === 'ORTOO SNR' && w[0].at - sn < AT_ONCE_MS && /\x01SNR 16\.0/.test(w[0].text),
+      `hello and report at the SN line (${w.map((x) => `+${x.at - sn} ms ${JSON.stringify(x.text)}`).join(', ') || 'none'})`);
+    await hangUp();
+
+    // 6) The caller's hello and the start of a file in one chunk: ours in the file's ACK write.
+    await incoming('15.0');
+    const data = Buffer.from('{"slot":"ack"}\n');
+    const payload = zlib.deflateRawSync(Buffer.concat([Buffer.from('slot-ack.json#'), data]));
+    const file = Buffer.concat([Buffer.from(`${payload.length}#`), payload]);
+    t = Date.now();
+    fake.dataSock.write(Buffer.concat([Buffer.from('9 \x01ORTOO 1\r', 'latin1'), file.subarray(0, 6)]));
+    await sleep(600);
+    check(!ours(t).length, `the file has begun: nothing until its ACK (${JSON.stringify(ours(t).map((x) => x.text))})`);
+    fake.dataSock.write(file.subarray(6));
+    await sleep(1000);
+    w = ours(t);
+    check(w.length === 1 && tagsOf(w[0].text).join(' ') === 'ACK ORTOO SNR', `ACK, hello and report in one write (${JSON.stringify(w.map((x) => x.text))})`);
+    await hangUp();
+  } finally {
+    FAKE.extra = undefined;
+    stopOrtoo(FAKE);
+    fake.stop();
+  }
+});
+
 // ============================================================ fake VARA FM ==
 
 const VARA = { call: 'V0ARA', port: 8660, http: 3197 };
@@ -675,16 +781,20 @@ scenario('session-known', 'remembered Ortoo peer: the caller\'s hello at connect
 
 // The hello's roles on a call from caller to answerer since dataLog index d0: the
 // caller's one hello at connect; nothing \x01 from the answerer before it; then
-// exactly one hello from the answerer, about SNR_REPLY_MS after the caller's (the
-// reply pause). Times are data-port writes as mock-net saw them.
-const SNR_REPLY_MS = 1500;
+// exactly one hello from the answerer, written at once when the caller's is in:
+// under REPLY_MAX_MS after the caller's write (mock-net's air time included).
+// Times are data-port writes as mock-net saw them.
+const REPLY_MAX_MS = 800;
+// The answerer's reply to a report, from its own debug log ("CTRL <" to "CTRL >"):
+// written at once, so well under this.
+const REPLY_AT_ONCE_MS = 500;
 function helloRoles(d0, caller, answerer) {
   const hc = ctrlFrom(d0, caller.call, /^ORTOO$/);
   const ha = ctrlFrom(d0, answerer.call, /^ORTOO$/);
   const firstA = ctrlFrom(d0, answerer.call, /./)[0];
   const gap = hc[0] && ha[0] ? ha[0].at - hc[0].at : null;
-  const lo = SNR_REPLY_MS - 300;
-  const hi = SNR_REPLY_MS + 2000;
+  const lo = 0;
+  const hi = REPLY_MAX_MS;
   const firstIsHello = !!firstA && !!ha[0] && firstA.at === ha[0].at && firstA.tag === 'ORTOO';
   const ok = hc.length === 1 && ha.length === 1 && firstIsHello && gap >= lo && gap <= hi;
   return {
@@ -695,9 +805,9 @@ function helloRoles(d0, caller, answerer) {
   };
 }
 
-scenario('hello-answerer-waits', 'both remember each other: only the caller greets at connect; the answerer replies once, after the pause', async () => {
+scenario('hello-answerer-waits', 'both remember each other: only the caller greets at connect; the answerer replies once, at once when the caller\'s hello is in', async () => {
   await ensureMock();
-  check(savedSettings(N3LO).ortooPeers.includes('W6ABC') && savedSettings(W6ABC).ortooPeers.includes('N3LO'), 'N3LO and W6ABC remember each other');
+  await ensureKnown(N3LO, W6ABC);
   for (const [caller, answerer] of [[N3LO, W6ABC], [W6ABC, N3LO]]) {
     const d0 = dataLog.length;
     await connect(caller, answerer);
@@ -706,8 +816,9 @@ scenario('hello-answerer-waits', 'both remember each other: only the caller gree
     await sleep(1500);
     const hc = ctrlFrom(d0, caller.call, /^ORTOO$/);
     check(hc.length && hc[0].at - upAt < 1000, `${caller.call} calls: its hello right at connect (+${hc[0] ? hc[0].at - upAt : '?'} ms)`);
-    const early = ctrlFrom(d0, answerer.call, /./).filter((x) => hc[0] && x.at < hc[0].at + 300);
-    check(!early.length, `${answerer.call} sent nothing with \\x01 at connect (${early.map((x) => `${x.tag} +${x.at - upAt} ms`).join(', ') || 'none'})`);
+    const got = ctrlEvents(answerer, upAt - 2000, Date.now()).find((e) => e.dir === '<' && /^ORTOO/.test(e.text));
+    const early = ctrlFrom(d0, answerer.call, /./).filter((x) => !got || x.at < got.at);
+    check(got && !early.length, `${answerer.call} sent nothing with \\x01 before the caller's hello was in (${early.map((x) => `${x.tag} +${x.at - upAt} ms`).join(', ') || 'none'})`);
     const roles = helloRoles(d0, caller, answerer);
     check(roles.ok, roles.what);
     await disconnect(caller, answerer);
@@ -770,7 +881,7 @@ scenario('hello-with-report', 'both remember each other: the caller\'s hello and
   check(ctrlFrom(d0, 'W6ABC', /^ACK$/).length === 1, 'W6ABC ACKed the file');
 });
 
-scenario('hello-old-caller', `the caller on the build before (${BASELINE_REV}), the answerer new: the answerer still replies once, after the pause`, async () => {
+scenario('hello-old-caller', `the caller on the build before (${BASELINE_REV}), the answerer new: the answerer still replies once, at once when its hello is in`, async () => {
   await ensureMock();
   await restartOrtoo(N3LO, baselineServer());
   try {
@@ -931,7 +1042,7 @@ scenario('ends', 'the S/N line on every session end: Stop (abort), link lost, an
 // SNR_REPLY_FRESH_MS: the answerer doesn't reply to a report that arrives while
 // its own last SNR (with its hello, with an ACK, a reply, any) is under 3 s old.
 // From the answerer's debug log, from..to: each report it got, the age of its own
-// last SNR then, and whether it sent an SNR 1.0-2.6 s after (a reply). ok: no
+// last SNR then, and whether it sent an SNR 0-0.6 s after (a reply). ok: no
 // fresh report was answered. fresh: how many were fresh.
 const SNR_REPLY_FRESH_MS = 3000;
 function freshReplies(answerer, from, to) {
@@ -940,7 +1051,7 @@ function freshReplies(answerer, from, to) {
   for (const e of ev.filter((x) => x.dir === '<' && /^SNR /.test(x.text) && x.at >= from && x.at <= to)) {
     const last = ev.filter((x) => x.dir === '>' && /^SNR /.test(x.text) && x.at <= e.at).pop();
     const age = last ? e.at - last.at : null;
-    const reply = ev.find((x) => x.dir === '>' && /^SNR /.test(x.text) && x.at - e.at >= 1000 && x.at - e.at <= 2600);
+    const reply = ev.find((x) => x.dir === '>' && /^SNR /.test(x.text) && x.at - e.at >= 0 && x.at - e.at <= 600);
     rows.push({ fresh: age !== null && age < SNR_REPLY_FRESH_MS, age, reply: reply ? reply.at - e.at : null });
   }
   const bad = rows.filter((r) => r.fresh && r.reply !== null);
@@ -999,7 +1110,7 @@ function ackWrite(d0, call) {
   return w ? { at: w.at, tags: [...w.text.matchAll(/(\d{1,6}) \x01([A-Z]+)/g)].map((m) => m[2]) } : null;
 }
 
-scenario('first-file-old-caller', `first contact, the caller on the build before (${BASELINE_REV}) sends a file: the answerer's ACK, hello and report go in one write; the old caller's S/N line is complete`, async () => {
+scenario('first-file-old-caller', `first contact, the caller on the build before (${BASELINE_REV}) sends a file: the answerer's hello and report in one write, at once when the old caller's hello is in (or in the ACK's write if the file came with it); the old caller's S/N line is complete`, async () => {
   await ensureMock();
   await restartOrtoo(W6ABC, SERVER_JS, { forget: ['W6DEF'] });
   await restartOrtoo(W6DEF, baselineServer(), { forget: ['W6ABC'] });
@@ -1016,7 +1127,11 @@ scenario('first-file-old-caller', `first contact, the caller on the build before
     await waitFor(() => W6DEF.state.snr && W6DEF.state.snr.tx !== null, 8000, 'W6DEF TX known').catch(() => null);
     await sleep(500);
     const w = ackWrite(d0, 'W6ABC');
-    check(w && w.tags.join(' ') === 'ACK ORTOO SNR', `W6ABC: ACK, hello and report in one write, in that order (${w ? w.tags.join(' ') : 'no ACK'})`);
+    const hw = dataLog.slice(d0).find((d) => d.from === 'W6ABC' && /\x01ORTOO/.test(d.text));
+    const helloIn = ctrlEvents(W6ABC, t0, Date.now()).find((e) => e.dir === '<' && /^ORTOO/.test(e.text));
+    const atOnce = hw && helloIn && tagsOf(hw.text).join(' ') === 'ORTOO SNR' && hw.at - helloIn.at >= 0 && hw.at - helloIn.at < REPLY_AT_ONCE_MS;
+    const withAck = w && w.tags.join(' ') === 'ACK ORTOO SNR';
+    check(atOnce || withAck, `W6ABC: hello and report in one write, ${atOnce ? `at once (+${hw.at - helloIn.at} ms after the old caller's hello)` : withAck ? 'in the ACK\'s write' : `neither at once nor with the ACK (${hw ? `${tagsOf(hw.text).join(' ')} +${helloIn ? hw.at - helloIn.at : '?'} ms` : 'no hello'})`}`);
     const ha = ctrlFrom(d0, 'W6ABC', /^ORTOO$/);
     const sa = ctrlFrom(d0, 'W6ABC', /^SNR$/);
     check(ha.length === 1 && sa.length >= 1, `W6ABC sent ${ha.length} hello, ${sa.length} SNR`);
@@ -1040,7 +1155,7 @@ scenario('first-file-old-caller', `first contact, the caller on the build before
 
 // S/N report roles (server.js "S/N reports"): only the caller sends 'periodic'
 // reports, every SNR_REPORT_MS; the answerer replies to each report it gets,
-// once, SNR_REPLY_MS after it arrives. Times come from the stations' own debug
+// once, at once (under REPLY_AT_ONCE_MS) when it arrives. Times come from the stations' own debug
 // logs ("CTRL < SNR" when a report arrived, "CTRL > SNR" when one was sent).
 const SNR_REPORT_MS = 10000;
 function ctrlEvents(st, from = 0, to = Infinity) {
@@ -1051,7 +1166,7 @@ function ctrlEvents(st, from = 0, to = Infinity) {
   }
   return ev;
 }
-// The answerer's SNRs, each paired with a report it got SNR_REPLY_MS (1200-2500 ms)
+// The answerer's SNRs, each paired with a report it got 0..REPLY_AT_ONCE_MS
 // before. Reports from..to are judged; its SNRs up to 3 s later, so the last
 // report's reply counts (and a reply to a report after `to` isn't unprompted).
 // The SNR that goes with its hello is the reply to a report that came before
@@ -1073,7 +1188,7 @@ function replyRoles(answerer, from, to) {
   const unprompted = [];
   for (const x of sentAll) {
     const hello = withHello(x);
-    const g = got.filter((r) => !used.has(r) && x.at - r.at >= (hello ? 0 : SNR_REPLY_MS - 300) && x.at - r.at <= SNR_REPLY_MS + 1000).pop();
+    const g = got.filter((r) => !used.has(r) && x.at - r.at >= 0 && x.at - r.at <= REPLY_AT_ONCE_MS).pop();
     if (g) { used.add(g); gaps.push(`${x.at - g.at}${hello ? ' (with its hello)' : ''}`); } else if (!hello) unprompted.push(Math.round((x.at - from) / 100) / 10);
   }
   const judged = got.filter((r) => r.at <= to);
@@ -1085,13 +1200,13 @@ function replyRoles(answerer, from, to) {
   };
 }
 // The caller's SNRs from..to: about SNR_REPORT_MS apart after its first, and
-// none sent as an answer (SNR_REPLY_MS after a report it got).
+// none sent as an answer (0..REPLY_AT_ONCE_MS after a report it got).
 function callerRoles(caller, from, to, { answers = true } = {}) {
   const ev = ctrlEvents(caller, from, to);
   const sent = ev.filter((e) => e.dir === '>' && /^SNR /.test(e.text));
   const got = ev.filter((e) => e.dir === '<' && /^SNR /.test(e.text));
   const gaps = sent.slice(1).map((s, i) => s.at - sent[i].at);
-  const replies = answers ? sent.filter((s) => got.some((g) => s.at - g.at >= SNR_REPLY_MS - 300 && s.at - g.at <= SNR_REPLY_MS + 1000)) : [];
+  const replies = answers ? sent.filter((s) => got.some((g) => s.at - g.at >= 0 && s.at - g.at <= REPLY_AT_ONCE_MS)) : [];
   return {
     ok: sent.length >= 2 && gaps.every((g) => g >= SNR_REPORT_MS - 1000 && g <= SNR_REPORT_MS + 2500) && !replies.length,
     what: `${caller.call} sent ${sent.length} SNR, ${gaps.map((g) => (g / 1000).toFixed(1)).join(' / ') || '-'} s apart`
@@ -1114,7 +1229,7 @@ async function idleSession(caller, answerer, secs) {
   return { from, to };
 }
 
-scenario('report-roles', 'idle session, 35 s: only the caller reports every 10 s; the answerer replies to each, 1.5 s after it arrives, and sends none of its own', async () => {
+scenario('report-roles', 'idle session, 35 s: only the caller reports every 10 s; the answerer replies to each at once when it arrives, and sends none of its own', async () => {
   await ensureMock();
   const { from, to } = await idleSession(N3LO, W6ABC, 35);
   const c = callerRoles(N3LO, from, to);
@@ -1187,7 +1302,7 @@ scenario('report-reply-busy', 'a report arrives just before a file: the answerer
   await disconnect(N3LO, W6ABC);
 });
 
-scenario('report-reply-stale', 'the answerer\'s last report (with its ACK) over 3 s old: it still replies to the caller\'s next report, 1.5 s after it arrives', async () => {
+scenario('report-reply-stale', 'the answerer\'s last report (with its ACK) over 3 s old: it still replies to the caller\'s next report, at once', async () => {
   await ensureMock();
   await connect(N3LO, W6ABC);
   const from = Date.now();
@@ -1207,7 +1322,7 @@ scenario('report-reply-stale', 'the answerer\'s last report (with its ACK) over 
   const age = next && lastOwn ? next.at - lastOwn.at : null;
   check(ackSnr, `W6ABC reported with its ACK (${ackSnr ? ackSnr.text : 'none'})`);
   check(age !== null && age >= SNR_REPLY_FRESH_MS, `N3LO's next report came ${age} ms after W6ABC's own last SNR (wanted >= ${SNR_REPLY_FRESH_MS})`);
-  const reply = next && ev.find((e) => e.dir === '>' && /^SNR /.test(e.text) && e.at - next.at >= SNR_REPLY_MS - 300 && e.at - next.at <= SNR_REPLY_MS + 1000);
+  const reply = next && ev.find((e) => e.dir === '>' && /^SNR /.test(e.text) && e.at - next.at >= 0 && e.at - next.at <= REPLY_AT_ONCE_MS);
   check(reply, `W6ABC replied ${reply ? `${reply.at - next.at} ms` : 'nothing'} after it`);
   await disconnect(N3LO, W6ABC);
 });
