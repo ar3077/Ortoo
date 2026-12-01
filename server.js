@@ -2132,9 +2132,15 @@ function onBuffer(n) {
     }
   }
   setState(patch);
-  // Our data all acknowledged: a hello / report / reply held by it goes now,
-  // in the reply slot after the peer's burst that acknowledged it.
-  if (n === 0 && was > 0) snrFlush();
+  // Our data all acknowledged: a hello / report / reply held by it goes in the
+  // reply slot after the peer's burst that acknowledged it. BUFFER comes on the
+  // command port, that burst's data on the data port, in no set order: wait
+  // BUFFER_DATA_WAIT_MS for it, so a file starting in it holds the write for
+  // the file's ACK (snrBusy) instead of going out ahead of it.
+  if (n === 0 && was > 0 && snrSess) {
+    const s = snrSess;
+    setTimeout(() => { if (snrSess === s) snrFlush(); }, BUFFER_DATA_WAIT_MS);
+  }
 }
 
 // A sent file's name in a display line links to the quick view, when Ortoo
@@ -2447,6 +2453,11 @@ const ORTOO_HELLO = 'ORTOO 1\r';
 // Our call's hello waits at most this long for the first SN line (snrHelloNow);
 // so does the answerer's hello when the caller's \x01 came before any reading.
 const HELLO_SN_WAIT_MS = 500;
+// The flush at BUFFER 0 (onBuffer) waits this long for the same burst's data,
+// which the modem sends on the data port a few ms either side of the BUFFER
+// line. Well inside VardeFM's 0.2 s reply slot (on air a write ~20 ms after
+// the burst's SN line still made it).
+const BUFFER_DATA_WAIT_MS = 30;
 // No reply when our own last report is younger than this (ORTOO_SNR_REPLY_FRESH_MS for tests).
 const SNR_REPLY_FRESH_MS = Number(process.env.ORTOO_SNR_REPLY_FRESH_MS) > 0 ? Number(process.env.ORTOO_SNR_REPLY_FRESH_MS) : 3000;
 
