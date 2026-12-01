@@ -577,7 +577,7 @@ scenario('reply-slot', 'a remembered Ortoo calls us (fake VardeFM): our hello + 
     w = ours(t);
     check(w.length === 1 && tagsOf(w[0].text).join(' ') === 'ACK SNR', `ACK and reply in one write (${JSON.stringify(w.map((x) => x.text))})`);
 
-    // 9) A reply held by data of ours; BUFFER 0, and 10 ms later (data port) the
+    // 9) A reply held by data of ours; BUFFER 0, and right behind it (data port) the
     // start of a file in the same burst: the reply still rides in the ACK's write.
     await sleep(3200);
     fake.line('BUFFER 120');
@@ -587,10 +587,10 @@ scenario('reply-slot', 'a remembered Ortoo calls us (fake VardeFM): our hello + 
     await sleep(500);
     check(!ours(t).length, `BUFFER 120: no reply yet (${ours(t).length})`);
     fake.line('BUFFER 0');
-    await sleep(10);
+    await new Promise((res) => setImmediate(res)); // the data right behind it, on the other port
     fake.dataSock.write(file2.subarray(0, 6));
     await sleep(600);
-    check(!ours(t).length, `BUFFER 0 then a file's start 10 ms later: nothing until the ACK (${JSON.stringify(ours(t).map((x) => x.text))})`);
+    check(!ours(t).length, `BUFFER 0 then a file's start right behind it: nothing until the ACK (${JSON.stringify(ours(t).map((x) => x.text))})`);
     fake.dataSock.write(file2.subarray(6));
     await sleep(1000);
     w = ours(t);
