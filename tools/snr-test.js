@@ -363,6 +363,18 @@ async function untilPhase(t0, phase) {
   const k = Math.ceil((now - t0 - phase) / 1000);
   await sleep(Math.max(0, t0 + phase + k * 1000 - now));
 }
+// A small file frame as Ortoo sends it ("<len>#<deflate of name#data>").
+function fileOf(name, text) {
+  const payload = zlib.deflateRawSync(Buffer.concat([Buffer.from(`${name}#`), Buffer.from(text)]));
+  return Buffer.concat([Buffer.from(`${payload.length}#`), payload]);
+}
+// An SN line, and the start of a file on the data port right behind it (the
+// same burst; the two ports come in no set order).
+async function snThenFile(fake, sn, start) {
+  fake.line(`SN ${sn}`);
+  await new Promise((res) => setImmediate(res));
+  fake.dataSock.write(start);
+}
 const tagsOf = (text) => [...text.matchAll(/(\d{1,6}) \x01([A-Z]+)/g)].map((m) => m[2]);
 scenario('hello-sn-wait', 'our call to a remembered Ortoo peer: hello and first report in one write at its first SN line; no SN line: the hello alone after the wait (fake VardeFM)', async () => {
   const fake = fakeVardeFM();
@@ -416,6 +428,23 @@ scenario('hello-sn-wait', 'our call to a remembered Ortoo peer: hello and first 
     const r2 = fake.data.filter((x) => /\x01SNR /.test(x.text));
     check(r2.length === 1 && /\x01SNR 12\.0/.test(r2[0].text) && r2[0].at - sn2 < AT_ONCE_MS,
       `then the report at the next SN line (${r2.map((x) => `+${x.at - sn2} ms`).join(', ') || 'none'}, wanted < ${AT_ONCE_MS})`);
+    await hangUp();
+
+    // 2b) Our call; the first SN line with the peer's file starting right behind
+    // it: the hello goes (it must), our report not ahead of the file but with our ACK.
+    await call();
+    const c2b = Date.now();
+    fake.line('CONNECTED N0CRC W1XYZ NARROW');
+    await sleep(40);
+    const f2b = fileOf('hello-sn.json', '{"hello":"sn"}\n');
+    await snThenFile(fake, '17.0', f2b.subarray(0, 6));
+    await sleep(600);
+    const pre = fake.data.filter((x) => x.text.includes('\x01'));
+    check(pre.flatMap((x) => tagsOf(x.text)).join(' ') === 'ORTOO', `a file's start right behind the SN line: the hello alone, no report ahead of the file (${pre.map((x) => `+${x.at - c2b} ms ${JSON.stringify(x.text)}`).join(', ') || 'none'})`);
+    fake.dataSock.write(f2b.subarray(6));
+    await sleep(1000);
+    const post = fake.data.filter((x) => x.text.includes('\x01')).flatMap((x) => tagsOf(x.text));
+    check(post.join(' ') === 'ORTOO ACK SNR', `then our ACK and the report (${post.join(' ')})`);
     await hangUp();
 
     // 3) A routed call (VardeFM: the path only from our Connect dialog): the VIA
@@ -549,6 +578,40 @@ scenario('reply-slot', 'a remembered Ortoo calls us (fake VardeFM): our hello + 
     w = ours(sn5);
     check(w.length === 1 && tagsOf(w[0].text).join(' ') === 'SNR' && w[0].at - sn5 < AT_ONCE_MS,
       `then the report at the next SN line (${w.map((x) => `+${x.at - sn5} ms`).join(', ') || 'none'}, wanted < ${AT_ONCE_MS})`);
+    await hangUp();
+
+    // 5c) No reading yet when the caller's hello comes; then the SN line with a
+    // file's start right behind it: our hello and report wait for the file's ACK.
+    const f5 = fileOf('slot-sn.json', '{"slot":"sn"}\n');
+    await incoming(null);
+    t = Date.now();
+    fake.dataSock.write(`9 \x01ORTOO 1\r9 \x01SNR 12.5`);
+    await sleep(200);
+    await snThenFile(fake, '16.0', f5.subarray(0, 6));
+    await sleep(600);
+    check(!ours(t).length, `SN line, a file's start right behind it: nothing until the ACK (${JSON.stringify(ours(t).map((x) => x.text))})`);
+    fake.dataSock.write(f5.subarray(6));
+    await sleep(1000);
+    w = ours(t);
+    check(w.length === 1 && tagsOf(w[0].text).join(' ') === 'ACK ORTOO SNR', `ACK, hello and report in one write (${JSON.stringify(w.map((x) => x.text))})`);
+    await hangUp();
+
+    // 5d) Our hello went alone (no reading in 500 ms); the next SN line with a
+    // file's start right behind it: the report waits for the file's ACK.
+    await incoming(null);
+    t = Date.now();
+    fake.dataSock.write(`9 \x01ORTOO 1\r9 \x01SNR 12.5`);
+    await sleep(HELLO_SN_WAIT_MS + 300);
+    const t5 = Date.now();
+    await snThenFile(fake, '13.0', f5.subarray(0, 6));
+    await sleep(600);
+    check(!ours(t5).length, `after a lone hello, SN line and a file's start: no report until the ACK (${JSON.stringify(ours(t5).map((x) => x.text))})`);
+    fake.dataSock.write(f5.subarray(6));
+    await sleep(1000);
+    w = ours(t5);
+    // (this ACK path writes the report right behind the ACK, a separate write in the same ms)
+    check(w.flatMap((x) => tagsOf(x.text)).join(' ') === 'ACK SNR' && w[w.length - 1].at - w[0].at < 50,
+      `ACK, then the report right behind it (${w.map((x) => `+${x.at - w[0].at} ms ${JSON.stringify(x.text)}`).join(', ')})`);
     await hangUp();
 
     // 6) The caller's hello and the start of a file in one chunk: ours in the file's ACK write.
