@@ -1273,7 +1273,10 @@ function onConnected(tokens) {
     // The called station's VardeFM doesn't tell it the path either: say it.
     if (snrOn()) {
       debug(`VIA: telling ${peer} the path (${route.join(',')})`);
-      sendControl(`VIA ${route.join(',')}`);
+      // Our hello is held for the first SN line: the VIA goes in its write,
+      // between it and our report (the peer needs the route before the report).
+      if (snrSess && snrSess.helloTimer) snrSess.viaPending = `VIA ${route.join(',')}`;
+      else sendControl(`VIA ${route.join(',')}`);
     }
     relayOnConnected(peer);
     return;
@@ -2602,8 +2605,9 @@ function startSnrSession(peer, { outgoing = false, route = [] } = {}) {
   snrSess = {
     peer, route: [...route], rx: [], tx: [], lastTx: null, rxStats: newStats(), txStats: newStats(),
     ortoo: false, helloSent: false, reportDue: false, provenNow: false, lastReportAt: 0, tick: null,
-    // helloTimer: our call's hello waiting for the first SN line (snrHelloNow).
-    helloTimer: null,
+    // helloTimer: our call's hello waiting for the first SN line (snrHelloNow);
+    // viaPending: a routed call's \x01VIA, to go in the hello's write.
+    helloTimer: null, viaPending: null,
     holdTimer: null, holdRetry: null, holdDone: false,
     // outgoing: we placed the call. heardThisSession: a \x01 from the peer on this link.
     // replyAt / replyTimer: an incoming call's hello and first report waiting for a reading.
@@ -2630,6 +2634,7 @@ function snrHelloNow(why) {
   s.helloSent = true;
   oneWrite(() => {
     sendControl(ORTOO_HELLO);
+    if (s.viaPending) { sendControl(s.viaPending); s.viaPending = null; } // a routed call's path (onConnected)
     const withReport = s.ortoo && s.reportDue && sendSnrReport('first');
     debug(`S/N: hello to ${s.peer} (our call; ${why})${withReport ? ', with our first report' : s.ortoo ? '' : '; not known to run Ortoo yet'}`);
   });
