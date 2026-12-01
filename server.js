@@ -2619,7 +2619,16 @@ function startSnrSession(peer, { outgoing = false, route = [] } = {}) {
   snrSess.tick = setInterval(snrTick, SNR_TICK_MS);
   const s = snrSess;
   const upAt = Date.now();
-  if (outgoing && snrOn()) s.helloTimer = setTimeout(() => { if (snrSess === s) snrHelloNow(`no SN line in ${HELLO_SN_WAIT_MS} ms`, upAt); }, HELLO_SN_WAIT_MS);
+  if (outgoing && snrOn()) {
+    // A modem that has sent no SN line on this connection (stock VardeFM sends
+    // none) won't send one now: nothing to wait for, the hello goes at once.
+    if (snSeenOnConn) s.helloTimer = setTimeout(() => { if (snrSess === s) snrHelloNow(`no SN line in ${HELLO_SN_WAIT_MS} ms`, upAt); }, HELLO_SN_WAIT_MS);
+    else {
+      s.helloSent = true;
+      debug(`S/N: hello to ${peer} (our call; no SN line on this modem connection, none to wait for)`);
+      sendControl(ORTOO_HELLO);
+    }
+  }
   if ((settings.ortooPeers || []).some((c) => sameCall(c, peer))) peerIsOrtoo('remembered from an earlier session', { remembered: true });
 }
 
@@ -2780,7 +2789,7 @@ function snrDropReply(why) {
 function snrAnswerReady(s) {
   if (s.outgoing || s.helloSent) return true;
   if (!s.heardThisSession) return false;
-  if (rxSmoothed() !== null) return true;
+  if (rxSmoothed() !== null || !snSeenOnConn) return true; // no SN lines on this modem connection: none to wait for
   if (!s.replyAt) {
     s.replyAt = Date.now() + HELLO_SN_WAIT_MS;
     debug(`S/N: ${s.peer} called us and has sent a control message; our hello waits for an SN line (at most ${HELLO_SN_WAIT_MS} ms)`);
