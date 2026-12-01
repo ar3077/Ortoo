@@ -2700,7 +2700,10 @@ function onSessionSn(arg) {
   if (s.route.length) heardSnr(s.route[0], rx, { kind: 'session', repeatedFrom: s.peer });
   else heardSnr(s.peer, rx, { kind: 'session' });
   if (s.helloTimer) snrHelloNow('first SN line');
-  else if (snrReplyPending()) snrFlush(); // an incoming call's hello waited for this reading
+  // An incoming call's hello waited for this reading, or a hello went alone
+  // after HELLO_SN_WAIT_MS (either side) and its report waited for one: now,
+  // in the reply slot after the burst this line is for, not at the next tick.
+  else if (snrReplyPending() || (s.helloSent && s.reportDue)) snrFlush();
   return undefined;
 }
 
