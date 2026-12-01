@@ -220,7 +220,7 @@ const savedSettings = (st) => JSON.parse(fs.readFileSync(st.settingsPath, 'utf8'
 
 // ===================================================== fake single VardeFM ==
 //
-// Command port: OK to everything, "VERSION VardeFM fake" to VERSION.
+// Command port: OK to everything, "VERSION VardeFM 0.3.2-ortoo.1" to VERSION (the fork with Via).
 // The test writes UNPROTO SN lines and KISS frames itself, in the order it wants.
 
 const FAKE = { call: 'N0CRC', port: 8650, http: 3196 };
@@ -242,7 +242,7 @@ function fakeVardeFM() {
         if (!l) continue;
         fake.cmdLines.push(l);
         sock.write('OK\r');
-        if (/^VERSION$/i.test(l)) sock.write('VERSION VardeFM fake\r');
+        if (/^VERSION$/i.test(l)) sock.write('VERSION VardeFM 0.3.2-ortoo.1\r');
       }
     });
   });
@@ -354,6 +354,15 @@ scenario('crc-match', 'UNPROTO SN readings matched to KISS frames by CRC-32 (fak
 // after CONNECTED: the connect burst's reading). With no SN line within
 // HELLO_SN_WAIT_MS the hello goes alone; the report follows the first reading.
 const HELLO_SN_WAIT_MS = 500;
+const AT_ONCE_MS = 150;
+// The 1 s S/N tick runs from the session's start (CONNECTED at t0): wait until
+// `phase` ms into a tick period, so a write at the next tick would be well over
+// AT_ONCE_MS late.
+async function untilPhase(t0, phase) {
+  const now = Date.now();
+  const k = Math.ceil((now - t0 - phase) / 1000);
+  await sleep(Math.max(0, t0 + phase + k * 1000 - now));
+}
 const tagsOf = (text) => [...text.matchAll(/(\d{1,6}) \x01([A-Z]+)/g)].map((m) => m[2]);
 scenario('hello-sn-wait', 'our call to a remembered Ortoo peer: hello and first report in one write at its first SN line; no SN line: the hello alone after the wait (fake VardeFM)', async () => {
   const fake = fakeVardeFM();
@@ -398,10 +407,33 @@ scenario('hello-sn-wait', 'our call to a remembered Ortoo peer: hello and first 
     check(w2.length === 1 && w2[0].text === HELLO_BYTES, `no SN line: the hello alone (${JSON.stringify(w2.map((x) => x.text))})`);
     check(w2[0] && w2[0].at - upAt >= HELLO_SN_WAIT_MS - 100 && w2[0].at - upAt < HELLO_SN_WAIT_MS + 500,
       `after the wait (+${w2[0] ? w2[0].at - upAt : '?'} ms, wanted ~${HELLO_SN_WAIT_MS})`);
-    fake.line('BUFFER 0');
+    // The next SN line (a burst just received: the reply slot) sends the first
+    // report at once, not the next 1 s tick: sent between two ticks, no BUFFER line.
+    await untilPhase(upAt, 400);
+    const sn2 = Date.now();
     fake.line('SN 12.0');
-    await waitFor(() => fake.data.some((x) => /\x01SNR /.test(x.text)), 3000, 'the report after the first reading').catch(() => null);
-    check(fake.data.some((x) => /\x01SNR 12\.0/.test(x.text)), 'then the report, once a reading came');
+    await sleep(1500);
+    const r2 = fake.data.filter((x) => /\x01SNR /.test(x.text));
+    check(r2.length === 1 && /\x01SNR 12\.0/.test(r2[0].text) && r2[0].at - sn2 < AT_ONCE_MS,
+      `then the report at the next SN line (${r2.map((x) => `+${x.at - sn2} ms`).join(', ') || 'none'}, wanted < ${AT_ONCE_MS})`);
+    await hangUp();
+
+    // 3) A routed call (VardeFM: the path only from our Connect dialog): the VIA
+    // goes in the hello's write, at the first SN line: hello, VIA, report.
+    fake.data.length = 0;
+    let r = await api(FAKE, 'POST', '/api/connect', { callsign: 'W1XYZ', via1: 'W2DIG', via2: '' });
+    check(r.status === 200, `connect via W2DIG -> ${r.status}`);
+    await waitFor(() => fake.cmdLines.some((l) => /^CONNECT N0CRC W1XYZ VIA W2DIG/.test(l)), 3000, 'CONNECT … VIA');
+    fake.cmdLines.length = 0;
+    fake.line('CONNECTED N0CRC W1XYZ NARROW');
+    await sleep(40);
+    const sn3 = Date.now();
+    fake.line('SN 9.5');
+    await sleep(2500);
+    const w3 = fake.data.filter((x) => x.text.includes('\x01'));
+    check(w3.length === 1 && tagsOf(w3[0].text).join(' ') === 'ORTOO VIA SNR' && w3[0].at - sn3 < AT_ONCE_MS,
+      `routed: one write, hello, VIA and report, at the SN line (${w3.map((x) => `+${x.at - sn3} ms ${JSON.stringify(x.text)}`).join(', ') || 'none'})`);
+    check(w3[0] && /\x01VIA W2DIG/.test(w3[0].text), 'the VIA names the path');
     await hangUp();
   } finally {
     FAKE.extra = undefined;
@@ -416,16 +448,18 @@ scenario('hello-sn-wait', 'our call to a remembered Ortoo peer: hello and first 
 // each reply when a report is in. Kept: no reply while its own report is under
 // SNR_REPLY_FRESH_MS old; a reply held by data of ours in the modem goes the
 // moment BUFFER 0 comes; a hello that comes with the start of a file rides in
-// the file's ACK write (55a5c59).
-const AT_ONCE_MS = 150;
+// the file's ACK write (55a5c59), also from a caller not remembered yet, and
+// when BUFFER 0 comes just before the data of the same burst.
 scenario('reply-slot', 'a remembered Ortoo calls us (fake VardeFM): our hello + report, and each reply, written at once when its \\x01 is in; fresh skip; BUFFER hold; no SN yet: at the SN line; hello with a file: in the ACK write', async () => {
   const fake = fakeVardeFM();
   FAKE.extra = { ortooPeers: ['W1XYZ'] };
   startOrtoo(FAKE);
   const ours = (from) => fake.data.filter((x) => x.at >= from && x.text.includes('\x01'));
-  const incoming = async (sn) => {
+  let upAt = 0;
+  const incoming = async (sn, from = 'W1XYZ') => {
     fake.data.length = 0;
-    fake.line('CONNECTED W1XYZ N0CRC NARROW');
+    upAt = Date.now();
+    fake.line(`CONNECTED ${from} N0CRC NARROW`);
     if (sn) { await sleep(40); fake.line(`SN ${sn}`); }
     await waitFor(() => FAKE.state.session === 'connected', 3000, 'connected');
     await sleep(300);
@@ -495,6 +529,23 @@ scenario('reply-slot', 'a remembered Ortoo calls us (fake VardeFM): our hello + 
       `hello and report at the SN line (${w.map((x) => `+${x.at - sn} ms ${JSON.stringify(x.text)}`).join(', ') || 'none'})`);
     await hangUp();
 
+    // 5b) No SN line within the wait: our hello alone; the next SN line sends the
+    // report at once (between two 1 s ticks, no BUFFER line).
+    await incoming(null);
+    t = Date.now();
+    fake.dataSock.write(`9 \x01ORTOO 1\r9 \x01SNR 12.5`);
+    await sleep(HELLO_SN_WAIT_MS + 300);
+    w = ours(t);
+    check(w.length === 1 && tagsOf(w[0].text).join(' ') === 'ORTOO', `no reading in ${HELLO_SN_WAIT_MS} ms: our hello alone (${JSON.stringify(w.map((x) => x.text))})`);
+    await untilPhase(upAt, 400);
+    const sn5 = Date.now();
+    fake.line('SN 13.0');
+    await sleep(1500);
+    w = ours(sn5);
+    check(w.length === 1 && tagsOf(w[0].text).join(' ') === 'SNR' && w[0].at - sn5 < AT_ONCE_MS,
+      `then the report at the next SN line (${w.map((x) => `+${x.at - sn5} ms`).join(', ') || 'none'}, wanted < ${AT_ONCE_MS})`);
+    await hangUp();
+
     // 6) The caller's hello and the start of a file in one chunk: ours in the file's ACK write.
     await incoming('15.0');
     const data = Buffer.from('{"slot":"ack"}\n');
@@ -520,6 +571,39 @@ scenario('reply-slot', 'a remembered Ortoo calls us (fake VardeFM): our hello + 
     await sleep(1000);
     w = ours(t);
     check(w.length === 1 && tagsOf(w[0].text).join(' ') === 'ACK SNR', `ACK and reply in one write (${JSON.stringify(w.map((x) => x.text))})`);
+
+    // 9) A reply held by data of ours; BUFFER 0, and 10 ms later (data port) the
+    // start of a file in the same burst: the reply still rides in the ACK's write.
+    await sleep(3200);
+    fake.line('BUFFER 120');
+    await sleep(100);
+    t = Date.now();
+    fake.dataSock.write('9 \x01SNR 10.5');
+    await sleep(500);
+    check(!ours(t).length, `BUFFER 120: no reply yet (${ours(t).length})`);
+    fake.line('BUFFER 0');
+    await sleep(10);
+    fake.dataSock.write(file2.subarray(0, 6));
+    await sleep(600);
+    check(!ours(t).length, `BUFFER 0 then a file's start 10 ms later: nothing until the ACK (${JSON.stringify(ours(t).map((x) => x.text))})`);
+    fake.dataSock.write(file2.subarray(6));
+    await sleep(1000);
+    w = ours(t);
+    check(w.length === 1 && tagsOf(w[0].text).join(' ') === 'ACK SNR', `ACK and the held reply in one write (${JSON.stringify(w.map((x) => x.text))})`);
+    await hangUp();
+
+    // 8) A caller not remembered yet: its hello and the start of a file in one
+    // chunk: ours (hello, report) in the file's ACK write too.
+    check(!savedSettings(FAKE).ortooPeers.includes('W2NEW'), 'W2NEW is not remembered');
+    await incoming('15.0', 'W2NEW');
+    t = Date.now();
+    fake.dataSock.write(Buffer.concat([Buffer.from('9 \x01ORTOO 1\r', 'latin1'), file.subarray(0, 6)]));
+    await sleep(600);
+    check(!ours(t).length, `not remembered, the file has begun: nothing until its ACK (${JSON.stringify(ours(t).map((x) => x.text))})`);
+    fake.dataSock.write(file.subarray(6));
+    await sleep(1000);
+    w = ours(t);
+    check(w.length === 1 && tagsOf(w[0].text).join(' ') === 'ACK ORTOO SNR', `not remembered: ACK, hello and report in one write (${JSON.stringify(w.map((x) => x.text))})`);
     await hangUp();
   } finally {
     FAKE.extra = undefined;
