@@ -2615,8 +2615,8 @@ function startSnrSession(peer, { outgoing = false, route = [] } = {}) {
     ortoo: false, helloSent: false, reportDue: false, provenNow: false, lastReportAt: 0, tick: null,
     // helloTimer: our call's hello waiting for the first SN line (snrHelloNow).
     helloTimer: null,
-    // snWait: an SN line's flush waiting BUFFER_DATA_WAIT_MS for the burst's data (onSessionSn).
-    snWait: null,
+    // snWait: an SN line's flush waiting BUFFER_DATA_WAIT_MS for the burst's data (onSessionSn); snWaitAt: when that SN line came.
+    snWait: null, snWaitAt: 0,
     holdTimer: null, holdRetry: null, holdDone: false,
     // outgoing: we placed the call. heardThisSession: a \x01 from the peer on this link.
     // replyAt / replyTimer: an incoming call's hello and first report waiting for a reading.
@@ -2629,9 +2629,10 @@ function startSnrSession(peer, { outgoing = false, route = [] } = {}) {
   const s = snrSess;
   const upAt = Date.now();
   if (outgoing && snrOn()) {
-    // A modem that has sent no SN line on this connection (stock VardeFM sends
-    // none) won't send one now: nothing to wait for, the hello goes at once.
-    if (snSeenOnConn) s.helloTimer = setTimeout(() => { if (snrSess === s) snrHelloNow(s.snWait ? 'first SN line' : `no SN line in ${HELLO_SN_WAIT_MS} ms`, upAt); }, HELLO_SN_WAIT_MS);
+    // A modem that sends no SN lines (stock VardeFM) won't send one now: nothing
+    // to wait for, the hello goes at once (snLinesExpected). The timer firing
+    // during an SN line's data wait (snWait) is that SN line's release.
+    if (snLinesExpected()) s.helloTimer = setTimeout(() => { if (snrSess === s) snrHelloNow(s.snWait ? 'first SN line' : `no SN line in ${HELLO_SN_WAIT_MS} ms`, s.snWait ? s.snWaitAt : upAt); }, HELLO_SN_WAIT_MS);
     else {
       s.helloSent = true;
       debug(`S/N: hello to ${peer} (our call; no SN line on this modem connection, none to wait for)`);
@@ -2653,9 +2654,10 @@ function snrHelloNow(why, at = Date.now()) {
   s.helloSent = true;
   oneWrite(() => {
     const hello = sendControl(ORTOO_HELLO);
+    if (!hello) { debug(`S/N: hello to ${s.peer} not sent (our call; ${why}): no data link`); return; }
     const withReport = s.ortoo && s.reportDue && sendSnrReport('first');
     debug(`S/N: hello to ${s.peer} (our call; ${why})${withReport ? ', with our first report' : s.ortoo ? '' : '; not known to run Ortoo yet'}`);
-    if (hello) debug(`S/N: held write (hello${withReport ? ' + report' : ''}) released by ${why}, +${Date.now() - at} ms after it`);
+    debug(`S/N: held write (hello${withReport ? ' + report' : ''}) released by ${why}, +${Date.now() - at} ms after it`);
   });
 }
 
@@ -2731,6 +2733,7 @@ function onSessionSn(arg) {
   // BUFFER_DATA_WAIT_MS: the burst's data comes on the data port in no set
   // order with this line, and a file starting in it holds the write (snrBusy).
   if (!s.snWait && (s.helloTimer || snrReplyPending() || (s.helloSent && s.reportDue))) {
+    s.snWaitAt = now;
     s.snWait = setTimeout(() => {
       s.snWait = null;
       if (snrSess !== s) return;
@@ -2807,7 +2810,7 @@ function snrDropReply(why) {
 function snrAnswerReady(s) {
   if (s.outgoing || s.helloSent) return true;
   if (!s.heardThisSession) return false;
-  if (rxSmoothed() !== null || !snSeenOnConn) return true; // no SN lines on this modem connection: none to wait for
+  if (rxSmoothed() !== null || !snLinesExpected()) return true; // a modem that sends no SN lines: none to wait for
   if (!s.replyAt) {
     s.replyAt = Date.now() + HELLO_SN_WAIT_MS;
     debug(`S/N: ${s.peer} called us and has sent a control message; our hello waits for an SN line (at most ${HELLO_SN_WAIT_MS} ms)`);
@@ -2864,7 +2867,7 @@ function snrBusy({ ignoreBuffer = false } = {}) {
 function sendSnrReport(why) {
   const s = snrSess;
   if (!s || !s.ortoo || !snrOn() || state.session !== 'connected') return false;
-  if (!s.helloSent) return false; // our hello goes first: an incoming call's after snrAnswerReady, our call's at the first SN line (snrHelloNow)
+  if (!s.helloSent) return false; // our hello goes first: an incoming call's after snrAnswerReady, our call's at the first SN line (snrHelloNow), or at CONNECTED on a modem that sends none
   const rx = rxSmoothed();
   if (rx === null) return false; // a first report waits for a reading (reportDue stays set)
   if (why !== 'with the ACK' && snrBusy({ ignoreBuffer: why === 'before hang-up' })) return false; // tried again when the hold ends (snrFlush), at the latest next tick
@@ -3190,6 +3193,11 @@ let stopLastSnAt = 0; // the last SN line (the peer heard)
 // on this modem connection, cleared when it drops (teardownVara). Never set -> "not
 // heard" means nothing: the guard as before (the 11-24 T2 protection).
 let snSeenOnConn = false;
+// SN lines to wait for at a session's start (our call's hello, an incoming
+// call's hello + report): seen on this modem connection, or, before the first,
+// the modem took UNPROTO SN ON (every ortoo-fork build that does also sends
+// session SN lines with CHAT ON; stock VardeFM answers WRONG and sends none).
+const snLinesExpected = () => snSeenOnConn || unprotoSn === 'on';
 const peerQuiet = () => snSeenOnConn && Date.now() - stopLastSnAt >= STOP_SN_WAIT_MS;
 const peerUnheard = () => (stopLastSnAt ? `the peer not heard for ${Date.now() - stopLastSnAt} ms` : 'the peer never heard');
 
