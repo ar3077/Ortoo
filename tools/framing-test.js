@@ -587,15 +587,14 @@ hashTest('hold-snr', 'rule 4: no S/N report while held',
     const firstAt = Date.now();
     // R0LAY is the answerer: it reports only in reply to the caller's reports.
     // K1PER's report over SNR_REPLY_FRESH_MS (3 s) after R0LAY's first, so the
-    // freshness rule doesn't skip the reply; then, inside the 1.5 s reply delay,
-    // the held line (a control frame after it would decide it: no hold).
+    // freshness rule doesn't skip the reply; the held line in the same chunk
+    // (R0LAY replies once the chunk is read, so the hold must be in it; a
+    // control frame after the line would decide it: no hold).
     await sleep(3500);
     h.f.say('SN 15.0');
-    h.f.sendData(bytes(frame('\x01SNR 12.0')));
+    h.f.sendData(join(frame('\x01SNR 12.0'), HELD_LINE));
     const gap = Date.now() - firstAt;
     h.check(gap > 3000, `K1PER's report ${gap} ms after R0LAY's first (over 3000 ms)`);
-    await sleep(500);
-    h.f.sendData(bytes(HELD_LINE));
     await sleep(200);
     h.f.data.length = 0;
     await sleep(12500);
