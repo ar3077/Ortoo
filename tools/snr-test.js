@@ -419,21 +419,26 @@ scenario('hello-sn-wait', 'our call to a remembered Ortoo peer: hello and first 
     await hangUp();
 
     // 3) A routed call (VardeFM: the path only from our Connect dialog): the VIA
-    // goes in the hello's write, at the first SN line: hello, VIA, report.
+    // goes at CONNECTED, so the peer learns the route even if the session ends
+    // at once; our held hello goes ahead of it. The report at the SN line.
     fake.data.length = 0;
     let r = await api(FAKE, 'POST', '/api/connect', { callsign: 'W1XYZ', via1: 'W2DIG', via2: '' });
     check(r.status === 200, `connect via W2DIG -> ${r.status}`);
     await waitFor(() => fake.cmdLines.some((l) => /^CONNECT N0CRC W1XYZ VIA W2DIG/.test(l)), 3000, 'CONNECT … VIA');
     fake.cmdLines.length = 0;
+    const c3 = Date.now();
     fake.line('CONNECTED N0CRC W1XYZ NARROW');
     await sleep(40);
     const sn3 = Date.now();
     fake.line('SN 9.5');
     await sleep(2500);
     const w3 = fake.data.filter((x) => x.text.includes('\x01'));
-    check(w3.length === 1 && tagsOf(w3[0].text).join(' ') === 'ORTOO VIA SNR' && w3[0].at - sn3 < AT_ONCE_MS,
-      `routed: one write, hello, VIA and report, at the SN line (${w3.map((x) => `+${x.at - sn3} ms ${JSON.stringify(x.text)}`).join(', ') || 'none'})`);
-    check(w3[0] && /\x01VIA W2DIG/.test(w3[0].text), 'the VIA names the path');
+    const tags3 = w3.flatMap((x) => tagsOf(x.text));
+    check(tags3.join(' ') === 'ORTOO VIA SNR', `routed: hello, VIA, report, in that order (${w3.map((x) => `+${x.at - c3} ms ${JSON.stringify(x.text)}`).join(', ') || 'none'})`);
+    const via3 = w3.find((x) => /\x01VIA W2DIG/.test(x.text));
+    check(via3 && via3.at < sn3, `the VIA names the path and goes at CONNECTED, before the SN line (+${via3 ? via3.at - c3 : '?'} ms)`);
+    const rep3 = w3.find((x) => /\x01SNR 9\.5/.test(x.text));
+    check(rep3 && rep3.at >= sn3 && rep3.at - sn3 < AT_ONCE_MS, `the report at the SN line (+${rep3 ? rep3.at - sn3 : '?'} ms)`);
     await hangUp();
   } finally {
     FAKE.extra = undefined;
