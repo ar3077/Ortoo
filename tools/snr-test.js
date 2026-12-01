@@ -8,13 +8,17 @@
 //   - a fake single-station VardeFM (8650-8652) whose command and KISS ports
 //     the test writes to itself, in any order: CRC matching of UNPROTO SN
 //     readings to KISS frames (line before / after its frames, a repeated
-//     identical CQ, digipeated frames, readings that match nothing);
+//     identical CQ, digipeated frames, readings that match nothing); our
+//     call's hello and first report at its first SN line, the hello alone
+//     after HELLO_SN_WAIT_MS with no SN line;
 //   - mock-net (stations 8600-8640) with Ortoo servers on HTTP 3191-3195:
 //     enabling the reports, broadcast readings through real digipeating,
 //     session S/N and the Ortoo-to-Ortoo "they hear me" exchange (also on a
 //     chat-only first contact), and a non-Ortoo peer (a raw data-port client)
 //     that gets only our one hello when we call it, and nothing when it calls;
-//     the hello's roles: only the caller sends it first, the answerer replies
+//     the hello's roles: only the caller sends it first, to a remembered peer
+//     with its first report in one write at connect (no separate first
+//     report; still ahead of a file sent at connect), the answerer replies
 //     once (also with one side on the build before that, BASELINE_REV), in
 //     the burst of its ACK when a file comes first; the reports' roles: only
 //     the caller runs the 10 s timer, the answerer replies to each report
@@ -222,7 +226,7 @@ const savedSettings = (st) => JSON.parse(fs.readFileSync(st.settingsPath, 'utf8'
 const FAKE = { call: 'N0CRC', port: 8650, http: 3196 };
 
 function fakeVardeFM() {
-  const fake = { cmdLines: [], cmd: null, kiss: null, servers: [] };
+  const fake = { cmdLines: [], cmd: null, kiss: null, dataSock: null, data: [], servers: [] };
   const srv = (port, onConn) => { const s = net.createServer(onConn).listen(port, '127.0.0.1'); fake.servers.push(s); };
   srv(FAKE.port, (sock) => {
     fake.cmd = sock;
@@ -242,7 +246,8 @@ function fakeVardeFM() {
       }
     });
   });
-  srv(FAKE.port + 1, (sock) => sock.on('error', () => {}));
+  // Data port: every write Ortoo makes, with its arrival time (hello-sn-wait).
+  srv(FAKE.port + 1, (sock) => { fake.dataSock = sock; sock.on('error', () => {}); sock.on('data', (d) => fake.data.push({ at: Date.now(), text: d.toString('latin1') })); });
   srv(FAKE.port + 2, (sock) => { fake.kiss = sock; sock.on('error', () => {}); });
   fake.line = (l) => fake.cmd.write(`${l}\r`);
   fake.frame = (f) => fake.kiss.write(kissEncode(f));
@@ -339,6 +344,67 @@ scenario('crc-match', 'UNPROTO SN readings matched to KISS frames by CRC-32 (fak
     check(new RegExp(`S/N: 6\\.6 dB for frame ${crcOf(lost)} matched no KISS frame within 2 s; dropped`).test(dl2), 'debug: late reading dropped');
     check(!sysLines(FAKE, /Modem rejected|UNPROTO/).length, 'nothing about it in the display');
   } finally {
+    stopOrtoo(FAKE);
+    fake.stop();
+  }
+});
+
+// The caller's hello to a remembered Ortoo peer goes with its first report, in
+// one write, once the session's first SN line is in (VardeFM sends it right
+// after CONNECTED: the connect burst's reading). With no SN line within
+// HELLO_SN_WAIT_MS the hello goes alone; the report follows the first reading.
+const HELLO_SN_WAIT_MS = 500;
+const tagsOf = (text) => [...text.matchAll(/(\d{1,6}) \x01([A-Z]+)/g)].map((m) => m[2]);
+scenario('hello-sn-wait', 'our call to a remembered Ortoo peer: hello and first report in one write at its first SN line; no SN line: the hello alone after the wait (fake VardeFM)', async () => {
+  const fake = fakeVardeFM();
+  FAKE.extra = { ortooPeers: ['W1XYZ'] };
+  startOrtoo(FAKE);
+  try {
+    await waitFor(() => FAKE.state && FAKE.state.vara === 'online' && fake.dataSock, 20000, 'N0CRC online');
+    const call = async () => {
+      fake.data.length = 0;
+      const r = await api(FAKE, 'POST', '/api/connect', { callsign: 'W1XYZ' });
+      if (r.status !== 200) throw new Error(`connect: ${r.status}`);
+      await waitFor(() => fake.cmdLines.some((l) => /^CONNECT N0CRC W1XYZ/.test(l)), 3000, 'CONNECT');
+      fake.cmdLines.length = 0;
+    };
+    const hangUp = async () => {
+      fake.line('DISCONNECTED');
+      await waitFor(() => FAKE.state.session === 'idle', 5000, 'idle');
+      await sleep(800);
+    };
+
+    // 1) CONNECTED, the SN line 40 ms later (as VardeFM): one write, hello then report, at the SN line.
+    await call();
+    fake.line('CONNECTED N0CRC W1XYZ NARROW');
+    await sleep(40);
+    const snAt = Date.now();
+    fake.line('SN 17.5');
+    await sleep(2500);
+    const w = fake.data.filter((x) => x.text.includes('\x01'));
+    check(w.length >= 1 && w[0].text.startsWith(HELLO_BYTES) && tagsOf(w[0].text).join(' ') === 'ORTOO SNR',
+      `the first write holds the hello, then the report: ${JSON.stringify(w[0] && w[0].text)}`);
+    check(w[0] && w[0].at >= snAt - 20 && w[0].at - snAt < 300, `it went at the SN line (+${w[0] ? w[0].at - snAt : '?'} ms)`);
+    check(/\x01SNR 17\.5/.test(w[0] ? w[0].text : ''), 'the report carries that reading (17.5)');
+    check(w.length === 1, `nothing else with \\x01 in the next 2.5 s: no separate first report (${w.length} writes)`);
+    await hangUp();
+
+    // 2) No SN line at all: the hello alone after the wait; the report only after the first reading.
+    await call();
+    const upAt = Date.now();
+    fake.line('CONNECTED N0CRC W1XYZ NARROW');
+    await sleep(HELLO_SN_WAIT_MS + 700);
+    const w2 = fake.data.filter((x) => x.text.includes('\x01'));
+    check(w2.length === 1 && w2[0].text === HELLO_BYTES, `no SN line: the hello alone (${JSON.stringify(w2.map((x) => x.text))})`);
+    check(w2[0] && w2[0].at - upAt >= HELLO_SN_WAIT_MS - 100 && w2[0].at - upAt < HELLO_SN_WAIT_MS + 500,
+      `after the wait (+${w2[0] ? w2[0].at - upAt : '?'} ms, wanted ~${HELLO_SN_WAIT_MS})`);
+    fake.line('BUFFER 0');
+    fake.line('SN 12.0');
+    await waitFor(() => fake.data.some((x) => /\x01SNR /.test(x.text)), 3000, 'the report after the first reading').catch(() => null);
+    check(fake.data.some((x) => /\x01SNR 12\.0/.test(x.text)), 'then the report, once a reading came');
+    await hangUp();
+  } finally {
+    FAKE.extra = undefined;
     stopOrtoo(FAKE);
     fake.stop();
   }
@@ -646,6 +712,62 @@ scenario('hello-answerer-waits', 'both remember each other: only the caller gree
     check(roles.ok, roles.what);
     await disconnect(caller, answerer);
   }
+});
+
+// The caller's first data-port write since d0 and the \x01 tags in it.
+const firstWrite = (d0, call) => { const w = dataLog.slice(d0).find((d) => d.from === call); return w ? { at: w.at, text: w.text, tags: tagsOf(w.text) } : null; };
+// Both remember each other (a first contact once if not, e.g. with --only).
+async function ensureKnown(a, b) {
+  if (savedSettings(a).ortooPeers.includes(b.call) && savedSettings(b).ortooPeers.includes(a.call)) return;
+  await connect(a, b);
+  await waitFor(() => savedSettings(a).ortooPeers.includes(b.call) && savedSettings(b).ortooPeers.includes(a.call), 10000, `${a.call} and ${b.call} to remember each other`);
+  await disconnect(a, b);
+}
+
+scenario('hello-with-report', 'both remember each other: the caller\'s hello and first report in one write at connect, no separate first report; the answerer has the report with the hello', async () => {
+  await ensureMock();
+  await ensureKnown(N3LO, W6ABC);
+  for (const [caller, answerer] of [[N3LO, W6ABC], [W6ABC, N3LO]]) {
+    const d0 = dataLog.length;
+    const t0 = Date.now();
+    await connect(caller, answerer);
+    const upAt = Date.now();
+    await waitFor(() => ctrlFrom(d0, answerer.call, /^ORTOO$/).length, 5000, `${answerer.call}'s hello`).catch(() => null);
+    await sleep(6000); // well past where a separate first report went (BUFFER 0, then the next 1 s tick)
+    const w = firstWrite(d0, caller.call);
+    check(w && w.text.startsWith(HELLO_BYTES) && w.tags.join(' ') === 'ORTOO SNR',
+      `${caller.call} (caller): its first write is the hello, then its report (${w ? w.tags.join(' ') || JSON.stringify(w.text.slice(0, 20)) : 'none'})`);
+    check(w && w.at - upAt < 1000, `at connect (+${w ? w.at - upAt : '?'} ms)`);
+    const reps = ctrlFrom(d0, caller.call, /^SNR$/).filter((x) => x.at - upAt < 7000);
+    check(reps.length === 1 && w && reps[0].at === w.at, `${caller.call}: one SNR in the first 7 s, the one with its hello (${reps.map((x) => `+${x.at - upAt} ms`).join(', ') || 'none'})`);
+    // The answerer got the report in the same burst as the hello (its debug log).
+    const ev = ctrlEvents(answerer, t0, Date.now());
+    const gotHello = ev.find((e) => e.dir === '<' && /^ORTOO/.test(e.text));
+    const gotSnr = ev.find((e) => e.dir === '<' && /^SNR /.test(e.text));
+    check(gotHello && gotSnr && gotSnr.at - gotHello.at >= 0 && gotSnr.at - gotHello.at < 100,
+      `${answerer.call} (answerer): the report came with the hello (${gotHello && gotSnr ? `${gotSnr.at - gotHello.at} ms after it` : 'missing'})`);
+    const roles = helloRoles(d0, caller, answerer);
+    check(roles.ok, roles.what);
+    await waitFor(() => txBothWays(caller, answerer), 10000, 'TX known both ways').catch(() => null);
+    check(txBothWays(caller, answerer), `S/N both ways: ${txText(caller, answerer)}`);
+    await disconnect(caller, answerer);
+  }
+
+  // Send File to a remembered peer while idle (the relay engine's call): the
+  // file goes at connect, so the hello must still be the first thing out.
+  await sleep(1000);
+  const d0 = dataLog.length;
+  const m0 = mockLog.length;
+  const r = await api(N3LO, 'POST', '/api/sendfile', Buffer.from('{"snr":"hello first"}\n'), {
+    'Content-Type': 'application/octet-stream', 'X-Filename': 'snr-hello-first.json', 'X-To': 'W6ABC', 'X-Via1': '', 'X-Via2': '',
+  });
+  check(r.status === 200, `Send File to W6ABC while idle -> ${r.status}`);
+  await waitFor(() => mockLines(m0, / N3LO\s+> DISCONNECT$/).length, 30000, 'N3LO\'s hang-up');
+  await waitFor(() => N3LO.state.session === 'idle' && W6ABC.state.session === 'idle', 10000, 'both idle');
+  const out = dataLog.slice(d0).filter((d) => d.from === 'N3LO').map((d) => d.text).join('');
+  const fileAt = out.search(/\d+#/);
+  check(out.startsWith(HELLO_BYTES) && fileAt > 0, `N3LO's data: the hello first, then the file (${JSON.stringify(out.slice(0, 24))}…, file at byte ${fileAt})`);
+  check(ctrlFrom(d0, 'W6ABC', /^ACK$/).length === 1, 'W6ABC ACKed the file');
 });
 
 scenario('hello-old-caller', `the caller on the build before (${BASELINE_REV}), the answerer new: the answerer still replies once, after the pause`, async () => {
