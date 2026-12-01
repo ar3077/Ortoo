@@ -2068,7 +2068,7 @@ function finishRxFile() {
     const ack = `ACK ${crc32Hex(content)} ${content.length} ${name}`;
     let sent;
     if (snrReplyPending()) {
-      // An incoming call, our reply pause not up yet: hello and first report go now, after the ACK, in one write.
+      // An incoming call, our hello held (the file came with the caller's \x01): hello and first report go now, after the ACK, in one write.
       oneWrite(() => { sent = sendControl(ack); if (sent) snrReplyWithAck(); });
     } else if (snrAnswerPending()) {
       // A reply to the peer's report still waiting: it rides with the ACK, in one write.
@@ -2112,6 +2112,7 @@ function encodeFileFrame(name, data) {
 // filled up, drains back to 0.
 function onBuffer(n) {
   const patch = { buffer: n };
+  const was = state.buffer;
   if (txFile) {
     if (n > 0) {
       txFile.sawBuffer = true;
@@ -2131,6 +2132,9 @@ function onBuffer(n) {
     }
   }
   setState(patch);
+  // Our data all acknowledged: a hello / report / reply held by it goes now,
+  // in the reply slot after the peer's burst that acknowledged it.
+  if (n === 0 && was > 0) snrFlush();
 }
 
 // A sent file's name in a display line links to the quick view, when Ortoo
@@ -2226,7 +2230,11 @@ function takeAwaiting(name, { oldestIfNoMatch = false } = {}) {
 function onControlMessage(text) {
   if (snrSess) snrSess.heardThisSession = true; // an incoming call: our hello may go now (snrFlush)
   handleControlMessage(text.replace(/[\r\n]+$/, '')); // the hello ends in CR (see "Ortoo peers")
-  snrFlush(); // a peer just proven Ortoo: hello and S/N now, once nothing is in flight
+  // A peer just proven Ortoo, or a report to answer: hello / S/N now, once
+  // nothing is in flight. After the rest of this chunk is read, so a file that
+  // starts in the same burst holds it for the file's ACK write (snrBusy).
+  const s = snrSess;
+  setImmediate(() => { if (s && snrSess === s) snrFlush(); });
 }
 
 function handleControlMessage(text) {
@@ -2414,11 +2422,15 @@ const parkedRowStatus = (item) => (item.parked === 'stopped' ? 'stopped' : 'canc
 // report in the same write: one burst, and nothing else of ours until the next
 // report SNR_REPORT_MS later (a separate first report keyed up just as the
 // answerer's hello did). Any other data of ours sends it at once, first.
-// On an incoming call we stay quiet, even to a remembered peer, until the caller sends a \x01 message of its own in
-// this session (a Pat or VARA Chat-style caller gets nothing); then our hello
-// and first report go once, SNR_REPLY_DELAY_MS later, so they don't key into
-// the caller's next burst (both ends greeting at once kept two stations
-// retrying in lockstep on air). A peer that never answers the hello stays unknown
+// On an incoming call we stay quiet, even to a remembered peer, until the
+// caller sends a \x01 message of its own in this session (a Pat or VARA
+// Chat-style caller gets nothing); then our hello and first report go at once,
+// in one write, so the modem sends them in its reply slot right after the
+// caller's burst (VardeFM answers a received frame 0.2 s after it, before the
+// caller's own retry timer runs out; a write 1.5 s later keyed up on top of
+// the caller's next burst, and the two retried in lockstep on air). If the
+// burst's SN line isn't in yet they wait for it, at most HELLO_SN_WAIT_MS, so
+// the report goes with the hello. A peer that never answers the hello stays unknown
 // and gets nothing more. The CR inside the counted text ends the line for a
 // client that splits on line endings instead of the "<count> " prefix, so our
 // next chat line isn't glued to it; Ortoo strips it (older builds match
@@ -2432,10 +2444,9 @@ const SNR_HANGUP_LEAD_MS = 250; // relayHangUp: our report's head start over DIS
 const UNPROTO_SN_WINDOW_MS = 2000;
 const ORTOO_PEERS_MAX = 200;
 const ORTOO_HELLO = 'ORTOO 1\r';
-// Our call's hello waits at most this long for the first SN line (snrHelloNow).
+// Our call's hello waits at most this long for the first SN line (snrHelloNow);
+// so does the answerer's hello when the caller's \x01 came before any reading.
 const HELLO_SN_WAIT_MS = 500;
-// The answerer's pause before its hello and first report (ORTOO_SNR_REPLY_DELAY_MS for tests).
-const SNR_REPLY_DELAY_MS = Number(process.env.ORTOO_SNR_REPLY_DELAY_MS) > 0 ? Number(process.env.ORTOO_SNR_REPLY_DELAY_MS) : 1500;
 // No reply when our own last report is younger than this (ORTOO_SNR_REPLY_FRESH_MS for tests).
 const SNR_REPLY_FRESH_MS = Number(process.env.ORTOO_SNR_REPLY_FRESH_MS) > 0 ? Number(process.env.ORTOO_SNR_REPLY_FRESH_MS) : 3000;
 
@@ -2584,10 +2595,10 @@ function startSnrSession(peer, { outgoing = false, route = [] } = {}) {
     helloTimer: null,
     holdTimer: null, holdRetry: null, holdDone: false,
     // outgoing: we placed the call. heardThisSession: a \x01 from the peer on this link.
-    // replyAt / replyTimer: an incoming call's hello and first report, once heard.
+    // replyAt / replyTimer: an incoming call's hello and first report waiting for a reading.
     outgoing, heardThisSession: false, replyAt: 0, replyTimer: null,
-    // answerDue / answerAt / answerTimer: the answerer's pending reply to a report.
-    answerDue: false, answerAt: 0, answerTimer: null,
+    // answerDue: the answerer's pending reply to a report (held by snrBusy).
+    answerDue: false,
   };
   setState({ snr: { rx: null, tx: null, txAt: null } });
   snrSess.tick = setInterval(snrTick, SNR_TICK_MS);
@@ -2624,7 +2635,6 @@ function endSnrSession(peer, { later = false } = {}) {
   clearTimeout(s.helloTimer);
   clearTimeout(s.holdTimer);
   clearTimeout(s.replyTimer);
-  clearTimeout(s.answerTimer);
   if (state.snr) setState({ snr: null });
   if (!peer) return;
   const part = (st, what) => (st.n
@@ -2679,6 +2689,7 @@ function onSessionSn(arg) {
   if (s.route.length) heardSnr(s.route[0], rx, { kind: 'session', repeatedFrom: s.peer });
   else heardSnr(s.peer, rx, { kind: 'session' });
   if (s.helloTimer) snrHelloNow('first SN line');
+  else if (snrReplyPending()) snrFlush(); // an incoming call's hello waited for this reading
   return undefined;
 }
 
@@ -2703,14 +2714,17 @@ function snrFlush({ hangUp = false } = {}) {
     snrHelloNow('hanging up');
   }
   let sent = false;
-  if (!s.helloSent) { s.helloSent = true; sent = sendControl(ORTOO_HELLO); }
-  if (s.reportDue) sent = sendSnrReport(hangUp ? 'before hang-up' : 'first') || sent;
-  else if (s.answerDue && !hangUp && Date.now() >= s.answerAt) sent = sendSnrReport('reply') || sent;
+  oneWrite(() => { // the answerer's hello and first report: one burst
+    if (!s.helloSent) { s.helloSent = true; sent = sendControl(ORTOO_HELLO); }
+    if (s.reportDue) sent = sendSnrReport(hangUp ? 'before hang-up' : 'first') || sent;
+    else if (s.answerDue && !hangUp) sent = sendSnrReport('reply') || sent;
+  });
   return sent;
 }
 
-// The answerer's reply to a report: one pending at most, SNR_REPLY_DELAY_MS after
-// the report arrived (snrFlush sends it, again each tick while snrBusy), or in
+// The answerer's reply to a report: one pending at most, written as soon as
+// the report is in (snrFlush; while snrBusy holds it, again at BUFFER 0, after
+// each control message and each tick), or in
 // the write of an ACK we send before then (snrAnswerPending). Dropped when the
 // session closes: DISCONNECTED, or our own DISCONNECT / ABORT (snrDropReply).
 function snrAnswerPending() {
@@ -2721,26 +2735,28 @@ function snrDropReply(why) {
   const s = snrSess;
   if (!s || !s.answerDue) return;
   s.answerDue = false;
-  clearTimeout(s.answerTimer);
-  s.answerTimer = null;
   debug(`S/N: reply to ${s.peer}'s report dropped (${why})`);
 }
 
 // An incoming call: nothing from us until the caller's own \x01 has arrived,
-// then SNR_REPLY_DELAY_MS more (one timer; snrFlush runs again when it fires).
+// then at once, once a reading is in for the report that goes with the hello
+// (the burst's SN line: onSessionSn runs snrFlush; at most HELLO_SN_WAIT_MS,
+// one timer, then the hello goes alone and the report when a reading comes).
 // Outgoing calls, and once our hello has gone: always ready.
 function snrAnswerReady(s) {
   if (s.outgoing || s.helloSent) return true;
   if (!s.heardThisSession) return false;
+  if (rxSmoothed() !== null) return true;
   if (!s.replyAt) {
-    s.replyAt = Date.now() + SNR_REPLY_DELAY_MS;
-    debug(`S/N: ${s.peer} called us and has sent a control message; our hello in ${SNR_REPLY_DELAY_MS} ms`);
-    s.replyTimer = setTimeout(() => { s.replyTimer = null; if (snrSess === s) snrFlush(); }, SNR_REPLY_DELAY_MS);
+    s.replyAt = Date.now() + HELLO_SN_WAIT_MS;
+    debug(`S/N: ${s.peer} called us and has sent a control message; our hello waits for an SN line (at most ${HELLO_SN_WAIT_MS} ms)`);
+    s.replyTimer = setTimeout(() => { s.replyTimer = null; if (snrSess === s) snrFlush(); }, HELLO_SN_WAIT_MS);
   }
   return Date.now() >= s.replyAt;
 }
 
-// An incoming call whose hello and first report wait out the reply pause.
+// An incoming call whose hello and first report have not gone yet (held by
+// snrBusy, or waiting for a reading).
 function snrReplyPending() {
   const s = snrSess;
   return !!s && !s.outgoing && !s.helloSent && s.heardThisSession && s.ortoo && snrOn() && state.session === 'connected';
@@ -2752,7 +2768,7 @@ function snrReplyWithAck() {
   clearTimeout(s.replyTimer);
   s.replyTimer = null;
   s.helloSent = true;
-  debug(`S/N: hello to ${s.peer} with our ACK (reply pause cut short)`);
+  debug(`S/N: hello to ${s.peer} with our ACK`);
   sendControl(ORTOO_HELLO);
   sendSnrReport('with the ACK');
 }
@@ -2792,7 +2808,7 @@ function sendSnrReport(why) {
   if (why === 'reply' && stopping) return false; // closing: snrDropReply clears it
   s.lastReportAt = Date.now();
   s.reportDue = false;
-  if (s.answerDue) { s.answerDue = false; clearTimeout(s.answerTimer); s.answerTimer = null; } // any report answers it
+  if (s.answerDue) s.answerDue = false; // any report answers it
   return sendControl(`SNR ${fmtDb(rx)}`);
 }
 
@@ -2814,8 +2830,8 @@ function onPeerSnr(db) {
     s.holdDone = true;
     setImmediate(s.holdRetry);
   }
-  // The answerer replies to each report, once, after a pause; the caller never
-  // does (its own timer). Before our hello the report with it is the reply.
+  // The answerer replies to each report, once, at once (snrFlush after this
+  // control message: the modem's reply slot); the caller never does (its own timer). Before our hello the report with it is the reply.
   // Nor when our own last report (any kind) is under SNR_REPLY_FRESH_MS old: the
   // peer has a fresh one, and a reply then tends to land on its hang-up.
   const ownAge = now - s.lastReportAt;
@@ -2823,8 +2839,6 @@ function onPeerSnr(db) {
     debug(`S/N: no reply to ${s.peer}'s report: our own went ${ownAge} ms ago (under ${SNR_REPLY_FRESH_MS} ms)`);
   } else if (!s.outgoing && s.helloSent && state.session === 'connected' && !stopping && !s.answerDue) {
     s.answerDue = true;
-    s.answerAt = now + SNR_REPLY_DELAY_MS;
-    s.answerTimer = setTimeout(() => { s.answerTimer = null; if (snrSess === s) snrFlush(); }, SNR_REPLY_DELAY_MS);
   }
   return undefined;
 }

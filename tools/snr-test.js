@@ -508,6 +508,18 @@ scenario('reply-slot', 'a remembered Ortoo calls us (fake VardeFM): our hello + 
     await sleep(1000);
     w = ours(t);
     check(w.length === 1 && tagsOf(w[0].text).join(' ') === 'ACK ORTOO SNR', `ACK, hello and report in one write (${JSON.stringify(w.map((x) => x.text))})`);
+
+    // 7) Later, a report (over 3 s after ours) and the start of a file in one chunk: the reply in the ACK's write.
+    await sleep(3200);
+    const file2 = Buffer.concat([Buffer.from(`${payload.length}#`), payload]);
+    t = Date.now();
+    fake.dataSock.write(Buffer.concat([Buffer.from('9 \x01SNR 11.5', 'latin1'), file2.subarray(0, 6)]));
+    await sleep(600);
+    check(!ours(t).length, `a report with a file's start: no reply until the ACK (${JSON.stringify(ours(t).map((x) => x.text))})`);
+    fake.dataSock.write(file2.subarray(6));
+    await sleep(1000);
+    w = ours(t);
+    check(w.length === 1 && tagsOf(w[0].text).join(' ') === 'ACK SNR', `ACK and reply in one write (${JSON.stringify(w.map((x) => x.text))})`);
     await hangUp();
   } finally {
     FAKE.extra = undefined;
@@ -1049,9 +1061,9 @@ function freshReplies(answerer, from, to) {
   const ev = ctrlEvents(answerer, from - 10000, to + 3000);
   const rows = [];
   for (const e of ev.filter((x) => x.dir === '<' && /^SNR /.test(x.text) && x.at >= from && x.at <= to)) {
-    const last = ev.filter((x) => x.dir === '>' && /^SNR /.test(x.text) && x.at <= e.at).pop();
+    const last = ev.filter((x) => x.dir === '>' && /^SNR /.test(x.text) && x.i < e.i).pop();
     const age = last ? e.at - last.at : null;
-    const reply = ev.find((x) => x.dir === '>' && /^SNR /.test(x.text) && x.at - e.at >= 0 && x.at - e.at <= 600);
+    const reply = ev.find((x) => x.dir === '>' && /^SNR /.test(x.text) && x.i > e.i && x.at - e.at <= 600);
     rows.push({ fresh: age !== null && age < SNR_REPLY_FRESH_MS, age, reply: reply ? reply.at - e.at : null });
   }
   const bad = rows.filter((r) => r.fresh && r.reply !== null);
@@ -1162,7 +1174,7 @@ function ctrlEvents(st, from = 0, to = Infinity) {
   const ev = [];
   for (const m of debugLog(st).matchAll(/^\[([^\]]+)\] CTRL ([<>]) ([^\r\n]*)/gm)) {
     const at = Date.parse(m[1]);
-    if (at >= from && at <= to) ev.push({ at, dir: m[2], text: m[3] });
+    if (at >= from && at <= to) ev.push({ at, i: m.index, dir: m[2], text: m[3] }); // i: log order (a reply can share its report's ms)
   }
   return ev;
 }
@@ -1178,7 +1190,7 @@ function ctrlEvents(st, from = 0, to = Infinity) {
 function replyRoles(answerer, from, to) {
   const ev = ctrlEvents(answerer, from, to + 3000);
   const evOwn = ctrlEvents(answerer, from - 10000, to + 3000).filter((e) => e.dir === '>' && /^SNR /.test(e.text));
-  const isFresh = (r) => { const last = evOwn.filter((e) => e.at <= r.at).pop(); return !!last && r.at - last.at < SNR_REPLY_FRESH_MS; };
+  const isFresh = (r) => { const last = evOwn.filter((e) => e.i < r.i).pop(); return !!last && r.at - last.at < SNR_REPLY_FRESH_MS; };
   const got = ev.filter((e) => e.dir === '<' && /^SNR /.test(e.text) && !isFresh(e));
   const freshN = ev.filter((e) => e.dir === '<' && /^SNR /.test(e.text) && e.at <= to && isFresh(e)).length;
   const sentAll = ev.filter((e) => e.dir === '>' && /^SNR /.test(e.text));
@@ -1188,7 +1200,7 @@ function replyRoles(answerer, from, to) {
   const unprompted = [];
   for (const x of sentAll) {
     const hello = withHello(x);
-    const g = got.filter((r) => !used.has(r) && x.at - r.at >= 0 && x.at - r.at <= REPLY_AT_ONCE_MS).pop();
+    const g = got.filter((r) => !used.has(r) && r.i < x.i && x.at - r.at <= REPLY_AT_ONCE_MS).pop();
     if (g) { used.add(g); gaps.push(`${x.at - g.at}${hello ? ' (with its hello)' : ''}`); } else if (!hello) unprompted.push(Math.round((x.at - from) / 100) / 10);
   }
   const judged = got.filter((r) => r.at <= to);
@@ -1274,7 +1286,7 @@ scenario('report-old-answerer', `the answerer on the build before (${BASELINE_RE
   }
 });
 
-scenario('report-reply-busy', 'a report arrives just before a file: the answerer\'s reply waits, then goes once, with its ACK; none of its own', async () => {
+scenario('report-reply-busy', 'a report, then at once a 40 KB file: one reply, at once when the report came alone (else held, in the ACK\'s write); none of its own', async () => {
   await ensureMock();
   await connect(N3LO, W6ABC);
   const from = Date.now();
@@ -1290,11 +1302,21 @@ scenario('report-reply-busy', 'a report arrives just before a file: the answerer
   const ack = ctrlFrom(d0, 'W6ABC', /^ACK$/)[0];
   const nextRep = ctrlFrom(d0, 'N3LO', /^SNR$/).find((x) => x.at > ack.at);
   const until = nextRep ? nextRep.at + 1000 : Infinity; // a later report has a reply of its own
-  const replies = ctrlFrom(d0, 'W6ABC', /^SNR$/).filter((x) => x.at > rep.at && x.at < until);
-  check(replies.length === 1 && replies[0].at >= ack.at, `W6ABC: ${replies.length} SNR for N3LO's report, `
-    + `${replies.map((x) => `${x.at - ack.at} ms after the ACK`).join(', ') || 'none'}`);
+  // The reply goes at once when the report came on its own (Fix 2), or, when it
+  // came in the same chunk as the file's start, is held and rides in the ACK's
+  // write (reply-slot tests that case on a fake VardeFM). Either way: one reply,
+  // and with the ACK at most the ACK's own report, in its write.
+  const snrs = ctrlFrom(d0, 'W6ABC', /^SNR$/).filter((x) => x.at > rep.at && x.at < until);
+  const beforeAck = snrs.filter((x) => x.at < ack.at);
+  const withAck = snrs.filter((x) => x.at >= ack.at && x.at - ack.at < 50);
   const w = ackWrite(d0, 'W6ABC');
-  check(w && w.tags.join(' ') === 'ACK SNR', `W6ABC: the reply in the ACK's write (${w ? w.tags.join(' ') : 'no ACK'})`);
+  const got = ctrlEvents(W6ABC, rep.at - 1000, ack.at).find((e) => e.dir === '<' && /^SNR /.test(e.text));
+  const sentEv = got && ctrlEvents(W6ABC, rep.at - 1000, ack.at).find((e) => e.dir === '>' && /^SNR /.test(e.text) && e.i > got.i);
+  const atOnce = beforeAck.length === 1 && got && sentEv && sentEv.at - got.at < REPLY_AT_ONCE_MS;
+  const held = beforeAck.length === 0 && w && w.tags.join(' ') === 'ACK SNR';
+  check((atOnce || held) && snrs.length === beforeAck.length + withAck.length && withAck.length <= 1,
+    `W6ABC: ${atOnce ? `the reply at once (+${sentEv.at - got.at} ms after the report was in)` : held ? 'the reply held, in the ACK\'s write' : 'neither at once nor in the ACK\'s write'}; `
+    + `SNR ${snrs.map((x) => `${x.at - ack.at} ms`).join(', ') || 'none'} from the ACK; ACK write ${w ? w.tags.join(' ') : 'none'}`);
   const evB = ctrlEvents(W6ABC, from - 5000, rep.at);
   const before = evB.filter((e, i) => e.at >= from && e.dir === '>' && /^SNR /.test(e.text)
     && !evB.slice(0, i).some((p) => p.dir === '>' && /^ORTOO/.test(p.text) && e.at - p.at < 50));
@@ -1318,11 +1340,11 @@ scenario('report-reply-stale', 'the answerer\'s last report (with its ACK) over 
   const ev = ctrlEvents(W6ABC, from - 5000, Date.now());
   const ackSnr = ev.filter((e) => e.dir === '>' && /^SNR /.test(e.text) && e.at >= ackAt - 2000 && e.at <= ackAt + 500).pop();
   const next = ev.find((e) => e.dir === '<' && /^SNR /.test(e.text) && e.at >= ackAt + 3000);
-  const lastOwn = next && ev.filter((e) => e.dir === '>' && /^SNR /.test(e.text) && e.at <= next.at).pop();
+  const lastOwn = next && ev.filter((e) => e.dir === '>' && /^SNR /.test(e.text) && e.i < next.i).pop();
   const age = next && lastOwn ? next.at - lastOwn.at : null;
   check(ackSnr, `W6ABC reported with its ACK (${ackSnr ? ackSnr.text : 'none'})`);
   check(age !== null && age >= SNR_REPLY_FRESH_MS, `N3LO's next report came ${age} ms after W6ABC's own last SNR (wanted >= ${SNR_REPLY_FRESH_MS})`);
-  const reply = next && ev.find((e) => e.dir === '>' && /^SNR /.test(e.text) && e.at - next.at >= 0 && e.at - next.at <= REPLY_AT_ONCE_MS);
+  const reply = next && ev.find((e) => e.dir === '>' && /^SNR /.test(e.text) && e.i > next.i && e.at - next.at <= REPLY_AT_ONCE_MS);
   check(reply, `W6ABC replied ${reply ? `${reply.at - next.at} ms` : 'nothing'} after it`);
   await disconnect(N3LO, W6ABC);
 });
