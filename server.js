@@ -2600,8 +2600,9 @@ function enableSnrReports() {
   varaSend('UNPROTO SN ON'); // last, so a WRONG for it is recognised (see handleVaraLine)
 }
 
-// outgoing: we placed the call, so an unknown peer gets our hello right away
-// (see "Ortoo peers" above); it stays unproven until its own \x01 arrives.
+// outgoing: we placed the call, so an unknown peer gets our hello too, at the
+// first SN line (at once on a modem that sends none; see "Ortoo peers" above);
+// it stays unproven until its own \x01 arrives.
 // route: the session's digipeaters from us ([] = direct). On a routed
 // session VardeFM's SN is the last hop's (PROTOCOL.md: SN), so RX is how well
 // we hear route[0], the digipeater next to us, and the peer's report is how
@@ -2630,7 +2631,7 @@ function startSnrSession(peer, { outgoing = false, route = [] } = {}) {
   if (outgoing && snrOn()) {
     // A modem that has sent no SN line on this connection (stock VardeFM sends
     // none) won't send one now: nothing to wait for, the hello goes at once.
-    if (snSeenOnConn) s.helloTimer = setTimeout(() => { if (snrSess === s) snrHelloNow(`no SN line in ${HELLO_SN_WAIT_MS} ms`, upAt); }, HELLO_SN_WAIT_MS);
+    if (snSeenOnConn) s.helloTimer = setTimeout(() => { if (snrSess === s) snrHelloNow(s.snWait ? 'first SN line' : `no SN line in ${HELLO_SN_WAIT_MS} ms`, upAt); }, HELLO_SN_WAIT_MS);
     else {
       s.helloSent = true;
       debug(`S/N: hello to ${peer} (our call; no SN line on this modem connection, none to wait for)`);
@@ -2651,10 +2652,10 @@ function snrHelloNow(why, at = Date.now()) {
   if (s.helloSent || !snrOn() || state.session !== 'connected') return;
   s.helloSent = true;
   oneWrite(() => {
-    sendControl(ORTOO_HELLO);
+    const hello = sendControl(ORTOO_HELLO);
     const withReport = s.ortoo && s.reportDue && sendSnrReport('first');
     debug(`S/N: hello to ${s.peer} (our call; ${why})${withReport ? ', with our first report' : s.ortoo ? '' : '; not known to run Ortoo yet'}`);
-    debug(`S/N: held write (hello${withReport ? ' + report' : ''}) released by ${why}, +${Date.now() - at} ms after it`);
+    if (hello) debug(`S/N: held write (hello${withReport ? ' + report' : ''}) released by ${why}, +${Date.now() - at} ms after it`);
   });
 }
 
@@ -2747,9 +2748,12 @@ function snrTick() {
   if (snrSess && snrSess.outgoing && Date.now() - snrSess.lastReportAt >= SNR_REPORT_MS) sendSnrReport('periodic');
 }
 
-// A newly known Ortoo peer: our hello and a first report, as soon as nothing
-// is in flight (snrBusy). Called when the peer is proven, after every control
-// message, every tick, and before an automatic DISCONNECT.
+// A newly known Ortoo peer: our hello and a first report, and the answerer's
+// pending reply, as soon as nothing is in flight (snrBusy). Called after each
+// control message's chunk (and peerIsOrtoo's), BUFFER_DATA_WAIT_MS after BUFFER 0
+// and after an SN line that a write waited for, when an incoming call's wait
+// for an SN line runs out (HELLO_SN_WAIT_MS), every tick, and before an
+// automatic DISCONNECT.
 // hangUp: just before our DISCONNECT (relayHangUp). Data still in the modem
 // buffer doesn't hold the report back then: DISCONNECT lets queued data go
 // first, so the report still reaches the peer before the link ends.
@@ -2765,7 +2769,13 @@ function snrFlush({ hangUp = false, rel = { by: hangUp ? 'hang-up' : 'tick', at:
   let sent = false;
   const what = [];
   oneWrite(() => { // the answerer's hello and first report: one burst
-    if (!s.helloSent) { s.helloSent = true; sent = sendControl(ORTOO_HELLO); if (sent) what.push('hello'); }
+    if (!s.helloSent) {
+      s.helloSent = true;
+      clearTimeout(s.replyTimer); // an incoming call's wait for an SN line: over
+      s.replyTimer = null;
+      sent = sendControl(ORTOO_HELLO);
+      if (sent) what.push('hello');
+    }
     if (s.reportDue) { if (sendSnrReport(hangUp ? 'before hang-up' : 'first')) { sent = true; what.push('report'); } }
     else if (s.answerDue && !hangUp && sendSnrReport('reply')) { sent = true; what.push('reply'); }
   });
@@ -2814,16 +2824,16 @@ function snrReplyPending() {
   return !!s && !s.outgoing && !s.helloSent && s.heardThisSession && s.ortoo && snrOn() && state.session === 'connected';
 }
 // Our ACK is going out anyway: the pending hello and first report ride in its
-// burst (the caller of this batches them into the ACK's write); the pause ends.
+// burst (the caller of this batches them into the ACK's write).
 function snrReplyWithAck() {
   const s = snrSess;
   clearTimeout(s.replyTimer);
   s.replyTimer = null;
   s.helloSent = true;
   debug(`S/N: hello to ${s.peer} with our ACK`);
-  debug('S/N: held write (hello + report) released by our ACK, +0 ms after it');
-  sendControl(ORTOO_HELLO);
-  sendSnrReport('with the ACK');
+  const hello = sendControl(ORTOO_HELLO);
+  const report = sendSnrReport('with the ACK');
+  if (hello || report) debug(`S/N: held write (${[hello && 'hello', report && 'report'].filter(Boolean).join(' + ')}) released by our ACK, +0 ms after it`);
 }
 
 // Auto-disconnect right after we first learned the peer runs Ortoo: it only
@@ -2850,14 +2860,14 @@ function snrBusy({ ignoreBuffer = false } = {}) {
   return '';
 }
 
-// Our smoothed RX S/N to an Ortoo peer. why: 'periodic' | 'first' | 'with the ACK' | 'before hang-up'.
+// Our smoothed RX S/N to an Ortoo peer. why: 'periodic' | 'first' | 'reply' | 'with the ACK' | 'before hang-up'.
 function sendSnrReport(why) {
   const s = snrSess;
   if (!s || !s.ortoo || !snrOn() || state.session !== 'connected') return false;
   if (!s.helloSent) return false; // our hello goes first: an incoming call's after snrAnswerReady, our call's at the first SN line (snrHelloNow)
   const rx = rxSmoothed();
   if (rx === null) return false; // a first report waits for a reading (reportDue stays set)
-  if (why !== 'with the ACK' && snrBusy({ ignoreBuffer: why === 'before hang-up' })) return false; // tried again next tick
+  if (why !== 'with the ACK' && snrBusy({ ignoreBuffer: why === 'before hang-up' })) return false; // tried again when the hold ends (snrFlush), at the latest next tick
   if (why === 'reply' && stopping) return false; // closing: snrDropReply clears it
   // With an ACK: not when one of ours went moments ago (our held hello's, which
   // the ACK's own sendLine just released into the same write): one is enough.

@@ -10,7 +10,12 @@
 //     readings to KISS frames (line before / after its frames, a repeated
 //     identical CQ, digipeated frames, readings that match nothing); our
 //     call's hello and first report at its first SN line, the hello alone
-//     after HELLO_SN_WAIT_MS with no SN line;
+//     after HELLO_SN_WAIT_MS with no SN line, a routed call's VIA at
+//     CONNECTED (hello-sn-wait); a modem that sends no SN lines: no wait at
+//     all (no-sn-modem); as the called station, our hello + report and each
+//     reply written at once, in the modem's reply slot: the freshness skip,
+//     BUFFER and SN-line holds and their 30 ms wait for the data port, held
+//     writes riding in a file's ACK write (reply-slot);
 //   - mock-net (stations 8600-8640) with Ortoo servers on HTTP 3191-3195:
 //     enabling the reports, broadcast readings through real digipeating,
 //     session S/N and the Ortoo-to-Ortoo "they hear me" exchange (also on a
@@ -479,7 +484,7 @@ scenario('hello-sn-wait', 'our call to a remembered Ortoo peer: hello and first 
     fake.cmdLines.length = 0;
     const c3 = Date.now();
     fake.line('CONNECTED N0CRC W1XYZ NARROW');
-    await sleep(40);
+    await sleep(300); // the VIA well before the SN line
     const sn3 = Date.now();
     fake.line('SN 9.5');
     await sleep(2500);
@@ -583,8 +588,10 @@ scenario('reply-slot', 'a remembered Ortoo calls us (fake VardeFM): our hello + 
       `our hello and report in one write (${JSON.stringify(w.map((x) => x.text))})`);
     check(w[0] && w[0].at - t < AT_ONCE_MS, `at once (+${w[0] ? w[0].at - t : '?'} ms, wanted < ${AT_ONCE_MS})`);
 
-    // 2) A periodic report over 3 s after ours: the reply at once.
+    // 2) A periodic report over 3 s after ours: the reply at once (sent between
+    // two 1 s ticks, so a reply at the next tick would be well over AT_ONCE_MS).
     await sleep(2600);
+    await untilPhase(upAt, 400);
     t = Date.now();
     fake.line('SN 14.0');
     fake.dataSock.write('9 \x01SNR 11.0');
