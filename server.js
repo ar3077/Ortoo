@@ -2855,7 +2855,10 @@ function peerIsOrtoo(why, { remembered = false } = {}) {
     settings = { ...settings, ortooPeers: [upperCall(s.peer), ...list.filter((c) => !sameCall(c, s.peer))].slice(0, ORTOO_PEERS_MAX) };
     try { saveSettings(settings); } catch (err) { debug(`settings: could not save ortooPeers: ${err.message}`); }
   }
-  snrFlush();
+  // Like onControlMessage's: after the rest of the chunk is read (we are called
+  // from inside it), so a file that starts in the same burst holds our hello
+  // and report for the file's ACK write.
+  setImmediate(() => { if (snrSess === s) snrFlush(); });
 }
 
 function unprotoSnReset(mode) {
