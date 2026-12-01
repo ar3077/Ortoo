@@ -1074,6 +1074,7 @@ function linkBusyText() {
 
 // Send one line of text: "<count> <text>".
 function sendLine(text) {
+  if (snrSess && snrSess.helloTimer) snrHelloNow('our data goes'); // the held hello first
   const buf = Buffer.from(`${text.length} ${text}`, 'utf8');
   debugData('>', buf);
   if (lineBatch) lineBatch.push(buf);
@@ -1082,8 +1083,10 @@ function sendLine(text) {
 
 // Every sendLine() inside fn() goes to the modem as one write (oneWrite), so
 // the frames share a burst: the answerer's ACK with its hello and first report.
+// Nested (our held hello flushed by a line inside a batch): part of the outer write.
 let lineBatch = null;
 function oneWrite(fn) {
+  if (lineBatch) { fn(); return; }
   lineBatch = [];
   try {
     fn();
@@ -2405,8 +2408,13 @@ const parkedRowStatus = (item) => (item.parked === 'stopped' ? 'stopped' : 'canc
 //   \x01ORTOO 1<CR>     (protocol version 1): "9 \x01ORTOO 1\r", 11 bytes
 // goes at connect only on a call WE placed (manual Connect, Send File, relay
 // calls), to a remembered peer or not, so two Ortoos that never met find each
-// other even in a chat-only session. On an incoming call we stay quiet, even
-// to a remembered peer, until the caller sends a \x01 message of its own in
+// other even in a chat-only session. It waits for the session's first SN line
+// (VardeFM sends one right after CONNECTED, the connect burst's reading), at
+// most HELLO_SN_WAIT_MS, so that to a remembered peer it carries our first
+// report in the same write: one burst, and nothing else of ours until the next
+// report SNR_REPORT_MS later (a separate first report keyed up just as the
+// answerer's hello did). Any other data of ours sends it at once, first.
+// On an incoming call we stay quiet, even to a remembered peer, until the caller sends a \x01 message of its own in
 // this session (a Pat or VARA Chat-style caller gets nothing); then our hello
 // and first report go once, SNR_REPLY_DELAY_MS later, so they don't key into
 // the caller's next burst (both ends greeting at once kept two stations
@@ -2424,6 +2432,8 @@ const SNR_HANGUP_LEAD_MS = 250; // relayHangUp: our report's head start over DIS
 const UNPROTO_SN_WINDOW_MS = 2000;
 const ORTOO_PEERS_MAX = 200;
 const ORTOO_HELLO = 'ORTOO 1\r';
+// Our call's hello waits at most this long for the first SN line (snrHelloNow).
+const HELLO_SN_WAIT_MS = 500;
 // The answerer's pause before its hello and first report (ORTOO_SNR_REPLY_DELAY_MS for tests).
 const SNR_REPLY_DELAY_MS = Number(process.env.ORTOO_SNR_REPLY_DELAY_MS) > 0 ? Number(process.env.ORTOO_SNR_REPLY_DELAY_MS) : 1500;
 // No reply when our own last report is younger than this (ORTOO_SNR_REPLY_FRESH_MS for tests).
@@ -2570,6 +2580,8 @@ function startSnrSession(peer, { outgoing = false, route = [] } = {}) {
   snrSess = {
     peer, route: [...route], rx: [], tx: [], lastTx: null, rxStats: newStats(), txStats: newStats(),
     ortoo: false, helloSent: false, reportDue: false, provenNow: false, lastReportAt: 0, tick: null,
+    // helloTimer: our call's hello waiting for the first SN line (snrHelloNow).
+    helloTimer: null,
     holdTimer: null, holdRetry: null, holdDone: false,
     // outgoing: we placed the call. heardThisSession: a \x01 from the peer on this link.
     // replyAt / replyTimer: an incoming call's hello and first report, once heard.
@@ -2579,12 +2591,26 @@ function startSnrSession(peer, { outgoing = false, route = [] } = {}) {
   };
   setState({ snr: { rx: null, tx: null, txAt: null } });
   snrSess.tick = setInterval(snrTick, SNR_TICK_MS);
+  const s = snrSess;
+  if (outgoing && snrOn()) s.helloTimer = setTimeout(() => { if (snrSess === s) snrHelloNow(`no SN line in ${HELLO_SN_WAIT_MS} ms`); }, HELLO_SN_WAIT_MS);
   if ((settings.ortooPeers || []).some((c) => sameCall(c, peer))) peerIsOrtoo('remembered from an earlier session', { remembered: true });
-  if (outgoing && !snrSess.helloSent && snrOn()) {
-    debug(`S/N: hello to ${peer} (our call; not known to run Ortoo yet)`);
-    snrSess.helloSent = true;
+}
+
+// Our call's hello, held since CONNECTED (helloTimer): now, in one write with
+// our first report when the peer is a remembered Ortoo and a reading is in
+// (else the report goes later, as reportDue). why: what ended the wait.
+function snrHelloNow(why) {
+  const s = snrSess;
+  if (!s || !s.helloTimer) return;
+  clearTimeout(s.helloTimer);
+  s.helloTimer = null;
+  if (s.helloSent || !snrOn() || state.session !== 'connected') return;
+  s.helloSent = true;
+  oneWrite(() => {
     sendControl(ORTOO_HELLO);
-  }
+    const withReport = s.ortoo && s.reportDue && sendSnrReport('first');
+    debug(`S/N: hello to ${s.peer} (our call; ${why})${withReport ? ', with our first report' : s.ortoo ? '' : '; not known to run Ortoo yet'}`);
+  });
 }
 
 // peer: show the session's one-line summary, or null (no line). Every end of a
@@ -2595,6 +2621,7 @@ function endSnrSession(peer, { later = false } = {}) {
   if (!s) return;
   snrSess = null;
   clearInterval(s.tick);
+  clearTimeout(s.helloTimer);
   clearTimeout(s.holdTimer);
   clearTimeout(s.replyTimer);
   clearTimeout(s.answerTimer);
@@ -2651,6 +2678,7 @@ function onSessionSn(arg) {
   // Routed: the signal heard is the nearest digipeater's, repeating the peer.
   if (s.route.length) heardSnr(s.route[0], rx, { kind: 'session', repeatedFrom: s.peer });
   else heardSnr(s.peer, rx, { kind: 'session' });
+  if (s.helloTimer) snrHelloNow('first SN line');
   return undefined;
 }
 
@@ -2670,6 +2698,10 @@ function snrTick() {
 function snrFlush({ hangUp = false } = {}) {
   const s = snrSess;
   if (!s || !s.ortoo || !snrOn() || state.session !== 'connected' || !snrAnswerReady(s) || snrBusy({ ignoreBuffer: hangUp })) return false;
+  if (s.helloTimer) { // our call's hello waits for the first SN line, our first report with it
+    if (!hangUp) return false;
+    snrHelloNow('hanging up');
+  }
   let sent = false;
   if (!s.helloSent) { s.helloSent = true; sent = sendControl(ORTOO_HELLO); }
   if (s.reportDue) sent = sendSnrReport(hangUp ? 'before hang-up' : 'first') || sent;
@@ -2753,7 +2785,7 @@ function snrBusy({ ignoreBuffer = false } = {}) {
 function sendSnrReport(why) {
   const s = snrSess;
   if (!s || !s.ortoo || !snrOn() || state.session !== 'connected') return false;
-  if (!s.outgoing && !s.helloSent) return false; // an incoming call: our hello goes first (snrAnswerReady)
+  if (!s.helloSent) return false; // our hello goes first: an incoming call's after snrAnswerReady, our call's at the first SN line (snrHelloNow)
   const rx = rxSmoothed();
   if (rx === null) return false; // a first report waits for a reading (reportDue stays set)
   if (why !== 'with the ACK' && snrBusy({ ignoreBuffer: why === 'before hang-up' })) return false; // tried again next tick
@@ -4017,6 +4049,7 @@ function startRelaySend(item) {
   if (item.route.length) sendControl(`FWD ${item.msgid} ${item.origin} ${item.dest} ${fmtPath(item.route)}`);
   const { safeName, frame } = encodeFileFrame(item.name, data);
   debug(`relay: sending "${safeName}" (${item.msgid}) to ${item.nextHop}: ${data.length} bytes, ${frame.length} on the wire`);
+  if (snrSess && snrSess.helloTimer) snrHelloNow('our file goes'); // the held hello first
   debugData('>', frame);
   dataSock.write(frame);
   txFile = { name: safeName, size: frame.length, origSize: data.length, crc: item.crc, sawBuffer: false, deliveryId: item.deliveryId, relayItem: item.id };
@@ -5438,6 +5471,7 @@ const routes = {
 
     const { safeName, frame } = encodeFileFrame(name, data);
     debug(`file "${safeName}": ${data.length} bytes, ${frame.length} on the wire after compression`);
+    if (snrSess && snrSess.helloTimer) snrHelloNow('our file goes'); // the held hello first
     debugData('>', frame);
     dataSock.write(frame);
 
