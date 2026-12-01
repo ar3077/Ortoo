@@ -2453,9 +2453,9 @@ const ORTOO_HELLO = 'ORTOO 1\r';
 // Our call's hello waits at most this long for the first SN line (snrHelloNow);
 // so does the answerer's hello when the caller's \x01 came before any reading.
 const HELLO_SN_WAIT_MS = 500;
-// The flush at BUFFER 0 (onBuffer) waits this long for the same burst's data,
-// which the modem sends on the data port a few ms either side of the BUFFER
-// line. Well inside VardeFM's 0.2 s reply slot (on air a write ~20 ms after
+// The flushes at BUFFER 0 (onBuffer) and at an SN line (onSessionSn) wait
+// this long for the same burst's data, which the modem sends on the data port
+// a few ms either side of the command-port line. Well inside VardeFM's 0.2 s reply slot (on air a write ~20 ms after
 // the burst's SN line still made it).
 const BUFFER_DATA_WAIT_MS = 30;
 // No reply when our own last report is younger than this (ORTOO_SNR_REPLY_FRESH_MS for tests).
@@ -2604,6 +2604,8 @@ function startSnrSession(peer, { outgoing = false, route = [] } = {}) {
     ortoo: false, helloSent: false, reportDue: false, provenNow: false, lastReportAt: 0, tick: null,
     // helloTimer: our call's hello waiting for the first SN line (snrHelloNow).
     helloTimer: null,
+    // snWait: an SN line's flush waiting BUFFER_DATA_WAIT_MS for the burst's data (onSessionSn).
+    snWait: null,
     holdTimer: null, holdRetry: null, holdDone: false,
     // outgoing: we placed the call. heardThisSession: a \x01 from the peer on this link.
     // replyAt / replyTimer: an incoming call's hello and first report waiting for a reading.
@@ -2644,6 +2646,7 @@ function endSnrSession(peer, { later = false } = {}) {
   snrSess = null;
   clearInterval(s.tick);
   clearTimeout(s.helloTimer);
+  clearTimeout(s.snWait);
   clearTimeout(s.holdTimer);
   clearTimeout(s.replyTimer);
   if (state.snr) setState({ snr: null });
@@ -2699,11 +2702,20 @@ function onSessionSn(arg) {
   // Routed: the signal heard is the nearest digipeater's, repeating the peer.
   if (s.route.length) heardSnr(s.route[0], rx, { kind: 'session', repeatedFrom: s.peer });
   else heardSnr(s.peer, rx, { kind: 'session' });
-  if (s.helloTimer) snrHelloNow('first SN line');
-  // An incoming call's hello waited for this reading, or a hello went alone
-  // after HELLO_SN_WAIT_MS (either side) and its report waited for one: now,
-  // in the reply slot after the burst this line is for, not at the next tick.
-  else if (snrReplyPending() || (s.helloSent && s.reportDue)) snrFlush();
+  // Our call's hello waited for this line; an incoming call's hello waited for
+  // this reading; or a hello went alone after HELLO_SN_WAIT_MS (either side) and
+  // its report waited for one: now, in the reply slot after the burst this line
+  // is for, not at the next tick. Like the flush at BUFFER 0, after
+  // BUFFER_DATA_WAIT_MS: the burst's data comes on the data port in no set
+  // order with this line, and a file starting in it holds the write (snrBusy).
+  if (!s.snWait && (s.helloTimer || snrReplyPending() || (s.helloSent && s.reportDue))) {
+    s.snWait = setTimeout(() => {
+      s.snWait = null;
+      if (snrSess !== s) return;
+      if (s.helloTimer) snrHelloNow('first SN line');
+      else snrFlush();
+    }, BUFFER_DATA_WAIT_MS);
+  }
   return undefined;
 }
 
