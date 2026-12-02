@@ -2622,7 +2622,9 @@ function startSnrSession(peer, { outgoing = false, route = [] } = {}) {
     // replyAt / replyTimer: an incoming call's hello and first report waiting for a reading.
     outgoing, heardThisSession: false, replyAt: 0, replyTimer: null,
     // answerDue: the answerer's pending reply to a report (held by snrBusy).
-    answerDue: false,
+    // periodicHeld: the caller's periodic report came due while snrBusy held it
+    // (snrTick); it goes at the flush that finds the hold over (snrFlush).
+    answerDue: false, periodicHeld: false,
   };
   setState({ snr: { rx: null, tx: null, txAt: null } });
   snrSess.tick = setInterval(snrTick, SNR_TICK_MS);
@@ -2748,11 +2750,16 @@ function snrTick() {
   updateSnrState();
   snrFlush();
   // Only the caller keeps time; the answerer replies to each report (onPeerSnr).
-  if (snrSess && snrSess.outgoing && Date.now() - snrSess.lastReportAt >= SNR_REPORT_MS) sendSnrReport('periodic');
+  // Held by snrBusy (a file in flight, our data in the modem): periodicHeld,
+  // and it goes at the flush that finds the hold over, e.g. after the chunk
+  // with the file's ACK (the reply slot), not at a later tick.
+  const s = snrSess;
+  if (s && s.outgoing && !s.periodicHeld && Date.now() - s.lastReportAt >= SNR_REPORT_MS && !sendSnrReport('periodic') && snrBusy()) s.periodicHeld = true;
 }
 
-// A newly known Ortoo peer: our hello and a first report, and the answerer's
-// pending reply, as soon as nothing is in flight (snrBusy). Called after each
+// A newly known Ortoo peer: our hello and a first report, the answerer's
+// pending reply, and the caller's periodic report held by a file (periodicHeld),
+// as soon as nothing is in flight (snrBusy). Called after each
 // control message's chunk (and peerIsOrtoo's), BUFFER_DATA_WAIT_MS after BUFFER 0
 // and after an SN line that a write waited for, when an incoming call's wait
 // for an SN line runs out (HELLO_SN_WAIT_MS), every tick, and before an
@@ -2781,6 +2788,7 @@ function snrFlush({ hangUp = false, rel = { by: hangUp ? 'hang-up' : 'tick', at:
     }
     if (s.reportDue) { if (sendSnrReport(hangUp ? 'before hang-up' : 'first')) { sent = true; what.push('report'); } }
     else if (s.answerDue && !hangUp && sendSnrReport('reply')) { sent = true; what.push('reply'); }
+    else if (s.periodicHeld && !hangUp && sendSnrReport('periodic')) { sent = true; what.push('periodic'); }
   });
   if (what.length) debug(`S/N: held write (${what.join(' + ')}) released by ${rel.by}, +${Date.now() - rel.at} ms after it`);
   return sent;
@@ -2880,6 +2888,7 @@ function sendSnrReport(why) {
   }
   s.lastReportAt = Date.now();
   s.reportDue = false;
+  s.periodicHeld = false; // any report is the periodic one
   if (s.answerDue) s.answerDue = false; // any report answers it
   return sendControl(`SNR ${fmtDb(rx)}`);
 }
