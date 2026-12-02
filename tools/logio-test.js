@@ -28,8 +28,10 @@
 //                    per failure (again after a success in between)
 //   chatlog-release  Save Log File off, or another Download folder: the old Logs
 //                    folder can be renamed at once (the file is not held)
-//   stall-detector   a 400 ms hold: one "stall" debug line with the delay and the
-//                    lines before it; a 100 ms hold: none
+//   stall-detector   a 400 ms hold: one "stall" debug line with the delay, how long
+//                    before the hold the last line came, and the
+//                    lines before it (no earlier stall line among them); a 100 ms
+//                    hold: none
 
 const fs = require('fs');
 const os = require('os');
@@ -297,7 +299,7 @@ async function run() {
     check(ok1 && warns === 2, `log writes work again after the fix (${ok1}); "Could not write the log file" shown ${warns} times (wanted 2: one per failure)`);
   });
 
-  await scenario('stall-detector', 'a 400 ms hold: one "stall" debug line with the delay and the lines before it; a 100 ms hold: none', async () => {
+  await scenario('stall-detector', 'a 400 ms hold: one "stall" debug line with the delay, "last line N s before" and the lines before it (no earlier stall line among them); a 100 ms hold: none', async () => {
     const st = await startStation({ hooks: true });
     await sleep(1500);
     st.fake.say('BUFFER 7');
@@ -309,10 +311,24 @@ async function run() {
     const m = stalls[0] && stalls[0].match(/held up (\d+) ms/);
     check(stalls.length === 1 && m && Number(m[1]) >= 350 && Number(m[1]) < 1000, `400 ms hold: ${stalls.length} stall line(s): ${stalls[0] || '(none)'}`);
     check(stalls[0] && /CMD < ORTOO-TEST-STALL 400/.test(stalls[0]) && /BUFFER 7/.test(stalls[0]), 'the stall line lists the lines before it');
+    const lastBefore = (l) => { const x = l && /; last line (\d+\.\d) s before;/.exec(l); return x ? Number(x[1]) : null; };
+    check(lastBefore(stalls[0]) !== null && lastBefore(stalls[0]) <= 0.2, `the stall line says how long before the hold the last line came (0.0 here): ${lastBefore(stalls[0])}`);
     st.fake.say('ORTOO-TEST-STALL 100');
     await sleep(1500);
     stalls = stallLines();
     check(stalls.length === 1, `100 ms hold: no new stall line (${stalls.length} in all)`);
+    // A second hold: its "lines before it" don't quote the first stall line.
+    st.fake.say('ORTOO-TEST-STALL 400');
+    await sleep(1500);
+    stalls = stallLines();
+    const quoted = (l) => (l || '').split('; the lines before it: ')[1] || '';
+    check(stalls.length === 2 && !/stall: /.test(quoted(stalls[1])), `second 400 ms hold: the earlier stall line not among the lines before it: ${quoted(stalls[1]).slice(0, 300)}`);
+    // A hold 3 s after the last line (no line just before it): "last line 3.x s before".
+    st.fake.say('ORTOO-TEST-STALL-AFTER 3000 400');
+    await sleep(5000);
+    stalls = stallLines();
+    const after = lastBefore(stalls[2]);
+    check(stalls.length === 3 && after !== null && after >= 2.8 && after <= 3.6, `a hold 3 s after the last line: "last line ${after} s before" (2.8-3.6): ${(stalls[2] || '(none)').slice(0, 200)}`);
   });
 }
 
