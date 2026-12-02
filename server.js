@@ -3285,8 +3285,13 @@ function peerBusy() {
 //         its PTT OFF (Go Box 13 Nov: 203-214 ms, 623-626 ms, 2-5 ms). The
 //         peer's DISCONNECT sends its Disc only once our data is all
 //         acknowledged, so mid-transfer this is the peer's Stop.
+//         With no file of ours going it is the peer's end too (the debug line
+//         only; 12-02: the answerers logged "lost" when the caller hung up).
 //   lost  anything else, e.g. our retries ran out: DISCONNECTED ~1.2 s after
 //         our last PTT OFF, no SN (lib.rs:914-919)
+// ours after our DISCONNECT went unanswered the same way (the peer unheard for
+// LINK_END_UNHEARD_MS, DISCONNECTED within LINK_END_GAVE_UP_MS of our PTT OFF:
+// 11-30 T8) is still ours; the debug line says "ours, unanswered".
 // stop: "Cancelled"; peer: "Stopped by <call>" (a file relayed for another
 // station: undeliverable at once). Both parked (parkTxFile): never retried by
 // themselves; Retry now / Cancel in Deliveries. lost and ours: as before.
@@ -3296,11 +3301,13 @@ const PEER_DISC_TURN_MIN_MS = envMs('ORTOO_PEER_DISC_TURN_MIN_MS', 150);
 const PEER_DISC_TURN_MAX_MS = envMs('ORTOO_PEER_DISC_TURN_MAX_MS', 400);
 const PEER_DISC_BURST_MAX_MS = envMs('ORTOO_PEER_DISC_BURST_MAX_MS', 1000);
 const PEER_DISC_CLOSE_MAX_MS = envMs('ORTOO_PEER_DISC_CLOSE_MAX_MS', 100);
+const LINK_END_UNHEARD_MS = 20000;
+const LINK_END_GAVE_UP_MS = 2000;
 // stop: what we pressed that cuts a file of ours ('Stop' | 'Force disconnect'; the
 // first one counts), false if nothing.
-let linkEnd = null; // this VardeFM session: { stop, ours, snAt, burst: { gap, onAt, offAt }, cause, by }
+let linkEnd = null; // this VardeFM session: { stop, ours, snAt, pttOffAt, burst: { gap, onAt, offAt }, cause, by }
 
-function linkEndStart() { linkEnd = inSessionAck() ? { stop: false, ours: false, snAt: 0, burst: null, cause: null, by: null } : null; }
+function linkEndStart() { linkEnd = inSessionAck() ? { stop: false, ours: false, snAt: 0, pttOffAt: 0, burst: null, cause: null, by: null } : null; }
 function linkEndSn() { if (linkEnd) linkEnd.snAt = Date.now(); }
 // Our PTT: a burst keyed in the turnaround after an SN line may be a DiscAck.
 function linkEndPtt(on) {
@@ -3309,8 +3316,9 @@ function linkEndPtt(on) {
   if (on) {
     const gap = now - linkEnd.snAt;
     linkEnd.burst = linkEnd.snAt && gap >= PEER_DISC_TURN_MIN_MS && gap <= PEER_DISC_TURN_MAX_MS ? { gap, onAt: now, offAt: 0 } : null;
-  } else if (linkEnd.burst && !linkEnd.burst.offAt) {
-    linkEnd.burst.offAt = now;
+  } else {
+    linkEnd.pttOffAt = now;
+    if (linkEnd.burst && !linkEnd.burst.offAt) linkEnd.burst.offAt = now;
   }
 }
 // DISCONNECTED: decide the cause once, before the drain.
@@ -3323,9 +3331,14 @@ function linkEndClassify() {
   const discAck = !!b && b.offAt > 0 && !state.ptt && b.offAt - b.onAt <= PEER_DISC_BURST_MAX_MS && now - b.offAt <= PEER_DISC_CLOSE_MAX_MS;
   if (e.stop && txFile) e.cause = 'stop';
   else if (e.ours) e.cause = 'ours';
-  else if (inFlight && discAck) { e.cause = 'peer'; e.by = state.peer; }
+  else if (discAck && (inFlight || !txFile)) { e.cause = 'peer'; e.by = state.peer; }
   else e.cause = 'lost';
-  debug(`link end: ${e.cause}${e.by ? ` (${e.by})` : ''}; ${txFile ? `file "${txFile.name}" going, last BUFFER ${txFile.lastBuffer ?? 'none'}` : 'no file going'}; `
+  // Ours, but the peer never answered: the modem gave up by itself after our burst.
+  const unheard = e.snAt ? now - e.snAt : Infinity;
+  const sinceOff = e.pttOffAt ? now - e.pttOffAt : Infinity;
+  const unanswered = e.cause === 'ours' && !b && unheard > LINK_END_UNHEARD_MS && sinceOff <= LINK_END_GAVE_UP_MS
+    ? `, unanswered (the modem gave up: the peer unheard ${e.snAt ? `for ${(unheard / 1000).toFixed(1)} s` : 'on this link'}, DISCONNECTED ${(sinceOff / 1000).toFixed(1)} s after our PTT OFF)` : '';
+  debug(`link end: ${e.cause}${unanswered}${e.by ? ` (${e.by})` : ''}; ${txFile ? `file "${txFile.name}" going, last BUFFER ${txFile.lastBuffer ?? 'none'}` : 'no file going'}; `
     + (b ? `SN -> PTT ON ${b.gap} ms, burst ${b.offAt ? `${b.offAt - b.onAt} ms, PTT OFF -> DISCONNECTED ${now - b.offAt} ms` : 'still on'}` : 'no burst keyed just after an SN line')
     + `${e.stop ? '; Stop pressed' : ''}${e.ours ? '; ABORT/DISCONNECT sent' : ''}`);
 }
