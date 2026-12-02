@@ -1075,11 +1075,16 @@ scenario('hello-answerer-waits', 'both remember each other: only the caller gree
     await sleep(1500);
     const hc = ctrlFrom(d0, caller.call, /^ORTOO$/);
     check(hc.length && hc[0].at - upAt < 1000, `${caller.call} calls: its hello right at connect (+${hc[0] ? hc[0].at - upAt : '?'} ms)`);
-    // The caller's hello as the answerer got it: from the caller's write on (a
-    // session just before this one has hellos of its own in the log).
-    const got = hc[0] && ctrlEvents(answerer, Math.min(hc[0].at, upAt) - 50, Date.now()).find((e) => e.dir === '<' && /^ORTOO/.test(e.text));
-    const early = ctrlFrom(d0, answerer.call, /./).filter((x) => !got || x.at < got.at);
-    check(got && !early.length, `${answerer.call} sent nothing with \\x01 before the caller's hello was in (${got ? `in at +${got.at - upAt} ms` : 'not in'}; ${early.map((x) => `${x.tag} +${x.at - upAt} ms`).join(', ') || 'none'})`);
+    // The order as the answerer's own debug log has it, from the modem's
+    // CONNECTED for this call on (one process, log order: a reply in the same ms as the
+    // caller's hello is still after it; mock-net's and the answerer's clocks
+    // are not compared).
+    const alog = debugLog(answerer);
+    const up = [...alog.matchAll(new RegExp(`CMD < CONNECTED ${caller.call} ${answerer.call} `, 'g'))].pop();
+    const ev = up ? ctrlEvents(answerer).filter((e) => e.i > up.index) : [];
+    const gotI = ev.findIndex((e) => e.dir === '<' && /^ORTOO/.test(e.text));
+    const early = ev.filter((e, k) => e.dir === '>' && (gotI < 0 || k < gotI));
+    check(up && gotI >= 0 && !early.length, `${answerer.call} sent nothing with \\x01 before the caller's hello was in (its own log: ${ev.slice(0, 4).map((e) => `CTRL ${e.dir} ${e.text}`).join(', ') || 'no CTRL lines'})`);
     const roles = helloRoles(d0, caller, answerer);
     check(roles.ok, roles.what);
     await disconnect(caller, answerer);
