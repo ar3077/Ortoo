@@ -540,7 +540,7 @@ async function run() {
   // it repeats its Disc (ABORT_WAIT_MS; 8 s here). The BUSY of that exchange is
   // not "the channel was busy": the real call after it, unanswered, counts.
   await scenario('abort-hold-noanswer', 'Stop (ABORT) on a live link, the queue call inside the modem hold, BUSY of the Disc exchange there, then no answer: counted (attempt 1), not "channel was busy"', async () => {
-    const HOLD_MS = 20000;
+    const HOLD_MS = 40000; // over BUSY_LOOKBACK_MS (35 s): the link's own BUSY before the ABORT is out of it
     // A file for K0OTH in the queue, due 10 s after the restart (the hold is HOLD_MS here).
     let s0 = Date.now();
     const name = await sendFile(SIL, 'hold', 'K0OTH');
@@ -556,7 +556,7 @@ async function run() {
     try {
       SIL.rows = new Map(); SIL.state = null;
       startOrtoo(SIL);
-      await waitFor(() => SIL.state && SIL.state.vara === 'online' && SIL.state.modem, 20000, 'N0SIL online (hold 20 s)');
+      await waitFor(() => SIL.state && SIL.state.vara === 'online' && SIL.state.modem, 20000, 'N0SIL online (hold 40 s)');
     } finally { delete process.env.ORTOO_ABORT_WAIT_DIRECT_MS; }
     try {
       // A live link to K0HLD.
@@ -566,7 +566,9 @@ async function run() {
       fakeSil.calling = false;
       fakeSil.say('CONNECTED N0SIL K0HLD NARROW');
       await waitFor(() => SIL.state.session === 'connected', 3000, 'linked with K0HLD');
-      await sleep(1000);
+      await sleep(500);
+      fakeSil.busy(true); await sleep(600); fakeSil.busy(false); // K0HLD's last burst on the link
+      await sleep(500);
       // Stop twice: DISCONNECT (unanswered here), then ABORT at once on a clear channel.
       s0 = Date.now();
       await api(SIL, 'POST', '/api/abort', {});

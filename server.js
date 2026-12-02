@@ -956,6 +956,7 @@ function handleVaraLine(line) {
       const on = (rest[0] || '').toUpperCase() === 'ON';
       ownBusyPtt(on);
       linkEndPtt(on);
+      if (on && call && !call.airAt) call.airAt = Date.now(); // the call's first burst: the modem started it
       setState({ ptt: on });
       if (on) stopOnOwnBusy(); else stopOnPttOff();
       break;
@@ -964,7 +965,9 @@ function handleVaraLine(line) {
       const on = (rest[0] || '').toUpperCase() === 'ON';
       lastBusyAt = Date.now(); // ON or OFF: the channel was busy up to now
       if (call && !on) call.clearSeen = true;
+      const wasOwn = ownBusy.own;
       ownBusyBusy(on);
+      if (!(on ? ownBusy.own : wasOwn) && !inAbortHold()) lastPeerBusyAt = lastBusyAt;
       setState({ busy: on });
       uiRelayChannelChanged(on);
       if (!on) stopOnBusyOff();
@@ -3113,12 +3116,20 @@ const ABORT_SETTLE_MS = 2000; // the modem's DISCONNECTED for an aborted call ar
 const abortWaitEnv = (name, dflt) => { const n = Number(process.env[name]); return Number.isFinite(n) && n > 0 ? n : dflt; };
 const ABORT_WAIT_MS = [abortWaitEnv('ORTOO_ABORT_WAIT_DIRECT_MS', 60000), abortWaitEnv('ORTOO_ABORT_WAIT_1VIA_MS', 60000),
   abortWaitEnv('ORTOO_ABORT_WAIT_2VIA_MS', 97000)];
-let call = null;   // { target, vias, startedAt, clearSeen, timer, timeoutMs }
+let call = null;   // { target, vias, startedAt, clearSeen, timer, timeoutMs, airAt (VardeFM: its first PTT ON) }
 let lastBusyAt = 0; // last BUSY ON/OFF report: the channel was busy then
+// VardeFM: the last BUSY ON/OFF that was neither our own (ownBusy) nor the Disc
+// exchange of our ABORT's hold (inAbortHold): what relayFail's lookback uses.
+let lastPeerBusyAt = 0;
 let abortedAt = 0;
 let abortWait = null; // { at, ms, hops }: our last ABORT of a live VardeFM link
 let linkOutgoing = false; // the link up now (or last) was our call (onConnected)
 
+// After our ABORT of a live link, until the modem starts the call it held (its
+// first PTT ON) or the hold is over: the BUSY then is that link's Disc exchange.
+function inAbortHold() {
+  return !!abortWait && Date.now() < abortWait.at + abortWait.ms && !(call && call.airAt);
+}
 function startCall(target, vias = []) {
   endCall(); // the caller sets pendingConnect afterwards (Connect dialog only)
   call = { target, vias: [...vias], startedAt: Date.now(), clearSeen: !state.busy, timer: null, timeoutMs: callTimeoutMs(vias.length) };
@@ -4308,7 +4319,10 @@ const nextTryText = (at) => `${clockOf(at)} (in ${Math.max(1, Math.ceil((at - Da
 
 // This attempt failed: retry after the next delay, or give up.
 // call: the failed call (callFailed); if the channel was BUSY within
-// BUSY_LOOKBACK_MS before it, the attempt is not counted.
+// BUSY_LOOKBACK_MS before it, the attempt is not counted. VardeFM: BUSY not
+// ours and not our ABORT's Disc exchange (lastPeerBusyAt), looking back from the
+// call's first burst (a CONNECT held after our ABORT goes out up to 60 s late).
+// VARA FM: any BUSY, from the CONNECT, as before.
 // stopped: our own Stop cut off a file relayed for another station (VardeFM):
 // retried as any failed attempt, with a log line that says so.
 function relayFail(reason, { final = false, call: c = null, stopped = false } = {}) {
@@ -4318,7 +4332,9 @@ function relayFail(reason, { final = false, call: c = null, stopped = false } = 
   clearTimeout(job.timer);
   let item = relay.get(job.item.id);
   if (item && item.own && sentFinal(item.msgid)) { relay.remove(item.id); item = null; } // outcome already known
-  const busy = !!c && (state.busy || !c.clearSeen || lastBusyAt >= c.startedAt - BUSY_LOOKBACK_MS);
+  const busy = !!c && (modemCaps().via
+    ? (state.busy || !c.clearSeen || lastBusyAt >= c.startedAt - BUSY_LOOKBACK_MS)
+    : (peerBusy() || !c.clearSeen || lastPeerBusyAt >= (c.airAt || c.startedAt) - BUSY_LOOKBACK_MS));
   // A Retry-now call that did not connect: not counted, and the schedule it
   // jumped stays as it was (unless that time has passed meanwhile: then it
   // stood in for the scheduled try and is handled as one).
