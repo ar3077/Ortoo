@@ -517,7 +517,8 @@ try { if (fs.statSync(DEBUG_LOG).size > 2 * 1024 * 1024) fs.renameSync(DEBUG_LOG
 
 consoleOut.setNote(path.basename(DEBUG_LOG));
 const debugFile = heldFile();
-const recentDebug = []; // the last few lines, for the stall line
+const recentDebug = []; // the last few lines, for the stall line (never a stall line itself)
+let lastDebugAt = 0; // when the last of them was written
 // The file first (synchronous, kept open: every line is in it, in order, even
 // at a crash), then the console (best effort, never blocks: console-writer.js).
 function debugWrite(line) {
@@ -530,8 +531,10 @@ function debug(msg) {
   const line = `[${new Date().toISOString()}] ${msg}`;
   debugWrite(line);
   console.log(line);
+  if (msg.startsWith('stall: ')) return; // not quoted by the next stall line, not its "last line"
   recentDebug.push(line);
   if (recentDebug.length > 5) recentDebug.shift();
+  lastDebugAt = Date.now();
 }
 
 // A crash: the stack into the debug log first, then the console, then exit 1
@@ -550,7 +553,9 @@ process.on('unhandledRejection', (reason) => crash('unhandledRejection', reason)
 
 // Stall detector: a timer every STALL_TICK_MS; when it fires more than
 // STALL_MS late, something held the server up (a long synchronous handler, a
-// disk or antivirus stall): one debug line with the delay and the lines before it.
+// disk or antivirus stall): one debug line with the delay, how long before the
+// hold the last line was written (lines quoted from minutes ago read as if they
+// came just before it otherwise) and the lines before it.
 const STALL_MS = Number(process.env.ORTOO_STALL_MS) || 250;
 const STALL_TICK_MS = 25;
 const STALL_SLEEP_MS = 30000;
@@ -560,7 +565,10 @@ setInterval(() => {
   const late = now - stallLastTick - STALL_TICK_MS;
   stallLastTick = now;
   // Over STALL_SLEEP_MS: the PC slept (the clock jumped), not a stall.
-  if (late > STALL_MS && late < STALL_SLEEP_MS) debug(`stall: the server was held up ${late} ms; the lines before it: ${recentDebug.join(' | ')}`);
+  if (late > STALL_MS && late < STALL_SLEEP_MS) {
+    const before = lastDebugAt ? Math.max(0, (now - late - STALL_TICK_MS - lastDebugAt) / 1000).toFixed(1) : '?';
+    debug(`stall: the server was held up ${late} ms; last line ${before} s before; the lines before it: ${recentDebug.join(' | ')}`);
+  }
 }, STALL_TICK_MS).unref();
 
 // Deliveries panel: every file sent/received and its confirmation status,
@@ -911,6 +919,11 @@ function testHook(line) {
   if (w === 'ORTOO-TEST-CRASH') throw new Error('test crash');
   if (w === 'ORTOO-TEST-REJECT') { Promise.reject(new Error('test rejection')); return true; }
   if (w === 'ORTOO-TEST-STALL') { const end = Date.now() + Number(arg); while (Date.now() < end) { /* hold */ } return true; }
+  if (w === 'ORTOO-TEST-STALL-AFTER') { // <delay> <ms>: a hold later, with no line just before it
+    const [, delay, ms] = line.split(/\s+/).map(Number);
+    setTimeout(() => { const end = Date.now() + ms; while (Date.now() < end) { /* hold */ } }, delay);
+    return true;
+  }
   if (w === 'ORTOO-TEST-SIGNAL') { process.emit(arg, arg); return true; }
   return false;
 }
