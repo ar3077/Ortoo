@@ -424,6 +424,10 @@ async function run() {
     const at = firstAt(A, /^ABORT$/, s0);
     check(at !== null && at - s0 >= MAX_MS - 100 && at - s0 <= MAX_MS + 700, `ABORT ${secs(at && at - s0)} after Stop (wanted ${secs(MAX_MS)})`);
     check(logsSince(A, s0, /^Link aborted \(no reply to disconnect\)$/).length === 1, `log: ${fmtLines(logsSince(A, s0))}`);
+    // "ABORT (channel clear)", and the wait's end names the phase by what it waited for, not "busy".
+    const dbg = debugSince(A, s0);
+    const end = dbg.find((l) => /^Stop: wait for .* ended \(ABORT sent\)/.test(l.text));
+    check(dbg.some((l) => /: ABORT \(channel clear\)/.test(l.text)) && end && /, phase abort-when-clear$/.test(end.text), `debug: ${end ? end.text : '(no "wait ... ended" line)'}`);
   });
 
   await scenario('no-reply-peer-sending', 'the peer never answers DISCONNECT but is still heard: ABORT on the first SN after STOP_DISCONNECT_MAX_MS', async () => {
@@ -456,6 +460,9 @@ async function run() {
     mock.setForcedBusy('N3LO', false);
     await waitFor(() => idle(A), 5000, 'N3LO idle');
     checkAbortAfterBusyOff(A, s0, offAt, 'no reply, then BUSY');
+    // The wait's end names the phase by what it waited for (here the gap path's SN, or once clear).
+    const end = debugSince(A, s0).find((l) => /^Stop: wait for .* ended \(ABORT sent\)/.test(l.text));
+    check(end && /, phase (abort-when-clear|abort-at-SN)$/.test(end.text), `debug: ${end ? end.text : '(no "wait ... ended" line)'}`);
   });
 
   await scenario('no-reply-stuck', 'no reply, the peer silent, BUSY never clears: ABORT at MAX + BUSY wait', async () => {
@@ -976,8 +983,14 @@ async function run() {
   };
   // The modem connection dropped and back (fake kick): Ortoo has seen no SN line on it.
   const modemReconnect = async (st, f) => {
+    const sockLines = () => debugSince(st, 0).filter((l) => /^(command|data) socket /.test(l.text));
+    const n0 = sockLines().length;
     f.kick();
     await waitFor(() => !online(st), 5000, `${st.call} offline`);
+    // The debug line says the MODEM connection closed, by which modem, and that no radio session was up.
+    const closed = await waitFor(() => sockLines()[n0], 5000, 'the drop debug line').catch(() => null);
+    check(closed && /^(command|data) socket closed by the modem \(VardeFM[^;]*; modem connection was online; radio session idle\)$/.test(closed.text),
+      `debug on the modem drop: ${closed ? closed.text : '(none)'}`);
     await waitFor(() => online(st) && st.state.modem.name === 'VardeFM', 20000, `${st.call} back on VardeFM`);
     await sleep(1500);
   };
