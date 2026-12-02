@@ -42,8 +42,9 @@ const net = require('net');
 const path = require('path');
 const http = require('http');
 const zlib = require('zlib');
-const { spawn, execFileSync } = require('child_process');
+const { spawn } = require('child_process');
 const { startMockNet } = require('./mock-net');
+const { baselineAt } = require('./baseline');
 
 const REPO = path.join(__dirname, '..');
 const SERVER_JS = path.join(REPO, 'server.js');
@@ -187,21 +188,8 @@ async function restartOrtoo(st, serverJs, { forget = [] } = {}) {
   await sleep(1000);
 }
 
-// server.js and what it loads at BASELINE_REV, in the workdir; returns its server.js.
-let baselineJs = null;
-function baselineServer() {
-  if (baselineJs) return baselineJs;
-  const dir = path.join(workdir, `baseline-${BASELINE_REV}`);
-  const files = execFileSync('git', ['ls-tree', '-r', '--name-only', BASELINE_REV], { cwd: REPO, encoding: 'utf8' }).split('\n').filter(Boolean);
-  for (const f of files) {
-    if (!/^(server\.js|deliveries\.js|relay-store\.js|form-loader\.js|package\.json|settings\.default\.json|public\/|forms\/)/.test(f)) continue;
-    const to = path.join(dir, f);
-    fs.mkdirSync(path.dirname(to), { recursive: true });
-    fs.writeFileSync(to, execFileSync('git', ['show', `${BASELINE_REV}:${f}`], { cwd: REPO }));
-  }
-  baselineJs = path.join(dir, 'server.js');
-  return baselineJs;
-}
+// server.js and what it loads at BASELINE_REV, in the workdir (tools/baseline.js); returns its server.js.
+const baselineServer = () => baselineAt(BASELINE_REV, workdir).file;
 
 function api(st, method, p, body, headers = {}) {
   return new Promise((resolve, reject) => {

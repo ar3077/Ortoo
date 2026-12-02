@@ -98,6 +98,7 @@ function fakeVarde(port, { goBox }) {
   // No session: VardeFM reports BUFFER 0 (lib.rs:437-445), just after DISCONNECTED.
   f.bufferGone = () => { if (f.pending > 0) { f.pending = 0; f.say('BUFFER 0'); } };
   srv(port, (sock) => {
+    if (f.refuse) { sock.destroy(); return; } // tests: the modem gone (its ports close at once)
     if (f.sock) f.sock.destroy();
     f.sock = sock;
     let buf = '';
@@ -114,7 +115,7 @@ function fakeVarde(port, { goBox }) {
         f.lines.push({ l, at });
         const w = l.split(/\s+/)[0].toUpperCase();
         f.say('OK');
-        if (w === 'VERSION') { f.say('VERSION VardeFM 0.3.2-ortoo.1'); continue; }
+        if (w === 'VERSION') { f.say(`VERSION ${f.version || 'VardeFM 0.3.2-ortoo.1'}`); continue; }
         if (w === 'CONNECT') {
           f.calling = true;
           const [, me, peer] = l.split(/\s+/);
@@ -143,6 +144,7 @@ function fakeVarde(port, { goBox }) {
     });
   });
   srv(port + 1, (sock) => {
+    if (f.refuse) { sock.destroy(); return; }
     if (f.dataSock) f.dataSock.destroy();
     f.dataSock = sock;
     sock.on('error', () => {});
