@@ -28,8 +28,12 @@
 //                     Q4); none comes: "? No confirmation" at CONFIRM_TIMEOUT_MS,
 //                     then the DISCONNECT, answered SN + DISCONNECTED with no PTT;
 //                     never "Stopped by"
+//   own-disconnect-unanswered  our Disconnect, the peer unheard over 20 s, our
+//                     modem gives up 1.2 s after its last burst: "link end: ours,
+//                     unanswered (…)" in the debug log (11-30 T8)
 //   acked-delivered   fully ACKed and confirmed, then the peer's Disc: "✓ Delivered"
-//                     stays, not "Stopped by", no call
+//                     stays, not "Stopped by", no call; debug "link end: peer
+//                     (K1PER); no file going", not "lost"
 //   acked-noconfirm   fully ACKed, not confirmed, then the peer's Disc: today's
 //                     "? No confirmation (link lost)", not "Stopped by"
 //   relayed           a file we relay for K1ORG, stopped by K1PER: undeliverable at
@@ -292,6 +296,12 @@ async function ourStop(st, f) {
   await waitFor(() => idle(st), 8000, `${st.call} idle`);
   await sleep(500);
 }
+// The station's debug lines from `since` on (text after the timestamp).
+function debugLines(st, since) {
+  let txt = '';
+  try { txt = fs.readFileSync(path.join(st.dir, 'ortoo-debug.log'), 'utf8'); } catch { return []; }
+  return txt.split(/\r?\n/).map((l) => /^\[([^\]]+)\] (.*)$/.exec(l)).filter((m) => m && Date.parse(m[1]) >= since).map((m) => m[2]);
+}
 async function afterEnd(st) {
   await waitFor(() => idle(st), 8000, `${st.call} idle`);
   await sleep(800);
@@ -450,6 +460,31 @@ async function run() {
     check(!logsSince(st, s0, /stopped by/i).length, `no "stopped by": ${fmtLines(logsSince(st, s0))}`);
   });
 
+  // 11-30 T8: our DISCONNECT, the peer long unheard; our modem retries it and gives
+  // up by itself (DISCONNECTED ~1.2 s after our PTT OFF): ours, and the debug line says unanswered.
+  await scenario('own-disconnect-unanswered', 'our Disconnect, the peer unheard for over 20 s; the modem gives up 1.2 s after its last burst: "link end: ours, unanswered (…)"', async () => {
+    const st = P; const f = await fresh(st, 'own-disconnect-unanswered');
+    const r0 = await api(st, 'POST', '/api/connect', { callsign: PEER });
+    if (r0.status !== 200) throw new Error(`connect: ${r0.status} ${r0.json && r0.json.error}`);
+    await waitFor(() => f.calling, 3000, 'CONNECT');
+    f.connected(st.call, PEER);
+    await waitFor(() => connectedTo(st, PEER), 3000, `${st.call} connected`);
+    await sleep(500);
+    f.say('SN 12.0'); // the peer's last decode
+    await sleep(21000);
+    f.answerDisconnect = false;
+    const s0 = Date.now();
+    const r = await api(st, 'POST', '/api/disconnect', {});
+    check(r.status === 200, `Disconnect: ${r.status}`);
+    await waitFor(() => f.disconnects.some((t) => t >= s0), 3000, 'DISCONNECT');
+    f.pttOn(); await sleep(1000); f.pttOff();   // our modem sends the Disc, unanswered
+    await sleep(1200);
+    f.down();                                   // and gives up
+    await afterEnd(st);
+    const end = debugLines(st, s0).find((l) => /^link end: /.test(l));
+    check(end && /^link end: ours, unanswered \(the modem gave up: the peer unheard for 2\d\.\d s, DISCONNECTED 1\.\d s after our PTT OFF\)/.test(end), `debug: ${end || '(no "link end" line)'}`);
+  });
+
   await scenario('acked-delivered', 'fully ACKed and confirmed, then the peer\'s Disc: "✓ Delivered" stays', async () => {
     const st = P; const f = await fresh(st, 'acked-delivered');
     const name = 'acked-ok.bin'; const data = noise(60000, 54);
@@ -466,6 +501,9 @@ async function run() {
     const row = rowOf(st, name);
     check(row && row.status === 'delivered', `row: ${fmtRow(st, row)}`);
     check(!logsSince(st, s0, /stopped by/i).length, `no "stopped by": ${fmtLines(logsSince(st, s0))}`);
+    // No file of ours going: the Disc pattern is still the peer's end, not "lost" (12-02 answerers).
+    const end = debugLines(st, s0).find((l) => /^link end: /.test(l));
+    check(end && /^link end: peer \(K1PER\); no file going;/.test(end), `debug: ${end || '(no "link end" line)'}`);
     await sleep(4000);
     check(!f.connects.some((c) => c.at >= s0), `no call: ${f.connects.filter((c) => c.at >= s0).length}`);
   });
