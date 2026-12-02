@@ -353,7 +353,12 @@ let mock; let edge; let raw;
       check(J(s.recentPaths) === J([{ target: 'W6ABC', vias: [], modem: 'VardeFM' }, { target: 'K1XYZ', vias: ['W6DEF'] }]), `Connect → Recent: still one W6ABC ${J(s.recentPaths)}`);
       const log = debugLog(N3LO);
       check(/S\/N: W6ABC runs Ortoo \(remembered from an earlier session\)/.test(log), 'W6ABC known from ortooPeers ("w6abc" in the file)');
-      check(!/hello to W6ABC/.test(log), 'so no hello sent to it');
+      // A remembered peer: our hello goes with our first report, in one write
+      // (snrHelloNow's oneWrite; a peer not known yet gets the hello alone).
+      const after = log.slice(log.search(/S\/N: W6ABC runs Ortoo \(remembered from an earlier session\)/));
+      const hello = /S\/N: hello to W6ABC \(our call; [^)]*\)(, with our first report)?/.exec(after);
+      check(hello && hello[1] && /S\/N: held write \(hello \+ report\) released by /.test(after),
+        `so our hello and first report went in one write (${hello ? hello[0] : 'no hello line'})`);
       await api(N3LO, 'POST', '/api/disconnect');
       await waitFor(() => idle(N3LO), 15000, 'link down');
       await waitFor(() => idle(W6ABC), 15000, 'W6ABC idle');
