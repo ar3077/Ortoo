@@ -2402,7 +2402,7 @@ function parkTxFile(f, cause, by, how) {
   else if (f.data) {
     it = relay.add({
       kind: 'file', own: true, msgid: newMsgId(), origin: myCall(), dest: f.peer, route: [], digis: f.digis || [],
-      nextHop: f.peer, prevHop: null, name: f.name, size: f.origSize, crc: f.crc, deliveryId: f.deliveryId, ...fields,
+      nextHop: f.peer, prevHop: null, name: f.name, size: f.origSize, crc: f.crc, deliveryId: f.deliveryId, sends: 1, ...fields,
     }, f.data);
     debug(`relay: "${f.name}" sent on the link to ${f.peer}${it.digis.length ? ` via ${it.digis.join(',')}` : ''} parked as item ${it.id} (Retry now)`);
   }
@@ -4121,9 +4121,7 @@ function pumpRelay() {
     }
     if ((i.status === 'queued' || i.status === 'parked') && now - (i.createdAt || now) >= QUEUE_MAX_AGE_MS) {
       relay.remove(i.id); // relayGiveUp removes it too; first, so it isn't picked below
-      const n = i.attempts || 0;
-      relayGiveUp(i, `not delivered within ${QUEUE_MAX_AGE_MS / (60 * MINUTE_MS)} h of being queued`
-        + ` (${n} attempt${n === 1 ? '' : 's'}${i.lastError ? `; last: ${i.lastError}` : ''})`, 1);
+      relayGiveUp(i, `not delivered within ${QUEUE_MAX_AGE_MS / (60 * MINUTE_MS)} h of being queued (${triesText(i)})`, 1);
     }
   }
   if (now - abortedAt < ABORT_SETTLE_MS) return; // let the aborted call's DISCONNECTED arrive first
@@ -4144,6 +4142,19 @@ function pumpRelay() {
   callForRelay(item);
 }
 
+// What a queue item went through, for the 6 h give-up: its calls and sends, and
+// how many of them counted (attempts grows only for a counted failure: a call
+// with BUSY around it, a Retry now, a parked send don't). "(0 attempts)" read as
+// if it had never been tried (12-02).
+function triesText(i) {
+  const n = i.attempts || 0;
+  const calls = i.calls || 0;
+  const sends = i.sends || 0;
+  const last = `${i.stoppedBy ? `; stopped by ${i.stoppedBy}` : ''}${i.lastError ? `; last: ${i.lastError}` : ''}`;
+  if (!calls && !sends) return `never called${last}`;
+  const did = [calls && `${calls} call${calls === 1 ? '' : 's'}`, sends && `sent ${sends === 1 ? 'once' : `${sends} times`}`].filter(Boolean).join(', ');
+  return `${did}, ${n ? `${n} counted` : 'none counted'}${last}`;
+}
 function callForRelay(item) {
   const job = { item, phase: 'calling' };
   relayJob = job;
@@ -4158,6 +4169,7 @@ function callForRelay(item) {
   addLog('sys', `${relayLabel(item)}: calling ${item.nextHop}${digis.length ? ` via ${digis.join(', ')}` : ''}${which}…`);
   pendingConnect = null;
   if (!varaSend(`CONNECT ${settings.callsign} ${item.nextHop}${digis.length ? ` VIA ${digis.join(' ')}` : ''}`)) { relayFail('modem not connected'); return; }
+  relay.update(item.id, { calls: ((relay.get(item.id) || item).calls || 0) + 1 });
   setState({ session: 'connecting', peer: item.nextHop });
   startCall(item.nextHop, digis); // callTimeoutMs(hops), then ABORT and callFailed()
   if (digis.length) pendingConnect = { target: item.nextHop, vias: digis, queued: true }; // the route on CONNECTED (onConnected)
@@ -4195,7 +4207,7 @@ function startRelaySend(item) {
   if (relayJob) clearTimeout(relayJob.timer);
   const job = { item, phase: 'sending' };
   relayJob = job;
-  relay.update(item.id, { status: 'sending' });
+  relay.update(item.id, { status: 'sending', sends: ((relay.get(item.id) || item).sends || 0) + 1 });
   relayRow(item, { status: 'sending' });
 
   if (item.kind !== 'file') {
