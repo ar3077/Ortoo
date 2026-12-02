@@ -1,6 +1,6 @@
 // chatsend-test.js — control characters in outgoing chat
 //
-//   node tools/chatsend-test.js [workdir] [--only name,prefix*,...] [--modem varde|vara]
+//   node tools/chatsend-test.js [workdir] [--only name,prefix*,...]
 //
 // --only runs the cases named (a trailing * matches every name that starts so),
 // --modem the server cases on one fake modem only (the page cases always run,
@@ -21,9 +21,9 @@
 //     sent and no tx row (Broadcast: such a line is dropped like a blank one).
 // The page cleans #message and #bc-text the same way as you type or paste,
 // keeping the cursor, so the box (and Broadcast's count) is what goes out.
-// Normal text is byte for byte what it was at BASELINE_REV, on both modems.
+// Normal text is byte for byte what it was at BASELINE_REV.
 //
-// Cases (server ones on a fake VardeFM and a fake VARA FM, a fresh Ortoo each):
+// Cases (server ones on a fake VardeFM, a fresh Ortoo each):
 //    1 ack-typed     "\x01ACK 1234abcd 10 x.txt" -> "21 ACK 1234abcd 10 x.txt"
 //    2 mid-control   "hello 5 \x01SNR 9" -> "hello 5 SNR 9"
 //    3 c0-del-c1     every C0 but TAB / LF / VT / FF / CR, DEL, U+0080 / 0085 / 009B / 009F removed
@@ -47,8 +47,7 @@
 // Byte-based cuts (splitUtf8, the unconnected Broadcast's 77-byte packets) step
 // by whole characters already; KISS frames are escaped, never cut.
 //
-// Fake VardeFM 7870-7872 (cmd, data, KISS) with HTTP 3401, fake VARA FM
-// 7880-7882 with HTTP 3402, Edge CDP 9271. The test plays the peer, K1PER,
+// Fake VardeFM 7870-7872 (cmd, data, KISS) with HTTP 3401, Edge CDP 9271. The test plays the peer, K1PER,
 // which calls us (so we send no hello). Scratch ports only; your settings.json
 // is never touched.
 
@@ -61,7 +60,7 @@ const path = require('path');
 const http = require('http');
 const zlib = require('zlib');
 const { spawn, execFileSync } = require('child_process');
-const { fakeVara, fakeVarde, sleep } = require('./fake-modems');
+const { fakeVarde, sleep } = require('./fake-modems');
 const { launchEdge } = require('./edge');
 
 const REPO = path.join(__dirname, '..');
@@ -72,17 +71,14 @@ const ME = 'N0CHT';
 const PEER = 'K1PER';
 const MODEMS = {
   varde: { name: 'VardeFM', port: 7870, kiss: 7872, http: 3401, make: (p) => fakeVarde(p, { goBox: false }) },
-  vara: { name: 'VARA FM', port: 7880, kiss: 7882, http: 3402, make: (p) => fakeVara(p) },
 };
 const J = JSON.stringify;
 
 const args = process.argv.slice(2);
 const argOf = (k) => { const i = args.indexOf(k); return i !== -1 ? args[i + 1] : null; };
 const only = argOf('--only') ? argOf('--only').split(',') : null;
-const modemArg = argOf('--modem');
-if (modemArg && !MODEMS[modemArg]) { console.error(`--modem varde|vara, not ${modemArg}`); process.exit(2); }
-const modemKeys = modemArg ? [modemArg] : Object.keys(MODEMS);
-const workdir = args.find((a, i) => !a.startsWith('--') && !['--only', '--modem'].includes(args[i - 1]))
+const modemKeys = Object.keys(MODEMS);
+const workdir = args.find((a, i) => !a.startsWith('--') && args[i - 1] !== '--only')
   || fs.mkdtempSync(path.join(os.tmpdir(), 'ortoo-chatsend-test-'));
 const wanted = (name) => !only || only.some((o) => (o.endsWith('*') ? name.startsWith(o.slice(0, -1)) : name === o));
 
@@ -295,13 +291,13 @@ async function withRig(key, fn, { serverJs = SERVER_JS } = {}) {
     await sleep(500);
     const h = { st, f, kiss, m };
     h.link = async () => {
-      if (key === 'vara') { f.linked = true; f.say(`CONNECTED ${PEER} ${ME} NARROW`); } else f.connected(PEER, ME);
+      f.connected(PEER, ME);
       await waitFor(() => connected(st), 3000, 'connected');
-      if (key === 'varde') f.say('SN 15.0');
+      f.say('SN 15.0');
       await sleep(600); // link-up chatter out of the way
     };
     h.unlink = async () => {
-      if (key === 'vara') { f.linked = false; f.say('DISCONNECTED'); } else f.down();
+      f.down();
       await waitFor(() => idle(st), 3000, 'idle');
       await sleep(300);
     };

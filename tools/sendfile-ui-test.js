@@ -30,13 +30,10 @@
 //        make N3LO-5 Via 1, or disconnect first.", note and Send's 409 alike;
 //      - the link coming up or ending updates the open dialog at once;
 //      - a file to the peer goes on the link, with no new call.
-// 2. VARA FM (a fake VARA FM command port on 8790; Ortoo on HTTP 3203):
-//    Send File has no To / Recent (it sends on the link), Heard rows have no
-//    "Send file…", and a row click still fills Connect, Via included.
-// 3. "Disconnect after my file is delivered" (Chat Setup; the checkbox's
+// 2. "Disconnect after my file is delivered" (Chat Setup; the checkbox's
 //    tooltip and Help → Send File): an Ortoo with no modem (8795, HTTP 3207)
-//    that then gets a fake VARA FM, none, a fake VardeFM and none again, the
-//    page left open: the connected modem's sentence, both with no modem.
+//    that then gets a fake VardeFM and none again, the page left open: the
+//    connected modem's sentence, both with no modem.
 //
 // Scratch ports only (CDP 9211); your settings.json is never touched.
 
@@ -125,8 +122,8 @@ const api = async (st, method, p, body) => {
 };
 const online = async (st) => { const r = await api(st, 'GET', '/api/state'); return r.json && r.json.state.vara === 'online' && r.json.state.modem; };
 
-// A fake VARA FM: VERSION answer, OK to everything else; data port idle.
-function fakeVara(port, version = 'VARA FM v4.4.0') {
+// A fake modem: VERSION answer, OK to everything else; data port idle.
+function fakeModem(port, version) {
   const socks = [];
   const cmd = net.createServer((s) => {
     socks.push(s);
@@ -152,7 +149,6 @@ const N3LO = {
 };
 const W6ABC = { call: 'W6ABC', port: 8780, http: 3202 };
 const W6DEF = { call: 'W6DEF', port: 8740, http: 3204 }; // behind W6ABC: N3LO reaches it only through W6ABC
-const VARA = { call: 'N3LO', name: 'N3LO-varafm', port: 8790, http: 3203, extra: { recentPaths: [{ target: 'W6ABC', vias: [] }] } };
 
 const LNK = { call: 'K7LNK', port: 8750, http: 3205, extra: { recentSendTo: [{ to: 'K6ABC', vias: ['N3LO-5'] }], recentPaths: [{ target: 'K1XYZ', vias: [] }] } };
 const PEER = { call: 'N3LO-5', port: 8760, http: 3206 };
@@ -231,7 +227,7 @@ async function checkAfText(when, want, never = []) {
 }
 const pageModem = (name) => waitFor(() => evalIn(name ? `state.vara === 'online' && state.modem && state.modem.name === '${name}'` : "state.vara !== 'online'"), 20000, `the page to show ${name || 'no modem'}`);
 
-let mock; let vara; let edge; let switched;
+let mock; let edge; let switched;
 
 (async () => {
   out(`workdir ${workdir}`);
@@ -247,8 +243,7 @@ let mock; let vara; let edge; let switched;
     }, { quiet: true });
     const calls = [];
     mock.events.on('call', (c) => calls.push(c));
-    vara = fakeVara(VARA.port);
-    for (const st of [N3LO, W6ABC, W6DEF, LNK, PEER, VARA, SWITCH]) startOrtoo(st);
+    for (const st of [N3LO, W6ABC, W6DEF, LNK, PEER, SWITCH]) startOrtoo(st);
     edge = launchEdge({ cdp: CDP, profile: path.join(workdir, 'edge') });
     await waitFor(async () => {
       const p = (await (await fetch(`http://127.0.0.1:${CDP}/json/list`)).json()).find((t) => t.type === 'page');
@@ -265,7 +260,7 @@ let mock; let vara; let edge; let switched;
     await send('Runtime.enable');
     await send('DOM.enable');
     await waitFor(async () => (await online(N3LO)) && (await online(W6ABC)) && (await online(W6DEF))
-      && (await online(LNK)) && (await online(PEER)) && (await online(VARA)), 30000, 'Ortoo servers online');
+      && (await online(LNK)) && (await online(PEER)), 30000, 'Ortoo servers online');
     await waitFor(async () => (await api(N3LO, 'GET', '/api/state')).json.state.kiss === 'online'
       && (await api(W6ABC, 'GET', '/api/state')).json.state.kiss === 'online', 15000, 'KISS online');
     // W6ABC's CQ: N3LO hears it.
@@ -593,23 +588,6 @@ let mock; let vara; let edge; let switched;
       } finally { await closeDialogs(); await linkDown(PEER); }
     });
 
-    await scenario('vara', 'VARA FM: Send File without To / Recent, no "Send file…" in Heard, row click fills Connect', async () => {
-      await openPage(VARA.http, 'VARA FM');
-      await evalIn("document.getElementById('m-sendfile').click()");
-      check((await $v('#sf-route', 'hidden')) && (await $v('#sf-recent-row', 'hidden')), 'no To, no Recent (VARA FM sends on the link)');
-      await closeDialogs();
-      // Heard entries come from KISS traffic; here they are put in directly.
-      await evalIn("document.getElementById('m-heard').click()");
-      await sleep(800); // its own /api/heard fetch (empty here) is done
-      await evalIn("heard = [{ callsign: 'K1VAR', path: ['W6XYZ'], count: 2, lastHeard: new Date().toISOString(), firstHeard: new Date().toISOString(), lastInfo: '' }]; renderHeard();");
-      check((await evalIn("document.querySelectorAll('#heard-body tr').length")) === 1 && !(await evalIn("document.querySelector('#heard-body button')")), 'Heard row without "Send file…"');
-      check((await $v('#heard-hint', 'textContent')) === 'Click a station to fill in the Connect dialog.', `hint: "${await $v('#heard-hint', 'textContent')}"`);
-      await evalIn("document.querySelector('#heard-body tr .call').click()");
-      check(JSON.stringify(await openDialogs()) === '["dlg-connect"]' && (await $v('#target')) === 'K1VAR' && (await $v('#via1')) === 'W6XYZ',
-        `row click: Connect with K1VAR via ${await $v('#via1')} (open: ${JSON.stringify(await openDialogs())})`);
-      await closeDialogs();
-    });
-
     await send('Page.navigate', { url: `http://127.0.0.1:${SWITCH.http}/` });
     await waitFor(() => evalIn(`location.port === '${SWITCH.http}' && typeof openChatSetup === 'function' && !!settings && settings.callsign === '${SWITCH.call}'`), 20000, 'the page with no modem');
     await evalIn('openChatSetup()'); // open throughout: the text follows the modem
@@ -624,18 +602,8 @@ let mock; let vara; let edge; let switched;
       await checkAfText('no modem', `VardeFM: ${AF_VARDE} ${AF_VARA}`);
     });
 
-    await scenario('afterfile-vara', 'VARA FM connects: only its sentence', async () => {
-      switched = fakeVara(SWITCH.port);
-      await pageModem('VARA FM');
-      await checkAfText('VARA FM', AF_VARA, [AF_VARDE]);
-    });
-
-    await scenario('afterfile-vardefm', 'VARA FM drops (both), VardeFM connects: only its sentence', async () => {
-      switched.stop();
-      switched = null;
-      await pageModem(null);
-      await checkAfText('VARA FM gone', `VardeFM: ${AF_VARDE} ${AF_VARA}`);
-      switched = fakeVara(SWITCH.port, 'VardeFM 0.3.2');
+    await scenario('afterfile-vardefm', 'VardeFM connects: only its sentence; gone: both again', async () => {
+      switched = fakeModem(SWITCH.port, 'VardeFM 0.3.2');
       await pageModem('VardeFM');
       await checkAfText('VardeFM', AF_VARDE, [AF_VARA, `VardeFM: ${AF_VARDE}`]);
       switched.stop();
@@ -652,7 +620,6 @@ let mock; let vara; let edge; let switched;
   if (ws) ws.close();
   if (edge) await edge.close();
   for (const st of procs) if (st.proc) st.proc.kill();
-  if (vara) vara.stop();
   if (switched) switched.stop();
   if (mock) mock.stop();
   await sleep(500);

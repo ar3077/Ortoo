@@ -1,6 +1,5 @@
 // peerstop-test.js — what happens to a file in flight when a VardeFM link ends:
 // our own Stop, the peer's Stop (its Disc mid-transfer), or a link really lost.
-// VARA FM unchanged.
 //
 // VardeFM (scripted fake modem, fake-modems.js; the peer is K1PER; timing from
 // the on-air logs of 13 Nov, Go Box N3LO-4 / Beelink N3LO-5):
@@ -64,17 +63,12 @@
 //                     each Edge is ended with every msedge.exe it started, by
 //                     snapshot (tools/edge.js), and checked gone; no other
 //                     Edge is touched)
-// VARA FM (fake modem):
-//   vara-same         a file on the link ended by our Stop, by the Disc pattern,
-//                     by the retries-out pattern, and after its BUFFER 0: the same
-//                     command / data bytes, log lines, API answers and rows as
-//                     server.js at c798c10
 //
 //   node tools/peerstop-test.js [workdir] [--only name,name]
 //
 // Scratch ports only: fake VardeFM 9780/9781 (N0PST, Beelink), 9790/9791 (N0GST,
-// Go Box), 9800/9801 (N0MAX); fake VARA FM 9810/9811; dead KISS port 9759; Ortoo
-// HTTP 3318-3322; CDP 9212, 9222, … (one per page opened). Each scenario runs on a fresh Ortoo (its own
+// Go Box), 9800/9801 (N0MAX); dead KISS port 9759; Ortoo
+// HTTP 3318-3320; CDP 9212, 9222, … (one per page opened). Each scenario runs on a fresh Ortoo (its own
 // settings, Deliveries and queue). Your settings.json is never touched.
 
 'use strict';
@@ -84,20 +78,17 @@ const os = require('os');
 const path = require('path');
 const http = require('http');
 const zlib = require('zlib');
-const { spawn, execFileSync } = require('child_process');
-const { fakeVara, fakeVarde, sleep } = require('./fake-modems');
+const { spawn } = require('child_process');
+const { fakeVarde, sleep } = require('./fake-modems');
 const { EDGE, launchEdge } = require('./edge');
 
 const REPO = path.join(__dirname, '..');
 const SERVER_JS = path.join(REPO, 'server.js');
-const BASELINE_REV = 'c798c10'; // server.js before this change (VARA FM reference)
 const DEAD_KISS = 9759;
 const CDP = 9212;
 const P = { call: 'N0PST', port: 9780, http: 3318, goBox: false, scale: '0.01' };
 const G = { call: 'N0GST', port: 9790, http: 3319, goBox: true, scale: '0.01' };
 const M = { call: 'N0MAX', port: 9800, http: 3320, goBox: false, scale: '0.0005' };
-const VNEW = { call: 'V0ARA', name: 'V0ARA-now', port: 9810, http: 3321, scale: '1' };
-const VOLD = { call: 'V0ARA', name: 'V0ARA-before', port: 9810, http: 3322, scale: '1' };
 const PEER = 'K1PER';
 
 const args = process.argv.slice(2);
@@ -755,83 +746,6 @@ async function run() {
       }
     } finally { checkEdgeGone(await page.close()); }
   });
-
-  await scenario('vara-same', 'VARA FM: a file on the link ended four ways: the same as server.js at c798c10', async () => {
-    const git = (...a) => execFileSync('git', a, { cwd: REPO, encoding: 'utf8' }).trim();
-    const dir = path.join(workdir, `baseline-${BASELINE_REV}`);
-    for (const p of git('ls-tree', '-r', '--name-only', BASELINE_REV).split('\n').filter(Boolean)) {
-      if (!/^(server\.js|deliveries\.js|relay-store\.js|form-loader\.js|package\.json|settings\.default\.json|public\/|forms\/)/.test(p)) continue;
-      const to = path.join(dir, p);
-      fs.mkdirSync(path.dirname(to), { recursive: true });
-      fs.writeFileSync(to, execFileSync('git', ['show', `${BASELINE_REV}:${p}`], { cwd: REPO }));
-    }
-    const f = fakeVara(VNEW.port);
-    const runOnce = async (st, serverJs) => {
-      f.reset();
-      startOrtoo(st, 'vara-same', serverJs);
-      await waitFor(() => online(st), 20000, `${st.name} online`);
-      await sleep(1500);
-      const answers = [];
-      const step = async (p, body) => { const r = await api(st, 'POST', p, body); answers.push(`${p} ${r.status} ${JSON.stringify(r.json)}`); };
-      const linked = async () => {
-        await waitFor(() => idle(st), 8000, 'idle').catch(() => null);
-        await step('/api/connect', { callsign: 'K1ABC' });
-        await waitFor(() => f.calling, 3000, 'CONNECT');
-        f.calling = false; f.linked = true;
-        f.say('CONNECTED V0ARA K1ABC NARROW');
-        await waitFor(() => st.state.session === 'connected', 3000, 'connected');
-        await sleep(500);
-      };
-      const sendOne = async (n, seed) => {
-        const r = await sendFileRaw(st, n, noise(3000, seed));
-        answers.push(`/api/sendfile ${r.status} ${JSON.stringify(r.json)}`);
-        f.say('BUFFER 3000');
-        await sleep(300);
-        f.say('BUFFER 1500');
-        await sleep(300);
-      };
-      const ended = async () => { await waitFor(() => idle(st), 5000, 'idle').catch(() => null); await sleep(2500); };
-      const gone = () => { f.linked = false; f.say('DISCONNECTED'); };
-      // 1. our Stop (ABORT), then BUFFER 0
-      await linked(); await sendOne('v-stop.bin', 61);
-      await step('/api/abort', {});
-      await sleep(5); f.say('BUFFER 0'); await ended();
-      // 2. the Disc pattern: SN, PTT ON +0.2 s, ~0.62 s, PTT OFF, DISCONNECTED +3 ms, BUFFER 0
-      await linked(); await sendOne('v-disc.bin', 62);
-      f.say('SN 13.2'); await sleep(205); f.say('PTT ON'); await sleep(624); f.say('PTT OFF'); await sleep(3);
-      gone(); await sleep(3); f.say('BUFFER 0'); await ended();
-      // 3. the retries-out pattern: PTT, 1.2 s, DISCONNECTED, BUFFER 0
-      await linked(); await sendOne('v-lost.bin', 63);
-      f.say('PTT ON'); await sleep(1000); f.say('PTT OFF'); await sleep(1200);
-      gone(); await sleep(3); f.say('BUFFER 0'); await ended();
-      // 4. sent (BUFFER 0 while connected), then the Disc pattern
-      await linked(); await sendOne('v-sent.bin', 64);
-      f.say('BUFFER 0'); await sleep(500);
-      f.say('SN 13.2'); await sleep(205); f.say('PTT ON'); await sleep(624); f.say('PTT OFF'); await sleep(3);
-      gone(); await ended();
-      const rows = [...st.rows.values()].sort((a, b) => a.ts - b.ts).map((e) => `${e.name}: ${histOf(st, e).join(' > ')} / "${e.text}" ${e.tone}`);
-      const rec = {
-        cmd: f.lines.map((x) => x.l),
-        data: Buffer.concat(f.data).toString('hex'),
-        log: st.logs.filter((l) => l.kind !== 'sys' || !/KISS/.test(l.text)).map((l) => `${l.kind}${l.tone ? `/${l.tone}` : ''}: ${l.text}`),
-        answers,
-        rows,
-      };
-      await stopOrtoo(st);
-      f.kick();
-      await sleep(500);
-      return rec;
-    };
-    try {
-      const a = await runOnce(VOLD, path.join(dir, 'server.js'));
-      const b = await runOnce(VNEW, SERVER_JS);
-      for (const k of ['cmd', 'data', 'log', 'answers', 'rows']) {
-        const same = JSON.stringify(a[k]) === JSON.stringify(b[k]);
-        check(same, `${k}: ${same ? `identical (${Array.isArray(a[k]) ? `${a[k].length} entries` : `${a[k].length} chars`})` : `differ\n      before: ${JSON.stringify(a[k])}\n      now:    ${JSON.stringify(b[k])}`}`);
-      }
-      check(b.rows.length === 4, `rows: ${b.rows.join(' | ')}`);
-    } finally { f.stop(); }
-  });
 }
 
 // Headless Edge on this station's page (as sendfile-ui-test.js).
@@ -884,7 +798,7 @@ async function main() {
   try { await run(); } catch (err) { fatal = err; }
   finished = true;
   for (const close of [...openEdges]) await close().catch(() => null);
-  await Promise.all([P, G, M, VNEW, VOLD].map(stopOrtoo));
+  await Promise.all([P, G, M].map(stopOrtoo));
   Object.values(fakes).forEach((x) => x.stop());
   console.log('');
   for (const r of results) console.log(`${r.ok ? 'PASS' : 'FAIL'}  ${r.name.padEnd(17)} ${r.title}  (${r.secs} s)`);

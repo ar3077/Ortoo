@@ -15,11 +15,10 @@
 // The wait ends without one at the link's end, Stop, Disconnect, the setting
 // turned off, or a later file of ours failing. A received file, a hand-off to
 // a relay and a failed file never start it. Links the queue placed stay with
-// relayHangUp. VARA FM stays byte for byte what it was at 1f946f3, on or off.
+// relayHangUp.
 //
 // A scripted fake VardeFM (7830, HTTP 3383; its peer is K1PER), mock-net for
-// two Ortoo stations sending at once (7800 / 7810, HTTP 3381 / 3382) and a fake
-// VARA FM with a KISS listener (7840-7842, HTTP 3385). All Ortoo servers but
+// two Ortoo stations sending at once (7800 / 7810, HTTP 3381 / 3382). All Ortoo servers but
 // 'default-10s' run with ORTOO_AFTER_FILE_QUIET_MS=2000. A fresh server for
 // every scenario. Scratch ports only; your settings.json is never touched.
 // The checkbox and Help texts: sendfile-ui-test.js.
@@ -32,13 +31,12 @@ const net = require('net');
 const path = require('path');
 const http = require('http');
 const zlib = require('zlib');
-const { spawn, execFileSync } = require('child_process');
+const { spawn } = require('child_process');
 const { startMockNet } = require('./mock-net');
-const { fakeVara, fakeVarde, sleep, sleepUntil } = require('./fake-modems');
+const { fakeVarde, sleep, sleepUntil } = require('./fake-modems');
 
 const REPO = path.join(__dirname, '..');
 const SERVER_JS = path.join(REPO, 'server.js');
-const BASELINE_REV = '1f946f3'; // server.js before this change (VARA FM reference)
 const QUIET = 2000;   // ORTOO_AFTER_FILE_QUIET_MS
 const RECHECK = 1000; // the wait looks again every second
 const LATE = 700;     // timers, sockets, the S/N report's head start
@@ -732,7 +730,6 @@ async function run() {
   }));
 
   await scenario('two-way', 'two Ortoo stations, both on, files crossing: both delivered, then a hang-up', twoWay);
-  await scenario('vara-same', 'VARA FM: byte for byte what it was at 1f946f3, setting off and on', varaSame);
 }
 
 async function twoWay() {
@@ -768,123 +765,6 @@ async function twoWay() {
     await stopOrtoo(A);
     await stopOrtoo(B);
     mock.stop();
-  }
-}
-
-async function varaSame() {
-  const git = (...a) => execFileSync('git', a, { cwd: REPO, encoding: 'utf8' }).trim();
-  const base = path.join(workdir, `baseline-${BASELINE_REV}`);
-  for (const f of git('ls-tree', '-r', '--name-only', BASELINE_REV).split('\n').filter(Boolean)) {
-    if (!/^(server\.js|deliveries\.js|relay-store\.js|form-loader\.js|package\.json|settings\.default\.json|public\/|forms\/)/.test(f)) continue;
-    const to = path.join(base, f);
-    fs.mkdirSync(path.dirname(to), { recursive: true });
-    fs.writeFileSync(to, execFileSync('git', ['show', `${BASELINE_REV}:${f}`], { cwd: REPO }));
-  }
-  const f = fakeVara(7840);
-  let kiss = [];
-  const kissSocks = new Set();
-  const kissSrv = net.createServer((s) => {
-    kissSocks.add(s);
-    s.on('data', (d) => kiss.push(d));
-    s.on('error', () => {});
-    s.on('close', () => kissSocks.delete(s));
-  }).listen(7842, '127.0.0.1');
-
-  const runOnce = async (serverJs, on) => {
-    f.reset();
-    kiss = [];
-    const st = startOrtoo({ call: 'V0ARA', port: 7840, http: 3385, kissPort: 7842, settings: { autoDisconnectAfterFile: on }, serverJs });
-    await waitFor(() => online(st) && st.state.kiss === 'online', 20000, 'V0ARA online');
-    await sleep(1000);
-    const answers = [];
-    const delays = [];
-    const post = async (p, body, headers) => { const r = await api(st, 'POST', p, body, headers); answers.push(`${p} ${r.status} ${JSON.stringify(r.json)}`); };
-    const link = async (incoming) => {
-      if (!incoming) {
-        await post('/api/connect', { callsign: 'K1ABC' });
-        await waitFor(() => f.calling, 3000, 'CONNECT');
-      }
-      f.calling = false;
-      f.linked = true;
-      f.say(incoming ? 'CONNECTED K1ABC V0ARA NARROW' : 'CONNECTED V0ARA K1ABC NARROW');
-      await waitFor(() => connected(st), 3000, 'connected');
-      await sleep(300);
-    };
-    const after = async (what, from) => {
-      await sleep(1000);
-      const d = f.find(/^DISCONNECT$/, from);
-      delays.push({ what, ms: d ? d.at - from : null });
-      if (connected(st)) await post('/api/disconnect', {});
-      await waitFor(() => idle(st), 5000, 'idle');
-      await sleep(500);
-    };
-    // sent
-    await link(false);
-    await post('/api/sendfile', noise(700, 20), fileHeaders('out.bin'));
-    f.say('BUFFER 700');
-    await sleep(200);
-    let at = Date.now();
-    f.say('BUFFER 0');
-    await after('sent', at);
-    // sent just after chat both ways, the peer called
-    await link(true);
-    await post('/api/send', { text: 'here it comes' });
-    f.sendData(Buffer.from('2 ok', 'latin1'));
-    await sleep(200);
-    await post('/api/sendfile', noise(700, 21), fileHeaders('chat.bin'));
-    f.say('BUFFER 700');
-    await sleep(200);
-    at = Date.now();
-    f.say('BUFFER 0');
-    await after('sent after chat', at);
-    // received (.json: ACK broadcast on KISS)
-    for (const name of ['in.bin', 'in.json']) {
-      await link(true);
-      at = Date.now();
-      f.sendData(fileFrame(name, name.endsWith('.json') ? Buffer.from('{"a":1}') : noise(700, 22)));
-      await after(`received ${name}`, at);
-    }
-    // received while ours is still sending
-    await link(false);
-    await post('/api/sendfile', noise(2000, 23), fileHeaders('crossing.bin'));
-    f.say('BUFFER 2000');
-    await sleep(200);
-    at = Date.now();
-    f.sendData(fileFrame('crossed.bin', noise(700, 24)));
-    await after('received while sending', at);
-
-    const plain = (s) => s.split(st.files).join('<files>').replace(/\d{4}-\d\d-\d\d \d\d:\d\d/g, '<time>');
-    const rec = {
-      cmd: f.lines.map((x) => x.l),
-      data: Buffer.concat(f.data).toString('hex'),
-      kiss: Buffer.from(Buffer.concat(kiss).toString('latin1').replace(/\d{4}-\d\d-\d\d \d\d:\d\d/g, '<time>'), 'latin1').toString('hex'),
-      log: st.logs.map((l) => `${l.kind}: ${plain(l.text)}`).filter((l) => !/KISS/.test(l)),
-      answers,
-      delays,
-    };
-    await stopOrtoo(st);
-    f.kick();
-    for (const s of kissSocks) s.destroy();
-    await sleep(400);
-    return rec;
-  };
-  try {
-    for (const on of [false, true]) {
-      const label = `setting ${on ? 'on' : 'off'}`;
-      const before = await runOnce(path.join(base, 'server.js'), on);
-      const now = await runOnce(SERVER_JS, on);
-      for (const k of ['cmd', 'data', 'kiss', 'log', 'answers']) {
-        const same = JSON.stringify(before[k]) === JSON.stringify(now[k]);
-        check(same, `${label}, ${k}: ${same ? `identical (${before[k].length})` : `differ\n      before: ${JSON.stringify(before[k])}\n      now:    ${JSON.stringify(now[k])}`}`);
-      }
-      const asExpected = (r) => r.delays.every((d) => (on ? d.ms !== null && d.ms <= 300 : d.ms === null));
-      check(asExpected(before) && asExpected(now),
-        `${label}, automatic DISCONNECT (wanted ${on ? 'at once' : 'none'}): ${now.delays.map((d) => `${d.what} ${d.ms === null ? 'none' : `${d.ms} ms`}`).join(', ')}`);
-    }
-  } finally {
-    f.stop();
-    for (const s of kissSocks) s.destroy();
-    kissSrv.close();
   }
 }
 

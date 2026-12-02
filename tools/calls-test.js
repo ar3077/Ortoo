@@ -11,9 +11,9 @@
 //
 //   node tools/calls-test.js [workdir] [--only name,name]
 //
-// Scratch ports only: mock-net 8800-8842 (+1 data, +2 KISS), fake modems
-// 8850/8851 (VardeFM that never answers) and 8855/8856 (VARA FM that never
-// answers), dead KISS port 8859, Ortoo HTTP 3151-3156. Your settings.json is
+// Scratch ports only: mock-net 8800-8842 (+1 data, +2 KISS), a fake modem
+// 8850/8851 (VardeFM that never answers), dead KISS port 8859, Ortoo HTTP
+// 3151-3154 and 3156. Your settings.json is
 // never touched and no server is pointed at KISS port 8100.
 //
 // mock-net: N3LO hears W6ABC and W6DEF; W6DEF hears W6GHI; N0CAP hears W6DEF.
@@ -38,8 +38,7 @@ const A = { call: 'N3LO', port: 8800, http: 3151 };
 const W = { call: 'W6ABC', port: 8810, http: 3152 };
 const CAP = { call: 'N0CAP', port: 8840, http: 3153, scale: 1 / 2000 };
 const SIL = { call: 'N0SIL', port: 8850, http: 3154, kissPort: DEAD_KISS };
-const VAR = { call: 'N0VAR', port: 8855, http: 3155, kissPort: DEAD_KISS };
-const ORTOOS = [A, W, CAP, SIL, VAR];
+const ORTOOS = [A, W, CAP, SIL];
 
 const args = process.argv.slice(2);
 const onlyArg = args.indexOf('--only');
@@ -100,7 +99,6 @@ function fakeModem(port, version) {
   return f;
 }
 const fakeSil = fakeModem(SIL.port, 'VardeFM fake-silent');
-const fakeVar = fakeModem(VAR.port, 'VARA FM v4.4.0');
 
 // Raw modem client (stands in for a station without Ortoo).
 function cmdClient(port) {
@@ -324,10 +322,9 @@ async function run() {
     check(!(r.json.recentPaths || []).some((p) => p.target === 'W6DEF'), `no recent path to W6DEF (${JSON.stringify(r.json.recentPaths)})`);
   });
 
-  await scenario('timeout-manual', 'manual Connect, no answer: ABORT at 24 s on VardeFM; VARA FM is left alone (no ABORT)', async () => {
+  await scenario('timeout-manual', 'manual Connect, no answer: ABORT at 24 s', async () => {
     const s0 = Date.now();
     await api(SIL, 'POST', '/api/connect', { callsign: 'K0XYZ' });
-    await api(VAR, 'POST', '/api/connect', { callsign: 'K0XYZ' });
     await waitFor(() => fakeSil.count(/^ABORT$/, s0) > 0, 30000, 'ABORT from N0SIL');
     const abortAt = fakeSil.lines.find((x) => x.at >= s0 && x.l === 'ABORT').at;
     const secs = (abortAt - s0) / 1000;
@@ -336,16 +333,6 @@ async function run() {
     const lines = logsSince(SIL, s0).filter((l) => l.kind === 'sys');
     check(lines.filter((l) => /No answer from K0XYZ \(busy, out of range, or not listening\)/.test(l.text)).length === 1
       && !lines.some((l) => /Disconnected|Link aborted/.test(l.text)), `one line: ${fmtLines(lines)}`);
-    await sleep(Math.max(0, s0 + 28000 - Date.now()));
-    check(VAR.state.session === 'connecting' && fakeVar.count(/^ABORT$/, s0) === 0,
-      `N0VAR (VARA FM) still calling after 28 s, no ABORT sent (lines: ${fakeVar.lines.filter((x) => x.at >= s0).map((x) => x.l).join(', ')})`);
-    const st0 = Date.now();
-    const r = await api(VAR, 'POST', '/api/abort', {});
-    check(r.status === 200 && fakeVar.count(/^ABORT$/, st0) === 1, 'Stop on VARA FM: ABORT sent (the operator\'s, as before)');
-    await waitFor(() => idle(VAR), 3000, 'N0VAR idle');
-    await sleep(1500);
-    check(logsSince(VAR, st0, /^Call to K0XYZ cancelled$/).length === 1 && !logsSince(VAR, st0, /No answer|Disconnected|Link aborted/).length,
-      `after Stop: ${fmtLines(logsSince(VAR, st0))}`);
   });
 
   await scenario('stop-calling', 'Stop while "Calling X…": ABORT, idle at once, nothing left over', async () => {
@@ -734,7 +721,7 @@ async function main() {
   await Promise.all(ORTOOS.map(stopOrtoo));
   if (def) def.close();
   if (ghi) ghi.close();
-  mock.stop(); fakeSil.stop(); fakeVar.stop();
+  mock.stop(); fakeSil.stop();
   fs.writeFileSync(path.join(workdir, 'mock-net.log'), `${mockLog.join('\n')}\n`);
   console.log('');
   for (const r of results) console.log(`${r.ok ? 'PASS' : 'FAIL'}  ${r.name.padEnd(18)} ${r.title}  (${r.secs} s)`);

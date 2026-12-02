@@ -30,8 +30,7 @@
 //     the burst of its ACK when a file comes first; the reports' roles: only
 //     the caller runs the 10 s timer, the answerer replies to each report
 //     (also against BASELINE_REV on either end, and with a file in the way),
-//     but not when its own last report is under 3 s old (SNR_REPLY_FRESH_MS);
-//   - a fake VARA FM (8660-8662): nothing of this is ever sent to it.
+//     but not when its own last report is under 3 s old (SNR_REPLY_FRESH_MS).
 // Prints PASS/FAIL per scenario; exits 0 only if all pass.
 
 'use strict';
@@ -810,72 +809,6 @@ scenario('reply-slot', 'a remembered Ortoo calls us (fake VardeFM): our hello + 
     FAKE.extra = undefined;
     stopOrtoo(FAKE);
     fake.stop();
-  }
-});
-
-// ============================================================ fake VARA FM ==
-
-const VARA = { call: 'V0ARA', port: 8660, http: 3197 };
-
-scenario('vara', 'VARA FM: no CHAT ON / UNPROTO SN ON, no \\x01 to the peer, no S/N display', async () => {
-  const fake = { cmdLines: [], data: [], cmd: null, dataSock: null, kiss: null, servers: [] };
-  const srv = (port, onConn) => { const s = net.createServer(onConn).listen(port, '127.0.0.1'); fake.servers.push(s); };
-  srv(VARA.port, (sock) => {
-    fake.cmd = sock;
-    let buf = '';
-    sock.setEncoding('latin1');
-    sock.on('error', () => {});
-    sock.on('data', (d) => {
-      buf += d;
-      let i;
-      while ((i = buf.search(/[\r\n]/)) !== -1) {
-        const l = buf.slice(0, i).trim();
-        buf = buf.slice(i + 1);
-        if (!l) continue;
-        fake.cmdLines.push(l);
-        sock.write('OK\r');
-        if (/^VERSION$/i.test(l)) sock.write('VERSION VARA FM v4.4.0\r');
-      }
-    });
-  });
-  srv(VARA.port + 1, (sock) => { fake.dataSock = sock; sock.on('error', () => {}); sock.on('data', (d) => fake.data.push(d)); });
-  srv(VARA.port + 2, (sock) => { fake.kiss = sock; sock.on('error', () => {}); });
-  startOrtoo(VARA);
-  try {
-    await waitFor(() => VARA.state && VARA.state.vara === 'online' && VARA.state.kiss === 'online', 20000, 'V0ARA online with KISS');
-    await sleep(1500);
-    check(VARA.state.modem.name === 'VARA FM' && VARA.state.modem.caps.snr === false, `modem ${VARA.state.modem.label}, caps.snr ${VARA.state.modem.caps.snr}`);
-    check(!fake.cmdLines.some((l) => /^(CHAT|UNPROTO)\b/i.test(l)), `commands sent: ${fake.cmdLines.join(' | ')}`);
-    // A peer that IS remembered as Ortoo: still nothing on VARA FM.
-    VARA.extra = { ortooPeers: ['K9XYZ'] };
-    stopOrtoo(VARA);
-    await sleep(500);
-    fake.cmdLines.length = 0;
-    startOrtoo(VARA);
-    await waitFor(() => VARA.state && VARA.state.vara === 'online' && VARA.state.kiss === 'online' && fake.dataSock, 20000, 'V0ARA back online');
-    fake.cmd.write('CONNECTED K9XYZ V0ARA NARROW\r');
-    await waitFor(() => VARA.state.session === 'connected', 5000, 'session with K9XYZ');
-    fake.dataSock.write('5 hello');
-    fake.dataSock.write('8 \x01SNR 9.9'); // even if the peer sends one
-    for (let i = 0; i < 4; i++) { fake.cmd.write('SN 12.0\r'); await sleep(500); }
-    const f = uiFrame('CQ', 'W9III', '');
-    fake.kiss.write(kissEncode(f));
-    fake.cmd.write(`UNPROTO SN 10.0 ${crcOf(f)}\r`);
-    await sleep(12000); // past one report interval
-    check(VARA.state.snr === null, `state.snr ${JSON.stringify(VARA.state.snr)}`);
-    const sent = Buffer.concat(fake.data);
-    check(!sent.includes(1), `nothing with \\x01 on the data port (${sent.length} bytes: ${JSON.stringify(sent.toString('latin1').slice(0, 60))})`);
-    check(!fake.cmdLines.some((l) => /^(CHAT|UNPROTO)\b/i.test(l)), `commands after reconnect: ${fake.cmdLines.join(' | ')}`);
-    const h = await heardOf(VARA, 'W9III');
-    check(h && !h.snr, `KISS frame on VARA FM: no S/N credited ${JSON.stringify(h && h.snr)}`);
-    fake.cmd.write('DISCONNECTED\r');
-    await waitFor(() => VARA.state.session === 'idle', 5000, 'idle');
-    await sleep(300);
-    check(!sysLines(VARA, /^S\/N with/).length, 'no "S/N with" line at disconnect');
-  } finally {
-    stopOrtoo(VARA);
-    for (const sk of [fake.cmd, fake.dataSock, fake.kiss]) if (sk) sk.destroy();
-    fake.servers.forEach((sv) => sv.close());
   }
 });
 

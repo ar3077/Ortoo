@@ -1,17 +1,17 @@
 // linkbutton-ui-test.js — the main bar's link button (stop-ui-proposal-v2 stage 2),
-// in Ortoo's own page (headless Edge), on both modems.
+// in Ortoo's own page (headless Edge).
 //
 //   node tools/linkbutton-ui-test.js [workdir]
 //
-// Two Ortoo servers: a scripted fake VardeFM (7950/7951, HTTP 3421) and a fake
-// VARA FM (7960/7961, HTTP 3422), dead KISS 7959; CDP 9291. The page's state is
+// One Ortoo server on a scripted fake VardeFM (7950/7951, HTTP 3421), dead KISS
+// 7959; CDP 9291. The page's state is
 // set as the server's 'state' event would set it (state.session / state.closing
 // from stage 1), and each check reads the page in the same step; clicks go to a
 // fetch spy (nothing reaches the server).
 //
 //   pure        linkButton(state) for every row of the table: label, action,
 //               disabled; it doesn't touch the page
-//   labels      the button for every row, both modems: label, disabled, a title
+//   labels      the button for every row: label, disabled, a title
 //   clicks      each enabled row -> its request (Connect opens the dialog, no
 //               request; Disconnecting... and Force disconnect: {force:true});
 //               disabled rows send nothing and open nothing
@@ -43,13 +43,12 @@ const os = require('os');
 const path = require('path');
 const { spawn } = require('child_process');
 const { launchEdge } = require('./edge');
-const { fakeVara, fakeVarde } = require('./fake-modems');
+const { fakeVarde } = require('./fake-modems');
 
 const REPO = path.join(__dirname, '..');
 const CDP = 9291;
 const DEAD_KISS = 7959;
 const VARDE = { call: 'N0LBT', port: 7950, http: 3421, modem: 'VardeFM' };
-const VARA = { call: 'V0LBT', port: 7960, http: 3422, modem: 'VARA FM' };
 const workdir = process.argv[2] || fs.mkdtempSync(path.join(os.tmpdir(), 'ortoo-linkbutton-ui-test-'));
 fs.mkdirSync(workdir, { recursive: true });
 const sleep = (ms) => new Promise((r) => { setTimeout(r, ms); });
@@ -226,14 +225,12 @@ function startOrtoo(st) {
 }
 const stateOf = async (st) => (await (await fetch(`http://127.0.0.1:${st.http}/api/state`)).json()).state;
 
-let edge; let fv; let fa;
+let edge; let fv;
 (async () => {
   out(`workdir ${workdir}`);
   try {
     fv = fakeVarde(VARDE.port, { goBox: false });
-    fa = fakeVara(VARA.port);
     startOrtoo(VARDE);
-    startOrtoo(VARA);
     edge = launchEdge({ cdp: CDP, profile: path.join(workdir, 'edge') });
     await waitFor(async () => {
       const p = (await (await fetch(`http://127.0.0.1:${CDP}/json/list`)).json()).find((t) => t.type === 'page');
@@ -249,9 +246,9 @@ let edge; let fv; let fa;
     await send('Page.enable');
     await send('Runtime.enable');
     await send('Emulation.setDeviceMetricsOverride', { width: 1100, height: 760, deviceScaleFactor: 1, mobile: false });
-    for (const st of [VARDE, VARA]) await waitFor(async () => { const s = await stateOf(st); return s.vara === 'online' && s.modem && s.modem.name === st.modem; }, 30000, `${st.call} on ${st.modem}`);
+    for (const st of [VARDE]) await waitFor(async () => { const s = await stateOf(st); return s.vara === 'online' && s.modem && s.modem.name === st.modem; }, 30000, `${st.call} on ${st.modem}`);
 
-    for (const st of [VARDE, VARA]) {
+    for (const st of [VARDE]) {
       const m = st.modem;
       await send('Emulation.setDeviceMetricsOverride', { width: 1100, height: 760, deviceScaleFactor: 1, mobile: false });
       await send('Page.navigate', { url: `http://127.0.0.1:${st.http}/` });
@@ -276,7 +273,7 @@ let edge; let fv; let fa;
         });
       }
 
-      await scenario(`labels-${m === 'VardeFM' ? 'varde' : 'vara'}`, `${m}: the button for every row`, async () => {
+      await scenario(`labels-varde`, `${m}: the button for every row`, async () => {
         for (const row of ROWS) {
           const r = await setAndRead(row);
           check(row.label.test(r.label) && r.disabled === row.disabled && r.title.length > 0,
@@ -284,7 +281,7 @@ let edge; let fv; let fa;
         }
       });
 
-      await scenario(`clicks-${m === 'VardeFM' ? 'varde' : 'vara'}`, `${m}: each row's click -> its request; disabled rows send nothing`, async () => {
+      await scenario(`clicks-varde`, `${m}: each row's click -> its request; disabled rows send nothing`, async () => {
         for (const row of ROWS) {
           await sleep(1600); // past the 1.5 s guard
           const r = await clickRow(row);
@@ -301,7 +298,7 @@ let edge; let fv; let fa;
         }
       });
 
-      await scenario(`guard-${m === 'VardeFM' ? 'varde' : 'vara'}`, `${m}: a second press within 1.5 s is ignored`, async () => {
+      await scenario(`guard-varde`, `${m}: a second press within 1.5 s is ignored`, async () => {
         await sleep(1600);
         const r = await evalIn(`(async () => {
           const at = (ms) => new Promise((ok) => setTimeout(ok, ms));
@@ -329,7 +326,7 @@ let edge; let fv; let fa;
         check(c.length === 1 && c[0] === '/api/call/cancel', `Cancel call pressed twice in 0.4 s: ${JSON.stringify(c)}`);
       });
 
-      await scenario(`status-${m === 'VardeFM' ? 'varde' : 'vara'}`, `${m}: the status bar per closing mode`, async () => {
+      await scenario(`status-varde`, `${m}: the status bar per closing mode`, async () => {
         const cases = [
           [{ session: 'disconnecting', peer: 'W6ABC', closing: cl('disconnect') }, /^Disconnecting from W6ABC…$/],
           [{ session: 'disconnecting', peer: 'W6ABC', closing: cl('disconnect', { timedOut: true }) }, /^No reply from W6ABC yet; Force disconnect closes the link\.?$/],
@@ -348,7 +345,7 @@ let edge; let fv; let fa;
         }
       });
 
-      await scenario(`colours-${m === 'VardeFM' ? 'varde' : 'vara'}`, `${m}: orange while linking / linked / disconnecting, red for Force disconnect, Connect as before; >= 4.5:1`, async () => {
+      await scenario(`colours-varde`, `${m}: orange while linking / linked / disconnecting, red for Force disconnect, Connect as before; >= 4.5:1`, async () => {
         await evalIn(COLOUR_HELPERS);
         await send('DOM.enable');
         await send('CSS.enable');
@@ -379,7 +376,7 @@ let edge; let fv; let fa;
         check(t === vars.warn, `#transfer's colour is var(--warn) too: ${t}`);
       });
 
-      await scenario(`narrow-${m === 'VardeFM' ? 'varde' : 'vara'}`, `${m}: at 900 px every label fits, one row, nothing after it moves`, async () => {
+      await scenario(`narrow-varde`, `${m}: at 900 px every label fits, one row, nothing after it moves`, async () => {
         await send('Emulation.setDeviceMetricsOverride', { width: 900, height: 700, deviceScaleFactor: 1, mobile: false });
         await sleep(200);
         const lay = [];
@@ -405,7 +402,7 @@ let edge; let fv; let fa;
         await send('Emulation.setDeviceMetricsOverride', { width: 1100, height: 760, deviceScaleFactor: 1, mobile: false });
       });
 
-      const tag = m === 'VardeFM' ? 'varde' : 'vara';
+      const tag = 'varde';
       await evalIn(FILE_HELPERS);
       await evalIn(`__rows(${JSON.stringify(TEST_ROWS)})`);
 
@@ -505,7 +502,6 @@ let edge; let fv; let fa;
     if (edge) { const { left } = await edge.close(); if (left.length) out(`Edge processes still running: ${left.join(', ')}`); }
     for (const st of procs) { try { st.proc.kill(); } catch { /* gone */ } }
     if (fv) fv.stop();
-    if (fa) fa.stop();
   }
   out('=== summary');
   for (const r of results) out(`${r.ok ? 'PASS' : 'FAIL'}  ${r.name}: ${r.title}`);

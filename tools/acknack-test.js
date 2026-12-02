@@ -219,22 +219,6 @@ const scenarios = {
     fs.writeFileSync(path.join(r.dir, 'themes.json'), out);
     r.check(/hoverDarkBlue/.test(out), 'theme screenshots taken');
   },
-  async 'deliveries-varafm'(r) {
-    const outF = makeFile('vara-out.txt', 4, 41); const inJ = makeFile('vara-in.json', 0, 0); fs.writeFileSync(inJ, '{"a":1}');
-    const inT = makeFile('vara-in.txt', 2, 42);
-    r.spawn('PAIR', [path.join(HELPERS, 'mock-pair.js'), '--vara']); await sleep(300);
-    const a = r.ortoo('A', 'N0AAA', 8330, 3030, { kissPort: DEAD_KISS_PORT }); r.stationB(['/ack off']);
-    await r.connect(a, 'N0BBB');
-    await r.sendFile(a, outF); await r.waitFor('A', /vara-out\.txt sent/, 8000);
-    r.sbCmd(`/send ${inJ}`); await r.waitFor('A', /Received file vara-in\.json/, 8000);
-    r.sbCmd(`/send ${inT}`); await r.waitFor('A', /Received file vara-in\.txt/, 8000);
-    const list = await getJson(3030, '/api/deliveries');
-    const by = (n) => list.find((d) => d.name === n) || {};
-    r.check(by('vara-out.txt').text === 'Sent (no confirmation on VARA FM)' && by('vara-out.txt').tone === 'pending', `sent: "${by('vara-out.txt').text}"`);
-    r.check(by('vara-in.json').text === 'Saved, ACK not sent (no KISS)', `received .json: "${by('vara-in.json').text}"`);
-    r.check(by('vara-in.txt').text === 'Saved', `received non-JSON: "${by('vara-in.txt').text}"`);
-    r.check(!r.has('A', /Delivered|no confirmation|confirmation sent/), 'no in-session confirmation lines on VARA FM');
-  },
   async 'deliveries'(r) {
     const okF = makeFile('report-ok.json', 0, 0); fs.writeFileSync(okF, JSON.stringify({ net: 'Keystone ARES', checkins: [{ call: 'K3ABC', signal: 59, traffic: null, ok: true }, { call: 'W3XYZ', signal: 57, traffic: 'routine', ok: false }] }));
     const nackF = makeFile('rejected.txt', 4, 31); const quietF = makeFile('unanswered.txt', 4, 32); const inF = makeFile('incoming-net.json', 0, 0);

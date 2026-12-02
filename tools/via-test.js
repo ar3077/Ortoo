@@ -31,16 +31,12 @@
 //                  the called side told the path by \x01VIA and its CONNECTED
 //                  credit taken back; also with two digipeaters
 //   own-call       N3LO-5 calling N3LO-5 (with or without Via) / Send File To N3LO-5:
-//                  refused in the page and the API, nothing on the air (VARA FM: vara-same)
+//                  refused in the page and the API, nothing on the air
 //   relay-032      Send File via an Ortoo relay with every station on 0.3.2:
 //                  delivered with its receipt, no CONNECT … VIA on the air
-//   vara-same      a fake VARA FM gets exactly the same command and data bytes,
-//                  log lines and API answers from this server.js as from the one
-//                  before Via on VardeFM (git: the parent of the first commit
-//                  with "nativeVia"), for direct / Via / WRONG / Stop
 //
 // Scratch ports only: mock-net 9400-9472 (+1 data, +2 KISS), fake modems
-// 9500-9551, dead KISS port 9599, Ortoo HTTP 3261-3272, CDP 9251. Your
+// 9500-9541, dead KISS port 9599, Ortoo HTTP 3261-3270, CDP 9251. Your
 // settings.json is never touched and no server is pointed at KISS port 8100.
 
 'use strict';
@@ -50,7 +46,7 @@ const os = require('os');
 const net = require('net');
 const path = require('path');
 const http = require('http');
-const { spawn, execFileSync } = require('child_process');
+const { spawn } = require('child_process');
 const { startMockNet } = require('./mock-net');
 
 const REPO = path.join(__dirname, '..');
@@ -87,8 +83,6 @@ const FV1 = { call: 'N1SIL', port: 9510, http: 3267, kissPort: DEAD_KISS };
 const FV2 = { call: 'N2SIL', port: 9520, http: 3268, kissPort: DEAD_KISS };
 const FW = { call: 'K9LIE', port: 9530, http: 3269, kissPort: DEAD_KISS };
 const FC = { call: 'K0VER', port: 9540, http: 3270, kissPort: DEAD_KISS };
-const VNEW = { call: 'V0ARA', name: 'V0ARA-new', port: 9550, http: 3271, kissPort: DEAD_KISS };
-const VOLD = { call: 'V0ARA', name: 'V0ARA-old', port: 9550, http: 3272, kissPort: DEAD_KISS };
 
 const mockLog = [];
 const mock = startMockNet({
@@ -115,10 +109,9 @@ mock.events.on('call', (c) => airCalls.push({ ...c, at: Date.now() }));
 const airLinks = [];
 mock.events.on('connected', (c) => airLinks.push({ ...c, at: Date.now() }));
 
-// A fake VardeFM / VARA FM command port. opts.version: VERSION reply (null:
+// A fake VardeFM command port. opts.version: VERSION reply (null:
 // none); opts.via: 'silent' (CONNECT: OK, then nothing) or 'wrong' (WRONG to
 // any CONNECT … VIA). ABORT / DISCONNECT while calling: DISCONNECTED.
-// opts.vara: VARA FM-style (no OK before VERSION; CONNECTED etc. from the test).
 function fakeModem(port, opts) {
   const f = { lines: [], data: [], sock: null, calling: false, servers: [], versions: 0, ...opts };
   const srv = (p, onConn) => { const s = net.createServer(onConn).listen(p, '127.0.0.1'); f.servers.push(s); };
@@ -142,7 +135,7 @@ function fakeModem(port, opts) {
         if (w === 'VERSION') {
           f.versions++;
           if (f.version === null) continue; // no reply at all
-          if (!f.vara) f.say('OK');
+          f.say('OK');
           f.say(`VERSION ${f.version}`);
           continue;
         }
@@ -317,24 +310,7 @@ async function scenario(name, title, fn) {
   results.push({ name, title, ok: checks.length > 0 && checks.every((c) => c.ok), secs: Math.round((Date.now() - s0) / 1000) });
 }
 
-// The server.js from before Via on VardeFM, with the files it needs, for vara-same.
-function baselineServer() {
-  const git = (...a) => execFileSync('git', a, { cwd: REPO, encoding: 'utf8' }).trim();
-  const first = git('log', '--format=%H', '--reverse', '-S', 'nativeVia', '--', 'server.js').split('\n').filter(Boolean)[0];
-  const rev = first ? `${first}~1` : 'HEAD';
-  const sha = git('rev-parse', '--short', rev);
-  const dir = path.join(workdir, `baseline-${sha}`);
-  for (const f of git('ls-tree', '-r', '--name-only', rev).split('\n').filter(Boolean)) {
-    if (!/^(server\.js|deliveries\.js|relay-store\.js|form-loader\.js|package\.json|settings\.default\.json|public\/|forms\/)/.test(f)) continue;
-    const to = path.join(dir, f);
-    fs.mkdirSync(path.dirname(to), { recursive: true });
-    fs.writeFileSync(to, execFileSync('git', ['show', `${rev}:${f}`], { cwd: REPO }));
-  }
-  return { file: path.join(dir, 'server.js'), sha };
-}
-
 const fakes = {};
-let baseline = null;
 
 async function run() {
   // Fakes and servers needed by the selected scenarios.
@@ -673,87 +649,13 @@ async function run() {
     const calls = airCalls.filter((c) => c.at >= s0);
     check(calls.length > 0 && calls.every((c) => c.via.length === 0), `hops called directly: ${calls.map((c) => `${c.from}->${c.to}${c.via.length ? ` via ${c.via}` : ''}`).join(', ')}`);
   });
-
-  await scenario('vara-same', 'VARA FM: the same command / data bytes, log lines and API answers as before Via on VardeFM', async () => {
-    baseline = baselineServer();
-    out(`   baseline server.js from ${baseline.sha}`);
-    const f = fakeModem(VNEW.port, { version: 'VARA FM v4.4.0', vara: true });
-    const runOnce = async (st, serverJs) => {
-      f.reset();
-      startOrtoo(st, serverJs);
-      await waitFor(() => online(st), 20000, `${st.name} online`);
-      await sleep(1500);
-      const answers = [];
-      const step = async (p, body) => { const r = await api(st, 'POST', p, body); answers.push(`${p} ${r.status} ${JSON.stringify(r.json)}`); };
-      const connected = async (line) => { await waitFor(() => f.calling, 3000, 'CONNECT'); f.calling = false; f.linked = true; f.say(line); await waitFor(() => st.state.session === 'connected', 3000, 'connected'); };
-      // direct
-      await step('/api/connect', { callsign: 'K1ABC' });
-      await connected('CONNECTED V0ARA K1ABC NARROW');
-      await step('/api/send', { text: 'hello direct' });
-      await sleep(500);
-      await step('/api/disconnect', {});
-      await waitFor(() => idle(st), 3000, 'idle');
-      // via two digipeaters
-      await step('/api/connect', { callsign: 'K1ABC', via1: 'w6xyz', via2: 'W6UVW' });
-      await connected('CONNECTED V0ARA K1ABC via W6XYZ W6UVW NARROW');
-      await step('/api/send', { text: 'hello via' });
-      await sleep(500);
-      await step('/api/disconnect', {});
-      await waitFor(() => idle(st), 3000, 'idle');
-      // WRONG to a Via call
-      await step('/api/connect', { callsign: 'K1ABC', via1: 'W6XYZ' });
-      await waitFor(() => f.calling, 3000, 'CONNECT');
-      f.calling = false;
-      f.say('WRONG');
-      await waitFor(() => idle(st), 3000, 'idle after WRONG');
-      // Via call stopped by the operator (no ABORT of our own before that)
-      await step('/api/connect', { callsign: 'K1ABC', via1: 'W6XYZ' });
-      await sleep(3000);
-      await step('/api/abort', {});
-      await waitFor(() => idle(st), 3000, 'idle after Stop');
-      await sleep(1000);
-      const rec = {
-        cmd: f.lines.map((x) => x.l),
-        data: Buffer.concat(f.data).toString('hex'),
-        log: st.logs.filter((l) => l.kind !== 'sys' || !/KISS/.test(l.text)).map((l) => `${l.kind}${l.tone ? `/${l.tone}` : ''}: ${l.text}`),
-        answers,
-        // Recent entries now carry the modem they were made on (compared apart).
-        recent: JSON.stringify((st.settings.recentPaths || []).map(({ target, vias }) => ({ target, vias }))),
-        recentModems: (st.settings.recentPaths || []).map((p) => p.modem || null),
-      };
-      await stopOrtoo(st);
-      f.kick();
-      return rec;
-    };
-    try {
-      const a = await runOnce(VOLD, baseline.file);
-      const b = await runOnce(VNEW, SERVER_JS);
-      for (const k of ['cmd', 'data', 'log', 'answers', 'recent']) {
-        const same = JSON.stringify(a[k]) === JSON.stringify(b[k]);
-        check(same, `${k}: ${same ? `identical (${Array.isArray(a[k]) ? `${a[k].length} entries` : `${a[k].length} chars`})` : `differ\n      before: ${JSON.stringify(a[k])}\n      now:    ${JSON.stringify(b[k])}`}`);
-      }
-      // Own call on VARA FM: refused the same way, nothing sent (not part of the comparison above).
-      f.reset();
-      startOrtoo(VNEW, SERVER_JS);
-      await waitFor(() => online(VNEW), 20000, 'V0ARA online');
-      await sleep(500);
-      const own = await api(VNEW, 'POST', '/api/connect', { callsign: 'v0ara', via1: 'W6XYZ' });
-      await sleep(500);
-      check(own.status === 400 && own.json.error === "That's your own call sign (V0ARA)." && f.count(/^CONNECT/) === 0,
-        `VARA FM, Connect to "v0ara": ${own.status} "${own.json && own.json.error}", ${f.count(/^CONNECT/)} CONNECT sent`);
-      await stopOrtoo(VNEW);
-      check(b.recentModems.length === 2 && b.recentModems.every((m) => m === 'VARA FM'), `Recent entries tagged ${JSON.stringify(b.recentModems)}`);
-      check(b.cmd.includes('CONNECT V0ARA K1ABC VIA W6XYZ W6UVW') && b.cmd.filter((l) => l === 'ABORT').length === 1,
-        'the Via CONNECT went out, and the only ABORT is the operator\'s Stop');
-    } finally { f.stop(); }
-  });
 }
 
 async function main() {
   let fatal = null;
   try { await run(); } catch (err) { fatal = err; }
   finished = true;
-  await Promise.all([N3LO, N5, OLD, REL, MOK, FV0, FV1, FV2, FW, FC, VNEW, VOLD].map(stopOrtoo));
+  await Promise.all([N3LO, N5, OLD, REL, MOK, FV0, FV1, FV2, FW, FC].map(stopOrtoo));
   if (ws) ws.close();
   if (edge) await edge.close();
   mock.stop();

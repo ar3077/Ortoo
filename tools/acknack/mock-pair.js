@@ -34,7 +34,7 @@ for (const s of ['A', 'B']) {
         out(`${s} CMD <`, line);
         const [w, ...rest] = line.split(/\s+/);
         const W = w.toUpperCase();
-        if (W === 'VERSION') cmd(s, opt('--vara') ? 'VERSION VARA FM v4.4.0' : 'VERSION VardeFM mock-pair');
+        if (W === 'VERSION') cmd(s, 'VERSION VardeFM mock-pair');
         else if (W === 'MYCALL') { side.call = rest[0]; cmd(s, 'OK'); }
         else if (W === 'CONNECT') {
           cmd(s, 'OK');

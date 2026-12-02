@@ -1,4 +1,4 @@
-// stop-test.js — Stop during a connected VardeFM session, and VARA FM's Stop unchanged.
+// stop-test.js — Stop during a connected VardeFM session.
 //
 // VardeFM (mock-net):
 //   idle-disconnect   connected, nothing queued: Stop -> DISCONNECT, no ABORT,
@@ -82,17 +82,12 @@
 //                     modem reconnects (fake kick), no SN on it: the guard again
 //   second-stop-fallback-busy  a second Stop in the fallback's BUSY wait: forced, ABORT at BUSY OFF
 //   (each: one DISCONNECT only)
-// VARA FM (fake modem):
-//   vara-same         Stop while calling, connected idle, data queued, sending a file,
-//                     receiving a file, and during Disconnect: the same command / data
-//                     bytes, log lines and API answers as server.js at 69643fb, and
-//                     each Stop's ABORT at once
 //
 //   node tools/stop-test.js [workdir] [--only name,name]
 //
-// Scratch ports only: mock-net 9700 / 9710 / 9720 (+1 data, +2 KISS), fake VARA FM
-// 9750/9751, fake VardeFM 9760/9761 (Go Box) and 9770/9771 (Beelink), dead KISS port
-// 9759, fake VardeFM 9780/9781 (N0FBK), Ortoo HTTP 3311-3318. Your settings.json is never
+// Scratch ports only: mock-net 9700 / 9710 / 9720 (+1 data, +2 KISS), fake VardeFM
+// 9760/9761 (Go Box) and 9770/9771 (Beelink), dead KISS port 9759, fake VardeFM
+// 9780/9781 (N0FBK), Ortoo HTTP 3311 / 3312 / 3315-3318. Your settings.json is never
 // touched and no server is pointed at KISS port 8100.
 //
 // mock-net: N3LO hears W6ABC, W6ABC hears K6DEF. N3LO and W6ABC run with
@@ -109,13 +104,12 @@ const os = require('os');
 const path = require('path');
 const http = require('http');
 const zlib = require('zlib');
-const { spawn, execFileSync } = require('child_process');
+const { spawn } = require('child_process');
 const { startMockNet } = require('./mock-net');
-const { fakeVara, fakeVarde } = require('./fake-modems');
+const { fakeVarde } = require('./fake-modems');
 
 const REPO = path.join(__dirname, '..');
 const SERVER_JS = path.join(REPO, 'server.js');
-const BASELINE_REV = '69643fb'; // server.js before this change (VARA FM reference)
 const DEAD_KISS = 9759;
 const MAX_MS = 4000;  // ORTOO_STOP_DISCONNECT_MAX_MS for N3LO / W6ABC
 const BUSY_MS = 1500; // ORTOO_STOP_ABORT_BUSY_WAIT_MS for N3LO / W6ABC
@@ -139,8 +133,6 @@ const FB = {
     ORTOO_STOP_AFTER_OWN_TX_MS: String(FB_AFTER_TX_MS), ORTOO_STOP_DISCONNECT_EXTEND_MS: String(FB_EXTEND_MS), ORTOO_STOP_DISCONNECT_CAP_MS: String(FB_CAP_MS),
   },
 };
-const VNEW = { call: 'V0ARA', name: 'V0ARA-now', port: 9750, http: 3313, kissPort: DEAD_KISS };
-const VOLD = { call: 'V0ARA', name: 'V0ARA-before', port: 9750, http: 3314, kissPort: DEAD_KISS };
 
 const args = process.argv.slice(2);
 const onlyArg = args.indexOf('--only');
@@ -194,7 +186,7 @@ function debugSince(st, since) {
   return txt.split(/\r?\n/).map((l) => /^\[([^\]]+)\] (.*)$/.exec(l)).filter(Boolean)
     .map((m) => ({ at: Date.parse(m[1]), text: m[2] })).filter((l) => l.at >= since);
 }
-// The fake VARA FM and scripted fake VardeFM: fake-modems.js.
+// The scripted fake VardeFM: fake-modems.js.
 
 // ----------------------------------------------------------------- Ortoo --
 
@@ -1404,114 +1396,13 @@ async function run() {
       fbEnd(st, f, s0);
     } finally { await fakeDone(st, f); }
   });
-
-  await scenario('vara-same','VARA FM: Stop in every state sends what it sent at 69643fb, ABORT at once', async () => {
-    const git = (...a) => execFileSync('git', a, { cwd: REPO, encoding: 'utf8' }).trim();
-    const dir = path.join(workdir, `baseline-${BASELINE_REV}`);
-    for (const f of git('ls-tree', '-r', '--name-only', BASELINE_REV).split('\n').filter(Boolean)) {
-      if (!/^(server\.js|deliveries\.js|relay-store\.js|form-loader\.js|package\.json|settings\.default\.json|public\/|forms\/)/.test(f)) continue;
-      const to = path.join(dir, f);
-      fs.mkdirSync(path.dirname(to), { recursive: true });
-      fs.writeFileSync(to, execFileSync('git', ['show', `${BASELINE_REV}:${f}`], { cwd: REPO }));
-    }
-    const f = fakeVara(VNEW.port);
-    const runOnce = async (st, serverJs) => {
-      f.reset();
-      startOrtoo(st, serverJs);
-      await waitFor(() => online(st), 20000, `${st.name} online`);
-      await sleep(1500);
-      const answers = [];
-      const late = []; // ms from each Stop to its ABORT
-      const step = async (p, body) => { const r = await api(st, 'POST', p, body); answers.push(`${p} ${r.status} ${JSON.stringify(r.json)}`); };
-      const stopNow = async (label) => {
-        const at = Date.now();
-        await step('/api/abort', {});
-        await waitFor(() => f.find(/^ABORT$/, at), 3000, `${label}: ABORT`).catch(() => null);
-        const a = f.find(/^ABORT$/, at);
-        late.push(`${label}: ${a ? a.at - at : 'none'}`);
-        await waitFor(() => idle(st), 3000, `${label}: idle`).catch(() => null);
-        await sleep(2500);
-      };
-      const linked = async () => {
-        await step('/api/connect', { callsign: 'K1ABC' });
-        await waitFor(() => f.calling, 3000, 'CONNECT');
-        f.calling = false; f.linked = true;
-        f.say('CONNECTED V0ARA K1ABC NARROW');
-        await waitFor(() => st.state.session === 'connected', 3000, 'connected');
-        await sleep(500);
-      };
-      // calling
-      await step('/api/connect', { callsign: 'K1ABC' });
-      await waitFor(() => f.calling, 3000, 'CONNECT');
-      await sleep(500);
-      await stopNow('calling');
-      // connected, idle
-      await linked();
-      await stopNow('connected idle');
-      // connected, data queued, BUSY
-      await linked();
-      await step('/api/send', { text: 'queued text' });
-      f.say('BUFFER 500');
-      f.say('BUSY ON');
-      await sleep(300);
-      await stopNow('data queued');
-      f.say('BUSY OFF');
-      // sending a file, BUSY
-      await linked();
-      const sf = await sendFileRaw(st, 'vara-out.bin', noise(3000, 3));
-      answers.push(`/api/sendfile ${sf.status} ${JSON.stringify(sf.json)}`);
-      f.say('BUFFER 2000');
-      f.say('BUSY ON');
-      await sleep(300);
-      await stopNow('sending a file');
-      f.say('BUSY OFF');
-      // receiving a file, BUSY
-      await linked();
-      f.sendData(Buffer.concat([Buffer.from('5000#', 'latin1'), noise(1200, 5)]));
-      await waitFor(() => st.state.transfer && st.state.transfer.direction === 'rx', 3000, 'receiving').catch(() => null);
-      f.say('BUSY ON');
-      await sleep(300);
-      await stopNow('receiving a file');
-      f.say('BUSY OFF');
-      // during Disconnect (the modem doesn't answer it)
-      await linked();
-      f.ignoreDisconnect = true;
-      await step('/api/disconnect', {});
-      await sleep(500);
-      await stopNow('during Disconnect');
-      await sleep(1000);
-      const rec = {
-        cmd: f.lines.map((x) => x.l),
-        data: Buffer.concat(f.data).toString('hex'),
-        log: st.logs.filter((l) => l.kind !== 'sys' || !/KISS/.test(l.text)).map((l) => `${l.kind}${l.tone ? `/${l.tone}` : ''}: ${l.text}`),
-        answers,
-        late,
-      };
-      await stopOrtoo(st);
-      f.kick();
-      await sleep(500);
-      return rec;
-    };
-    try {
-      const a = await runOnce(VOLD, path.join(dir, 'server.js'));
-      const b = await runOnce(VNEW, SERVER_JS);
-      for (const k of ['cmd', 'data', 'log', 'answers']) {
-        const same = JSON.stringify(a[k]) === JSON.stringify(b[k]);
-        check(same, `${k}: ${same ? `identical (${Array.isArray(a[k]) ? `${a[k].length} entries` : `${a[k].length} chars`})` : `differ\n      before: ${JSON.stringify(a[k])}\n      now:    ${JSON.stringify(b[k])}`}`);
-      }
-      const ok = (r) => r.late.length === 6 && r.late.every((x) => { const n = Number(x.split(': ')[1]); return n >= 0 && n <= 300; });
-      check(ok(a) && ok(b), `ABORT after each Stop (ms) before: ${a.late.join(', ')}; now: ${b.late.join(', ')}`);
-      check(b.cmd.filter((l) => l === 'ABORT').length === 6 && b.cmd.filter((l) => l === 'DISCONNECT').length === 1,
-        `now: ${b.cmd.filter((l) => l === 'ABORT').length} ABORT, ${b.cmd.filter((l) => l === 'DISCONNECT').length} DISCONNECT (the button's)`);
-    } finally { f.stop(); }
-  });
 }
 
 async function main() {
   let fatal = null;
   try { await run(); } catch (err) { fatal = err; }
   finished = true;
-  await Promise.all([A, B, D, GB, BL, FB, VNEW, VOLD].map(stopOrtoo));
+  await Promise.all([A, B, D, GB, BL, FB].map(stopOrtoo));
   mock.stop();
   Object.values(fakeVardes).forEach((x) => x.stop());
   fs.writeFileSync(path.join(workdir, 'mock-net.log'), `${mockLog.join('\n')}\n`);

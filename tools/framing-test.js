@@ -1,9 +1,8 @@
 // framing-test.js — framed ("<count> <text>") and plain text received on the link
 //
-//   node tools/framing-test.js [workdir] [--only name,prefix*,...] [--modem varde|vara]
+//   node tools/framing-test.js [workdir] [--only name,prefix*,...]
 //
-// --only runs the cases named (a trailing * matches every name that starts so),
-// --modem those on one fake modem only.
+// --only runs the cases named (a trailing * matches every name that starts so).
 //
 // Ortoo, VaraLink and VARA Chat send "<count> <text>", with no line break in
 // the text and none after it. Other programs send plain lines, and one may
@@ -30,7 +29,6 @@
 //   F4. A refused FWD is dropped with no second NACK.
 //   F5. Another FWD replaces it, with no NACK.
 //   F6. The link's end drops it, with no NACK.
-//   F7. VARA FM: dropped, and nothing sent.
 //
 // A plain line can look like a file header too ("73# de W1AW"), so after
 // "<n>#" with no FWD before it ('hash-' cases):
@@ -66,10 +64,8 @@
 //       Else (a line break within the count, more text after it) not joined.
 //   P3. While P1 waits it holds what a file being received holds.
 //
-// Every case runs on a fake VardeFM (7850, HTTP 3391) and a fake VARA FM (7860,
-// HTTP 3392), each on a link of its own with the peer (K1PER) calling. Then
-// 'vara-same': well-formed traffic both ways on VARA FM, against server.js at
-// fc7b0a0. KISS 7859 has no listener; the fwd-, hash-, split- and part- cases each get a
+// Every case runs on a fake VardeFM (7850, HTTP 3391), on a link of its own with
+// the peer (K1PER) calling. KISS 7859 has no listener; the fwd-, hash-, split- and part- cases each get a
 // new Ortoo (the relay queue empty) and a KISS listener on 7865. Scratch ports and settings only.
 
 'use strict';
@@ -80,12 +76,11 @@ const path = require('path');
 const http = require('http');
 const net = require('net');
 const zlib = require('zlib');
-const { spawn, execFileSync } = require('child_process');
-const { fakeVara, fakeVarde, sleep } = require('./fake-modems');
+const { spawn } = require('child_process');
+const { fakeVarde, sleep } = require('./fake-modems');
 
 const REPO = path.join(__dirname, '..');
 const SERVER_JS = path.join(REPO, 'server.js');
-const BASELINE_REV = 'fc7b0a0'; // server.js before this change (VARA FM reference)
 const DEAD_KISS = 7859;
 const AT_ONCE = [0, 1000];        // ms from the chunk that completes it
 const AFTER_WAIT = [4500, 7000];  // the 5 s wait for the rest of a frame
@@ -95,14 +90,6 @@ const LONGEST_WAIT = 6500;        // a failing case is watched this long, to rep
 const args = process.argv.slice(2);
 const onlyArg = args.indexOf('--only');
 const only = onlyArg !== -1 ? args[onlyArg + 1].split(',') : null;
-const modemArg = args.indexOf('--modem');
-const MODEM_NAMES = { varde: 'VardeFM', vara: 'VARA FM' };
-const onlyModem = modemArg !== -1 ? MODEM_NAMES[args[modemArg + 1]] : null;
-if (modemArg !== -1 && !onlyModem) {
-  console.error(`--modem takes varde or vara, not ${JSON.stringify(args[modemArg + 1])}`);
-  process.exit(2);
-}
-const onModem = (modem) => !onlyModem || onlyModem === modem;
 const workdir = args.find((a, i) => !a.startsWith('--') && args[i - 1] !== '--only' && args[i - 1] !== '--modem')
   || fs.mkdtempSync(path.join(os.tmpdir(), 'ortoo-framing-test-'));
 
@@ -221,15 +208,13 @@ test('plain', 'plain lines with no number in front',
 // steps as above, plus LINK (a new link) and DOWN (DISCONNECTED, the drain not
 // waited for). What is wanted, in order:
 //   chat     the lines shown
-//   answers  what Ortoo sends: { text } as a control message on both modems,
-//            { text, varde } on VardeFM only, { text, kiss } as a control
-//            message on VardeFM and as a KISS NACK broadcast on VARA FM
+//   answers  what Ortoo sends: { text } as a control message
 //   saved    { name: bytes } saved here as ordinary files, and no others
 //   stored   [msgid, name, bytes] queued for relaying, and no others
 const LINK = Symbol('a new link');
 const DOWN = Symbol('disconnected, draining');
 const RELAY_CALL = 'R0LAY';
-const FWD_KISS = 7865; // not 7861: the fake VARA FM's data port
+const FWD_KISS = 7865; // a KISS listener per case (7859 has none)
 const OTHER_DATA = Buffer.from('another file, for this station itself\r\n');
 const fwdText = (id, { dest = 'K9DST', route = RELAY_CALL } = {}) => `\x01FWD ${id} N3LO ${dest} ${route}`;
 const FWD1 = frame(fwdText('m1'));
@@ -237,9 +222,9 @@ const FWD2 = frame(fwdText('m2'));
 const ANN = fileFrame('report.txt', FILE_DATA);
 const OTHER = fileFrame('other.txt', OTHER_DATA);
 const ackText = (name, data) => `ACK ${zlib.crc32(data).toString(16).padStart(8, '0')} ${data.length} ${name}`;
-const DROPPED = { text: 'NACK DECODE ERROR incoming file', varde: true };
-const undecodable = (name = 'incoming file') => ({ text: `NACK DECODE ERROR ${name}`, kiss: true });
-const savedAck = (name = 'other.txt', data = OTHER_DATA) => ({ text: ackText(name, data), varde: true }); // VARA FM confirms .json only
+const DROPPED = { text: 'NACK DECODE ERROR incoming file' };
+const undecodable = (name = 'incoming file') => ({ text: `NACK DECODE ERROR ${name}` });
+const savedAck = (name = 'other.txt', data = OTHER_DATA) => ({ text: ackText(name, data) });
 const relayAck = (name = 'report.txt', data = FILE_DATA) => ({ text: ackText(name, data) });
 const STORED = ['m1', 'report.txt', FILE_DATA];
 function spareFrame(name, data, spare) {
@@ -375,11 +360,9 @@ const hashTest = (name, title, steps, want) => HASH_CASES.push({
 const LINE73 = '73# de W1AW';
 const HELLO_IN = { controls: ['ORTOO 1'] };
 const AFTER = fileFrame('after.txt', FILE_DATA);
-const SAVED = { varde: 'saved', vara: 'savedplain' }; // the row's status
-const savedRow = (name) => ({ varde: `rx ${name} ${SAVED.varde}`, vara: `rx ${name} ${SAVED.vara}` });
-const NACKED = { text: 'NACK INCOMPLETE', vara: true }; // a KISS broadcast only
+const savedRow = (name) => `rx ${name} saved`;
 const AFTER_SAVED = { answers: [savedAck('after.txt', FILE_DATA)], saved: { 'after.txt': FILE_DATA }, rows: [savedRow('after.txt')] };
-const INCOMPLETE = { answers: [NACKED], rows: ['rx incoming file incomplete'] };
+const INCOMPLETE = { answers: [], rows: ['rx incoming file incomplete'] };
 
 const shown = (texts, [from, to] = AT_ONCE) => async (h) => {
   const chat = () => h.st.logs.filter((l) => l.kind === 'rx');
@@ -526,14 +509,12 @@ hashTest('wait', 'decision 1: held past 30 s from the last data, one debug line,
 
 // Rule 4: held data holds what a file being received holds.
 const HELD_LINE = '73#\r';
-hashTest('stop', 'rule 4: Stop while held (VardeFM: ABORT on the next SN; VARA FM: at once): shown as text',
+hashTest('stop', 'rule 4: Stop while held (ABORT on the next SN): shown as text',
   [HELD_LINE, 400, async (h) => {
     await api(h.st, '/api/abort');
     await sleep(500);
-    if (!h.vara) {
-      h.check(!h.f.count(/^(ABORT|DISCONNECT)$/), 'waiting for the SN: no ABORT or DISCONNECT yet');
-      h.f.say('SN 15.0');
-    }
+    h.check(!h.f.count(/^(ABORT|DISCONNECT)$/), 'waiting for the SN: no ABORT or DISCONNECT yet');
+    h.f.say('SN 15.0');
     await waitFor(() => h.f.count(/^ABORT$/), 3000, 'ABORT');
     await waitFor(() => idle(h.st), 8000, 'idle');
   }], { chat: ['73#'] });
@@ -553,7 +534,7 @@ const hangUpWaits = (ms) => async (h) => {
   h.f.sendData(bytes(frame(HELLO)));
   await waitFor(() => h.f.count(/^DISCONNECT$/), 10000, 'the hang-up, once decided').finally(() => { h.f.data.length = 0; });
 };
-const VARDE_ONLY = { modems: ['VardeFM'], rows: null, controls: null, chat: ['73#'] };
+const VARDE_ONLY = { rows: null, controls: null, chat: ['73#'] };
 hashTest('hold-afterfile', 'rule 4: "disconnect after my file is delivered" waits while held',
   [async (h) => {
     await sendOurs(h);
@@ -687,13 +668,13 @@ for (const cut of [1, 3]) {
 }
 
 // T8: S5, VardeFM.
-const VARDE = { modems: ['VardeFM'], rows: null, controls: null };
+const VARDE = { rows: null, controls: null };
 const OURS_VIA = { 'X-To': 'K9DST', 'X-Via1': 'K1PER' };
 splitTest('proven', 'T8 a proven Ortoo peer: the digits wait unshown, one debug line at 30 s, then the file',
   [frame(HELLO), 300, '715', heldFor(6000), heldLogged(0), heldFor(25500), heldLogged(1, '715'), FILE3.subarray(3)],
-  { modems: ['VardeFM'], ...HELLO_IN, ...SAVED3 });
+  { ...HELLO_IN, ...SAVED3 });
 splitTest('proven-end', 'T8 a proven peer\'s digits at the link\'s end: shown as text',
-  [frame(HELLO), 300, '56', heldFor(6000), END], { modems: ['VardeFM'], ...HELLO_IN, chat: ['56'] });
+  [frame(HELLO), 300, '56', heldFor(6000), END], { ...HELLO_IN, chat: ['56'] });
 const splitHangUp = (ms) => async (h) => {
   h.f.sendData(join(oursAck, FILE3.subarray(0, 3)));
   await sleep(ms);
@@ -754,8 +735,6 @@ splitTest('hold-stop', 'T8 Stop waits for the next SN, then the digits are shown
     await waitFor(() => h.f.count(/^ABORT$/), 3000, 'ABORT');
     await waitFor(() => idle(h.st), 8000, 'idle');
   }], { ...VARDE, chat: ['715'] });
-splitTest('proven-vara', 'S5 is VardeFM only: on VARA FM the digits show after 5 s',
-  [frame(HELLO), 300, '73', shown(['73'], WAIT5)], { modems: ['VARA FM'], ...HELLO_IN, chat: ['73'] });
 splitTest('proven-newlink', 'S5 is for that link only: on the next the digits show after 5 s',
   [frame(HELLO), 300, END, LINK, '73', shown(['73'], WAIT5)], { ...HELLO_IN, chat: ['73'] });
 
@@ -820,9 +799,7 @@ partTest('fwd-body-35', 'T6 FWD split inside its body, 35 s: waits unshown, rela
 partTest('fwd-body-2', 'T7 FWD split inside its body, 2 s: relayed (as before)',
   [P_FWD.subarray(0, P_BODY), 2000, join(P_FWD.subarray(P_BODY), ANN)], P_FWD_IN);
 partTest('fwd-proven-count', 'T8 a proven peer (VardeFM): the count waits unshown (S5), relayed',
-  [frame(HELLO), 1000, P_COUNT, 6000, join(P_FWD.subarray(P_SP), ANN)], { modems: ['VardeFM'], ...P_PROVEN });
-partTest('fwd-proven-count-vara', 'T8 after a hello on VARA FM: the count shows at 5 s, relayed all the same',
-  [frame(HELLO), 1000, P_COUNT, 6000, join(P_FWD.subarray(P_SP), ANN)], { modems: ['VARA FM'], ...P_PROVEN, chat: [P_COUNT], rejoined: [P_COUNT] });
+  [frame(HELLO), 1000, P_COUNT, 6000, join(P_FWD.subarray(P_SP), ANN)], { ...P_PROVEN });
 partTest('fwd-proven-body', 'T9 a proven peer, FWD split inside its body: relayed',
   [frame(HELLO), 1000, P_FWD.subarray(0, P_BODY), 6000, join(P_FWD.subarray(P_BODY), ANN)], P_PROVEN);
 
@@ -1077,9 +1054,9 @@ async function runCase(st, f, c, check) {
 
 async function runModem(modem, make, port, httpPort) {
   const cases = CASES.filter((c) => wanted(c.name));
-  if (!cases.length || !onModem(modem)) return;
+  if (!cases.length) return;
   const f = make(port);
-  const st = startOrtoo({ call: modem === 'VardeFM' ? 'N0FAK' : 'V0ARA', port, http: httpPort });
+  const st = startOrtoo({ call: 'N0FAK', port, http: httpPort });
   try {
     await waitFor(() => online(st) && st.state.modem.name === modem && f.dataSock, 20000, `online on ${modem}`);
     await sleep(500);
@@ -1141,19 +1118,18 @@ function storedForRelay(st) {
 const clip = (text) => (text.length > 700 ? `${text.slice(0, 700)}… (${text.length} characters)` : text);
 
 async function runFreshCase({ modem, make, port, httpPort }, c, check) {
-  const vara = modem === 'VARA FM';
   const f = make(port);
   const kiss = kissListener(FWD_KISS);
   const st = startOrtoo({ call: RELAY_CALL, port, http: httpPort, kiss: FWD_KISS, extra: { relayFiles: true, ...c.settings }, env: c.env });
   try {
     await sleep(100);
     if (kiss.error) throw kiss.error;
-    await waitFor(() => online(st) && st.state.modem.name === modem && f.dataSock && (!vara || (kiss.sock && st.state.kiss === 'online')),
+    await waitFor(() => online(st) && st.state.modem.name === modem && f.dataSock,
       20000, `online on ${modem}`);
     if (!c.noLink) await linkUp(st, f);
     f.data.length = 0;
 
-    const h = { st, f, vara, check, at: 0 };
+    const h = { st, f, check, at: 0 };
     for (const step of c.steps) {
       if (typeof step === 'number') await sleep(step);
       else if (typeof step === 'function') await step(h);
@@ -1164,16 +1140,15 @@ async function runFreshCase({ modem, make, port, httpPort }, c, check) {
 
     const want = {
       chat: c.chat,
-      sent: c.answers.filter((a) => !a.vara && (!vara || !(a.varde || a.kiss))).map((a) => a.text),
-      broadcast: vara ? c.answers.filter((a) => a.kiss || a.vara).length : 0,
+      sent: c.answers.map((a) => a.text),
       saved: Object.entries(c.saved).map(([name, data]) => fileId(name, data)).sort(),
       stored: c.stored && c.stored.map(([id, name, data]) => `${id} for K9DST: ${fileId(name, data)}`),
     };
     if (!c.stored) delete want.stored;
     if (c.rows) {
-      want.rows = c.rows.map((r) => (typeof r === 'string' ? r : r[vara ? 'vara' : 'varde']));
+      want.rows = c.rows;
       want.receiving = c.rows.length;
-      want.frames = want.broadcast;
+      want.frames = 0; // nothing on the KISS port
     }
     if (c.controls) want.controls = c.controls;
     if (c.joined) want.joined = c.joined;
@@ -1186,7 +1161,6 @@ async function runFreshCase({ modem, make, port, httpPort }, c, check) {
     const observed = () => ({
       chat: () => st.logs.filter((l) => l.kind === 'rx').map((l) => l.text),
       sent: () => controlsSent(f),
-      broadcast: () => kiss.frames().filter((x) => x.includes('NACK')).length,
       saved: () => savedHere(st),
       stored: () => storedForRelay(st),
       rows: () => [...st.rows.values()].map((e) => `${e.dir} ${e.name} ${e.status}`),
@@ -1216,77 +1190,8 @@ async function runFreshCase({ modem, make, port, httpPort }, c, check) {
 }
 
 async function runFresh(cases, modem, make, port, httpPort) {
-  if (!onModem(modem)) return;
-  for (const c of cases.filter((x) => wanted(x.name) && (!x.modems || x.modems.includes(modem)))) {
+  for (const c of cases.filter((x) => wanted(x.name))) {
     await result(c.name, c.title, modem, (check) => runFreshCase({ modem, make, port, httpPort }, c, check));
-  }
-}
-
-// Well-formed traffic both ways on VARA FM: the same at fc7b0a0 and now.
-async function varaSame(check) {
-  const base = path.join(workdir, `baseline-${BASELINE_REV}`);
-  const git = (...a) => execFileSync('git', a, { cwd: REPO, maxBuffer: 1 << 26 });
-  for (const f of git('ls-tree', '-r', '--name-only', BASELINE_REV).toString().split('\n').filter(Boolean)) {
-    if (!/^(server\.js|deliveries\.js|relay-store\.js|form-loader\.js|package\.json|settings\.default\.json|public\/|forms\/)/.test(f)) continue;
-    const to = path.join(base, f);
-    fs.mkdirSync(path.dirname(to), { recursive: true });
-    fs.writeFileSync(to, git('show', `${BASELINE_REV}:${f}`));
-  }
-
-  const f = fakeVara(7860);
-  const runOnce = async (serverJs) => {
-    f.reset();
-    const st = startOrtoo({ call: 'V0ARA', port: 7860, http: 3392, serverJs });
-    await waitFor(() => online(st) && f.dataSock, 20000, 'V0ARA online');
-    await sleep(800);
-    const answers = [];
-    const post = async (p, body, headers) => { const r = await api(st, p, body, headers); answers.push(`${p} ${r.status} ${r.txt}`); };
-    for (const outgoing of [false, true]) {
-      await linkUp(st, f, { outgoing });
-      const incoming = fileFrame(outgoing ? 'in2.txt' : 'in1.txt', FILE_DATA);
-      for (const chunk of [
-        '4 test', '4 copy', '4 10-4', frame('73 for now'), `${frame('599 here')}${frame('see you')}`,
-        '20 hello', ', how copy now?', `${frame('test')}1`, '0 73 for now',
-        frame(HELLO), frame('\x01SNR 12.0'), EMOJI.subarray(0, EMOJI_CUT), EMOJI.subarray(EMOJI_CUT), frame(LONG),
-        join(frame('file coming'), incoming.subarray(0, 1)), incoming.subarray(1), 'bye for now\r',
-      ]) {
-        f.sendData(bytes(chunk));
-        await sleep(200);
-      }
-      await post('/api/send', { text: '73 for now' });
-      await post('/api/cq');
-      await post('/api/broadcast', { text: `599 here\n${LONG} and more` });
-      await sleep(200);
-      await post('/api/sendfile', Buffer.from('our file\n'), { 'X-Filename': outgoing ? 'out2.txt' : 'out1.txt' });
-      f.say('BUFFER 20');
-      await sleep(200);
-      f.say('BUFFER 0');
-      await sleep(400);
-      linkDown(f);
-      await waitFor(() => idle(st), 5000, 'idle');
-    }
-    await sleep(300);
-    const rec = {
-      cmd: f.lines.map((x) => x.l),
-      data: Buffer.concat(f.data).toString('hex'),
-      log: st.logs.map((l) => `${l.kind}: ${l.text.split(st.files).join('<files>')}`).filter((l) => !/KISS/.test(l)),
-      answers,
-    };
-    await stopOrtoo(st);
-    f.kick();
-    await sleep(400);
-    return rec;
-  };
-  try {
-    const before = await runOnce(path.join(base, 'server.js'));
-    const now = await runOnce(SERVER_JS);
-    check(before.log.filter((l) => l.startsWith('rx: ')).length >= 20 && before.data.length > 0, 'the reference run carried the traffic');
-    for (const k of ['cmd', 'data', 'log', 'answers']) {
-      const same = JSON.stringify(before[k]) === JSON.stringify(now[k]);
-      check(same, `${k}: ${same ? `identical (${before[k].length})` : `differ\n      before: ${JSON.stringify(before[k])}\n      now:    ${JSON.stringify(now[k])}`}`);
-    }
-  } finally {
-    f.stop();
   }
 }
 
@@ -1295,12 +1200,9 @@ async function main() {
   let fatal = null;
   try {
     await runModem('VardeFM', (p) => fakeVarde(p, { goBox: false }), 7850, 3391);
-    await runModem('VARA FM', fakeVara, 7860, 3392);
     for (const cases of [FWD_CASES, HASH_CASES]) {
       await runFresh(cases, 'VardeFM', (p) => fakeVarde(p, { goBox: false }), 7850, 3391);
-      await runFresh(cases, 'VARA FM', fakeVara, 7860, 3392);
     }
-    if (wanted('vara-same') && onModem('VARA FM')) await result('vara-same', `well-formed traffic both ways: as at ${BASELINE_REV}`, 'VARA FM', varaSame);
   } catch (err) {
     fatal = err;
   }

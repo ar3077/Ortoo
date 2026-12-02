@@ -1,6 +1,6 @@
-// fake-modems.js — scripted fake VARA FM and VardeFM command/data ports for the
-// tests (stop-test.js, peerstop-test.js). Moved here from stop-test.js
-// unchanged, plus (VardeFM): BUFFER 0 after DISCONNECTED when data was still
+// fake-modems.js — a scripted fake VardeFM command/data port for the tests
+// (stop-test.js, peerstop-test.js, varde-same-test.js …). Moved here from
+// stop-test.js, plus: BUFFER 0 after DISCONNECTED when data was still
 // queued (VardeFM reports 0 with no session, lib.rs:437-445), and the patterns
 // the on-air logs of 13 Nov show at the end of a link:
 //   peerDisc()    the peer's Disc decoded: SN, our DiscAck PTT ON +0.2 s, a
@@ -17,52 +17,6 @@ const net = require('net');
 const sleep = (ms) => new Promise((r) => { setTimeout(r, ms); });
 const sleepUntil = (at) => sleep(Math.max(0, at - Date.now()));
 
-
-// Fake VARA FM: no OK before VERSION; CONNECT -> calling; the test says
-// CONNECTED; ABORT / DISCONNECT -> DISCONNECTED (unless ignoreDisconnect).
-function fakeVara(port) {
-  const f = { lines: [], data: [], sock: null, dataSock: null, calling: false, linked: false, ignoreDisconnect: false, servers: [] };
-  const srv = (p, onConn) => { const s = net.createServer(onConn).listen(p, '127.0.0.1'); f.servers.push(s); };
-  f.say = (l) => { if (f.sock && !f.sock.destroyed) f.sock.write(`${l}\r`); };
-  srv(port, (sock) => {
-    if (f.sock) f.sock.destroy();
-    f.sock = sock;
-    f.calling = false;
-    f.linked = false;
-    let buf = '';
-    sock.setEncoding('latin1');
-    sock.on('error', () => {});
-    sock.on('data', (d) => {
-      buf += d;
-      let i;
-      while ((i = buf.search(/[\r\n]/)) !== -1) {
-        const l = buf.slice(0, i).trim();
-        buf = buf.slice(i + 1);
-        if (!l) continue;
-        f.lines.push({ l, at: Date.now() });
-        const w = l.split(/\s+/)[0].toUpperCase();
-        if (w === 'VERSION') { f.say('VERSION VARA FM v4.4.0'); continue; }
-        f.say('OK');
-        if (w === 'CONNECT') f.calling = true;
-        if (w === 'DISCONNECT' && f.ignoreDisconnect && f.linked) continue;
-        if ((w === 'ABORT' || w === 'DISCONNECT') && (f.calling || f.linked)) { f.calling = false; f.linked = false; f.say('DISCONNECTED'); }
-      }
-    });
-  });
-  srv(port + 1, (sock) => {
-    if (f.dataSock) f.dataSock.destroy();
-    f.dataSock = sock;
-    sock.on('error', () => {});
-    sock.on('data', (d) => f.data.push(Buffer.from(d)));
-  });
-  f.sendData = (buf) => { if (f.dataSock && !f.dataSock.destroyed) f.dataSock.write(buf); };
-  f.count = (re, since = 0) => f.lines.filter((x) => x.at >= since && re.test(x.l)).length;
-  f.find = (re, since = 0) => f.lines.find((x) => x.at >= since && re.test(x.l)) || null;
-  f.kick = () => { if (f.sock) f.sock.destroy(); if (f.dataSock) f.dataSock.destroy(); };
-  f.reset = () => { f.lines = []; f.data = []; f.ignoreDisconnect = false; };
-  f.stop = () => { f.kick(); f.servers.forEach((s) => s.close()); };
-  return f;
-}
 
 // Scripted fake VardeFM: plays a session's bursts with the on-air timing and
 // says whether an ABORT's Disc would reach the peer. VardeFM sends the ABORT's
@@ -266,4 +220,4 @@ function fakeVarde(port, { goBox }) {
   return f;
 }
 
-module.exports = { fakeVara, fakeVarde, sleep, sleepUntil, TURN_MS, PEER_TURN_MS, PEER_DATA_MS, PEER_ACK_MS, OUR_ACK_MS, OUR_DATA_MS };
+module.exports = { fakeVarde, sleep, sleepUntil, TURN_MS, PEER_TURN_MS, PEER_DATA_MS, PEER_ACK_MS, OUR_ACK_MS, OUR_DATA_MS };

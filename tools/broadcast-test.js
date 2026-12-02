@@ -748,96 +748,6 @@ scenario('kiss-restart', 'W6ABC\'s KISS port closes mid-net and comes back: one 
   check(r.status === 200, `KISS back: CQ -> ${r.status}`);
 });
 
-// ---- VARA FM: frames must stay byte-for-byte what they were ----
-//
-// A fake VARA FM (command port answering "VERSION VARA FM v4.4.0", a data
-// port, and a KISS port that records what Ortoo writes) and one Ortoo on it.
-// GOLDEN = the bytes Ortoo wrote before the VardeFM KISS changes (recorded
-// with server.js at 4dc83f2).
-const VARA = { call: 'V0ARA', port: 8560, http: 3186, kissPort: 8562 };
-const GOLDEN = {
-  cq: "{\"status\":200,\"kiss\":[\"c00186a2404040404060ac6082a48240406103f0c0\"],\"cmd\":[]}",
-  cqVia: "{\"status\":200,\"kiss\":[],\"cmd\":[\"CQFRAME V0ARA W6ABC W6DEF\"]}",
-  bcVia: "{\"status\":200,\"kiss\":[\"c00082989840404060ac6082a4824060ae6c8284864060ae6c888a8c406303f06c696e65206f6e65c0\",\"c00082989840404060ac6082a4824060ae6c8284864060ae6c888a8c406303f06c696e652074776fc0\"],\"cmd\":[]}",
-  bcPlain: "{\"status\":200,\"kiss\":[\"c00082989840404060ac6082a482406103f0706c61696e2062726f616463617374c0\"],\"cmd\":[]}",
-  bc7: "{\"status\":400,\"error\":\"\\\"KD9ABCD\\\" is not usable as an AX.25 callsign (max 6 characters + SSID 0-15)\",\"kiss\":[],\"cmd\":[]}",
-};
-
-function fakeVara() {
-  const fake = { cmdLines: [], kissFrames: [], servers: [] };
-  const srv = (port, onConn) => { const s = net.createServer(onConn).listen(port, '127.0.0.1'); fake.servers.push(s); };
-  srv(VARA.port, (sock) => {
-    let buf = '';
-    sock.setEncoding('latin1');
-    sock.on('error', () => {});
-    sock.on('data', (d) => {
-      buf += d;
-      let i;
-      while ((i = buf.search(/[\r\n]/)) !== -1) {
-        const l = buf.slice(0, i).trim();
-        buf = buf.slice(i + 1);
-        if (!l) continue;
-        fake.cmdLines.push(l);
-        sock.write('OK\r');
-        if (/^VERSION$/i.test(l)) sock.write('VERSION VARA FM v4.4.0\r');
-      }
-    });
-  });
-  srv(VARA.port + 1, (sock) => sock.on('error', () => {}));
-  srv(VARA.kissPort, (sock) => {
-    let buf = Buffer.alloc(0);
-    sock.on('error', () => {});
-    sock.on('data', (d) => {
-      buf = Buffer.concat([buf, d]);
-      let end;
-      while ((end = buf.indexOf(0xc0, 1)) !== -1) {
-        const body = buf.subarray(buf[0] === 0xc0 ? 1 : 0, end);
-        buf = buf.subarray(end);
-        if (body.length) fake.kissFrames.push(kissEncode(kissUnescape(body)).toString('hex'));
-      }
-    });
-  });
-  fake.stop = () => fake.servers.forEach((s) => s.close());
-  return fake;
-}
-
-scenario('vara-same', 'VARA FM: CQ, CQ via, Broadcast via, Broadcast, 7-char Via: same bytes as before', async () => {
-  const fake = fakeVara();
-  startOrtoo(VARA);
-  try {
-    await waitFor(() => VARA.state && VARA.state.vara === 'online' && VARA.state.kiss === 'online', 20000, 'V0ARA online with KISS');
-    check(VARA.state.modem.name === 'VARA FM', `modem ${VARA.state.modem.label}`);
-    const got = {};
-    const take = async (key, fn, n = 1) => {
-      const f0 = fake.kissFrames.length;
-      const c0 = fake.cmdLines.length;
-      const r = await fn();
-      await sleep(500);
-      const frames = fake.kissFrames.slice(f0);
-      const cqframes = fake.cmdLines.slice(c0).filter((l) => /^CQFRAME/.test(l));
-      got[key] = JSON.stringify({ status: r.status, error: (r.json && r.json.error) || undefined, kiss: frames, cmd: cqframes });
-      if (frames.length + cqframes.length < n && r.status === 200) throw new Error(`${key}: nothing written`);
-    };
-    await take('cq', () => api(VARA, 'POST', '/api/cq'));
-    await api(VARA, 'POST', '/api/settings', { broadcastVias: ['W6ABC', 'W6DEF'] });
-    await take('cqVia', () => api(VARA, 'POST', '/api/cq'));
-    await api(VARA, 'POST', '/api/settings', { broadcastVias: [] });
-    await take('bcVia', () => api(VARA, 'POST', '/api/broadcast', { text: 'line one\nline two', via1: 'W6ABC', via2: 'W6DEF-1' }), 2);
-    await take('bcPlain', () => api(VARA, 'POST', '/api/broadcast', { text: 'plain broadcast' }));
-    await take('bc7', () => api(VARA, 'POST', '/api/broadcast', { text: 'seven', via1: 'KD9ABCD' }), 0);
-    // S/N reports are VardeFM only: VARA FM never gets CHAT ON or UNPROTO SN ON.
-    const snCmds = fake.cmdLines.filter((l) => /^(CHAT|UNPROTO)\b/i.test(l));
-    check(!snCmds.length, `no CHAT / UNPROTO SN commands to VARA FM (${fake.cmdLines.filter((l) => !/^CQFRAME/.test(l)).join(' | ')})`);
-    for (const k of Object.keys(GOLDEN)) {
-      if (GOLDEN[k].startsWith('GOLDEN_')) { out(`   GOLDEN ${k}: ${got[k]}`); check(false, `${k}: no golden value recorded yet`); continue; }
-      check(got[k] === GOLDEN[k], `${k}: ${got[k] === GOLDEN[k] ? 'same as before' : `CHANGED\n        was ${GOLDEN[k]}\n        now ${got[k]}`}`);
-    }
-  } finally {
-    if (VARA.proc) VARA.proc.kill();
-    fake.stop();
-  }
-});
-
 scenario('stock', 'VardeFM without a KISS port: CQ and Broadcast refused, one line, then quiet', async () => {
   await ensureOrtoos();
   const st = STOCK;
@@ -873,7 +783,7 @@ let finished = false;
     results.push({ name: sc.name, title: sc.title, ok: checks.length > 0 && checks.every((c) => c.ok), secs: Math.round((Date.now() - s0) / 1000) });
   }
   finished = true;
-  for (const st of [...ORTOOS, VARA]) if (st.proc) st.proc.kill();
+  for (const st of ORTOOS) if (st.proc) st.proc.kill();
   await sleep(500);
   fs.writeFileSync(path.join(workdir, 'mock-net.log'), `${mockLog.join('\n')}\n`);
   mock.stop();

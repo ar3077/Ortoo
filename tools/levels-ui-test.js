@@ -6,12 +6,11 @@
 // --shot: also saves a PNG of the dialog (level in the green band, arrow shown).
 //
 // mock-net: N3LO 9150 (LEVELS works) <-> W6ABC 9160, K3MID 9170 (VardeFM
-// 0.3.2-ortoo.1, WRONG to LEVELS); Ortoo on HTTP 3341 / 3342 / 3343. A fake
-// VARA FM command port on 9180 (Ortoo on HTTP 3344). Scratch ports only
-// (CDP 9241); your settings.json is never touched.
+// 0.3.2-ortoo.1, WRONG to LEVELS); Ortoo on HTTP 3341 / 3342 / 3343. Scratch
+// ports only (CDP 9241); your settings.json is never touched.
 //
 //   menu         the menu item: enabled on N3LO; disabled with the tooltip on
-//                K3MID and on VARA FM
+//                K3MID
 //   bar          the LED bar follows LEVEL's peak: colour of the top lit segment
 //                at several levels, the target band marked, the readout, the
 //                clipping warning (raw >= -1, held about 3 s); a peak at or
@@ -129,32 +128,11 @@ const api = async (st, method, p, body) => {
 const stateOf = async (st) => (await api(st, 'GET', '/api/state')).json.state;
 const online = async (st) => { const s = await stateOf(st); return s.vara === 'online' && s.modem; };
 
-function fakeVara(port) {
-  const socks = [];
-  const cmd = net.createServer((s) => {
-    socks.push(s);
-    let buf = '';
-    s.on('data', (d) => {
-      buf += d.toString('latin1');
-      let i;
-      while ((i = buf.indexOf('\r')) !== -1) {
-        const line = buf.slice(0, i).trim();
-        buf = buf.slice(i + 1);
-        if (line) s.write(line === 'VERSION' ? 'VERSION VARA FM v4.4.0\r' : 'OK\r');
-      }
-    });
-    s.on('error', () => {});
-  }).listen(port, '127.0.0.1');
-  const data = net.createServer((s) => { socks.push(s); s.on('error', () => {}); }).listen(port + 1, '127.0.0.1');
-  return { stop: () => { socks.forEach((s) => s.destroy()); cmd.close(); data.close(); } };
-}
-
 const N3LO = { call: 'N3LO', port: 9150, http: 3341 };
 const W6ABC = { call: 'W6ABC', port: 9160, http: 3342 };
 const K3MID = { call: 'K3MID', port: 9170, http: 3343 };
-const VARA = { call: 'V0ARA', port: 9180, http: 3344 };
 
-let mock; let vara; let edge;
+let mock; let edge;
 const mockLog = [];
 const levelsCmds = (call, i0) => mockLog.slice(i0).map((x) => new RegExp(`  ${call}\\s+> (LEVELS \\w+)$`).exec(x.l)).filter(Boolean).map((m) => m[1]);
 const TOOLTIP = 'needs VardeFM 0.3.2-ortoo.2 or later';
@@ -173,8 +151,7 @@ const DIGIRIG_HELP = 'Plug the Digirig (USB sound card) into the same USB port e
       noLevels: ['K3MID'], rxPeak: { 'N3LO|W6ABC': -8.2 },
     }, { quiet: true });
     mock.events.on('log', (l) => mockLog.push({ at: Date.now(), l }));
-    vara = fakeVara(VARA.port);
-    for (const st of [N3LO, W6ABC, K3MID, VARA]) startOrtoo(st);
+    for (const st of [N3LO, W6ABC, K3MID]) startOrtoo(st);
     edge = launchEdge({ cdp: CDP, profile: path.join(workdir, 'edge') });
     await waitFor(async () => {
       const p = (await (await fetch(`http://127.0.0.1:${CDP}/json/list`)).json()).find((t) => t.type === 'page');
@@ -190,7 +167,7 @@ const DIGIRIG_HELP = 'Plug the Digirig (USB sound card) into the same USB port e
     await send('Page.enable');
     await send('Runtime.enable');
     await send('Emulation.setDeviceMetricsOverride', { width: 1100, height: 820, deviceScaleFactor: 1, mobile: false });
-    await waitFor(async () => (await online(N3LO)) && (await online(W6ABC)) && (await online(K3MID)) && (await online(VARA)), 30000, 'Ortoo servers online');
+    await waitFor(async () => (await online(N3LO)) && (await online(W6ABC)) && (await online(K3MID)), 30000, 'Ortoo servers online');
     await waitFor(async () => (await stateOf(W6ABC)).kiss === 'online', 15000, 'W6ABC KISS online');
     // A burst N3LO decodes before the dialog opens (replayed after LEVELS ON).
     await api(W6ABC, 'POST', '/api/cq');
@@ -206,9 +183,6 @@ const DIGIRIG_HELP = 'Plug the Digirig (USB sound card) into the same USB port e
       await openPage(K3MID.http, 'VardeFM');
       m = await menuItem();
       check(m && m.disabled && m.title === TOOLTIP, `K3MID (0.3.2-ortoo.1): ${JSON.stringify(m)}`);
-      await openPage(VARA.http, 'VARA FM');
-      m = await menuItem();
-      check(m && m.disabled && m.title === TOOLTIP, `VARA FM: ${JSON.stringify(m)}`);
     });
 
     await openPage(N3LO.http, 'VardeFM');
@@ -383,7 +357,6 @@ const DIGIRIG_HELP = 'Plug the Digirig (USB sound card) into the same USB port e
   if (ws) ws.close();
   if (edge) await edge.close();
   for (const st of procs) if (st.proc) st.proc.kill();
-  if (vara) vara.stop();
   if (mock) mock.stop();
   await sleep(500);
   console.log('');

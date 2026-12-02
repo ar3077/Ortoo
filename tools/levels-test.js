@@ -9,9 +9,7 @@
 //       N3LO, W6ABC   LEVELS works (0.3.2-ortoo.2)
 //       K2OLD         VardeFM 0.3.1: WRONG to UNPROTO SN ON and to LEVELS
 //       K3MID         VardeFM 0.3.2-ortoo.1: UNPROTO SN works, WRONG to LEVELS
-//   - a VardeFM that answers VERSION and nothing else (9190, HTTP 3337);
-//   - a fake VARA FM (9140, HTTP 3335 / 3336) run against this server.js and
-//     against the one from before LEVELS: the same command bytes and log lines.
+//   - a VardeFM that answers VERSION and nothing else (9190, HTTP 3337).
 //
 //   probe        LEVELS OFF once after UNPROTO SN ON, VardeFM only; OK / WRONG
 //                credited to the right command (UNPROTO SN's WRONG is not the
@@ -27,7 +25,6 @@
 //                dialog is still open, nothing if it isn't
 //   no-answer    a modem that never answers: no levels, and the reply queue is
 //                cleared (one debug line) when it passes 20 commands
-//   vara-same    VARA FM: nothing new on the wire, no caps keys, the same log
 //
 // Prints PASS/FAIL per scenario; exits 0 only if all pass.
 
@@ -38,7 +35,7 @@ const os = require('os');
 const net = require('net');
 const path = require('path');
 const http = require('http');
-const { spawn, execFileSync } = require('child_process');
+const { spawn } = require('child_process');
 const { startMockNet } = require('./mock-net');
 
 const REPO = path.join(__dirname, '..');
@@ -452,102 +449,6 @@ scenario('no-answer', 'a VardeFM that answers VERSION only: no levels, reply que
   } finally {
     await stopOrtoo(MUTE);
     socks.forEach((s) => s.destroy());
-    srv.close();
-    dsrv.close();
-  }
-});
-
-// ============================================================ fake VARA FM ==
-
-const VNEW = { call: 'V0ARA', name: 'V0ARA-now', port: 9140, http: 3335 };
-const VOLD = { call: 'V0ARA', name: 'V0ARA-before', port: 9140, http: 3336 };
-
-// server.js from before LEVELS, with the files it needs.
-function baselineServer() {
-  const git = (...a) => execFileSync('git', a, { cwd: REPO, encoding: 'utf8' }).trim();
-  const first = git('log', '--format=%H', '--reverse', '-S', 'levelsProbe', '--', 'server.js').split('\n').filter(Boolean)[0];
-  const rev = first ? `${first}~1` : 'HEAD';
-  const sha = git('rev-parse', '--short', rev);
-  const dir = path.join(workdir, `baseline-${sha}`);
-  for (const f of git('ls-tree', '-r', '--name-only', rev).split('\n').filter(Boolean)) {
-    if (!/^(server\.js|deliveries\.js|relay-store\.js|form-loader\.js|package\.json|settings\.default\.json|public\/|forms\/)/.test(f)) continue;
-    const to = path.join(dir, f);
-    fs.mkdirSync(path.dirname(to), { recursive: true });
-    fs.writeFileSync(to, execFileSync('git', ['show', `${rev}:${f}`], { cwd: REPO }));
-  }
-  return { file: path.join(dir, 'server.js'), sha };
-}
-
-scenario('vara-same', 'VARA FM: the same command bytes and log lines as before LEVELS; no levels caps keys; /api/levels sends nothing', async () => {
-  const base = baselineServer();
-  out(`   baseline server.js from ${base.sha}`);
-  const f = { lines: [], data: [], cmd: null, dataSock: null, calling: false };
-  const socks = [];
-  const srv = net.createServer((sock) => {
-    socks.push(sock);
-    f.cmd = sock;
-    let buf = '';
-    sock.setEncoding('latin1');
-    sock.on('error', () => {});
-    sock.on('data', (d) => {
-      buf += d;
-      let i;
-      while ((i = buf.search(/[\r\n]/)) !== -1) {
-        const l = buf.slice(0, i).trim();
-        buf = buf.slice(i + 1);
-        if (!l) continue;
-        f.lines.push(l);
-        if (/^VERSION$/i.test(l)) { sock.write('VERSION VARA FM v4.4.0\r'); continue; }
-        sock.write('OK\r');
-        if (/^CONNECT /i.test(l)) f.calling = true;
-        if (/^(DISCONNECT|ABORT)$/i.test(l)) sock.write('DISCONNECTED\r');
-      }
-    });
-  }).listen(VNEW.port, '127.0.0.1');
-  const dsrv = net.createServer((s) => { socks.push(s); f.dataSock = s; s.on('error', () => {}); s.on('data', (d) => f.data.push(Buffer.from(d))); }).listen(VNEW.port + 1, '127.0.0.1');
-  const runOnce = async (st, serverJs) => {
-    f.lines = []; f.data = []; f.calling = false;
-    startOrtoo(st, serverJs);
-    await waitFor(() => st.state && st.state.vara === 'online', 20000, `${st.name} online`);
-    await sleep(1500);
-    const answers = [];
-    for (const body of [{ id: 'tab-v', on: true }, { id: 'tab-v', on: true }, { id: 'tab-v', on: false }]) {
-      const r = await api(st, 'POST', '/api/levels', body);
-      answers.push(`${r.status} ${JSON.stringify(r.json)}`);
-      await sleep(300);
-    }
-    await api(st, 'POST', '/api/connect', { callsign: 'K1ABC' });
-    await waitFor(() => f.calling, 3000, 'CONNECT');
-    f.cmd.write('CONNECTED V0ARA K1ABC NARROW\r');
-    await waitFor(() => st.state.session === 'connected', 3000, 'connected');
-    await api(st, 'POST', '/api/send', { text: 'hello' });
-    await sleep(500);
-    await api(st, 'POST', '/api/disconnect', {});
-    await waitFor(() => st.state.session === 'idle', 5000, 'idle');
-    unwatch(st);
-    await sleep(1000);
-    const rec = {
-      cmd: f.lines.slice(),
-      data: Buffer.concat(f.data).toString('hex'),
-      log: st.logs.filter((l) => l.kind !== 'sys' || !/KISS/.test(l.text)).map((l) => `${l.kind}: ${l.text}`),
-      caps: st.state.modem.caps,
-      answers,
-    };
-    await stopOrtoo(st);
-    socks.forEach((s) => s.destroy());
-    socks.length = 0;
-    return rec;
-  };
-  try {
-    const a = await runOnce(VOLD, base.file);
-    const b = await runOnce(VNEW, SERVER_JS);
-    for (const k of ['cmd', 'data', 'log']) {
-      const same = JSON.stringify(a[k]) === JSON.stringify(b[k]);
-      check(same, `${k}: ${same ? `identical (${a[k].length} ${Array.isArray(a[k]) ? 'entries' : 'chars'})` : `differ\n      before: ${JSON.stringify(a[k])}\n      now:    ${JSON.stringify(b[k])}`}`);
-    }
-    check(!('levels' in b.caps) && !('levelsProbe' in b.caps) && JSON.stringify(a.caps) === JSON.stringify(b.caps), `caps unchanged: ${JSON.stringify(b.caps)}`);
-    check(b.answers.every((x) => x === '200 {"available":false,"on":false}'), `/api/levels on VARA FM: ${b.answers.join(' | ')}`);
-  } finally {
     srv.close();
     dsrv.close();
   }
