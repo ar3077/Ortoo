@@ -315,6 +315,7 @@ function startMockNet(config = DEFAULT_CONFIG, { quiet = false } = {}) {
           const n = Math.min(left, head.length);
           if (p.to.data && !p.to.data.destroyed) p.to.data.write(head.subarray(0, n));
           p.to.rxAt = Date.now();
+          p.to.rxSinceTick = true; // the next SN tick reports data (snTimer)
           if (n === head.length) p.queue.shift(); else p.queue[0] = head.subarray(n);
           p.queued -= n;
           left -= n;
@@ -340,7 +341,7 @@ function startMockNet(config = DEFAULT_CONFIG, { quiet = false } = {}) {
     for (const st of stations.values()) {
       if (!st.link || st.link.silent) continue; // setHear keepLink: nothing heard
       const hop = lastHop(st, st.link);
-      const data = st.rxAt > (st.snTickAt || 0) && now - st.rxAt < 2000; st.snTickAt = now; // since this station's last tick (one running late: not lost)
+      const data = !!st.rxSinceTick && now - st.rxAt < 2000; st.rxSinceTick = false; // delivered since this station's last tick (a flag, not times: a tick in the same ms as the data, or one running late, lost it)
       if (data || snTicks % 3 === 0) rxBurst(st, hop); // a data burst, or an idle link's poll
       if (!st.chat) continue;
       const db = snrOf(st, hop); // routed: the last hop, as VardeFM reports it
