@@ -1260,6 +1260,17 @@ scenario('non-ortoo', 'a non-Ortoo peer: one hello when we call it, nothing more
   }
 });
 
+// Test-only (SNR_TEST_LEAVE_LINK=1, run with --only leave-link,ends): a scenario that
+// ends with N3LO still linked, as a failing scenario can. The next one must not
+// fail for it (ensureMock brings every mock-net station back to idle first).
+if (process.env.SNR_TEST_LEAVE_LINK === '1') {
+  scenario('leave-link', 'test-only: leaves N3LO linked with W6ABC, as a scenario that fails half-way can', async () => {
+    await ensureMock();
+    await connect(N3LO, W6ABC);
+    check(N3LO.state.session === 'connected', 'N3LO left linked with W6ABC');
+  });
+}
+
 const lineAfter = (logs, re) => { const i = logs.findIndex((l) => re.test(l.text)); return i === -1 ? null : logs[i + 1] || null; };
 
 scenario('ends', 'the S/N line on every session end: Stop (abort), link lost, and DISCONNECTED on the other side', async () => {
