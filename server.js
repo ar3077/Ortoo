@@ -729,7 +729,9 @@ function connectVara() {
     failed = true;
     const err = errOrHadError instanceof Error ? errOrHadError : null;
     const wasOnline = state.vara === 'online';
-    debug(`${which} socket ${err ? `error: ${err.code || ''} ${err.message}` : 'closed by VARA'} (link was ${state.vara})`);
+    // "online" is the modem's TCP connection, not a radio link: say which, and the radio session.
+    debug(`${which} socket ${err ? `error: ${err.code || ''} ${err.message}` : 'closed by the modem'} (${modemName()}; modem connection was ${state.vara}; `
+      + `radio session ${state.session}${state.peer ? ` with ${state.peer}` : ''})`);
     teardownVara();
     setState({ vara: 'offline', session: 'idle', peer: null, ptt: false, busy: false });
     if (wasOnline) lastReportedProblem = ''; // a fresh drop is always worth showing
@@ -3322,12 +3324,15 @@ function linkEndClassify() {
     + `${e.stop ? '; Stop pressed' : ''}${e.ours ? '; ABORT/DISCONNECT sent' : ''}`);
 }
 
+// The Stop phases as the debug log names them: by what the wait was for ('busy' is
+// "ABORT once the channel is clear", which ends with "ABORT (channel clear)").
+const STOP_PHASE_LABEL = { wait: 'wait-for-file', disconnect: 'disconnect', sn: 'abort-at-SN', ptt: 'abort-after-PTT', busy: 'abort-when-clear' };
 // Ends a Stop wait and its timer: DISCONNECTED, ABORT sent (abortCall), or
 // the modem connection closed (teardownVara).
 function clearStop(why) {
   if (!stopping) return;
   clearTimeout(stopping.timer);
-  debug(`Stop: wait for ${stopping.peer} ended (${why}) after ${Date.now() - stopping.startedAt} ms, phase ${stopping.phase}`);
+  debug(`Stop: wait for ${stopping.peer} ended (${why}) after ${Date.now() - stopping.startedAt} ms, phase ${STOP_PHASE_LABEL[stopping.phase] || stopping.phase}`);
   stopping = null;
 }
 
@@ -5058,7 +5063,7 @@ function connectKiss() {
     clearTimeout(timer);
     if (kissSock !== sock) return;
     kissSock = null;
-    const why = err ? `${err.code || ''} ${err.message}`.trim() : 'closed by VARA';
+    const why = err ? `${err.code || ''} ${err.message}`.trim() : 'closed by the modem';
     debug(`KISS: ${host}:${port} ${why}`);
     setState({ kiss: 'offline' });
     if (kissProbe()) {
