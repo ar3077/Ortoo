@@ -43,7 +43,8 @@
 //                     "<file> (relay for K1ORG): stopped; next try at …. Cancel it
 //                     in Deliveries to drop it.", no notice back
 //   max-age           a parked (Stopped by) file still goes undeliverable after
-//                     QUEUE_MAX_AGE_MS (ORTOO_TIME_SCALE 0.0005: 10.8 s)
+//                     QUEUE_MAX_AGE_MS (ORTOO_TIME_SCALE 0.0005: 10.8 s), the
+//                     reason "(1 call, sent once, none counted; stopped by K1PER)"
 //   max-age-cancelled a parked Cancelled file (our Stop) at QUEUE_MAX_AGE_MS: only
 //                     taken out of the queue; the row stays "✗ Cancelled" (no Retry
 //                     now), no undeliverable line, nothing over the air
@@ -595,6 +596,8 @@ async function run() {
     await waitFor(() => (rowOf(st, name) || {}).status === 'undeliverable', Math.max(1000, q0 + 16000 - Date.now()), 'undeliverable').catch(() => null);
     const row = rowOf(st, name);
     check(row && row.status === 'undeliverable' && /not delivered within 6 h/.test(row.reason || ''), `${((Date.now() - q0) / 1000).toFixed(1)} s after queueing: ${fmtRow(st, row)}, reason ${row && JSON.stringify(row.reason)}`);
+    // It was called and sent once: not "(0 attempts)" (12-02).
+    check(row && /\(1 call, sent once, none counted; stopped by K1PER\)$/.test(row.reason || ''), `what it went through: ${row && JSON.stringify(row.reason)}`);
     check(!f.connects.some((c) => c.at >= s0), `no call meanwhile: ${f.connects.filter((c) => c.at >= s0).length}`);
   });
 

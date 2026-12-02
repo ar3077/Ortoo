@@ -3,7 +3,8 @@
 // Stop while calling, busy attempts not counted, the 6 h cap, "next try at
 // HH:MM (in N min)", Deliveries → Cancel / Retry now (a Retry-now call with
 // no answer is not counted and keeps the schedule), and the Deliveries header
-// (Cancelled is not counted under ✗), and a row made at startup for a queued
+// (Cancelled is not counted under ✗), what the 6 h cap says an item went through
+// ("never called", "1 call, none counted"), and a row made at startup for a queued
 // item keeps the item's own time (row-time); a queued call the modem holds
 // after our ABORT of a live link, then unanswered, counts (abort-hold-noanswer).
 //
@@ -610,9 +611,25 @@ async function run() {
     await waitFor(() => ['undeliverable', 'delivered'].includes((rowOf(CAP, name) || {}).status), 25000, 'undeliverable');
     const secs = (Date.now() - s0) / 1000;
     const row = rowOf(CAP, name);
-    check(row.status === 'undeliverable' && /not delivered within 6 h of being queued \(0 attempts\)/.test(row.text), `row: "${row.text}"`);
+    check(row.status === 'undeliverable' && /not delivered within 6 h of being queued \(never called\)/.test(row.text), `row: "${row.text}"`);
     check(secs >= 10 && secs <= 14, `after ${secs.toFixed(1)} s (6 h x 1/2000 = 10.8 s)`);
     check(!airCalls.slice(a0).some((c) => c.from === 'N0CAP'), 'never called (channel busy throughout)');
+    check(!(await queueItem(CAP, name)), 'gone from the queue');
+    await busyLink(false);
+  });
+
+  // An item whose one call wasn't counted (channel busy) reaches the 6 h cap: the
+  // reason says it was called, not "(0 attempts)" (12-02).
+  await scenario('cap-6h-tries', 'queued 6 h, its one call not counted (BUSY during it), the channel busy since: "(1 call, none counted; last: …)", not "(0 attempts)"', async () => {
+    const s0 = Date.now();
+    const a0 = airCalls.length;
+    const name = await sendFile(CAP, 'cap2', 'W6DEF');
+    await waitFor(() => airCalls.slice(a0).some((c) => c.from === 'N0CAP'), 5000, 'N0CAP calls W6DEF');
+    await busyLink(true);
+    await waitFor(() => ['undeliverable', 'delivered'].includes((rowOf(CAP, name) || {}).status), 60000, 'undeliverable');
+    const row = rowOf(CAP, name);
+    check(logsSince(CAP, s0, /not counted: channel was busy/).length === 1, `the call not counted: ${fmtLines(logsSince(CAP, s0))}`);
+    check(row.status === 'undeliverable' && /not delivered within 6 h of being queued \(1 call, none counted; last: (No answer from|Channel busy, call to) W6DEF/.test(row.text), `row: "${row.text}"`);
     check(!(await queueItem(CAP, name)), 'gone from the queue');
     await busyLink(false);
   });
