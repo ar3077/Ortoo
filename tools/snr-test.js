@@ -11,7 +11,9 @@
 //     identical CQ, digipeated frames, readings that match nothing); our
 //     call's hello and first report at its first SN line, the hello alone
 //     after HELLO_SN_WAIT_MS with no SN line, a routed call's VIA at
-//     CONNECTED (hello-sn-wait); a modem that sends no SN lines: no wait at
+//     CONNECTED (hello-sn-wait); an SN line below -3 dB (a burst that did
+//     not decode) not a reading, its hello still at it (sn-undecoded); a
+//     modem that sends no SN lines: no wait at
 //     all (no-sn-modem); as the called station, our hello + report and each
 //     reply written at once, in the modem's reply slot: the freshness skip,
 //     BUFFER and SN-line holds and their 30 ms wait for the data port, held
@@ -509,6 +511,54 @@ scenario('hello-sn-wait', 'our call to a remembered Ortoo peer: hello and first 
 // A VardeFM that sends no SN lines (stock builds): no SN line seen on this modem
 // connection, so nothing waits for one: our call's hello at CONNECTED, an
 // incoming call's hello at once when the caller's \x01 is in.
+// The fork prints "SN x" for every burst whose header decoded, its payload or
+// not (12-02 d2: Go Box "SN -10.8", nothing else). Below -3 dB no payload decodes
+// (the lowest rate needs -2 dB): not a reading. The line still marks the burst:
+// a held write goes at it as before.
+scenario('sn-undecoded', 'an SN line below -3 dB (a burst that did not decode, fake VardeFM): not an RX reading (not in history, RX, reports or the S/N line); a held hello still goes at it', async () => {
+  const fake = fakeVardeFM();
+  FAKE.extra = { ortooPeers: ['W1XYZ'] };
+  startOrtoo(FAKE);
+  try {
+    await waitFor(() => FAKE.state && FAKE.state.vara === 'online' && fake.dataSock, 20000, 'N0CRC online');
+    await sleep(300);
+    const dl0 = debugLog(FAKE).length;
+    const l0 = FAKE.logs.length;
+    fake.data.length = 0;
+    const r = await api(FAKE, 'POST', '/api/connect', { callsign: 'W1XYZ' });
+    if (r.status !== 200) throw new Error(`connect: ${r.status}`);
+    await waitFor(() => fake.cmdLines.some((l) => /^CONNECT N0CRC W1XYZ/.test(l)), 3000, 'CONNECT');
+    fake.line('CONNECTED N0CRC W1XYZ NARROW');
+    await sleep(40);
+    // 1) The first SN line is an undecoded burst's: our hello goes at it, with no report of -10.8.
+    const snAt = Date.now();
+    fake.line('SN -10.8');
+    await sleep(1500);
+    const w = fake.data.filter((x) => x.text.includes('\x01'));
+    check(w.length >= 1 && w[0].text.startsWith(HELLO_BYTES) && w[0].at - snAt < AT_ONCE_MS + 100,
+      `the hello at that SN line (${w.map((x) => `+${x.at - snAt} ms ${JSON.stringify(x.text)}`).join(', ') || 'none'})`);
+    check(!fake.data.some((x) => /\x01SNR -10\.8/.test(x.text)), `no report of -10.8 (${JSON.stringify(fake.data.map((x) => x.text))})`);
+    check(/S\/N: SN -10\.8 below -3 dB/.test(debugLog(FAKE).slice(dl0)), 'debug: "S/N: SN -10.8 below -3 dB …"');
+    // 2) A real reading, then over 10 s on only an undecoded burst: RX is not -10.8.
+    fake.line('SN 19.0');
+    await sleep(11000);
+    fake.line('SN -10.8');
+    await sleep(1200);
+    const hist = (await api(FAKE, 'GET', '/api/snr')).json.session;
+    check(hist && hist.rx.length && !hist.rx.some((x) => x.db === -10.8), `/api/snr history: ${hist && hist.rx.map((x) => x.db).join(' ')}`);
+    check(FAKE.state.snr && FAKE.state.snr.rx !== -10.8, `RX now: ${JSON.stringify(FAKE.state.snr)}`);
+    fake.line('DISCONNECTED');
+    await waitFor(() => FAKE.state.session === 'idle', 5000, 'idle');
+    await sleep(500);
+    const line = FAKE.logs.slice(l0).find((l) => /^S\/N with W1XYZ/.test(l.text));
+    check(line && /RX \(I heard them\) min 19\.0 /.test(line.text) && !/-10\.8/.test(line.text), `the S/N line: ${line ? line.text : '(none)'}`);
+  } finally {
+    FAKE.extra = undefined;
+    stopOrtoo(FAKE);
+    fake.stop();
+  }
+});
+
 scenario('no-sn-modem', 'a VardeFM that sends no SN lines (fake, WRONG to UNPROTO SN ON as stock): our hello at CONNECTED, and at once to a caller\'s hello; no 500 ms wait', async () => {
   const fake = fakeVardeFM({ wrong: /^UNPROTO SN ON$/ });
   FAKE.extra = { ortooPeers: ['W1XYZ'] };
