@@ -4,3 +4,5 @@
 /bundle export-ignore
 /bundle/** -text export-ignore
 /.gitattributes export-ignore
+# tools/runall.sh: bash needs LF line ends (a CR breaks every line)
+/tools/runall.sh text eol=lf

@@ -69,7 +69,7 @@ scenario('runall-sum', 'tools/runall.sh <tag> --sum: one line per tools/*-test.j
   check(text === sum, 'prints the summary it wrote');
   check(/^snr rc=0 secs=42 \| 3 passed, 0 failed \(of 3\) - ALL PASS$/m.test(sum), `snr line, rc and secs kept from the earlier summary: ${(/^snr .*$/m.exec(sum) || ['none'])[0]}`);
   check(/^relay \| no output file$/m.test(sum), 'a suite with no output file says so (run from another folder: tools found from the script)');
-  check(!/^suite-total[ |]/m.test(sum) && !/^runall[ |]/m.test(sum), 'suite-total.js and runall.sh are not taken for suites');
+  check(/^suite-total \| no output file$/m.test(sum) && !/^runall[ |]/m.test(sum), 'only tools/*-test.js are suites (suite-total-test.js is "suite-total"; runall.sh none)');
 });
 
 console.log('');
