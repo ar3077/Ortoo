@@ -859,7 +859,7 @@ let mock = null;
 const mockLog = [];
 const dataLog = []; // every data-port write a station made: { at, from, to, text (latin1), n }
 async function ensureMock() {
-  if (mock) return;
+  if (mock) { await ensureIdle(); return; }
   mock = startMockNet({
     control: 0, rate: 4000, airScale: 0.25,
     stations: { N3LO: 8600, W6ABC: 8610, W6DEF: 8620, K1NON: 8630, K2OLD: 8640 },
@@ -870,6 +870,17 @@ async function ensureMock() {
   mock.events.on('data', (d) => dataLog.push({ at: Date.now(), from: d.from, to: d.to, text: d.chunk.toString('latin1'), n: d.chunk.length }));
   for (const st of MOCK_ORTOOS) startOrtoo(st);
   await waitFor(() => MOCK_ORTOOS.every((s) => s.state && s.state.vara === 'online' && s.state.kiss === 'online'), 30000, 'Ortoo servers online with KISS');
+  await sleep(1000);
+}
+// Every mock-net station idle before a scenario starts: one that a scenario before
+// left linked (it failed half-way) is aborted, with a line saying so, so the
+// leak shows but doesn't fail the next scenario too.
+async function ensureIdle() {
+  const linked = MOCK_ORTOOS.filter((s) => s.state && s.state.session !== 'idle');
+  if (!linked.length) return;
+  out(`   (left linked by the scenario before: ${linked.map((s) => `${s.call} ${s.state.session}${s.state.peer ? ` with ${s.state.peer}` : ''}`).join(', ')}; aborted)`);
+  for (const s of linked) await api(s, 'POST', '/api/abort');
+  await waitFor(() => MOCK_ORTOOS.every((s) => s.state && s.state.session === 'idle'), 20000, 'every mock-net station idle');
   await sleep(1000);
 }
 // Mock log lines since index i0 matching re.
@@ -1255,6 +1266,11 @@ scenario('non-ortoo', 'a non-Ortoo peer: one hello when we call it, nothing more
     line = N3LO.logs.slice(l0).filter((l) => /^S\/N with K1NON/.test(l.text));
     check(line.length === 1 && /TX \(they heard me\) not known$/.test(line[0].text), `N3LO (called): ${line.map((l) => l.text).join(' | ')}`);
   } finally {
+    // A failure above can leave N3LO linked with K1NON: end that link first.
+    if (N3LO.state && N3LO.state.session !== 'idle') {
+      await api(N3LO, 'POST', '/api/abort').catch(() => {});
+      await waitFor(() => N3LO.state.session === 'idle', 10000, 'N3LO idle after non-ortoo').catch(() => {});
+    }
     peer.cmd.destroy();
     peer.dat.destroy();
   }
