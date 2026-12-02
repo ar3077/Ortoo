@@ -6,7 +6,8 @@
 // (Cancelled is not counted under ✗), what the 6 h cap says an item went through
 // ("never called", "1 call, none counted"), and a row made at startup for a queued
 // item keeps the item's own time (row-time); a queued call the modem holds
-// after our ABORT of a live link, then unanswered, counts (abort-hold-noanswer).
+// after our ABORT of a live link, then unanswered, counts (abort-hold-noanswer;
+// a new link inside the hold ends it: abort-hold-newlink).
 //
 //   node tools/calls-test.js [workdir] [--only name,name]
 //
@@ -540,18 +541,21 @@ async function run() {
   // 0.3.2-ortoo.5 holds a CONNECT sent just after our ABORT of a live link while
   // it repeats its Disc (ABORT_WAIT_MS; 8 s here). The BUSY of that exchange is
   // not "the channel was busy": the real call after it, unanswered, counts.
-  await scenario('abort-hold-noanswer', 'Stop (ABORT) on a live link, the queue call inside the modem hold, BUSY of the Disc exchange there, then no answer: counted (attempt 1), not "channel was busy"', async () => {
-    const HOLD_MS = 40000; // over BUSY_LOOKBACK_MS (35 s): the link's own BUSY before the ABORT is out of it
-    // A file for K0OTH in the queue, due 10 s after the restart (the hold is HOLD_MS here).
+  // Shared by the abort-hold scenarios: a file for K0OTH in the queue, due dueMs
+  // after a restart with a HOLD_MS hold (over BUSY_LOOKBACK_MS, 35 s: the old
+  // link's own BUSY before the ABORT is out of it); a live link to K0HLD, its last
+  // BUSY, then Stop twice (DISCONNECT, unanswered here; then ABORT at once).
+  const HOLD_MS = 40000;
+  async function abortHold(tag, dueMs, fn, { linkBusy = true } = {}) {
     let s0 = Date.now();
-    const name = await sendFile(SIL, 'hold', 'K0OTH');
+    const name = await sendFile(SIL, tag, 'K0OTH');
     await waitFor(() => fakeSil.count(/^CONNECT N0SIL K0OTH/, s0) === 1, 5000, 'N0SIL calls K0OTH');
     await stopOrtoo(SIL);
     fakeSil.calling = false;
     const t0 = Date.now();
     const f = path.join(SIL.dir, 'relay-queue.json');
     const q = JSON.parse(fs.readFileSync(f, 'utf8'));
-    for (const i of q.items) if (i.name === name) Object.assign(i, { status: 'queued', attempts: 0, nextAt: t0 + 10000 });
+    for (const i of q.items) if (i.name === name) Object.assign(i, { status: 'queued', attempts: 0, nextAt: t0 + dueMs });
     fs.writeFileSync(f, JSON.stringify(q, null, 1));
     process.env.ORTOO_ABORT_WAIT_DIRECT_MS = String(HOLD_MS);
     try {
@@ -560,7 +564,6 @@ async function run() {
       await waitFor(() => SIL.state && SIL.state.vara === 'online' && SIL.state.modem, 20000, 'N0SIL online (hold 40 s)');
     } finally { delete process.env.ORTOO_ABORT_WAIT_DIRECT_MS; }
     try {
-      // A live link to K0HLD.
       s0 = Date.now();
       await api(SIL, 'POST', '/api/connect', { callsign: 'K0HLD' });
       await waitFor(() => fakeSil.count(/^CONNECT N0SIL K0HLD/, s0) === 1, 3000, 'CONNECT K0HLD');
@@ -568,39 +571,78 @@ async function run() {
       fakeSil.say('CONNECTED N0SIL K0HLD NARROW');
       await waitFor(() => SIL.state.session === 'connected', 3000, 'linked with K0HLD');
       await sleep(500);
-      fakeSil.busy(true); await sleep(600); fakeSil.busy(false); // K0HLD's last burst on the link
+      if (linkBusy) { fakeSil.busy(true); await sleep(600); fakeSil.busy(false); } // K0HLD's last burst on the link
       await sleep(500);
-      // Stop twice: DISCONNECT (unanswered here), then ABORT at once on a clear channel.
       s0 = Date.now();
       await api(SIL, 'POST', '/api/abort', {});
       await sleep(500);
       await api(SIL, 'POST', '/api/abort', {});
       await waitFor(() => fakeSil.count(/^ABORT$/, s0) === 1, 3000, 'ABORT');
       const abortAt = Date.now();
-      check(abortAt < t0 + 9000, `ABORT before the item is due (${((abortAt - t0) / 1000).toFixed(1)} s after the restart)`);
-      // The queue calls K0OTH inside the hold; the Disc exchange's BUSY there; at the
-      // hold's end the modem's ConnectReq bursts, unanswered; it gives up.
-      await waitFor(() => fakeSil.count(/^CONNECT N0SIL K0OTH/, abortAt) === 1, 15000, 'the queue calls K0OTH');
-      const callAt = Date.now();
-      check(callAt < abortAt + HOLD_MS - 2000, `the call inside the hold (${((callAt - abortAt) / 1000).toFixed(1)} s after the ABORT)`);
-      await sleep(400);
-      fakeSil.busy(true); await sleep(600); fakeSil.busy(false);
-      await sleep(Math.max(0, abortAt + HOLD_MS - Date.now()));
-      for (let i = 0; i < 2; i++) { fakeSil.say('PTT ON'); await sleep(1900); fakeSil.say('PTT OFF'); await sleep(1200); }
-      fakeSil.calling = false;
-      fakeSil.say('DISCONNECTED');
-      await sleep(2000);
-      const item = await queueItem(SIL, name);
-      const fail = logsSince(SIL, callAt, /K0OTH/).filter((l) => l.kind === 'sys' && !/calling K0OTH/.test(l.text));
-      check(item && item.attempts === 1, `attempt counted: ${item ? `attempts ${item.attempts}` : 'not in the queue'}`);
-      check(fail.length === 1 && /No answer from K0OTH/.test(fail[0].text) && !/not counted/.test(fail[0].text) && /next try at \d\d:\d\d \(in 2 min\)$/.test(fail[0].text),
-        `log: ${fmtLines(fail) || fmtLines(logsSince(SIL, callAt))}`);
+      check(abortAt < t0 + dueMs - 1000, `ABORT before the item is due (${((abortAt - t0) / 1000).toFixed(1)} s after the restart)`);
+      await fn({ name, abortAt });
     } finally {
       const row = rowOf(SIL, name);
       if (row) await api(SIL, 'POST', '/api/relay/cancel', { id: row.id }).catch(() => null);
       fakeSil.calling = false;
       await restart(SIL); // back to the default hold
     }
+  }
+  // Go Box: its own BUSY ON ~185 ms before each PTT ON, BUSY OFF just after PTT OFF.
+  const ownBurst = async (ms) => {
+    fakeSil.busy(true); await sleep(185); fakeSil.say('PTT ON'); await sleep(ms);
+    fakeSil.say('PTT OFF'); await sleep(20); fakeSil.busy(false);
+  };
+  const failLines = (since) => logsSince(SIL, since, /K0OTH/).filter((l) => l.kind === 'sys' && !/calling K0OTH/.test(l.text));
+
+  await scenario('abort-hold-noanswer', 'Stop (ABORT) on a live link, the queue call inside the modem hold, our Disc repeat and the peer DiscAck BUSY there, then Go Box ConnectReqs (own BUSY around each) unanswered: counted (attempt 1), not "channel was busy"', async () => {
+    await abortHold('hold', 10000, async ({ name, abortAt }) => {
+      await waitFor(() => fakeSil.count(/^CONNECT N0SIL K0OTH/, abortAt) === 1, 15000, 'the queue calls K0OTH');
+      const callAt = Date.now();
+      check(callAt < abortAt + HOLD_MS - 6000, `the call inside the hold (${((callAt - abortAt) / 1000).toFixed(1)} s after the ABORT)`);
+      // The hold: our modem repeats its Disc (our PTT: not the call yet), the peer's DiscAck.
+      await sleep(400);
+      await ownBurst(1900);
+      await sleep(200);
+      fakeSil.busy(true); await sleep(600); fakeSil.busy(false);
+      // The hold's end: the ConnectReqs, unanswered; the modem gives up.
+      await sleep(Math.max(0, abortAt + HOLD_MS - Date.now()));
+      for (let i = 0; i < 2; i++) { await ownBurst(1900); await sleep(1200); }
+      fakeSil.calling = false;
+      fakeSil.say('DISCONNECTED');
+      await sleep(2000);
+      const item = await queueItem(SIL, name);
+      const fail = failLines(callAt);
+      check(item && item.attempts === 1, `attempt counted: ${item ? `attempts ${item.attempts}` : 'not in the queue'}`);
+      check(fail.length === 1 && /No answer from K0OTH/.test(fail[0].text) && !/not counted/.test(fail[0].text) && /next try at \d\d:\d\d \(in 2 min\)$/.test(fail[0].text),
+        `log: ${fmtLines(fail) || fmtLines(logsSince(SIL, callAt))}`);
+    });
+  });
+
+  // A new link inside the ABORT's hold time ends the hold: that link's BUSY counts
+  // again for the next failed call ("not counted: channel was busy").
+  await scenario('abort-hold-newlink', 'Stop (ABORT) on a live link, then a new link (K0NEW calls us) inside the hold time, its BUSY; the queue call after it unanswered: not counted (channel was busy)', async () => {
+    await abortHold('newlink', 9000, async ({ name, abortAt }) => {
+      await sleep(500);
+      fakeSil.say('CONNECTED K0NEW N0SIL NARROW');
+      await waitFor(() => SIL.state.session === 'connected', 3000, 'linked with K0NEW');
+      await sleep(300);
+      fakeSil.busy(true); await sleep(600); fakeSil.busy(false); // K0NEW's burst
+      await sleep(300);
+      fakeSil.say('DISCONNECTED');
+      await waitFor(() => SIL.state.session === 'idle', 3000, 'K0NEW link down');
+      await waitFor(() => fakeSil.count(/^CONNECT N0SIL K0OTH/, abortAt) === 1, 15000, 'the queue calls K0OTH');
+      const callAt = Date.now();
+      await sleep(300);
+      fakeSil.say('PTT ON'); await sleep(1900); fakeSil.say('PTT OFF'); await sleep(1200);
+      fakeSil.calling = false;
+      fakeSil.say('DISCONNECTED');
+      await sleep(2000);
+      const item = await queueItem(SIL, name);
+      const fail = failLines(callAt);
+      check(item && !item.attempts, `not counted: ${item ? `attempts ${item.attempts}` : 'not in the queue'}`);
+      check(fail.length === 1 && /No answer from K0OTH.*; not counted: channel was busy; /.test(fail[0].text), `log: ${fmtLines(fail) || fmtLines(logsSince(SIL, callAt))}`);
+    }, { linkBusy: false }); // only K0NEW's BUSY: the one this is about
   });
 
   await scenario('cap-6h', 'queued 6 h (10.8 s at 1/2000) with the channel never clear: undeliverable, with the reason', async () => {
@@ -631,6 +673,26 @@ async function run() {
     check(logsSince(CAP, s0, /not counted: channel was busy/).length === 1, `the call not counted: ${fmtLines(logsSince(CAP, s0))}`);
     check(row.status === 'undeliverable' && /not delivered within 6 h of being queued \(1 call, none counted; last: (No answer from|Channel busy, call to) W6DEF/.test(row.text), `row: "${row.text}"`);
     check(!(await queueItem(CAP, name)), 'gone from the queue');
+    await busyLink(false);
+  });
+
+  // An item saved before calls/sends were kept (relay-queue.json from an older
+  // build): its counted attempts still show, not "never called".
+  await scenario('cap-6h-old-item', 'an item from an older build (2 attempts, no calls/sends fields) at the 6 h cap: "(2 attempts; last: …)", not "never called"', async () => {
+    await busyLink(true);
+    const name = await sendFile(CAP, 'cap3', 'W6ABC');
+    await sleep(500);
+    await stopOrtoo(CAP);
+    const f = path.join(CAP.dir, 'relay-queue.json');
+    const q = JSON.parse(fs.readFileSync(f, 'utf8'));
+    for (const i of q.items) if (i.name === name) { Object.assign(i, { createdAt: Date.now() - 3600e3, attempts: 2, lastError: 'No answer from W6ABC (busy, out of range, or not listening)' }); delete i.calls; delete i.sends; }
+    fs.writeFileSync(f, JSON.stringify(q, null, 1));
+    CAP.rows = new Map(); CAP.state = null;
+    startOrtoo(CAP);
+    await waitFor(() => CAP.state && CAP.state.vara === 'online' && CAP.state.modem, 20000, 'N0CAP back online');
+    await waitFor(() => ['undeliverable', 'delivered'].includes((rowOf(CAP, name) || {}).status), 20000, 'undeliverable');
+    const row = rowOf(CAP, name);
+    check(row && /not delivered within 6 h of being queued \(2 attempts; last: No answer from W6ABC/.test(row.text), `row: "${row && row.text}"`);
     await busyLink(false);
   });
 
