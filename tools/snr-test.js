@@ -1035,6 +1035,17 @@ scenario('session-known', 'remembered Ortoo peer: the caller\'s hello at connect
   await sleep(1000);
   const afterAck = ctrlFrom(f0, 'W6ABC', /^SNR$/).filter((x) => x.at >= ackAt && x.at - ackAt < 500);
   check(afterAck.length === 1, 'W6ABC sent one SNR right with its ACK');
+  // N3LO's periodic report, due while the file held it: released by the flush
+  // after the chunk with the ACK (the reply slot), not at its next 1 s tick.
+  // From N3LO's own debug log, in log order after "CTRL < ACK".
+  const nlog = debugLog(N3LO);
+  const ackIn = [...nlog.matchAll(/^\[([^\]]+)\] CTRL < ACK [^\r\n]*snr-big\.bin/gm)].pop();
+  const rest = ackIn ? nlog.slice(ackIn.index) : '';
+  const per = /^\[([^\]]+)\] CTRL > SNR /m.exec(rest);
+  const perMs = ackIn && per ? Date.parse(per[1]) - Date.parse(ackIn[1]) : null;
+  check(per && perMs < 100, `N3LO's held periodic report right after the ACK came in (+${perMs === null ? '?' : perMs} ms, wanted < 100)`);
+  const rel = /S\/N: held write \(periodic\) released by ([^,]+), \+(\d+) ms after it/.exec(rest);
+  check(rel && rel[1] === 'chunk', `debug log: ${rel ? rel[0] : 'no "held write (periodic)" line'}`);
   await disconnect(N3LO, W6ABC);
 });
 
