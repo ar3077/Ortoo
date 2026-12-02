@@ -16,6 +16,8 @@
 //                     not retried. Retry now is in Deliveries."; parked; Retry now
 //   peer-stop-direct  ... on a file sent on the link; Retry now re-sends it
 //   peer-stop-gobox   peer-stop-queued on a Go Box (its own BUSY around each PTT)
+//   peer-stop-start   the peer's Disc before any ACK, our BUFFER still counting
+//                     the link's hello: "0 of N bytes acknowledged", never -11
 //   lost-queued       retries out mid-transfer (DISCONNECTED 1.2 s after our PTT
 //                     OFF, no SN): retried and counted as today ("link
 //                     disconnected; next try at …"), never "awaiting"
@@ -377,6 +379,24 @@ async function run() {
     () => peerStop(P, 'peer-stop-direct', 'peer-d.bin', 'direct'));
   await scenario('peer-stop-gobox', 'the same on a Go Box (its own BUSY around each PTT)',
     () => peerStop(G, 'peer-stop-gobox', 'peer-g.bin', 'queued'));
+
+  // The first BUFFER holds the link's hello as well (12-02: "-11 of 13156 bytes
+  // acknowledged"): stopped before anything is ACKed, the counts say 0, never below.
+  await scenario('peer-stop-start', 'the peer stops our queued file before any ACK, its BUFFER still counting our hello: "0 of N bytes acknowledged", never negative', async () => {
+    const st = P; const f = await fresh(st, 'peer-stop-start');
+    const name = 'peer-s.bin'; const data = noise(30000, 61);
+    await queueTo(st, f, name, data);
+    const size = st.state.transfer && st.state.transfer.size;
+    check(size && f.pending > size, `the BUFFER (${f.pending}) is above the file's ${size} bytes on the wire (our hello in it too)`);
+    const s0 = Date.now();
+    await f.peerDisc({ dataFirst: false });
+    await afterEnd(st);
+    let dbg = '';
+    try { dbg = fs.readFileSync(path.join(st.dir, 'ortoo-debug.log'), 'utf8'); } catch { /* none */ }
+    const ack = /"peer-s\.bin" not finished \((-?\d+) of (\d+) bytes acknowledged\)/.exec(dbg);
+    check(ack && ack[1] === '0' && +ack[2] === size, `debug: ${ack ? ack[0] : '(no "not finished" line)'} (wanted 0 of ${size})`);
+    check(logsSince(st, s0, new RegExp(`^${esc(name)}: stopped by ${PEER} \\(about 0\\.0 of `)).length === 1, `log: ${fmtLines(logsSince(st, s0))}`);
+  });
 
   await scenario('lost-queued', 'retries out mid-transfer, queued file: retried and counted as today, never "awaiting"', async () => {
     const st = P; const f = await fresh(st, 'lost-queued');
