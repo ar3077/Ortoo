@@ -5,9 +5,9 @@
 //   node tools/via-test.js [workdir] [--only name,name]
 //
 // Scenarios:
-//   caps-version   nativeVia from the VERSION reply (x.y.z as numbers, >= 0.3.2),
-//                  Modem = Auto and Modem = VardeFM; no reply; Send File's
-//                  store-and-forward still on with 0.3.2
+//   caps-version   nativeVia from the VERSION reply (x.y.z as numbers, >= 0.3.2);
+//                  no reply: refused ("No modem identified …"); Modem setting
+//                  other than auto refused; Send File's store-and-forward still on with 0.3.2
 //   command-text   the exact CONNECT … VIA line for one and two Vias (lower case typed)
 //   routed         mock-net N3LO → N3LO-7 (digi) → N3LO-5, and via N3LO-7, W6DIG:
 //                  "Connected to N3LO-5 via …", route in the state, chat both
@@ -329,44 +329,40 @@ async function run() {
   await waitFor(() => [...need].every(online), 30000, 'Ortoo servers online');
   if (['older', 'heard-recent', 'snr-labels', 'own-call'].some(want)) await startEdge();
 
-  await scenario('caps-version', 'nativeVia from the VERSION reply (x.y.z >= 0.3.2, as numbers), Auto and manual VardeFM, no reply', async () => {
+  await scenario('caps-version', 'nativeVia from the VERSION reply (x.y.z >= 0.3.2, as numbers); no reply: refused; no Modem choice', async () => {
     const f = fakes[FC.call];
-    // [VERSION reply, Modem setting, expected nativeVia]. Each step changes the
-    // Modem setting, which reconnects at once.
+    // [VERSION reply, expected nativeVia]. Each step reconnects the command port
+    // (the modem is always detected from its reply; there is no Modem setting).
     const steps = [
-      ['VardeFM 0.3.1', 'VardeFM', false], ['VardeFM 0.3.2', 'auto', true], ['VardeFM 0.3.2-ortoo.1', 'VardeFM', true],
-      ['VardeFM 0.4.0', 'auto', true], ['VardeFM 0.10.0', 'VardeFM', true], ['VardeFM 1.0.0', 'auto', true],
-      ['VardeFM 0.2.9', 'VardeFM', false], ['VardeFM mock-net', 'auto', false], ['VardeFM 0.3.10', 'VardeFM', true],
-      ['VardeFM 0.3.2', 'auto', true],
+      ['VardeFM 0.3.1', false], ['VardeFM 0.3.2', true], ['VardeFM 0.3.2-ortoo.1', true],
+      ['VardeFM 0.4.0', true], ['VardeFM 0.10.0', true], ['VardeFM 1.0.0', true],
+      ['VardeFM 0.2.9', false], ['VardeFM mock-net', false], ['VardeFM 0.3.10', true],
+      ['VardeFM 0.3.2', true],
     ];
-    for (const [reply, modem, expect] of steps) {
+    for (const [reply, expect] of steps) {
       f.version = reply;
       const v0 = f.versions;
-      // Same Modem setting as now: kick the command port instead (reconnect after 5 s).
-      if ((FC.modemSetting || 'auto') === modem) f.kick();
-      else { const r = await api(FC, 'POST', '/api/settings', { modem }); if (r.status !== 200) throw new Error(`settings: ${r.status}`); }
-      FC.modemSetting = modem;
+      f.kick(); // reconnects after 5 s
       await waitFor(() => f.versions > v0 && online(FC) && FC.state.modem.label === reply, 15000, `detection of "${reply}"`);
       const m = FC.state.modem;
-      check(m.name === 'VardeFM' && m.caps.nativeVia === expect,
-        `"${reply}" (Modem ${modem === 'auto' ? 'Auto' : 'VardeFM'}): nativeVia ${m.caps.nativeVia}, version ${JSON.stringify(m.version)}`);
+      check(m.name === 'VardeFM' && m.caps.nativeVia === expect && m.how === 'detected',
+        `"${reply}": nativeVia ${m.caps.nativeVia}, version ${JSON.stringify(m.version)}, ${m.how}`);
       if (reply === 'VardeFM 0.3.2-ortoo.1') check(m.version === '0.3.2', `"0.3.2-ortoo.1" parsed as x.y.z ${m.version}`);
     }
     const c = FC.state.modem.caps;
     check(c.via === false && c.ackInSession === true, `0.3.2: via ${c.via}, ackInSession ${c.ackInSession} (store-and-forward Send File still on)`);
-    // No VERSION reply at all.
-    f.version = null;
-    let v0 = f.versions;
+    // The Modem choice is gone: anything but 'auto' is refused, 'auto' still taken.
     let r = await api(FC, 'POST', '/api/settings', { modem: 'VardeFM' });
-    FC.modemSetting = 'VardeFM';
-    await waitFor(() => r.status === 200 && f.versions > v0 && online(FC), 15000, 'detection with no reply (manual)');
-    check(FC.state.modem.name === 'VardeFM' && FC.state.modem.caps.nativeVia === false && FC.state.modem.version === null,
-      `no reply, Modem VardeFM: nativeVia ${FC.state.modem.caps.nativeVia}`);
-    v0 = f.versions;
-    r = await api(FC, 'POST', '/api/settings', { modem: 'auto' });
-    FC.modemSetting = 'auto';
-    await waitFor(() => r.status === 200 && f.versions > v0 && online(FC), 15000, 'detection with no reply (auto)');
-    check(FC.state.modem.name === 'VARA FM' && FC.state.modem.how === 'assumed', `no reply, Modem Auto: assumed ${FC.state.modem.name} (as before)`);
+    check(r.status === 400 && r.json && r.json.error === 'Invalid modem', `POST settings modem "VardeFM": ${r.status} ${JSON.stringify(r.json)}`);
+    r = await api(FC, 'POST', '/api/settings', { modem: 'VARA FM' });
+    check(r.status === 400, `POST settings modem "VARA FM": ${r.status}`);
+    // No VERSION reply at all: refused (not assumed to be VARA FM), offline with the reason.
+    f.version = null;
+    const v0 = f.versions;
+    f.kick();
+    await waitFor(() => f.versions > v0 && FC.state && FC.state.vara === 'offline' && FC.state.modem === null && FC.state.varaError, 15000, 'refusal with no reply');
+    check(/^No modem identified at 127\.0\.0\.1:9540; Ortoo needs VardeFM\. Nothing answered VERSION/.test(FC.state.varaError),
+      `no reply: refused, "${FC.state.varaError}"`);
     check(f.count(/^CONNECT/) === 0, 'never probed with a CONNECT');
   });
 
