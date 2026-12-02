@@ -3,7 +3,8 @@
 // Stop while calling, busy attempts not counted, the 6 h cap, "next try at
 // HH:MM (in N min)", Deliveries → Cancel / Retry now (a Retry-now call with
 // no answer is not counted and keeps the schedule), and the Deliveries header
-// (Cancelled is not counted under ✗).
+// (Cancelled is not counted under ✗), and a row made at startup for a queued
+// item keeps the item's own time (row-time).
 //
 //   node tools/calls-test.js [workdir] [--only name,name]
 //
@@ -427,6 +428,29 @@ async function run() {
     check(!(await queueItem(SIL, name)) && SIL.state.relayQueue === 0, 'after a restart: still not queued (Relay queue 0)');
     check((rowOf(SIL, name) || {}).status === 'cancelled', `after a restart: row "${(rowOf(SIL, name) || {}).text}"`);
     check(fakeSil.count(/^CONNECT/, re0) === 0, 'after a restart: no call made');
+  });
+
+  // A queued item whose Deliveries row is gone (another day's file, or lost) gets
+  // a new row at startup: with the item's own time, not the server's start (12-02).
+  await scenario('row-time', 'a queued item 2 h old, its row gone: the row made at startup shows the item\'s time, not the restart\'s', async () => {
+    const s0 = Date.now();
+    const name = await sendFile(SIL, 'old', 'K0OLD');
+    await waitFor(() => fakeSil.count(/^CONNECT N0SIL K0OLD$/, s0) === 1, 5000, 'N0SIL calls K0OLD');
+    await stopOrtoo(SIL);
+    const createdAt = Date.now() - 2 * 3600e3;
+    const f = path.join(SIL.dir, 'relay-queue.json');
+    const q = JSON.parse(fs.readFileSync(f, 'utf8'));
+    for (const i of q.items) if (i.name === name) Object.assign(i, { status: 'queued', createdAt, nextAt: Date.now() + 3600e3 });
+    fs.writeFileSync(f, JSON.stringify(q, null, 1));
+    for (const d of fs.readdirSync(SIL.dir)) if (/^deliveries-.*\.json$/.test(d)) fs.unlinkSync(path.join(SIL.dir, d));
+    SIL.rows = new Map();
+    startOrtoo(SIL);
+    await waitFor(() => SIL.state && SIL.state.vara === 'online' && SIL.state.modem && rowOf(SIL, name), 20000, 'N0SIL back online, the row there');
+    const row = rowOf(SIL, name);
+    check(row && Math.abs(row.ts - createdAt) < 1000, `the row's time: ${row ? new Date(row.ts).toISOString() : 'no row'} (wanted the item's, ${new Date(createdAt).toISOString()})`);
+    check(row && row.status === 'queued', `the row: ${row ? row.status : 'none'}, in today's list`);
+    const r = await api(SIL, 'POST', '/api/relay/cancel', { id: row.id });
+    check(r.status === 200, `Cancel (cleanup) -> ${r.status}`);
   });
 
   await scenario('busy-manual', 'BUSY for the whole wait: "Channel busy, call to X cancelled"', async () => {
