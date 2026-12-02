@@ -2131,6 +2131,12 @@ function encodeFileFrame(name, data) {
 // VARA reports BUFFER <n> (bytes still waiting to go over the air) whenever its
 // transmit buffer changes. A sent file is finished when the buffer, having
 // filled up, drains back to 0.
+// Bytes of our file the peer acknowledged, by a BUFFER count (default: the last
+// one while connected). BUFFER counts everything of ours in the modem, the link's
+// hello and S/N reports too, so it can be above the file's size: never below 0.
+function txAcked(f, buffer = f.lastBuffer) {
+  return f.size - Math.min(f.size, buffer ?? f.size);
+}
 function onBuffer(n) {
   const patch = { buffer: n };
   const was = state.buffer;
@@ -2138,13 +2144,13 @@ function onBuffer(n) {
     if (n > 0) {
       txFile.sawBuffer = true;
       if (!drain && state.session !== 'idle') txFile.lastBuffer = n; // the last count while connected
-      patch.transfer = { direction: 'tx', name: txFile.name, size: txFile.size, done: Math.max(0, txFile.size - n) };
+      patch.transfer = { direction: 'tx', name: txFile.name, size: txFile.size, done: txAcked(txFile, n) };
     } else if (txFile.sawBuffer) {
       // VardeFM reports BUFFER 0 whenever there is no session (vardefm-link
       // lib.rs:437-445), just after DISCONNECTED too: not "sent". While
       // connected, 0 means the peer's modem acknowledged everything.
       if (inSessionAck() && (drain || state.session === 'idle')) {
-        debug(`BUFFER 0 after DISCONNECTED: "${txFile.name}" not finished (${txFile.size - (txFile.lastBuffer ?? txFile.size)} of ${txFile.size} bytes acknowledged)`);
+        debug(`BUFFER 0 after DISCONNECTED: "${txFile.name}" not finished (${txAcked(txFile)} of ${txFile.size} bytes acknowledged)`);
         setState(patch);
         return;
       }
@@ -2402,7 +2408,7 @@ function parkTxFile(f, cause, by, how) {
     addLog('sys', `${f.name}: cancelled (${typeof how === 'string' ? how : 'Stop'})`, sentRef(f.deliveryId, f.name));
   } else {
     const kb = (n) => (Math.max(0, n) / 1024).toFixed(1);
-    addLog('sys', `${f.name}: stopped by ${by} (about ${kb(f.size - f.lastBuffer)} of ${kb(f.size)} KB acknowledged); not retried.`
+    addLog('sys', `${f.name}: stopped by ${by} (about ${kb(txAcked(f))} of ${kb(f.size)} KB acknowledged); not retried.`
       + `${it ? ' Retry now is in Deliveries.' : ''}`, { tone: 'warn', ...sentRef(f.deliveryId, f.name) });
   }
   return true;
@@ -3627,7 +3633,7 @@ function transfersNow() {
   const list = [];
   if (txFile) {
     list.push({ deliveryId: txFile.deliveryId || null, direction: 'tx', name: txFile.name, size: txFile.size,
-      done: Math.max(0, txFile.size - (txFile.lastBuffer ?? txFile.size)) });
+      done: txAcked(txFile) });
   }
   if (rxFile) list.push({ deliveryId: rxFile.deliveryId || null, direction: 'rx', name: rxFile.name, size: rxFile.size, done: rxFile.got });
   return list;
