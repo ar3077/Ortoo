@@ -130,9 +130,12 @@ function createDeliveries({ dir, onChange = () => {}, log = () => {} }) {
   }
 
   // fields: { dir: 'tx'|'rx', peer, name, size, path?, status, reason?, at? }
-  function add(fields) {
-    const ts = Date.now();
-    const e = { id: `${ts.toString(36)}-${++seq}`, ts, day: localDay(ts), ...fields };
+  // opts.ts: the row's own time when it is older than the row (a queued item
+  // whose row is made at startup); it still goes in today's list.
+  function add(fields, opts = {}) {
+    const now = Date.now();
+    const ts = opts.ts || now;
+    const e = { id: `${now.toString(36)}-${++seq}`, ts, day: localDay(now), ...fields };
     applyStatus(e);
     // A new day starts a new file and list; entries still in flight stay until they finish.
     entries = entries.filter((x) => x.day === e.day || LIVE.has(x.status) || x.parked);

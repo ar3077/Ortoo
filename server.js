@@ -3890,9 +3890,10 @@ function relayRow(item, patch) {
 function ensureRow(item) {
   if (deliveries.get(item.deliveryId)) return;
   const parked = item.status === 'parked' ? { status: parkedRowStatus(item), parked: true, by: item.stoppedBy || undefined } : { status: 'queued' };
+  const own = { ts: item.createdAt }; // the item's time, not now (the server's start)
   const e = item.own
-    ? deliveries.add({ dir: 'tx', peer: item.dest, via: item.route.map((h) => h.call), name: item.name, size: item.size, hop: item.nextHop, ...parked })
-    : deliveries.add({ dir: 'relay', peer: item.origin || '?', to: item.dest || '?', name: item.name || item.msgid, size: item.size ?? null, status: 'rqueued', hop: item.nextHop });
+    ? deliveries.add({ dir: 'tx', peer: item.dest, via: item.route.map((h) => h.call), name: item.name, size: item.size, hop: item.nextHop, ...parked }, own)
+    : deliveries.add({ dir: 'relay', peer: item.origin || '?', to: item.dest || '?', name: item.name || item.msgid, size: item.size ?? null, status: 'rqueued', hop: item.nextHop }, own);
   relay.update(item.id, { deliveryId: e.id });
   if (item.own && item.route.length) relay.sent.set(item.msgid, { deliveryId: e.id });
 }
