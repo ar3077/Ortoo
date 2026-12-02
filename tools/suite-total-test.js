@@ -61,7 +61,8 @@ scenario('runall-sum', 'tools/runall.sh <tag> --sum: one line per tools/*-test.j
   fs.mkdirSync(outDir);
   fs.writeFileSync(path.join(outDir, 'snr-zz.txt'), '\n3 passed, 0 failed (of 3) - ALL PASS\n');
   fs.writeFileSync(path.join(outDir, 'zz-summary.txt'), 'zz on abc\nsnr rc=0 secs=42 | old\n');
-  const bash = process.platform === 'win32' ? 'C:\\Program Files\\Git\\bin\\bash.exe' : 'bash';
+  // Git's bash (not WSL's bash.exe on PATH); ORTOO_BASH if Git is elsewhere.
+  const bash = process.env.ORTOO_BASH || (process.platform === 'win32' ? 'C:\\Program Files\\Git\\bin\\bash.exe' : 'bash');
   const text = execFileSync(bash, [RUNALL.replace(/\\/g, '/'), 'zz', '--sum'], {
     encoding: 'utf8', env: { ...process.env, ORTOO_TEST_OUT: outDir.replace(/\\/g, '/') }, cwd: os.tmpdir(),
   });

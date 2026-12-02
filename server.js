@@ -954,9 +954,14 @@ function handleVaraLine(line) {
       break;
     case 'PTT': {
       const on = (rest[0] || '').toUpperCase() === 'ON';
+      const wasOwnBusy = ownBusy.own;
       ownBusyPtt(on);
+      // The BUSY ON just before this PTT ON was ours (Go Box: ~185 ms before it): not the peer's.
+      if (on && !wasOwnBusy && ownBusy.own && peerBusyOn) lastPeerBusyAt = peerBusyOn.prev;
+      peerBusyOn = null;
       linkEndPtt(on);
-      if (on && call && !call.airAt) call.airAt = Date.now(); // the call's first burst: the modem started it
+      // The call's first burst, the modem started it; not our Disc repeats in the hold.
+      if (on && call && !call.airAt && !inAbortHold()) call.airAt = Date.now();
       setState({ ptt: on });
       if (on) stopOnOwnBusy(); else stopOnPttOff();
       break;
@@ -967,7 +972,9 @@ function handleVaraLine(line) {
       if (call && !on) call.clearSeen = true;
       const wasOwn = ownBusy.own;
       ownBusyBusy(on);
+      const prev = lastPeerBusyAt;
       if (!(on ? ownBusy.own : wasOwn) && !inAbortHold()) lastPeerBusyAt = lastBusyAt;
+      peerBusyOn = on && lastPeerBusyAt !== prev ? { prev } : null; // undone if our PTT ON follows
       setState({ busy: on });
       uiRelayChannelChanged(on);
       if (!on) stopOnBusyOff();
@@ -1249,6 +1256,7 @@ function rememberPath({ target: rawTarget, vias: rawVias }) {
 }
 
 function onConnected(tokens) {
+  abortWait = null; // a link is up: the last ABORT's hold is over (inAbortHold)
   const { calls, digis, bw } = parseConnected(tokens);
   const outgoing = state.session === 'connecting';
   linkOutgoing = outgoing;
@@ -3116,19 +3124,21 @@ const ABORT_SETTLE_MS = 2000; // the modem's DISCONNECTED for an aborted call ar
 const abortWaitEnv = (name, dflt) => { const n = Number(process.env[name]); return Number.isFinite(n) && n > 0 ? n : dflt; };
 const ABORT_WAIT_MS = [abortWaitEnv('ORTOO_ABORT_WAIT_DIRECT_MS', 60000), abortWaitEnv('ORTOO_ABORT_WAIT_1VIA_MS', 60000),
   abortWaitEnv('ORTOO_ABORT_WAIT_2VIA_MS', 97000)];
-let call = null;   // { target, vias, startedAt, clearSeen, timer, timeoutMs, airAt (VardeFM: its first PTT ON) }
+let call = null;   // { target, vias, startedAt, clearSeen, timer, timeoutMs, airAt (VardeFM: its first PTT ON after any hold), holdUntil }
 let lastBusyAt = 0; // last BUSY ON/OFF report: the channel was busy then
 // VardeFM: the last BUSY ON/OFF that was neither our own (ownBusy) nor the Disc
 // exchange of our ABORT's hold (inAbortHold): what relayFail's lookback uses.
 let lastPeerBusyAt = 0;
+let peerBusyOn = null; // { prev }: the last BUSY ON set lastPeerBusyAt; our PTT ON just after makes it ours
 let abortedAt = 0;
 let abortWait = null; // { at, ms, hops }: our last ABORT of a live VardeFM link
 let linkOutgoing = false; // the link up now (or last) was our call (onConnected)
 
-// After our ABORT of a live link, until the modem starts the call it held (its
-// first PTT ON) or the hold is over: the BUSY then is that link's Disc exchange.
+// After our ABORT of a live link, for ABORT_WAIT_MS: the BUSY then is that link's
+// Disc exchange, and our own bursts its Disc repeats (not a held call's start).
+// Ends early at the next CONNECTED or a failed call (the modem ran it: no hold left).
 function inAbortHold() {
-  return !!abortWait && Date.now() < abortWait.at + abortWait.ms && !(call && call.airAt);
+  return !!abortWait && Date.now() < abortWait.at + abortWait.ms;
 }
 function startCall(target, vias = []) {
   endCall(); // the caller sets pendingConnect afterwards (Connect dialog only)
@@ -3137,6 +3147,7 @@ function startCall(target, vias = []) {
   const left = abortWait ? abortWait.at + abortWait.ms - call.startedAt : 0;
   if (left > 0) {
     call.timeoutMs += left;
+    call.holdUntil = abortWait.at + abortWait.ms; // relayFail: its lookback from here, if no burst came after it
     debug(`call to ${target}: ${call.startedAt - abortWait.at} ms after our ABORT of a live link (${abortWait.hops} digipeater(s)): `
       + `the modem may hold the CONNECT up to ${left} ms more; timeout ${call.timeoutMs - left} + ${left} ms`);
   }
@@ -3827,6 +3838,7 @@ function callFailed(c) {
   debug(`call to ${c.target} ended without connecting after ${Date.now() - c.startedAt} ms: ${text}`);
   if (relayJob && relayJob.phase === 'calling') relayFail(text, { call: c });
   else addLog('sys', text, { tone: 'warn' });
+  abortWait = null; // the modem ran (or dropped) this call: no hold left
 }
 function callTimedOut() {
   if (!call || state.session !== 'connecting') return;
@@ -3901,10 +3913,10 @@ function relayRow(item, patch) {
 function ensureRow(item) {
   if (deliveries.get(item.deliveryId)) return;
   const parked = item.status === 'parked' ? { status: parkedRowStatus(item), parked: true, by: item.stoppedBy || undefined } : { status: 'queued' };
-  const own = { ts: item.createdAt }; // the item's time, not now (the server's start)
+  const since = { ts: item.createdAt }; // the item's time, not now (the server's start)
   const e = item.own
-    ? deliveries.add({ dir: 'tx', peer: item.dest, via: item.route.map((h) => h.call), name: item.name, size: item.size, hop: item.nextHop, ...parked }, own)
-    : deliveries.add({ dir: 'relay', peer: item.origin || '?', to: item.dest || '?', name: item.name || item.msgid, size: item.size ?? null, status: 'rqueued', hop: item.nextHop }, own);
+    ? deliveries.add({ dir: 'tx', peer: item.dest, via: item.route.map((h) => h.call), name: item.name, size: item.size, hop: item.nextHop, ...parked }, since)
+    : deliveries.add({ dir: 'relay', peer: item.origin || '?', to: item.dest || '?', name: item.name || item.msgid, size: item.size ?? null, status: 'rqueued', hop: item.nextHop }, since);
   relay.update(item.id, { deliveryId: e.id });
   if (item.own && item.route.length) relay.sent.set(item.msgid, { deliveryId: e.id });
 }
@@ -4151,6 +4163,8 @@ function triesText(i) {
   const calls = i.calls || 0;
   const sends = i.sends || 0;
   const last = `${i.stoppedBy ? `; stopped by ${i.stoppedBy}` : ''}${i.lastError ? `; last: ${i.lastError}` : ''}`;
+  // An item from a build before calls/sends were kept: its counted attempts, as then.
+  if (i.calls === undefined && i.sends === undefined && n) return `${n} attempt${n === 1 ? '' : 's'}${last}`;
   if (!calls && !sends) return `never called${last}`;
   const did = [calls && `${calls} call${calls === 1 ? '' : 's'}`, sends && `sent ${sends === 1 ? 'once' : `${sends} times`}`].filter(Boolean).join(', ');
   return `${did}, ${n ? `${n} counted` : 'none counted'}${last}`;
@@ -4346,7 +4360,7 @@ function relayFail(reason, { final = false, call: c = null, stopped = false } = 
   if (item && item.own && sentFinal(item.msgid)) { relay.remove(item.id); item = null; } // outcome already known
   const busy = !!c && (modemCaps().via
     ? (state.busy || !c.clearSeen || lastBusyAt >= c.startedAt - BUSY_LOOKBACK_MS)
-    : (peerBusy() || !c.clearSeen || lastPeerBusyAt >= (c.airAt || c.startedAt) - BUSY_LOOKBACK_MS));
+    : (peerBusy() || !c.clearSeen || lastPeerBusyAt >= (c.airAt || (c.holdUntil ? Math.min(c.holdUntil, Date.now()) : c.startedAt)) - BUSY_LOOKBACK_MS));
   // A Retry-now call that did not connect: not counted, and the schedule it
   // jumped stays as it was (unless that time has passed meanwhile: then it
   // stood in for the scheduled try and is handled as one).
