@@ -2736,19 +2736,28 @@ function updateSnrState() {
 }
 
 // "SN 12.3" from the modem: a burst of our own session.
+// The fork prints "SN x" for every burst of the session whose header decoded,
+// its payload or not (vardefm-link lib.rs:996-1000). Below SN_FLOOR_DB no payload
+// decodes (the lowest rate needs -2 dB, lib.rs:60): such a line marks a burst but
+// is not a reading (12-02 d2: Go Box "SN -10.8", nothing else came).
+const SN_FLOOR_DB = -3;
 function onSessionSn(arg) {
   if (!DB_RE.test(arg || '')) return debug(`S/N: unreadable SN value ${JSON.stringify(arg)}; ignored`);
   const s = snrSess;
   if (!s) return debug(`S/N: SN ${arg} outside a session; ignored`);
   const now = Date.now();
-  s.rx.push({ at: now, db: Number(arg) });
-  pruneHistory(s.rx, now);
-  const rx = rxSmoothed(now);
-  addStat(s.rxStats, rx);
-  updateSnrState();
-  // Routed: the signal heard is the nearest digipeater's, repeating the peer.
-  if (s.route.length) heardSnr(s.route[0], rx, { kind: 'session', repeatedFrom: s.peer });
-  else heardSnr(s.peer, rx, { kind: 'session' });
+  if (Number(arg) < SN_FLOOR_DB) {
+    debug(`S/N: SN ${arg} below ${SN_FLOOR_DB} dB: a burst that didn't decode; not a reading`);
+  } else {
+    s.rx.push({ at: now, db: Number(arg) });
+    pruneHistory(s.rx, now);
+    const rx = rxSmoothed(now);
+    addStat(s.rxStats, rx);
+    updateSnrState();
+    // Routed: the signal heard is the nearest digipeater's, repeating the peer.
+    if (s.route.length) heardSnr(s.route[0], rx, { kind: 'session', repeatedFrom: s.peer });
+    else heardSnr(s.peer, rx, { kind: 'session' });
+  }
   // Our call's hello waited for this line; an incoming call's hello waited for
   // this reading; or a hello went alone after HELLO_SN_WAIT_MS (either side) and
   // its report waited for one: now, in the reply slot after the burst this line
