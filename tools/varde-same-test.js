@@ -529,6 +529,27 @@ const SESSIONS = [
     await sleep(800);
   } },
 
+  // VardeFM sends PENDING before an incoming CONNECTED (field logs, 0.3.2-ortoo.1
+  // and .4); CANCELPENDING is the protocol's "that call did not complete".
+  { name: 'incoming', title: 'an incoming call: PENDING, CANCELPENDING, PENDING, CONNECTED, a line each way, Disconnect', async run({ rec, f }) {
+    f.say('PENDING');
+    await sleep(300);
+    f.say('CANCELPENDING');
+    await sleep(500);
+    f.say('PENDING');
+    await sleep(300);
+    f.reset2();
+    f.linked = true;
+    f.say(`CONNECTED ${PEER} ${CALL} NARROW`);
+    await waitFor(connected, 3000, 'connected');
+    await sleep(800);
+    f.sendChat('hello from the caller');
+    await sleep(500);
+    await call(rec, 'send', 'POST', '/api/send', { text: 'answer from us' });
+    await sleep(800);
+    await linkDown(rec);
+  } },
+
   { name: 'afterfile', title: 'disconnect after a file, sent and received', settings: { autoDisconnectAfterFile: true }, async run({ rec, f }) {
     const data = noise(2000, 9);
     await linkUp(rec, f);

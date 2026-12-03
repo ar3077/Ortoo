@@ -22,13 +22,16 @@
 //                   VARA FM again: the line again
 //   old-settings    Modem 'VARA FM' in settings.json and a VardeFM: VardeFM; Modem
 //                   'VardeFM' and VARA FM: refused; the setting reads 'auto'
+//   settings-switch VARA FM refused, then Settings → VardeFM's ports: online, and
+//                   the refusal's pending retry doesn't drop that link
 //   offline         no modem ever detected: the lines and answers above
 //   download-dir    a new install's received-files folder: Documents\Ortoo\Received
 //                   (ORTOO_DOCUMENTS, from the app, else under the user profile);
-//                   settings.default.json names none
+//                   settings.default.json names none; a hand-edited empty or
+//                   null one reads as that default too
 //
 // Ports: fake modems 9970-9979 and 9990-9999 (+1 data), fake KISS 9980-9988 and
-// 9995-9997, Ortoo HTTP 3470-3483. Nothing listens on 9950-9952 (offline)
+// 9995-9997 (settings-switch: 9940 / 9942, KISS 9944), Ortoo HTTP 3470-3484. Nothing listens on 9950-9952 (offline)
 // or 9956-9958 (download-dir).
 //
 //   node tools/detect-test.js [--only a,b] [workdir]
@@ -292,6 +295,27 @@ async function run() {
     } finally { await stopOrtoo(a); await stopOrtoo(b); fa.stop(); fb.stop(); }
   });
 
+  await scenario('settings-switch', 'VARA FM refused, then Settings → VardeFM\'s ports: online, and the refusal\'s retry doesn\'t drop it', async () => {
+    const st = { name: 'settings-switch', port: 9940, kiss: 9944, http: 3484 };
+    const fa = fakeModem(9940, VARA_REPLY);
+    const fb = fakeModem(9942, VARDE_REPLY);
+    const k = fakeKiss(9944);
+    startOrtoo(st, {}, { ORTOO_MODEM_REFUSED_RETRY_MS: '3000' });
+    try {
+      await waitFor(() => st.state && st.state.varaError === VARA_MSG(9940), 8000, 'the refusal');
+      const r = await api(st, 'POST', '/api/settings', { varaCmdPort: 9942, varaDataPort: 9943 });
+      check(r.status === 200, `Settings → ports 9942 / 9943: ${r.status}`);
+      await waitFor(() => st.state && st.state.vara === 'online', 8000, 'VardeFM online');
+      const n = st.states.length;
+      await sleep(4500); // past the 3 s retry the refusal had set
+      const after = st.states.slice(n).map((s) => s.vara);
+      check(st.state.vara === 'online' && after.every((v) => v === 'online'), `vara stays online: ${J(after)}`);
+      check(fb.conns === 1, `VardeFM command connections: ${fb.conns}`);
+      const versions = sent(fb).filter((l) => /^VERSION$/i.test(l)).length;
+      check(versions === 1, `VERSION sent to VardeFM: ${versions}`);
+    } finally { await stopOrtoo(st); fa.stop(); fb.stop(); k.stop(); }
+  });
+
   await scenario('offline', 'no modem ever detected: VardeFM wording and answers, no VARA FM fallback', async () => {
     const st = { name: 'offline', port: 9950, kiss: 9952, http: 3479 }; // nothing listens on 9950-9952
     startOrtoo(st);
@@ -322,14 +346,16 @@ async function run() {
     const cases = [
       ['Documents under the user profile', { USERPROFILE: home, HOME: home, ORTOO_DOCUMENTS: '' }, path.join(home, 'Documents', 'Ortoo', 'Received')],
       ['ORTOO_DOCUMENTS (the app passes Windows\' Documents folder)', { USERPROFILE: home, HOME: home, ORTOO_DOCUMENTS: docs }, path.join(docs, 'Ortoo', 'Received')],
+      ['a hand-edited empty downloadDir', { USERPROFILE: home, HOME: home, ORTOO_DOCUMENTS: '' }, path.join(home, 'Documents', 'Ortoo', 'Received'), { downloadDir: '' }],
+      ['a hand-edited null downloadDir', { USERPROFILE: home, HOME: home, ORTOO_DOCUMENTS: '' }, path.join(home, 'Documents', 'Ortoo', 'Received'), { downloadDir: null }],
     ];
-    for (const [i, [what, env, want]] of cases.entries()) {
+    for (const [i, [what, env, want, extra = {}]] of cases.entries()) {
       const st = { name: `download-dir-${i}`, http: 3483 };
       st.dir = path.join(workdir, st.name);
       fs.mkdirSync(st.dir, { recursive: true });
       const settingsPath = path.join(st.dir, 'settings.json');
       // As main.js seeds it, with ports nothing listens on and no log file.
-      fs.writeFileSync(settingsPath, JSON.stringify({ ...seed, varaCmdPort: 9956, varaDataPort: 9957, kissPort: 9958, httpPort: st.http, saveLog: false }, null, 2));
+      fs.writeFileSync(settingsPath, JSON.stringify({ ...seed, varaCmdPort: 9956, varaDataPort: 9957, kissPort: 9958, httpPort: st.http, saveLog: false, ...extra }, null, 2));
       const o = fs.openSync(path.join(st.dir, 'server.out'), 'a');
       st.proc = spawn(process.execPath, [SERVER_JS], {
         env: { ...process.env, ORTOO_SETTINGS: settingsPath, PORT: String(st.http), ...env },
