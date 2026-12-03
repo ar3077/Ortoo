@@ -127,7 +127,7 @@ function linkButton(s, { serverUp: up = true } = {}) {
 // ---- A file's own Stop (stop-ui-proposal-v2 section 4) --------------------
 // For a Deliveries row (or the progress line's file) in state.transfers, while
 // the link is up: { label, disabled, title }, else null (awaiting its ACK,
-// queued, parked, done, VARA FM after "sent": none of those is in flight; nor
+// queued, parked, done: none of those is in flight; nor
 // while the link closes some other way, or drains). pressed: the id whose Stop
 // this page just sent (shown "Stopping…" until the state says so).
 // A file goes to the modem whole, so stopping one always ends the link.
@@ -216,7 +216,7 @@ function statusText() {
   if (state.vara === 'connecting') return 'Connecting to modem…';
   if (state.vara !== 'online') return state.varaError
     ? `Modem offline: ${state.varaError}`
-    : 'Modem offline. Is VARA FM (or VardeFM) running? Retrying every 5 s.';
+    : 'Modem offline. Is VardeFM running? Retrying every 5 s.';
   const closing = state.session !== 'idle' && state.closing ? closingText(state.closing, state) : '';
   if (closing) return closing;
   const me = state.mycall || '';
@@ -229,10 +229,12 @@ function statusText() {
   }
 }
 
-// Connected modem's capabilities (server: MODEM_CAPS). Until it is known,
-// assume everything is available; most controls are disabled offline anyway.
+// Connected modem's capabilities (server: MODEM_CAPS). Until it is known:
+// VardeFM's, with Connect's Via usable (the VERSION reply decides); most
+// controls are disabled offline anyway.
+const NO_MODEM_CAPS = { kiss: 'probe', listenCq: false, cqframe: false, via: false, nativeVia: true, ackInSession: true, snr: true, gentleStop: true, levelsProbe: true, levels: false };
 function caps() {
-  return (state.modem && state.modem.caps) || { kiss: true, listenCq: true, cqframe: true, via: true, nativeVia: true, ackInSession: false };
+  return (state.modem && state.modem.caps) || NO_MODEM_CAPS;
 }
 function modemLabel() {
   return state.modem ? state.modem.name : 'this modem';
@@ -241,41 +243,35 @@ function notAvailable() {
   return `Not available on ${modemLabel()}`;
 }
 // CQ / Broadcast with no KISS port: VardeFM has one only in the unproto-kiss build.
-function noKissNote(c) {
-  return c.kiss === 'probe' ? `${notAvailable()}: its KISS port is not connected` : notAvailable();
+function noKissNote() {
+  return `${notAvailable()}: its KISS port is not connected`;
 }
-// Store-and-forward file relaying (server.js storeForward()): modems without
-// live Via that confirm files in session. Send File then has To / Via fields.
+// Store-and-forward file relaying: VardeFM has no live Via for files and
+// confirms them in session. Send File then has To / Via fields.
 function storeForward() {
   const c = caps();
   return !c.via && !!c.ackInSession;
 }
 
 // "Disconnect after my file is delivered": the checkbox's tooltip and Help →
-// Send File say what it does on the connected modem; on both with none.
-// 10 s: server.js AFTER_FILE_QUIET_MS.
-const AFTER_FILE_VARDEFM = 'After the other station confirms your file, and no chat or file has been sent or received for 10 s.';
-const AFTER_FILE_VARA = "VARA FM can't confirm delivery: disconnects right after a file is sent or received.";
+// Send File say what it does. 10 s: server.js AFTER_FILE_QUIET_MS.
+const AFTER_FILE_TEXT = 'After the other station confirms your file, and no chat or file has been sent or received for 10 s.';
 function renderAfterFileText() {
-  const m = serverUp && state.vara === 'online' ? state.modem : null;
-  const text = !m ? `VardeFM: ${AFTER_FILE_VARDEFM} ${AFTER_FILE_VARA}`
-    : m.caps.ackInSession ? AFTER_FILE_VARDEFM : AFTER_FILE_VARA;
-  $('lbl-afterfile').title = text;
-  $('help-afterfile').textContent = text;
+  $('lbl-afterfile').title = AFTER_FILE_TEXT;
+  $('help-afterfile').textContent = AFTER_FILE_TEXT;
 }
 
-// Via 1 / Via 2: Broadcast's follow caps().via (or VardeFM's KISS port, where
-// they are digipeaters for Broadcast and CQ); Connect's follow
-// caps().nativeVia (VARA FM, VardeFM 0.3.2+). Disabled and cleared where
-// there is no Via, enabled while no modem has been detected yet. On VardeFM
-// files are relayed with Send File → Via either way.
+// Via 1 / Via 2: Broadcast's follow VardeFM's KISS port (they are
+// digipeaters for Broadcast and CQ); Connect's follow caps().nativeVia
+// (VardeFM 0.3.2+, and while no modem has been detected yet). Disabled where
+// there is no Via (Connect's also cleared). Files are relayed with Send File →
+// Via either way.
 function broadcastViaOk() {
-  const c = caps();
-  return c.via || (c.kiss === 'probe' && state.kiss === 'online');
+  return state.kiss === 'online';
 }
 function applyViaCaps() {
   const c = caps();
-  const bcWhy = c.kiss === 'probe' ? noKissNote(c) : notAvailable();
+  const bcWhy = noKissNote();
   const fields = [['bc-via1', bcWhy, broadcastViaOk()], ['bc-via2', bcWhy, broadcastViaOk()],
     ['via1', connectViaNote(), !!c.nativeVia], ['via2', connectViaNote(), !!c.nativeVia]];
   for (const [id, why, ok] of fields) {
@@ -290,7 +286,7 @@ function applyViaCaps() {
   // VardeFM's Connect Via (live link through --digi modems) is not Send File's
   // Via (store-and-forward through Ortoo stations): say so under the fields.
   const note = $('connect-via-note');
-  const varde = !!state.modem && state.modem.name === 'VardeFM' && !!c.nativeVia;
+  const varde = !!state.modem && !!c.nativeVia;
   note.hidden = !varde;
   note.textContent = varde
     ? 'Via: stations whose modem runs vardefm modem --digi (no Ortoo needed there), up to 2, for a live link. To relay a file through Ortoo stations, use Send File → Via.'
@@ -306,7 +302,7 @@ const VARDEFM_NATIVE_VIA = '0.3.2';
 function connectViaNote() {
   const m = state.modem;
   const relay = storeForward() ? '. To relay a file, use Send File → Via' : '';
-  if (m && m.name === 'VardeFM') {
+  if (m) {
     return `Needs VardeFM ${VARDEFM_NATIVE_VIA}+${m.version ? ` (this is ${m.version})` : ''}${relay}`;
   }
   return `Not available on ${modemLabel()}${relay ? `: ${relay.slice(2)}` : ''}`;
@@ -380,25 +376,17 @@ function renderState() {
   const needLink = connected ? '' : ' (connect to a station first)';
   const transitional = state.session === 'connecting' || state.session === 'disconnecting';
   const kissUp = state.kiss === 'online';
-  // CQ: link → data port; idle → KISS "CQ" frame, or CQFRAME if KISS is down.
-  const how = connected ? `to ${state.peer}`
-    : kissUp ? 'to all stations (via KISS, with your callsign)'
-      : 'to all stations (CQFRAME on the command port; KISS port not connected)';
-  const c = caps();
-  // VardeFM (kiss 'probe'): CQ / unconnected Broadcast only while its KISS port answers.
-  const kissOk = c.kiss === true || (c.kiss === 'probe' && kissUp);
-  const kissName = c.kiss === 'probe' ? `${modemLabel()} KISS port` : 'VARA KISS port';
-  const cqCap = kissOk || c.cqframe;
-  $('m-cq').disabled = !cqCap || transitional || !(connected || kissUp || online);
-  $('m-cq').title = cqCap ? `Send CQ ${how}` : noKissNote(c);
-  $('m-broadcast').disabled = !(connected || (state.session === 'idle' && kissUp && kissOk));
+  // CQ: link → data port; idle → KISS "CQ" frame. CQ / unconnected Broadcast
+  // only while VardeFM's KISS port answers.
+  const how = connected ? `to ${state.peer}` : 'to all stations (via KISS, with your callsign)';
+  $('m-cq').disabled = !kissUp || transitional;
+  $('m-cq').title = kissUp ? `Send CQ ${how}` : noKissNote();
+  $('m-broadcast').disabled = !(connected || (state.session === 'idle' && kissUp));
   $('m-broadcast').title = connected
     ? `Send a long message to ${state.peer}`
-    : !kissOk && c.kiss !== true
-      ? noKissNote(c)
-      : kissUp
-        ? `Send an unconnected broadcast to ALL (via the ${kissName})`
-        : `Broadcast unavailable: no connected station and the ${kissName} is not connected`;
+    : kissUp
+      ? `Send an unconnected broadcast to ALL (via the ${modemLabel()} KISS port)`
+      : noKissNote();
   applyViaCaps();
   renderAfterFileText();
   lvRefresh();
@@ -459,10 +447,10 @@ function updateLine(entry) {
   if (old) old.replaceWith(renderLine(entry));
 }
 
-// A link-up line (server.js onConnected, both modems): "Connected to X[ via …][ (NARROW)]"
+// A link-up line (server.js onConnected): "Connected to X[ via …][ (NARROW)]"
 // or "Incoming connection from X[ via …]. Link established". Returns [before, word, after]
 // with the word the page shows in the OK colour, else null. Never "Disconnected" or
-// the modem/KISS lines ("Connected to VARA FM at …"): X must be a callsign the whole way.
+// the modem/KISS lines ("Connected to VardeFM at …"): X must be a callsign the whole way.
 const LINK_UP_CALL = '[A-Z0-9/]+(?:-[0-9]{1,2})?';
 const LINK_UP_OUT_RE = new RegExp(String.raw`^(Connected)( to ${LINK_UP_CALL}(?: via ${LINK_UP_CALL}(?:,? ${LINK_UP_CALL})*)?(?: \([A-Z]+\))?)$`);
 const LINK_UP_IN_RE = new RegExp(String.raw`^(Incoming connection from ${LINK_UP_CALL}(?: via ${LINK_UP_CALL}(?: ${LINK_UP_CALL})*)?\. )(Link established)$`);
@@ -850,19 +838,17 @@ function recentPaths() {
   return Array.isArray(settings.recentPaths) ? settings.recentPaths : [];
 }
 
-// A Recent path's Vias are usable only on the modem that connected through
-// them (p.modem; untagged entries are VARA FM's, from before VardeFM had
-// Via) and where Connect has Via. Otherwise the entry fills the target only.
+// A Recent path's Vias are usable only where Connect has Via, and only if
+// VardeFM connected through them (p.modem; untagged entries are VARA FM's,
+// from before VardeFM had Via). Otherwise the entry fills the target only.
 function recentViasUsable(p) {
-  if (!p.vias.length || !caps().nativeVia) return false;
-  if (!state.modem) return true;
-  return (p.modem || 'VARA FM') === state.modem.name;
+  return !!p.vias.length && !!caps().nativeVia && p.modem === 'VardeFM';
 }
 function recentLabel(p) {
   if (!p.vias.length) return `${p.target} (direct)`;
   if (!recentViasUsable(p)) return `${p.target} (target only)`;
-  // VardeFM: digipeated by --digi modems, unlike Send File's (relay) entries.
-  return `${p.target} via ${p.vias.join(', ')}${p.modem === 'VardeFM' ? ' (digipeated)' : ''}`;
+  // Digipeated by --digi modems, unlike Send File's (relay) entries.
+  return `${p.target} via ${p.vias.join(', ')} (digipeated)`;
 }
 
 function buildRecentPaths() {
@@ -1013,12 +999,11 @@ function renderHeard() {
       act.append(b);
     }
     tr.append(act);
-    // VardeFM: a Heard path is the Ortoo stations that relayed a broadcast
-    // ("Relay broadcasts"), not necessarily --digi modems: the target only.
-    const viaFromPath = caps().via;
+    // A Heard path is the Ortoo stations that relayed a broadcast ("Relay
+    // broadcasts"), not necessarily --digi modems: the target only.
     const pick = () => {
       dlgHeard.close();
-      openConnect(viaFromPath ? { callsign: h.callsign, via1: h.path[0] || '', via2: h.path[1] || '' } : { callsign: h.callsign });
+      openConnect({ callsign: h.callsign });
     };
     tr.addEventListener('click', pick);
     tr.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); pick(); } });
@@ -1091,7 +1076,6 @@ function openChatSetup() {
   f.listen.checked = settings.listen !== false;
   f.downloadDir.value = settings.downloadDir || 'C:\\VARA FM';
   f.autoDisconnectAfterFile.checked = !!settings.autoDisconnectAfterFile;
-  f.modem.value = settings.modem || 'auto';
   f.kissHost.value = settings.kissHost || '127.0.0.1';
   f.kissPort.value = settings.kissPort || 8100;
   f.saveLog.checked = settings.saveLog !== false;
@@ -1114,7 +1098,6 @@ $('form-settings').addEventListener('submit', async (e) => {
       listen: f.listen.checked,
       downloadDir: f.downloadDir.value,
       autoDisconnectAfterFile: f.autoDisconnectAfterFile.checked,
-      modem: f.modem.value,
       kissHost: f.kissHost.value,
       kissPort: Number(f.kissPort.value),
       saveLog: f.saveLog.checked,
@@ -1300,7 +1283,7 @@ $('sf-file').addEventListener('change', () => {
   $('sf-error').hidden = true;
   if (!file) { $('sf-info').textContent = ''; $('sf-send').disabled = true; return; }
   const tooBig = file.size > MAX_FILE;
-  // Rough on-air time: VARA FM narrow ≈ 1.5 KB/s at best, often much less.
+  // Rough on-air time: ≈ 1.5 KB/s at best, often much less.
   const mins = Math.max(1, Math.round(file.size / 1500 / 60));
   $('sf-info').textContent = tooBig
     ? `${fmtBytes(file.size)}: too large (max 1 MB)`

@@ -41,7 +41,7 @@ const STATUS = {
   noconfirm: () => ['? No confirmation', 'warn'],
   linklost: () => ['? No confirmation (link lost)', 'warn'],
   notcompleted: (e) => [`✗ Not completed: ${e.reason}`, 'fail'],
-  sentvara: () => ['Sent (no confirmation on VARA FM)', 'pending'],
+  sentvara: () => ['Sent (no confirmation on VARA FM)', 'pending'], // no longer written: older files' rows
   // sent through relays (store-and-forward)
   handed: (e) => [`Handed to ${e.hop} ✓`, 'pending'],
   relaying: () => ['Relaying…', 'pending'],
@@ -70,6 +70,7 @@ const STATUS = {
   failed: (e) => [`✗ ${e.reason}, NACK not sent`, 'fail'],
   incomplete: () => ['✗ Incomplete, discarded', 'fail'],
   stoppedbyyou: () => ['Stopped by you', 'warn'], // cut by our file Stop / Force disconnect (server.js rxStoppedByUs)
+  // VARA FM's, no longer written: older files' rows still read correctly
   savedbroadcast: () => ['Saved, broadcast ACK sent', 'ok'],
   savednokiss: () => ['Saved, ACK not sent (no KISS)', 'pending'],
   savedplain: () => ['Saved', 'ok'], // VARA FM: no ACK for non-JSON files
