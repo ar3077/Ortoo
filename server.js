@@ -250,16 +250,12 @@ function modemCaps() {
 function modemName() {
   return state.modem ? state.modem.name : 'this modem';
 }
-// KISS can be used for CQ / unconnected Broadcast: VARA FM always (its port may
-// be down, see kissReady()), VardeFM only while its KISS port answers.
-function kissUsable() {
-  const k = modemCaps().kiss;
-  return k === true || (k === 'probe' && kissReady());
-}
-const kissProbe = () => modemCaps().kiss === 'probe';
+// KISS (VardeFM's unproto-kiss fork; stock VardeFM has none): CQ and
+// unconnected Broadcast only while its port answers (kissReady()).
+const kissUsable = () => kissReady();
 const kissAddr = () => `${settings.kissHost === 'localhost' ? '127.0.0.1' : settings.kissHost}:${settings.kissPort}`;
 // Shown when CQ / Broadcast are refused because there is no KISS port.
-const noKissText = () => `Not available on ${modemName()}${kissProbe() ? ` (no KISS port answering at ${kissAddr()})` : ''}`;
+const noKissText = () => `Not available on ${modemName()} (no KISS port answering at ${kissAddr()})`;
 // The modem that error messages talk about while the link is down.
 function expectedModem() {
   return 'VardeFM'; // the only modem Ortoo works with
@@ -807,8 +803,7 @@ function finishDetection(found, reply) {
   }
 
   setState({ vara: 'online', mycall: settings.callsign, varaError: null, modem });
-  const noCq = !modem.caps.kiss && !modem.caps.cqframe;
-  addLog('sys', `Connected to ${modem.label} at ${linkAddr}${noCq ? ' (CQ and unconnected Broadcast not available)' : ''}`);
+  addLog('sys', `Connected to ${modem.label} at ${linkAddr}`);
   for (const line of heldNotes) showModemNote(line);
   heldNotes = [];
 
@@ -833,16 +828,11 @@ function finishDetection(found, reply) {
   }, REPLY_TIMEOUT_MS);
 }
 
-// KISS only for modems that have (or may have) a KISS port; otherwise no
-// connection, no retries, no message.
+// The KISS port is tried quietly at each modem connection (kissProblemShown:
+// one "no KISS port" line per modem connection).
 function applyKissCaps() {
-  if (modemCaps().kiss) {
-    if (kissProbe() && state.kiss === 'offline') kissProblemShown = ''; // one "no KISS port" line per modem connection
-    if (state.kiss === 'offline') connectKiss();
-    return;
-  }
-  closeKiss();
-  debug(`KISS: not used (${modemName()} has no KISS port)`);
+  if (state.kiss === 'offline') kissProblemShown = '';
+  if (state.kiss === 'offline') connectKiss();
 }
 function closeKiss() {
   clearTimeout(kissRetry);
@@ -2103,9 +2093,8 @@ function finishTxFile() {
 
 // ------------------------------------------- in-session file confirmation --
 //
-// The receiver of a file answers over
-// the same ARQ link, as an ordinary chat-framed message whose text starts with
-// \x01 (never shown as chat):
+// The receiver of a file answers over the same ARQ link, as an ordinary
+// chat-framed message whose text starts with \x01 (never shown as chat):
 //   \x01ACK <crc32hex> <size> <filename>     crc32/size of the ORIGINAL bytes
 //   \x01NACK <reason> <filename>             reason: DECODE ERROR | SAVE FAILED
 // The sender keeps each fully sent file in awaitingConfirm until its ACK/NACK
@@ -4381,9 +4370,8 @@ function ax25Address(call, { last, command, width = 6 }) {
   return out;
 }
 
-// Address flags match the frames stock VARA itself produces (dest SSID byte
-// 0x60, i.e. no AX.25 command bit), as recorded in hfmodem's captures and in
-// the frames VARA FM delivered to this app.
+// Address flags: dest SSID byte 0x60, i.e. no AX.25 command bit (the form VARA
+// produced, kept for VardeFM).
 function encodeUI(dest, src, info, digis = [], width = 6) {
   return Buffer.concat([
     ax25Address(dest, { last: false, command: false, width }),
@@ -4396,8 +4384,7 @@ function encodeUI(dest, src, info, digis = [], width = 6) {
 
 // VardeFM (KISS port of the unproto-kiss fork): standard AX.25, KISS type 0
 // with 6-character addresses, when every address fits; otherwise VarAC's
-// type 1 with every address 7 characters wide. VARA FM keeps its own forms
-// (type 1 CQ without digis, type 0 broadcasts).
+// type 1 with every address 7 characters wide.
 const FITS_6 = /^[A-Z0-9]{1,6}(-\d{1,2})?$/i;
 function vardeUiFrame(dest, src, info, digis = []) {
   const wide = ![dest, src, ...digis].every((c) => FITS_6.test(c));
@@ -4916,7 +4903,7 @@ function onKissData(chunk) {
     const f = type === 0 || type === 1 ? decodeAX25(frame.subarray(1), type === 1 ? 7 : 6) : null;
     unprotoSnFrame(frame, f); // every copy, own and duplicate ones too: each was its own burst
     if (!f) continue;
-    if (kissProbe() && f.ui) {
+    if (f.ui) {
       if (sameCall(f.src, myCall())) { ownFrameHeard(type, f); continue; }
       considerRelay(type, frame, f);
       if (uiDuplicate(type, f)) continue;
@@ -4929,7 +4916,7 @@ function onKissData(chunk) {
     //   CQ                  a CQ call (VarAC-style, KISS type 1, usually no text)
     //   ALL                 an unconnected broadcast to everyone
     //   our own callsign    a broadcast addressed to us
-    // Everything else on VARA FM's KISS port (APRS etc.) goes to the debug log only.
+    // Everything else on the KISS port (APRS etc.) goes to the debug log only.
     const me = callBase(settings.callsign);
     const text = f.info.toString('utf8').replace(/[\r\n]+$/, '');
     if (sameCall(f.dest, 'CQ')) {
@@ -4968,15 +4955,9 @@ function connectKiss() {
     clearTimeout(timer);
     debug(`KISS: connected to ${host}:${port}`);
     setState({ kiss: 'online' });
-    if (kissProbe()) {
-      addLog('sys', `${modemName()} KISS port ${host}:${port} connected: CQ and unconnected Broadcast available`);
-      kissProblemShown = 'ok';
-      if (uiRelayPending.length && !uiRelayTimer) sendUiRelays(); // held while the port was down
-      return;
-    }
-    // Shown only as a recovery after a reported problem; the connect line covers startup.
-    if (kissProblemShown && kissProblemShown !== 'ok') addLog('sys', `Connected to VARA KISS port at ${host}:${port} (unconnected broadcasts)`);
+    addLog('sys', `${modemName()} KISS port ${host}:${port} connected: CQ and unconnected Broadcast available`);
     kissProblemShown = 'ok';
+    if (uiRelayPending.length && !uiRelayTimer) sendUiRelays(); // held while the port was down
   });
   sock.on('data', onKissData);
   const drop = (err) => {
@@ -4986,19 +4967,12 @@ function connectKiss() {
     const why = err ? `${err.code || ''} ${err.message}`.trim() : 'closed by the modem';
     debug(`KISS: ${host}:${port} ${why}`);
     setState({ kiss: 'offline' });
-    if (kissProbe()) {
-      // VardeFM: stock builds have no KISS port. One line per modem connection, then quiet.
-      const msg = kissProblemShown === 'ok'
-        ? `${modemName()} KISS port ${host}:${port} closed: CQ and unconnected Broadcast off until it is back`
-        : `No KISS port at ${host}:${port} on ${modemName()}: CQ and unconnected Broadcast not available`;
-      if (!kissProblemShown || kissProblemShown === 'ok') addLog('sys', msg);
-      kissProblemShown = 'missing';
-      kissRetry = setTimeout(connectKiss, KISS_RETRY_MS);
-      return;
-    }
-    const msg = `VARA KISS port ${host}:${port} unavailable (${err && err.code === 'ECONNREFUSED' ? 'connection refused' : why}). `
-      + `Unconnected Broadcast is off until it connects. Check KISS settings in VARA FM and ${APP_NAME}.`;
-    if (kissProblemShown !== msg) { kissProblemShown = msg; addLog('sys', msg); }
+    // Stock VardeFM has no KISS port. One line per modem connection, then quiet.
+    const msg = kissProblemShown === 'ok'
+      ? `${modemName()} KISS port ${host}:${port} closed: CQ and unconnected Broadcast off until it is back`
+      : `No KISS port at ${host}:${port} on ${modemName()}: CQ and unconnected Broadcast not available`;
+    if (!kissProblemShown || kissProblemShown === 'ok') addLog('sys', msg);
+    kissProblemShown = 'missing';
     kissRetry = setTimeout(connectKiss, KISS_RETRY_MS);
   };
   sock.on('error', drop);
@@ -5300,15 +5274,9 @@ const routes = {
     sendJson(res, 200, { ok: true });
   },
 
-  // CQ, in order of preference:
-  //  1. connected  → "CQ DE <call> K" over the data link to that station
-  //  1b. Broadcast Vias saved → CQFRAME <call> <digi1> [<digi2>] on the
-  //                  command port (digipeated CQ, as VARA Chat does)
-  //  2. KISS up   → AX.25 UI frame to "CQ", no info, KISS type 1 (7-char
-  //                  VarAC addressing) — the exact form VARA FM delivered for
-  //                  N3LO-4's CQs:  c0 01 | "CQ" | "N3LO"-4 | 03 f0 | c0
-  //  3. fallback   → CQFRAME <call> on the command port
-  //                  (EA5HVK spec, VARA FM form: CQFRAME <Source> [Digi1 Digi2])
+  // CQ: connected → "CQ DE <call> K" over the data link to that station;
+  // otherwise an AX.25 UI frame to "CQ", no info, on the KISS port
+  // (vardeUiFrame), through the Broadcast Vias if any.
   'POST /api/cq': (req, res) => {
     if (linkReady()) {
       const text = `CQ DE ${settings.callsign} K`;
@@ -5320,65 +5288,20 @@ const routes = {
     if (state.session !== 'idle') {
       return sendJson(res, 409, { error: linkBusyText() });
     }
-    const caps = modemCaps();
-    if (!kissUsable() && !caps.cqframe) return sendJson(res, 409, { error: noKissText() });
-
-    // Broadcast Vias saved → CQ through those digipeaters, like VARA Chat:
-    // "CQFRAME <call> <digi1> [<digi2>]" on the command port, so VARA builds
-    // the frame itself. (Not over KISS: the type-1 VarAC frame has 7-char
-    // addresses and there is no known-good form of it with digis.)
-    const cqVias = cleanVias(settings.broadcastVias);
-    if (cqVias.length && caps.cqframe && caps.via) {
-      if (state.vara !== 'online') {
-        return sendJson(res, 409, { error: `CQ via ${cqVias.join(', ')} needs the modem command port, which is not connected. `
-          + 'Clear the Via fields in the Broadcast dialog to send a CQ without digipeaters.' });
-      }
-      const cmd = `CQFRAME ${settings.callsign} ${cqVias.join(' ')}`;
-      debug(`CQ via digipeaters, command sent: ${cmd}`);
-      if (!varaSend(cmd)) return sendJson(res, 409, { error: 'Modem command port is not connected.' });
-      addLog('sys', `CQ sent via ${cqVias.join(', ')}`);
-      addLog('tx', `CQ DE ${settings.callsign}`, { peer: null, via: 'cqframe' });
-      return sendJson(res, 200, { ok: true, via: 'cqframe', digis: cqVias });
+    if (!kissUsable()) return sendJson(res, 409, { error: noKissText() });
+    // The Broadcast Vias are the CQ's digipeater path.
+    const vias = cleanVias(settings.broadcastVias);
+    let frame;
+    try {
+      frame = vardeUiFrame('CQ', settings.callsign, Buffer.alloc(0), vias);
+    } catch (err) {
+      return sendJson(res, 400, { error: err.message });
     }
-
-    // VardeFM: the KISS port is up (kissUsable() above). The Broadcast Vias
-    // are the CQ's digipeater path, as with CQFRAME on VARA FM.
-    if (kissProbe()) {
-      const vias = cleanVias(settings.broadcastVias);
-      let frame;
-      try {
-        frame = vardeUiFrame('CQ', settings.callsign, Buffer.alloc(0), vias);
-      } catch (err) {
-        return sendJson(res, 400, { error: err.message });
-      }
-      debug(`KISS > CQ${vias.length ? ` via ${vias.join(',')}` : ''} ${frame.length} bytes: ${frame.toString('hex')}`);
-      kissSock.write(frame);
-      if (vias.length) addLog('sys', `CQ sent via ${vias.join(', ')}`);
-      addLog('tx', `CQ DE ${settings.callsign}`, { peer: null, via: 'cqframe', digis: vias.length ? vias : undefined });
-      return sendJson(res, 200, { ok: true, via: 'kiss', digis: vias });
-    }
-
-    if (kissReady()) {
-      let frame;
-      try {
-        frame = kissFrame(encodeUI('CQ', settings.callsign, Buffer.alloc(0), [], 7), 1);
-      } catch (err) {
-        return sendJson(res, 400, { error: err.message });
-      }
-      debug(`KISS > CQ ${frame.length} bytes: ${frame.toString('hex')}`);
-      kissSock.write(frame);
-      addLog('tx', `CQ DE ${settings.callsign}`, { peer: null, via: 'cqframe' });
-      return sendJson(res, 200, { ok: true, via: 'kiss' });
-    }
-
-    if (state.vara === 'online' && caps.cqframe) {
-      varaSend(`CQFRAME ${settings.callsign}`);
-      addLog('sys', 'KISS port unavailable, so CQ was sent with CQFRAME on the command port instead');
-      addLog('tx', `CQ DE ${settings.callsign}`, { peer: null, via: 'cqframe' });
-      return sendJson(res, 200, { ok: true, via: 'cqframe' });
-    }
-
-    sendJson(res, 409, { error: 'CQ needs the VARA KISS port or the modem command port, and neither is connected.' });
+    debug(`KISS > CQ${vias.length ? ` via ${vias.join(',')}` : ''} ${frame.length} bytes: ${frame.toString('hex')}`);
+    kissSock.write(frame);
+    if (vias.length) addLog('sys', `CQ sent via ${vias.join(', ')}`);
+    addLog('tx', `CQ DE ${settings.callsign}`, { peer: null, via: 'cqframe', digis: vias.length ? vias : undefined });
+    return sendJson(res, 200, { ok: true, via: 'kiss', digis: vias });
   },
 
   // Broadcast: each non-empty line of the message is sent as its own
@@ -5402,9 +5325,6 @@ const routes = {
         return sendJson(res, 409, { error: linkBusyText() });
       }
       if (!kissUsable()) return sendJson(res, 409, { error: noKissText() });
-      if (!kissReady()) {
-        return sendJson(res, 409, { error: `VARA KISS port (${settings.kissHost}:${settings.kissPort}) is not connected, so an unconnected broadcast can't be sent.` });
-      }
       const linePackets = lines.map((l) => splitUtf8(l, UI_MAX_INFO)); // ≤77 bytes each
       const contentCount = linePackets.reduce((n, p) => n + p.length, 0);
       if (contentCount > MAX_UI_PACKETS) {
@@ -5418,12 +5338,10 @@ const routes = {
       })));
       let frames;
       try {
-        if (kissProbe() && vias.some((v) => sameCall(v, myCall()))) {
+        if (vias.some((v) => sameCall(v, myCall()))) {
           throw new Error('Your own callsign can\'t be a Via');
         }
-        frames = wire.map((w) => (kissProbe()
-          ? vardeUiFrame('ALL', settings.callsign, Buffer.from(w.text, 'utf8'), vias)
-          : kissFrame(encodeUI('ALL', settings.callsign, Buffer.from(w.text, 'utf8'), vias))));
+        frames = wire.map((w) => vardeUiFrame('ALL', settings.callsign, Buffer.from(w.text, 'utf8'), vias));
       } catch (err) {
         return sendJson(res, 400, { error: err.message });
       }
@@ -5434,7 +5352,7 @@ const routes = {
         debug(`KISS > ${fr.length} bytes: ${fr.toString('hex')}`);
         kissSock.write(fr);
       });
-      if (kissProbe() && vias.length) countOwnBroadcast(frames); // "Broadcast repeated by …: n of m packets"
+      if (vias.length) countOwnBroadcast(frames); // "Broadcast repeated by …: n of m packets"
       // The Vias sent are the Broadcast Vias from now on (CQ's digipeater path
       // too), saved here so they don't depend on the page's separate save.
       if (JSON.stringify(vias) !== JSON.stringify(settings.broadcastVias)) {
@@ -5442,7 +5360,7 @@ const routes = {
         try { saveSettings(settings); } catch (err) { debug(`Broadcast Vias not saved: ${err.message}`); }
         broadcast('settings', settings);
       }
-      const viaText = kissProbe() && vias.length ? `, via ${vias.join(', ')}` : '';
+      const viaText = vias.length ? `, via ${vias.join(', ')}` : '';
       addLog('sys', `Broadcast to ALL: ${summary} via KISS (unconnected)${viaText}`);
       addLog('tx', lines.join('\n'), { peer: null, via: 'broadcast', digis: viaText ? vias : undefined });
       return sendJson(res, 200, { ok: true, lines: lines.length, packets: contentCount, via: 'kiss' });
@@ -5617,7 +5535,7 @@ const routes = {
     try { saveSettings(settings); } catch (err) { return sendJson(res, 500, { error: `Could not save: ${err.message}` }); }
     broadcast('settings', settings);
     if (logSwitchedOn) writeLogHeader();
-    if (kissChanged && state.modem && modemCaps().kiss) { kissProblemShown = ''; connectKiss(); }
+    if (kissChanged && state.modem) { kissProblemShown = ''; connectKiss(); }
 
     if (linkChanged) {
       connectVara();
