@@ -109,27 +109,18 @@ try {
 // only one Ortoo works with (finishDetection; anything else is refused). An
 // older settings.json's Modem choice ('VARA FM' / 'VardeFM') reads 'auto'.
 const MODEM_CHOICES = ['auto'];
-// What each modem's host interface supports. VardeFM answers WRONG to
-// LISTEN CQ and doesn't implement CQFRAME; before 0.3.2 it also answers WRONG
-// to CONNECT … VIA. Stock VardeFM has no KISS port; the unproto-kiss fork has
-// one (unconnected "Unproto" bursts).
-// via: VARA FM-style digipeating of everything (CQFRAME and Broadcast Vias
-// included); false means files are relayed store-and-forward (storeForward()).
-// nativeVia: the Connect dialog's CONNECT … VIA works. VARA FM always;
-// VardeFM from 0.3.2 (finishDetection(), from the VERSION reply), whose
-// middle stations run `vardefm modem --digi`. Unproto is never digipeated.
-// kiss: true = the modem has a KISS port; 'probe' = try to connect quietly,
-// and CQ / unconnected Broadcast are available only while it answers.
-// ackInSession: received files are confirmed over the ARQ link itself
-// (\x01ACK / \x01NACK, see "in-session file confirmation") instead of a KISS
-// broadcast. Only on VardeFM, where every peer runs this app.
-// snr: the modem reports S/N after CHAT ON ("SN <dB>") and UNPROTO SN ON
-// ("UNPROTO SN <dB> <crc> …"); see "S/N reports". Never sent to VARA FM.
-// gentleStop: Stop on a live link disconnects first, or waits for a clear
-// channel before its ABORT (see "Stop on a live link"). VARA FM: ABORT at once.
-// levelsProbe: after detection, ask whether the modem has LEVELS (receive level
-// reports, VardeFM fork 0.3.2-ortoo.2) with a LEVELS OFF; levels: its answer,
-// OK = true (see "Receive level"). VARA FM has neither key and is never asked.
+// What VardeFM's host interface supports, sent to the page as state.modem.caps.
+// The fixed flags keep the values they had while VARA FM was also supported:
+// listenCq / cqframe / via false (VardeFM answers WRONG to LISTEN CQ and has no
+// CQFRAME; files are relayed store-and-forward), ackInSession / snr /
+// gentleStop / levelsProbe true. The ones that vary:
+// nativeVia: the Connect dialog's CONNECT … VIA works: from 0.3.2
+// (finishDetection(), from the VERSION reply), whose middle stations run
+// `vardefm modem --digi`. Unproto is never digipeated.
+// kiss: 'probe' = try to connect quietly (stock VardeFM has no KISS port; the
+// unproto-kiss fork has one); CQ / unconnected Broadcast only while it answers.
+// levels: the answer to the LEVELS OFF probe after detection (receive level
+// reports, VardeFM fork 0.3.2-ortoo.2), OK = true (see "Receive level").
 const MODEM_CAPS = {
   VardeFM: { kiss: 'probe', listenCq: false, cqframe: false, via: false, nativeVia: false, ackInSession: true, snr: true, gentleStop: true, levelsProbe: true, levels: false },
 };
@@ -1193,10 +1184,8 @@ function rememberSendTo(rawTo, rawVias = []) {
 function rememberPath({ target: rawTarget, vias: rawVias }) {
   const target = upperCall(rawTarget);
   const vias = rawVias.map(upperCall);
-  // modem: which modem's Vias these are. VARA FM digipeaters and VardeFM
-  // --digi stations are not interchangeable (not even on-air compatible), so
-  // Connect → Recent fills the Vias only on the same modem (entries saved
-  // before the tag were VARA FM's: VardeFM could not connect via anyone then).
+  // modem: which modem's Vias these are ('VardeFM'). Entries without it are
+  // from VARA FM (before VardeFM had Via): the page fills their target only.
   const modem = state.modem ? state.modem.name : null;
   const same = (p) => sameCall(p.target, target) && sameVias(p.vias, vias);
   const prev = settings.recentPaths || [];
@@ -1232,13 +1221,13 @@ function onConnected(tokens) {
   // VardeFM's CONNECTED never names the path (vardefm-tnc station.rs), so a
   // routed call we placed takes it from the Connect dialog's Vias.
   const asked = outgoing && pendingConnect && sameCall(pendingConnect.target, peer) ? pendingConnect : null;
-  const routedVarde = !modemCaps().via && !digis.length && !!asked && asked.vias.length > 0;
+  const routedVarde = !digis.length && !!asked && asked.vias.length > 0;
   const route = routedVarde ? asked.vias.map(upperCall) : (outgoing ? digis : [...digis].reverse());
   setState({ session: 'connected', peer, buffer: 0, route });
   // Incoming on VardeFM: the caller may be routed without our knowing yet
   // (its \x01VIA follows the hello), so what CONNECTED credits in Heard is
   // kept for onPeerVia() to take back.
-  heardUndo = !outgoing && !modemCaps().via && peer !== 'UNKNOWN' ? { call: heardCall(peer), snap: heardSnapshot(peer) } : null;
+  heardUndo = !outgoing && peer !== 'UNKNOWN' ? { call: heardCall(peer), snap: heardSnapshot(peer) } : null;
   startSnrSession(peer, { outgoing, route });
   // Outgoing: the digis are the path we called through, already usable to call
   // back. Incoming: they are the caller's path to us, so the return path is reversed.
@@ -1719,7 +1708,6 @@ function finishDrain(why) {
     rxFile = null;
     addLog('sys', `File ${partialFileName(f)} incomplete: received ${f.got} of ${f.size} bytes, discarded`);
     deliveries.update(f.deliveryId, { name: partialFileName(f), status: f.stoppedByUs ? 'stoppedbyyou' : 'incomplete' });
-    if (d.peer) sendFileAck('NACK', d.peer, `(${fmtBytes(f.got)} of ${fmtBytes(f.size)})`, 'INCOMPLETE');
   }
   clearTimeout(partialTimer);
   pendingFwd = null; // the link's end drops a FWD, with no NACK
@@ -1930,42 +1918,6 @@ function fmtBytes(n) {
   return `${(n / 1024 / 1024).toFixed(2)} MB`;
 }
 
-// Broadcast an ACK/NACK for a received file as an unconnected UI frame to ALL,
-// e.g. "ACK N3LO-5 filename.json 2026-11-06 17:31".
-function sendFileAck(type, peer, name, reason) {
-  const d = new Date();
-  const p2 = (n) => String(n).padStart(2, '0');
-  const ts = `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())} ${p2(d.getHours())}:${p2(d.getMinutes())}`;
-  const msg = `${type} ${peer} ${name}${reason ? ` ${reason}` : ''} ${ts}`;
-  // Modems that confirm files in the session (VardeFM) never broadcast the
-  // old KISS ACK/NACK, even with a KISS port: only \x01ACK / \x01NACK.
-  if (inSessionAck()) {
-    debug(`${type} for ${name} not broadcast: ${modemName()} confirms files in the session`);
-    return false;
-  }
-  if (!modemCaps().kiss) {
-    debug(`${type} for ${name} not sent: ${modemName()} has no KISS port`);
-    return false;
-  }
-  if (!kissReady()) {
-    addLog('sys', `${type} for ${name} not sent: VARA KISS port is not connected`);
-    return false;
-  }
-  try {
-    // Long filenames can exceed one UI frame's info field; split like broadcasts do.
-    for (const part of splitUtf8(msg, UI_MAX_INFO)) {
-      const fr = kissFrame(encodeUI('ALL', settings.callsign, Buffer.from(part, 'utf8')));
-      debug(`KISS > ${fr.length} bytes: ${fr.toString('hex')}`);
-      kissSock.write(fr);
-    }
-  } catch (err) {
-    addLog('sys', `${type} for ${name} not sent: ${err.message}`);
-    return false;
-  }
-  addLog('tx', msg, { peer, via: 'broadcast' });
-  return true;
-}
-
 // The filename is inside the compressed payload, so it isn't known until the
 // whole file has arrived. `size` here is the compressed length on the wire.
 // A \x01FWD envelope just before the frame (pendingFwd) travels with it.
@@ -2010,9 +1962,7 @@ function finishRxFile() {
     debug(`file decode failed: ${err.message}; first bytes: ${Buffer.concat(f.chunks).subarray(0, 32).toString('hex')}`);
     addLog('sys', `Received a file (${fmtBytes(f.size)}) but could not decode it: ${err.message}`);
     const shownName = partialFileName(f);
-    let nacked;
-    if (inSessionAck()) nacked = sendControl(`NACK DECODE ERROR ${shownName}`);
-    else nacked = !!state.peer && sendFileAck('NACK', state.peer, `(${fmtBytes(f.size)} compressed)`, 'DECODE ERROR');
+    const nacked = sendControl(`NACK DECODE ERROR ${shownName}`);
     deliveries.update(f.deliveryId, { name: shownName, status: nacked ? 'nacked' : 'failed', reason: 'DECODE ERROR' });
     return;
   }
@@ -2024,7 +1974,6 @@ function finishRxFile() {
 
   // Received as the destination of a relayed file: "from <origin> via <relays>".
   const fromText = f.fwd ? `${f.fwd.origin} via ${f.fwd.via.join(', ')}` : (state.peer || 'peer');
-  const isJson = path.extname(name).toLowerCase() === '.json';
   let dest;
   try {
     fs.mkdirSync(settings.downloadDir, { recursive: true });
@@ -2032,9 +1981,7 @@ function finishRxFile() {
     fs.writeFileSync(dest, content);
   } catch (err) {
     addLog('sys', `Received file ${name} but could not save it: ${err.message}`);
-    let nacked = false;
-    if (inSessionAck()) nacked = sendControl(`NACK SAVE FAILED ${name}`);
-    else if (isJson && state.peer) nacked = sendFileAck('NACK', state.peer, name, 'SAVE FAILED');
+    const nacked = sendControl(`NACK SAVE FAILED ${name}`);
     deliveries.update(f.deliveryId, { name, size: content.length, status: nacked ? 'nacked' : 'failed', reason: 'SAVE FAILED' });
     return;
   }
@@ -2042,44 +1989,29 @@ function finishRxFile() {
   // The display line carries the delivery id, so a click on the file name
   // opens the quick view without parsing the text.
   const fileRef = { file: dest, delivery: f.deliveryId, fileName: name };
-  if (inSessionAck()) {
-    // The sender waits for this. Receiving a file never disconnects ("Disconnect after my file is delivered").
-    const ack = `ACK ${crc32Hex(content)} ${content.length} ${name}`;
-    let sent;
-    if (snrReplyPending()) {
-      // An incoming call, our hello held (the file came with the caller's \x01): hello and first report go now, after the ACK, in one write.
-      oneWrite(() => { sent = sendControl(ack); if (sent) snrReplyWithAck(); });
-    } else if (snrAnswerPending()) {
-      // A reply to the peer's report still waiting: it rides with the ACK, in one write.
-      oneWrite(() => { sent = sendControl(ack); if (sent && sendSnrReport('with the ACK')) debug('S/N: held write (reply) released by our ACK, +0 ms after it'); });
-    } else {
-      // Our report rides in the ACK's write (skipped during transfers, and when
-      // one of ours just went: SNR_ACK_RECENT_MS). A report held by the file
-      // (reportDue: the first after a lone hello) goes now.
-      const held = !!(snrSess && snrSess.reportDue);
-      oneWrite(() => {
-        sent = sendControl(ack);
-        if (sent && sendSnrReport('with the ACK') && held) debug('S/N: held write (report) released by our ACK, +0 ms after it');
-      });
-    }
-    if (f.fwd) relay.seen.set(f.fwd.msgid, { role: 'dest', from: f.fwd.from, origin: f.fwd.origin, deliveryId: f.deliveryId });
-    deliveries.update(f.deliveryId, { name, size: content.length, path: dest, status: sent ? 'saved' : 'savedunconfirmed' });
-    addLog('sys', `Received file ${name} (${fmtBytes(content.length)}) from ${fromText}, saved to ${dest}, `
-      + `${sent ? 'confirmation sent' : 'confirmation NOT sent (link down)'}`, fileRef);
-    return;
+  // The sender waits for this. Receiving a file never disconnects ("Disconnect after my file is delivered").
+  const ack = `ACK ${crc32Hex(content)} ${content.length} ${name}`;
+  let sent;
+  if (snrReplyPending()) {
+    // An incoming call, our hello held (the file came with the caller's \x01): hello and first report go now, after the ACK, in one write.
+    oneWrite(() => { sent = sendControl(ack); if (sent) snrReplyWithAck(); });
+  } else if (snrAnswerPending()) {
+    // A reply to the peer's report still waiting: it rides with the ACK, in one write.
+    oneWrite(() => { sent = sendControl(ack); if (sent && sendSnrReport('with the ACK')) debug('S/N: held write (reply) released by our ACK, +0 ms after it'); });
+  } else {
+    // Our report rides in the ACK's write (skipped during transfers, and when
+    // one of ours just went: SNR_ACK_RECENT_MS). A report held by the file
+    // (reportDue: the first after a lone hello) goes now.
+    const held = !!(snrSess && snrSess.reportDue);
+    oneWrite(() => {
+      sent = sendControl(ack);
+      if (sent && sendSnrReport('with the ACK') && held) debug('S/N: held write (report) released by our ACK, +0 ms after it');
+    });
   }
-
-  addLog('sys', `Received file ${name} (${fmtBytes(content.length)}), saved to ${dest}`, fileRef);
-  let status = 'savedplain'; // VARA FM acknowledges .json files only
-  if (isJson) status = state.peer && sendFileAck('ACK', state.peer, name, null) ? 'savedbroadcast' : 'savednokiss';
-  deliveries.update(f.deliveryId, { name, size: content.length, path: dest, status });
-
-  if (settings.autoDisconnectAfterFile && state.session === 'connected') {
-    addLog('sys', 'Disconnecting automatically after file transfer');
-    discBy = 'afterFile';
-    varaSend('DISCONNECT');
-    setState({ session: 'disconnecting' });
-  }
+  if (f.fwd) relay.seen.set(f.fwd.msgid, { role: 'dest', from: f.fwd.from, origin: f.fwd.origin, deliveryId: f.deliveryId });
+  deliveries.update(f.deliveryId, { name, size: content.length, path: dest, status: sent ? 'saved' : 'savedunconfirmed' });
+  addLog('sys', `Received file ${name} (${fmtBytes(content.length)}) from ${fromText}, saved to ${dest}, `
+    + `${sent ? 'confirmation sent' : 'confirmation NOT sent (link down)'}`, fileRef);
 }
 
 // VARA Chat file frame: "<length>#" + rawDEFLATE("<filename>#" + bytes).
@@ -2113,7 +2045,7 @@ function onBuffer(n) {
       // VardeFM reports BUFFER 0 whenever there is no session (vardefm-link
       // lib.rs:437-445), just after DISCONNECTED too: not "sent". While
       // connected, 0 means the peer's modem acknowledged everything.
-      if (inSessionAck() && (drain || state.session === 'idle')) {
+      if (drain || state.session === 'idle') {
         debug(`BUFFER 0 after DISCONNECTED: "${txFile.name}" not finished (${txAcked(txFile)} of ${txFile.size} bytes acknowledged)`);
         setState(patch);
         return;
@@ -2148,46 +2080,30 @@ function finishTxFile() {
   txFile = null;
   setState({ transfer: null });
   afterFileTouch();
-  if (inSessionAck()) {
-    // relayItem: a store-and-forward queue item (relay engine below).
-    const e = { name: f.name, crc: f.crc, size: f.origSize, peer: state.peer || 'peer', deliveryId: f.deliveryId, relayItem: f.relayItem };
-    if (!e.relayItem) addLog('sys', `File ${f.name} sent (${fmtBytes(f.origSize ?? f.size)}), waiting for confirmation from ${e.peer}…`, sentRef(f.deliveryId, f.name));
-    e.timer = setTimeout(() => {
-      awaitingConfirm = awaitingConfirm.filter((x) => x !== e);
-      debug(`CTRL: no confirmation for "${e.name}" within ${CONFIRM_TIMEOUT_MS / 1000} s`);
-      afterFileFailed(e);
-      if (e.relayItem) return relayFail(`no confirmation from ${e.peer}`);
-      addLog('sys', `? ${e.name}: no confirmation from ${e.peer}`, { tone: 'warn', ...sentRef(e.deliveryId, e.name) });
-      deliveries.update(e.deliveryId, { status: 'noconfirm' });
-      return undefined; // stays connected: not delivered
-    }, CONFIRM_TIMEOUT_MS);
-    awaitingConfirm.push(e);
-    if (e.relayItem) {
-      if (relayJob) relayJob.phase = 'awaiting';
-      relayRow(relay.get(e.relayItem), { status: 'awaiting' });
-    } else {
-      deliveries.update(f.deliveryId, { status: 'awaiting' });
-    }
-    return;
+  // relayItem: a store-and-forward queue item (relay engine below).
+  const e = { name: f.name, crc: f.crc, size: f.origSize, peer: state.peer || 'peer', deliveryId: f.deliveryId, relayItem: f.relayItem };
+  if (!e.relayItem) addLog('sys', `File ${f.name} sent (${fmtBytes(f.origSize ?? f.size)}), waiting for confirmation from ${e.peer}…`, sentRef(f.deliveryId, f.name));
+  e.timer = setTimeout(() => {
+    awaitingConfirm = awaitingConfirm.filter((x) => x !== e);
+    debug(`CTRL: no confirmation for "${e.name}" within ${CONFIRM_TIMEOUT_MS / 1000} s`);
+    afterFileFailed(e);
+    if (e.relayItem) return relayFail(`no confirmation from ${e.peer}`);
+    addLog('sys', `? ${e.name}: no confirmation from ${e.peer}`, { tone: 'warn', ...sentRef(e.deliveryId, e.name) });
+    deliveries.update(e.deliveryId, { status: 'noconfirm' });
+    return undefined; // stays connected: not delivered
+  }, CONFIRM_TIMEOUT_MS);
+  awaitingConfirm.push(e);
+  if (e.relayItem) {
+    if (relayJob) relayJob.phase = 'awaiting';
+    relayRow(relay.get(e.relayItem), { status: 'awaiting' });
+  } else {
+    deliveries.update(f.deliveryId, { status: 'awaiting' });
   }
-  addLog('sys', `File ${f.name} sent (${fmtBytes(f.origSize ?? f.size)})`, sentRef(f.deliveryId, f.name));
-  deliveries.update(f.deliveryId, { status: 'sentvara' });
-  varaDisconnectAfterSend();
-}
-
-// VARA FM can't confirm delivery: the setting disconnects as soon as a file
-// has left the modem (and, in finishRxFile, as soon as one is received).
-function varaDisconnectAfterSend() {
-  if (!settings.autoDisconnectAfterFile || state.session !== 'connected') return;
-  addLog('sys', 'Disconnecting automatically after file transfer');
-  discBy = 'afterFile';
-  varaSend('DISCONNECT');
-  setState({ session: 'disconnecting' });
 }
 
 // ------------------------------------------- in-session file confirmation --
 //
-// VardeFM only (MODEM_CAPS.ackInSession). The receiver of a file answers over
+// The receiver of a file answers over
 // the same ARQ link, as an ordinary chat-framed message whose text starts with
 // \x01 (never shown as chat):
 //   \x01ACK <crc32hex> <size> <filename>     crc32/size of the ORIGINAL bytes
@@ -2196,8 +2112,6 @@ function varaDisconnectAfterSend() {
 // arrives, CONFIRM_TIMEOUT_MS passes, or the link ends (abortTransfers).
 
 let awaitingConfirm = []; // { name, crc, size, peer, timer }, oldest first
-
-function inSessionAck() { return !!modemCaps().ackInSession; }
 
 function crc32Hex(buf) { return zlib.crc32(buf).toString(16).padStart(8, '0'); }
 
@@ -2238,7 +2152,7 @@ function onControlMessage(text) {
 
 function handleControlMessage(text) {
   debug(`CTRL < ${text}`);
-  if (inSessionAck()) provenOrtoo = true; // not a peer only remembered: one that did so on this link
+  provenOrtoo = true; // not a peer only remembered: one that did so on this link
   peerIsOrtoo(`sent ${JSON.stringify(text.length > 30 ? `${text.slice(0, 30)}…` : text)}`); // only Ortoo sends \x01 messages
 
   // S/N exchange (see "S/N reports").
@@ -2335,7 +2249,6 @@ function abortTransfers(reason, { sendNack = true, end = null } = {}) {
   if (rxFile) {
     addLog('sys', `Incoming file ${rxFile.name} incomplete (${fmtBytes(rxFile.got)} of ${fmtBytes(rxFile.size)}): ${reason}. Discarded.`);
     deliveries.update(rxFile.deliveryId, { name: partialFileName(rxFile), status: rxFile.stoppedByUs ? 'stoppedbyyou' : 'incomplete' });
-    if (sendNack && state.peer) sendFileAck('NACK', state.peer, `(${fmtBytes(rxFile.got)} of ${fmtBytes(rxFile.size)})`, 'INCOMPLETE');
     rxFile = null;
   }
   if (state.transfer) setState({ transfer: null });
@@ -2469,7 +2382,7 @@ function addStat(st, v) { st.n++; st.sum += v; st.min = Math.min(st.min, v); st.
 function fmtDb(v) { const r = Math.round(v * 10) / 10; return (r === 0 ? 0 : r).toFixed(1); }
 const DB_RE = /^-?\d{1,3}(?:\.\d+)?$/;
 const crcHex = (c) => c.toString(16).toUpperCase().padStart(8, '0');
-function snrOn() { return state.vara === 'online' && !!modemCaps().snr; }
+function snrOn() { return state.vara === 'online'; }
 
 // ---------------------------------------------------------- Receive level --
 //
@@ -2498,7 +2411,6 @@ function levelsAvailable() { return state.vara === 'online' && !!modemCaps().lev
 
 function probeLevels() {
   levelsProbing = false;
-  if (!modemCaps().levelsProbe) return; // VARA FM: nothing is sent
   levelsProbing = true;
   varaSend('LEVELS OFF');
 }
@@ -2579,7 +2491,6 @@ function onLevelLine(line) {
 }
 
 function enableSnrReports() {
-  if (!modemCaps().snr) { unprotoSnReset('off'); return; } // VARA FM: nothing is sent
   varaSend('CHAT ON');
   unprotoSnReset('on');
   varaSend('UNPROTO SN ON'); // last, so a WRONG for it is recognised (see handleVaraLine)
@@ -2594,7 +2505,7 @@ function enableSnrReports() {
 // well it hears the one next to it, route[route.length - 1].
 function startSnrSession(peer, { outgoing = false, route = [] } = {}) {
   endSnrSession(null);
-  if (!modemCaps().snr || peer === 'UNKNOWN') return; // VARA FM: no SN reports asked for
+  if (peer === 'UNKNOWN') return;
   snrSess = {
     peer, route: [...route], rx: [], tx: [], lastTx: null, rxStats: newStats(), txStats: newStats(),
     ortoo: false, helloSent: false, reportDue: false, provenNow: false, lastReportAt: 0, tick: null,
@@ -2991,9 +2902,8 @@ function creditUnprotoSn(f, db, crc, how) {
 
 // ------------------------------------------------- store-and-forward relay --
 //
-// Files can travel origin → Via 1 → Via 2 → destination when the modem has no
-// live digipeating (MODEM_CAPS via: false) but confirms files in session
-// (ackInSession). On VARA FM the Connect dialog's CONNECT … VIA is used instead.
+// Files can travel origin → Via 1 → Via 2 → destination: VardeFM confirms files
+// in the session, and its digipeating (CONNECT … VIA) carries live links only.
 // Each hop is an ordinary link: the sender calls the next station (or uses a
 // link already up with it), sends, waits for the in-session ACK, hangs up.
 //
@@ -3041,8 +2951,7 @@ const MAX_VIAS = 2;
 //
 // A call is CONNECT sent, CONNECTED not yet seen. It ends connected
 // (onConnected), or not: the modem's DISCONNECTED (finishDrain), WRONG,
-// Stop (ABORT), Cancel, or callTimeoutMs(). VARA FM keeps its own call timing
-// (no ABORT from us), so its traffic on the wire is unchanged.
+// Stop (ABORT), Cancel, or callTimeoutMs().
 //
 // VardeFM gives up by itself (DISCONNECTED) after 5 ConnectReqs
 // (vardefm-link LinkConfig::connect_attempts). Each one is a connect burst
@@ -3096,7 +3005,6 @@ function inAbortHold() {
 function startCall(target, vias = []) {
   endCall(); // the caller sets pendingConnect afterwards (Connect dialog only)
   call = { target, vias: [...vias], startedAt: Date.now(), clearSeen: !state.busy, timer: null, timeoutMs: callTimeoutMs(vias.length) };
-  if (modemCaps().via) return; // VARA FM keeps its own call timing
   const left = abortWait ? abortWait.at + abortWait.ms - call.startedAt : 0;
   if (left > 0) {
     call.timeoutMs += left;
@@ -3117,7 +3025,7 @@ function endCall() {
 function abortCall() {
   clearStop('ABORT sent');
   // A live VardeFM link: its Disc exchange may hold the next CONNECT (ABORT_WAIT_MS).
-  const live = !modemCaps().via && !drain && ['connected', 'disconnecting'].includes(state.session);
+  const live = !drain && ['connected', 'disconnecting'].includes(state.session);
   varaSend('ABORT');
   abortedAt = Date.now();
   if (live) {
@@ -3291,7 +3199,7 @@ const LINK_END_GAVE_UP_MS = 2000;
 // first one counts), false if nothing.
 let linkEnd = null; // this VardeFM session: { stop, ours, snAt, pttOffAt, burst: { gap, onAt, offAt }, cause, by }
 
-function linkEndStart() { linkEnd = inSessionAck() ? { stop: false, ours: false, snAt: 0, pttOffAt: 0, burst: null, cause: null, by: null } : null; }
+function linkEndStart() { linkEnd = { stop: false, ours: false, snAt: 0, pttOffAt: 0, burst: null, cause: null, by: null }; }
 function linkEndSn() { if (linkEnd) linkEnd.snAt = Date.now(); }
 // Our PTT: a burst keyed in the turnaround after an SN line may be a DiscAck.
 function linkEndPtt(on) {
@@ -3528,12 +3436,10 @@ function stopAbort(when) {
 //
 // The page's one link button and each file's own Stop call these (POST
 // /api/call/cancel, /api/disconnect [{force}], /api/file/stop); POST /api/abort
-// is Stop as it was (legacyAbort). VARA FM: every action sends what Stop or the
-// dialog's Disconnect sent before (ABORT at once / DISCONNECT); only
-// state.closing is new there.
+// is Stop as it was (legacyAbort).
 
 // VardeFM, a live link (connected or disconnecting, not the drain).
-const gentleLink = () => !drain && !!state.modem && !!state.modem.caps.gentleStop && ['connected', 'disconnecting'].includes(state.session);
+const gentleLink = () => !drain && !!state.modem && ['connected', 'disconnecting'].includes(state.session);
 
 // Stop as it was before the link controls.
 function legacyAbort() {
@@ -3542,7 +3448,7 @@ function legacyAbort() {
   if (linkEnd && !drain && ['connected', 'disconnecting'].includes(state.session)) linkEnd.stop = linkEnd.stop || 'Stop';
   // VardeFM, a live link: disconnect first, or ABORT on a clear channel (gentleStop).
   if (gentleLink()) { gentleStop(); return; }
-  if (state.modem && state.modem.caps.gentleStop) stopPressedLine('force'); // VardeFM: calling, or the drain
+  if (state.modem) stopPressedLine('force'); // calling, or the drain
   if (drain) finishDrain('abort');
   const c = abortCall(); // ABORT; idle; no call or Connect path left over
   addLog('sys', c ? `Call to ${c.target} cancelled` : 'Link aborted'); // c: Stop before it connected
@@ -3698,7 +3604,7 @@ function syncClosing() {
 // can't be seen until its first bytes arrive. The wait ends without a
 // DISCONNECT at the link's end, Stop, Disconnect, the setting turned off, or a
 // later file of ours failing (so it can be resent). A link the queue placed is
-// relayHangUp's. VARA FM never waits: varaDisconnectAfterSend, finishRxFile.
+// relayHangUp's.
 // ORTOO_AFTER_FILE_QUIET_MS (read at startup) overrides the 10 s for tests;
 // the page's text says 10 s (public/app.js AFTER_FILE_VARDEFM).
 const AFTER_FILE_QUIET_MS = envMs('ORTOO_AFTER_FILE_QUIET_MS', 10000);
@@ -3708,7 +3614,7 @@ let uploads = 0;      // /api/sendfile bodies still arriving from the page
 let linkPlacedByQueue = false;
 
 function afterFileStart() {
-  if (!settings.autoDisconnectAfterFile || !inSessionAck() || state.session !== 'connected' || linkPlacedByQueue || stopping) return;
+  if (!settings.autoDisconnectAfterFile || state.session !== 'connected' || linkPlacedByQueue || stopping) return;
   if (!afterFile) {
     afterFile = { quietFrom: 0, timer: null, why: '' };
     debug(`after file: delivered; disconnecting once nothing is going and ${AFTER_FILE_QUIET_MS} ms are quiet`);
@@ -3805,12 +3711,6 @@ let relayLinkOurs = null;  // callsign we called for the queue: we hang up when 
 let pendingFwd = null;     // envelope from the last \x01FWD, for the file frame that follows
 let clearAt = 0;
 let holdoff = 0;
-
-// Store-and-forward is used when the modem can't digipeat but confirms files in session.
-function storeForward() {
-  const c = modemCaps();
-  return !c.via && !!c.ackInSession;
-}
 
 // Items still to go: a parked one (Cancelled / Stopped by) waits for Retry now, so it doesn't count.
 const relayQueueCount = () => relay.items().filter((i) => i.status !== 'parked').length;
@@ -3915,12 +3815,11 @@ function mayFollowFwd(buf, head) {
 // The announced frame didn't follow its FWD. On VardeFM the sender gets a NACK
 // it can retry on: with none, the ACK of a later file with the same name and
 // bytes would mark the relay handed over. No second NACK for a refused FWD (it
-// would fail another of the sender's files), and none on VARA FM or once the
-// link has ended.
+// would fail another of the sender's files), and none once the link has ended.
 function dropFwd(why) {
   const fwd = pendingFwd;
   pendingFwd = null;
-  const nack = fwd.role !== 'reject' && inSessionAck() && !drain && state.session !== 'idle';
+  const nack = fwd.role !== 'reject' && !drain && state.session !== 'idle';
   debug(`relay: FWD ${fwd.msgid} dropped (${why}); ${nack ? 'NACK to the sender' : 'no NACK'}`);
   if (nack) sendControl('NACK DECODE ERROR incoming file');
 }
@@ -4073,7 +3972,7 @@ function checkReceipts() {
 
 function pumpRelay() {
   checkReceipts();
-  if (relayJob || !storeForward() || state.vara !== 'online' || drain) return;
+  if (relayJob || state.vara !== 'online' || drain) return;
   const now = Date.now();
   // Overall cap: anything queued QUEUE_MAX_AGE_MS ago gives up, called or not (e.g. a channel that never cleared).
   for (const i of relay.items()) {
@@ -4298,10 +4197,9 @@ const nextTryText = (at) => `${clockOf(at)} (in ${Math.max(1, Math.ceil((at - Da
 
 // This attempt failed: retry after the next delay, or give up.
 // call: the failed call (callFailed); if the channel was BUSY within
-// BUSY_LOOKBACK_MS before it, the attempt is not counted. VardeFM: BUSY not
-// ours and not our ABORT's Disc exchange (lastPeerBusyAt), looking back from the
-// call's first burst (a CONNECT held after our ABORT goes out up to 60 s late).
-// VARA FM: any BUSY, from the CONNECT, as before.
+// BUSY_LOOKBACK_MS before it, the attempt is not counted: BUSY not ours and not
+// our ABORT's Disc exchange (lastPeerBusyAt), looking back from the call's first
+// burst (a CONNECT held after our ABORT goes out up to 60 s late).
 // stopped: our own Stop cut off a file relayed for another station (VardeFM):
 // retried as any failed attempt, with a log line that says so.
 function relayFail(reason, { final = false, call: c = null, stopped = false } = {}) {
@@ -4311,9 +4209,7 @@ function relayFail(reason, { final = false, call: c = null, stopped = false } = 
   clearTimeout(job.timer);
   let item = relay.get(job.item.id);
   if (item && item.own && sentFinal(item.msgid)) { relay.remove(item.id); item = null; } // outcome already known
-  const busy = !!c && (modemCaps().via
-    ? (state.busy || !c.clearSeen || lastBusyAt >= c.startedAt - BUSY_LOOKBACK_MS)
-    : (peerBusy() || !c.clearSeen || lastPeerBusyAt >= (c.airAt || (c.holdUntil ? Math.min(c.holdUntil, Date.now()) : c.startedAt)) - BUSY_LOOKBACK_MS));
+  const busy = !!c && (peerBusy() || !c.clearSeen || lastPeerBusyAt >= (c.airAt || (c.holdUntil ? Math.min(c.holdUntil, Date.now()) : c.startedAt)) - BUSY_LOOKBACK_MS);
   // A Retry-now call that did not connect: not counted, and the schedule it
   // jumped stays as it was (unless that time has passed meanwhile: then it
   // stood in for the scheduled try and is handled as one).
@@ -4632,7 +4528,7 @@ let heardUndo = null; // { call, snap }
 // labelled as the last hop's, our readings go to the digipeater next to us in
 // Heard, and the peer, which we never heard, gets back what CONNECTED credited.
 function onPeerVia(path) {
-  if (state.session !== 'connected' || !snrSess || modemCaps().via) return debug(`VIA ${path.join(',')}: not on a VardeFM session; ignored`);
+  if (state.session !== 'connected' || !snrSess) return debug(`VIA ${path.join(',')}: no session; ignored`);
   if (state.route.length) return debug(`VIA ${path.join(',')}: route already known (${state.route.join(',')}); ignored`);
   const route = [...path].reverse();
   const peer = state.peer;
@@ -5324,7 +5220,7 @@ const routes = {
       const which = m && m.name === 'VardeFM' && m.version ? `VardeFM ${m.version}` : modemName();
       const needs = m && m.name === 'VardeFM' ? ` (needs VardeFM ${VARDEFM_NATIVE_VIA.join('.')}+)` : '';
       const why = `Not calling ${target} via ${vias.join(', ')}: ${which} can't connect via other stations${needs}.`
-        + `${storeForward() ? ' To relay a file, use Send File → Via; for chat, connect directly.' : ''}`;
+        + ' To relay a file, use Send File → Via; for chat, connect directly.';
       debug(`connect: refused, Via ${vias.join(' ')} on ${which} (no Via support); no CONNECT sent`);
       addLog('sys', why, { tone: 'fail' });
       return sendJson(res, 409, { error: why });
@@ -5366,7 +5262,7 @@ const routes = {
   'POST /api/call/cancel': (req, res) => {
     if (state.session !== 'connecting' || drain) return sendJson(res, 409, { error: 'Not calling' });
     afterFileCancel('Cancel call');
-    if (state.modem && state.modem.caps.gentleStop) stopPressedLine('cancel-call');
+    if (state.modem) stopPressedLine('cancel-call');
     const c = abortCall();
     addLog('sys', c ? `Call to ${c.target} cancelled` : 'Link aborted');
     if (relayJob && relayJob.phase === 'calling') relayFail('call cancelled (Cancel call)');
@@ -5571,7 +5467,7 @@ const routes = {
     const header = (k) => { try { return decodeURIComponent(req.headers[k] || '').trim().toUpperCase(); } catch { return ''; } };
     const to = header('x-to') || (state.session === 'connected' ? state.peer : '');
     const vias = [header('x-via1'), header('x-via2')].filter(Boolean);
-    const queued = storeForward() && !(linkReady() && !vias.length && sameCall(to, state.peer));
+    const queued = !(linkReady() && !vias.length && sameCall(to, state.peer));
 
     if (queued) {
       if (!CALLSIGN_RE.test(to)) return sendJson(res, 400, { error: to ? `Invalid callsign: ${to}` : 'Enter the station to send to (To)' });
@@ -5628,7 +5524,7 @@ const routes = {
     // size = bytes on the wire (what VARA's BUFFER counts down); origSize for display.
     txFile = { name: safeName, size: frame.length, origSize: data.length, crc: zlib.crc32(data), sawBuffer: false, deliveryId: dl.id };
     // VardeFM: what Retry now needs if this send is stopped (parkTxFile).
-    if (inSessionAck()) Object.assign(txFile, { data, peer: state.peer, digis: [...(state.route || [])] });
+    Object.assign(txFile, { data, peer: state.peer, digis: [...(state.route || [])] });
     // Should VARA never report its buffer filling (tiny file drained between
     // reports), don't leave the transfer hanging forever.
     txFile.fallback = setTimeout(() => { if (txFile && !txFile.sawBuffer && state.buffer === 0) finishTxFile(); }, 15000);
