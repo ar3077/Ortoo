@@ -202,6 +202,8 @@ function loadSettings() {
     s.ortooPeers = dedupe((Array.isArray(s.ortooPeers) ? s.ortooPeers : []).map(upperCall).filter((c) => CALLSIGN_RE.test(c)), sameCall);
     if (!MODEM_CHOICES.includes(s.modem)) s.modem = 'auto';
     if (!Object.hasOwn(MODEM_CAPS, s.lastModem)) s.lastModem = null;
+    // A hand-edited empty / null folder: the default (the page can't save '').
+    if (typeof s.downloadDir !== 'string' || !s.downloadDir.trim()) s.downloadDir = DEFAULT_SETTINGS.downloadDir;
     delete s.varaMode; // old setting (status bar label); the modem's VERSION string replaces it
     return s;
   } catch (err) {
@@ -696,6 +698,10 @@ function openSocket(which, host, port, onResult) {
 }
 
 function connectVara() {
+  // A retry still pending (e.g. a refused modem's 30 s one) would otherwise tear
+  // down the link this call makes, such as one to new ports saved in Settings.
+  clearTimeout(reconnectTimer);
+  reconnectTimer = null;
   teardownVara();
   attempt++;
   setState({ vara: 'connecting', session: 'idle', peer: null, ptt: false, busy: false, buffer: 0, modem: null });
@@ -1016,6 +1022,14 @@ function handleVaraLine(line) {
       break;
     }
     case 'IAMALIVE':
+      break;
+    // VardeFM sends PENDING before an incoming CONNECTED: debug log only, the
+    // message display shows the call once it is CONNECTED.
+    case 'PENDING':
+      debug('PENDING: incoming call detected (not shown until connected)');
+      break;
+    case 'CANCELPENDING':
+      debug('CANCELPENDING: pending call did not complete (not shown)');
       break;
     default:
       showModemNote(line);
