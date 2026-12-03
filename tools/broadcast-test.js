@@ -513,7 +513,7 @@ scenario('noack', 'files with KISS connected: only in-session ACK/NACK, zero UI 
   await waitFor(() => logHas(R1, /incomplete/i), 20000, 'W6ABC to report the incomplete file');
   check(true, `W6ABC: "${logHas(R1, /incomplete/i).text}"`);
   await sleep(1500);
-  check(/not broadcast: VardeFM confirms files in the session/.test(debugLog(R1)), 'W6ABC debug log: legacy NACK not broadcast (guard hit)');
+  // (No KISS ACK / NACK path is left to guard: the frame count below is the check.)
   mock.setHear('N3LO', 'W6ABC', true);
   await waitFor(() => A.state.session === 'idle' && !A.state.relayQueue, 90000, 'N3LO to deliver noack-2.json after the path is back');
   check(!!logHas(R1, /^Received file noack-2\.json .*confirmation sent/), 'noack-2.json delivered and confirmed in session on the retry');
