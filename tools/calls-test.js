@@ -232,7 +232,7 @@ function debugSince(st, since) {
 const failedCallLines = (st, since, to) => debugSince(st, since).filter((l) => l.text.startsWith(`relay: call to ${to} failed: `));
 const fmtDebug = (ls) => ls.map((l) => `"${l.text}"`).join(' | ') || '(none)';
 const utcHms = (ms) => new Date(ms).toISOString().slice(11, 19);
-const hmsDiff = (a, b) => { const s = (x) => x.split(':').reduce((t, v) => t * 60 + Number(v), 0); return Math.abs(s(a) - s(b)); };
+const hmsDiff = (a, b) => { const s = (x) => x.split(':').reduce((t, v) => t * 60 + Number(v), 0); const d = Math.abs(s(a) - s(b)); return Math.min(d, 86400 - d); }; // wraps at midnight UTC
 const NEXT_TRY_RE = /next try at \d\d:\d\d \(in (\d+) min\)/;
 
 // ------------------------------------------------------------- scenarios --

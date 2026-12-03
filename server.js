@@ -3132,7 +3132,8 @@ const STOP_DISCONNECT_PER_HOP_MS = envMs('ORTOO_STOP_DISCONNECT_PER_HOP_MS', 140
 const STOP_SN_WAIT_PER_HOP_MS = envMs('ORTOO_STOP_SN_WAIT_PER_HOP_MS', 6500);
 const STOP_AFTER_OWN_TX_PER_HOP_MS = envMs('ORTOO_STOP_AFTER_OWN_TX_PER_HOP_MS', 1500);
 const STOP_DISCONNECT_CAP_PER_HOP_MS = envMs('ORTOO_STOP_DISCONNECT_CAP_PER_HOP_MS', 14000);
-// The digipeaters between us and the peer, as abortCall counts them: our call's route (the
+// The digipeaters between us and the peer, as abortCall counts them, plus one case abortCall
+// does not have (helloDirect): our call's route (the
 // Connect dialog's Vias); an incoming link's from the caller's \x01VIA; an incoming link
 // whose caller's Ortoo hello came with no VIA in its chunk (helloDirect): direct, until a
 // VIA comes after all (it wins); nothing known (a caller without Ortoo): MAX_VIAS, the worst case.
@@ -4319,7 +4320,8 @@ function relayFail(reason, { final = false, call: c = null, stopped = false } = 
 }
 
 // One debug line per failed queue call: whether it counted as an attempt, and if not, why
-// (the BUSY's time is UTC, as the debug log's).
+// (the BUSY's time is UTC, as the debug log's). A call for our own message whose outcome is
+// already known (sentFinal: relayFail removes the item) gets no line: no attempt to count.
 function relayCallLine(job, reason, what) {
   debug(`relay: call to ${job.item.nextHop} failed: ${reason}; ${what}`);
 }
