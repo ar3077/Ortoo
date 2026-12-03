@@ -208,7 +208,7 @@ const overLink = (how) => `Sent over the current link (${how}).`;
 // ------------------------------------ "Disconnect after my file is delivered" --
 const AF_LABEL = 'Disconnect after my file is delivered';
 const AF_VARDE = 'After the other station confirms your file, and no chat or file has been sent or received for 10 s.';
-const AF_VARA = "VARA FM can't confirm delivery: disconnects right after a file is sent or received.";
+const AF_VARA = "VARA FM can't confirm delivery: disconnects right after a file is sent or received."; // gone with VARA FM
 const afText = () => evalIn(`(() => {
   const box = document.querySelector('#form-settings [name="autoDisconnectAfterFile"]');
   const dd = [...document.querySelectorAll('#dlg-help dt')].find((d) => d.textContent === 'Send File').nextElementSibling;
@@ -597,19 +597,19 @@ let mock; let edge; let switched;
       check(label === AF_LABEL, `label: "${label}"`);
     });
 
-    await scenario('afterfile-none', 'no modem: both sentences', async () => {
+    await scenario('afterfile-none', 'no modem: VardeFM\'s sentence', async () => {
       await pageModem(null);
-      await checkAfText('no modem', `VardeFM: ${AF_VARDE} ${AF_VARA}`);
+      await checkAfText('no modem', AF_VARDE, [AF_VARA, `VardeFM: ${AF_VARDE}`]);
     });
 
-    await scenario('afterfile-vardefm', 'VardeFM connects: only its sentence; gone: both again', async () => {
+    await scenario('afterfile-vardefm', 'VardeFM connects: its sentence; gone: the same', async () => {
       switched = fakeModem(SWITCH.port, 'VardeFM 0.3.2');
       await pageModem('VardeFM');
       await checkAfText('VardeFM', AF_VARDE, [AF_VARA, `VardeFM: ${AF_VARDE}`]);
       switched.stop();
       switched = null;
       await pageModem(null);
-      await checkAfText('VardeFM gone', `VardeFM: ${AF_VARDE} ${AF_VARA}`);
+      await checkAfText('VardeFM gone', AF_VARDE, [AF_VARA, `VardeFM: ${AF_VARDE}`]);
       await closeDialogs();
     });
   } catch (err) {

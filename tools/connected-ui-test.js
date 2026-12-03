@@ -4,7 +4,7 @@
 //   node tools/connected-ui-test.js [workdir]
 //
 // One Ortoo (HTTP 3351, no modem: scratch ports only, CDP 9251); the lines are
-// the server's own texts (server.js onConnected, both modems), drawn by the
+// the server's own texts (server.js onConnected), drawn by the
 // page's appendLine(). For each scheme in THEMES:
 //
 //   scheme    has its own OK colour (the "✓ Delivered" one), at least 4.5:1
@@ -81,7 +81,7 @@ const sameColour = (a, b) => rgbOf(a).join() === rgbOf(b).join();
 const LINKS = [
   ['Connected to K1ABC (NARROW)', 'Connected'],
   ['Connected to K1ABC', 'Connected'],
-  ['Connected to K1ABC via W6ABC (WIDE)', 'Connected'],          // VARA FM through a digipeater
+  ['Connected to K1ABC via W6ABC (WIDE)', 'Connected'],          // a path named on CONNECTED
   ['Connected to K1ABC-7 via W6ABC K3MID', 'Connected'],
   ['Connected to K1ABC via W6ABC, K3MID (NARROW)', 'Connected'], // VardeFM routed
   ['Incoming connection from K1ABC. Link established', 'Link established'],
@@ -90,10 +90,8 @@ const LINKS = [
 const OTHERS = [
   'Disconnected from K1ABC',
   'Disconnected',
-  'Connected to VARA FM at 127.0.0.1:8300',
   'Connected to VardeFM at 127.0.0.1:8300',
-  'Connected to modem at 127.0.0.1:8300 (type unknown, assuming VARA FM)',
-  'Connected to VARA KISS port at 127.0.0.1:8100 (unconnected broadcasts)',
+  'VardeFM KISS port 127.0.0.1:8100 connected: CQ and unconnected Broadcast available',
   'Connected to 127.0.0.1:8300, but nothing answered MYCALL after 10 s. Check the modem.',
 ];
 

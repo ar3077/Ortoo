@@ -23,7 +23,7 @@
 //   file-stop-where  stage 3: fileStop(state, row) and a "Stop" on each Deliveries
 //               row whose id is in state.transfers (ours, the peer's, relayed) and
 //               by the #transfer line; none for awaiting-ACK, queued, parked, done,
-//               VARA FM "sent", nor while the link closes some other way or drains;
+//               nor while the link closes some other way or drains;
 //               titles per section 4 (VardeFM: Cancelled / Retry now)
 //   file-stop-after  a row's or the line's Stop -> POST /api/file/stop {id}, then
 //               "Stopping…" disabled (one request); the main bar Force disconnect
