@@ -1214,6 +1214,7 @@ function rememberPath({ target: rawTarget, vias: rawVias }) {
 
 function onConnected(tokens) {
   abortWait = null; // a link is up: the last ABORT's hold is over (inAbortHold)
+  helloDirect = false; // this link's route: not known yet (stopHops)
   const { calls, digis, bw } = parseConnected(tokens);
   const outgoing = state.session === 'connecting';
   linkOutgoing = outgoing;
@@ -2163,6 +2164,19 @@ function onControlMessage(text) {
   setImmediate(() => { if (s && snrSess === s) snrFlush({ rel: { by: 'chunk', at } }); });
 }
 
+// An incoming link's caller sends its VIA with its hello when the link is routed
+// (onConnected's caller side), so a hello with no VIA in the rest of its chunk means a
+// direct link, for the Stop waits (stopHops). A VIA that still comes later wins.
+function helloRoute() {
+  if (linkOutgoing || helloDirect || state.session !== 'connected' || state.route.length) return;
+  const s = snrSess;
+  setImmediate(() => {
+    if (snrSess !== s || linkOutgoing || helloDirect || state.session !== 'connected' || state.route.length) return;
+    helloDirect = true;
+    debug(`Stop waits: ${state.peer}'s hello came with no VIA: a direct link`);
+  });
+}
+
 function handleControlMessage(text) {
   debug(`CTRL < ${text}`);
   provenOrtoo = true; // not a peer only remembered: one that did so on this link
@@ -2171,7 +2185,7 @@ function handleControlMessage(text) {
   // S/N exchange (see "S/N reports").
   const sn = /^SNR (-?\d{1,3}(?:\.\d)?)$/.exec(text);
   if (sn) return onPeerSnr(Number(sn[1]));
-  if (/^ORTOO(?: |$)/.test(text)) return undefined; // hello: peerIsOrtoo() above did the work
+  if (/^ORTOO(?: |$)/.test(text)) { helloRoute(); return undefined; } // hello: peerIsOrtoo() above did the work
   // The caller's path to us on a VardeFM routed session (see onPeerVia).
   const via = /^VIA ([A-Z0-9-]{3,10}(?:,[A-Z0-9-]{3,10})?)$/i.exec(text);
   if (via) return onPeerVia(via[1].split(',').map(upperCall));
@@ -3102,6 +3116,37 @@ const STOP_SN_WAIT_MS = envMs('ORTOO_STOP_SN_WAIT_MS', 6000);
 const STOP_AFTER_OWN_TX_MS = envMs('ORTOO_STOP_AFTER_OWN_TX_MS', 2000);
 const STOP_DISCONNECT_EXTEND_MS = envMs('ORTOO_STOP_DISCONNECT_EXTEND_MS', 5000);
 const STOP_DISCONNECT_CAP_MS = envMs('ORTOO_STOP_DISCONNECT_CAP_MS', 30000);
+// Through digipeaters every exchange takes longer, so four of those waits grow by a share
+// per hop (logs 12-03 S6: through one digi the polite close took 13.1 s; the 10 s fallback
+// ABORTed 2.5 s before its DiscAck). From VardeFM's timing (vardefm-link lib.rs relay_s:
+// hops · (own + reply + 2 · turnaround 0.2 + hop margin 0.5); max burst 4.4 s, an ack or
+// a Disc 0.55 s):
+//   DISCONNECT -> DISCONNECTED: the exchange in flight, the modem's silent wait after our
+//     last burst (response_wait), Disc and DiscAck: 5.85 + 5.85 + 2.0 = 13.7 s a hop -> 14 s
+//   the SN wait (and "the peer heard / quiet"): one burst cycle more, 5.85 s -> 6.5 s
+//   after our PTT OFF: our short burst and the answer repeated, 1.5 s
+//   the extension cap: as DISCONNECT, 14 s
+// Direct links: the four as above, unchanged. Hops (stopHops) are read when each wait
+// starts. ORTOO_STOP_*_PER_HOP_MS (read at startup) override them for tests.
+const STOP_DISCONNECT_PER_HOP_MS = envMs('ORTOO_STOP_DISCONNECT_PER_HOP_MS', 14000);
+const STOP_SN_WAIT_PER_HOP_MS = envMs('ORTOO_STOP_SN_WAIT_PER_HOP_MS', 6500);
+const STOP_AFTER_OWN_TX_PER_HOP_MS = envMs('ORTOO_STOP_AFTER_OWN_TX_PER_HOP_MS', 1500);
+const STOP_DISCONNECT_CAP_PER_HOP_MS = envMs('ORTOO_STOP_DISCONNECT_CAP_PER_HOP_MS', 14000);
+// The digipeaters between us and the peer, as abortCall counts them: our call's route (the
+// Connect dialog's Vias); an incoming link's from the caller's \x01VIA; an incoming link
+// whose caller's Ortoo hello came with no VIA in its chunk (helloDirect): direct, until a
+// VIA comes after all (it wins); nothing known (a caller without Ortoo): MAX_VIAS, the worst case.
+let helloDirect = false;
+function stopHops() {
+  const known = Math.min((state.route || []).length, MAX_VIAS);
+  if (known) return { n: known, label: `${known} digipeater${known > 1 ? 's' : ''}` };
+  if (linkOutgoing || helloDirect) return { n: 0, label: 'direct' };
+  return { n: MAX_VIAS, label: `${MAX_VIAS} digipeaters, route unknown` };
+}
+const stopDisconnectMaxMs = (h = stopHops()) => STOP_DISCONNECT_MAX_MS + h.n * STOP_DISCONNECT_PER_HOP_MS;
+const stopSnWaitMs = (h = stopHops()) => STOP_SN_WAIT_MS + h.n * STOP_SN_WAIT_PER_HOP_MS;
+const stopAfterOwnTxMs = (h = stopHops()) => STOP_AFTER_OWN_TX_MS + h.n * STOP_AFTER_OWN_TX_PER_HOP_MS;
+const stopCapMs = (h = stopHops()) => STOP_DISCONNECT_CAP_MS + h.n * STOP_DISCONNECT_CAP_PER_HOP_MS;
 // fallback: the DISCONNECT went unanswered (stopFallback); lastBuffer: BUFFER at its last look.
 // by: who started it ('stop' | 'file-stop' | 'operator'); deliveryId: the file a file's
 // Stop was for; guard: Force disconnect, which ABORTs by the fallback's rules (never
@@ -3132,7 +3177,7 @@ let snSeenOnConn = false;
 // the modem took UNPROTO SN ON (every ortoo-fork build that does also sends
 // session SN lines with CHAT ON; stock VardeFM answers WRONG and sends none).
 const snLinesExpected = () => snSeenOnConn || unprotoSn === 'on';
-const peerQuiet = () => snSeenOnConn && Date.now() - stopLastSnAt >= STOP_SN_WAIT_MS;
+const peerQuiet = () => snSeenOnConn && Date.now() - stopLastSnAt >= stopSnWaitMs();
 const peerUnheard = () => (stopLastSnAt ? `the peer not heard for ${Date.now() - stopLastSnAt} ms` : 'the peer never heard');
 
 // Something still to go over the air, or coming in: DISCONNECT would send
@@ -3292,11 +3337,13 @@ function gentleStop({ by = 'stop', deliveryId = null, path = null } = {}) {
   }
   if (stopDataQueued()) {
     const what = [state.buffer > 0 && `buffer ${state.buffer}`, txFile && 'sending a file', rxFile && 'receiving a file', held && 'held data, maybe a file', digitsUnshown() && 'digits, maybe a header', ctlWait && 'a control message cut short'].filter(Boolean).join(', ');
-    stopping = { peer, phase: 'sn', why: `data queued (${what})`, by, deliveryId, noReply: false, timer: null, startedAt: Date.now() };
-    debug(`Stop (${stopping.why}): ABORT on the next SN line (the ACK slot), at most ${STOP_SN_WAIT_MS} ms`);
+    const hops = stopHops();
+    const snWaitMs = stopSnWaitMs(hops);
+    stopping = { peer, phase: 'sn', why: `data queued (${what})`, by, deliveryId, noReply: false, timer: null, startedAt: Date.now(), snWaitMs };
+    debug(`Stop (${stopping.why}): ABORT on the next SN line (the ACK slot), at most ${snWaitMs} ms (${hops.label})`);
     setState({ session: 'disconnecting' });
     addLog('sys', `Stopping: waiting for a gap from ${peer}…`);
-    stopping.timer = setTimeout(stopSnTimedOut, STOP_SN_WAIT_MS);
+    stopping.timer = setTimeout(stopSnTimedOut, snWaitMs);
     return;
   }
   stopDisconnect(peer, state.buffer ? `only ${state.buffer} bytes of ours queued` : 'nothing queued', { by });
@@ -3306,16 +3353,18 @@ function gentleStop({ by = 'stop', deliveryId = null, path = null } = {}) {
 // by: who asked (state.closing.by); noCap: extend with no cap while our BUFFER keeps falling.
 function stopDisconnect(peer, why, { by = (stopping && stopping.by) || 'stop', noCap = false } = {}) {
   const startedAt = stopping ? stopping.startedAt : Date.now();
-  stopping = { peer, phase: 'disconnect', why, by, noCap, noReply: false, fallback: false, lastBuffer: state.buffer, timer: null, startedAt };
-  debug(`Stop (${why}): DISCONNECT, the fallback if no DISCONNECTED within ${STOP_DISCONNECT_MAX_MS} ms`);
+  const hops = stopHops();
+  const maxMs = stopDisconnectMaxMs(hops);
+  stopping = { peer, phase: 'disconnect', why, by, noCap, noReply: false, fallback: false, lastBuffer: state.buffer, timer: null, startedAt, maxMs };
+  debug(`Stop (${why}): DISCONNECT, the fallback if no DISCONNECTED within ${maxMs} ms (${hops.label})`);
   varaSend('DISCONNECT');
   setState({ session: 'disconnecting' });
   addLog('sys', `Disconnecting from ${peer}…`);
   stopping.timer = setTimeout(() => {
     if (!stopping || stopping.phase !== 'disconnect') return;
-    debug(`Stop: the disconnect wait timed out (no DISCONNECTED within ${STOP_DISCONNECT_MAX_MS} ms)`);
+    debug(`Stop: the disconnect wait timed out (no DISCONNECTED within ${maxMs} ms)`);
     stopFallback();
-  }, STOP_DISCONNECT_MAX_MS);
+  }, maxMs);
 }
 
 // The DISCONNECT unanswered (at STOP_DISCONNECT_MAX_MS, or an extension over):
@@ -3328,23 +3377,27 @@ function stopFallback() {
   const elapsed = now - s.startedAt;
   Object.assign(s, { noReply: true, fallback: true, why: 'no reply to disconnect' });
   if (state.ptt) { stopWaitPttOff('our PTT on'); return; }
+  const hops = stopHops();
+  const afterTxMs = stopAfterOwnTxMs(hops);
+  const snWaitMs = stopSnWaitMs(hops);
+  const capMs = stopCapMs(hops);
   const sinceOff = ownBusy.pttOffAt ? now - ownBusy.pttOffAt : Infinity;
   // The peer not heard for STOP_SN_WAIT_MS on a modem that sends SN (peerQuiet): no wait;
   // "the peer not heard" below.
-  if (sinceOff < STOP_AFTER_OWN_TX_MS && !peerQuiet()) { stopFallbackGap(STOP_AFTER_OWN_TX_MS - sinceOff, `our PTT OFF ${sinceOff} ms ago`); return; }
+  if (sinceOff < afterTxMs && !peerQuiet()) { stopFallbackGap(afterTxMs - sinceOff, `our PTT OFF ${sinceOff} ms ago (${hops.label})`); return; }
   const sinceSn = stopLastSnAt ? now - stopLastSnAt : Infinity;
-  if (sinceSn < STOP_SN_WAIT_MS) {
+  if (sinceSn < snWaitMs) {
     const falling = state.buffer < s.lastBuffer;
-    const left = (s.noCap ? Infinity : STOP_DISCONNECT_CAP_MS) - elapsed; // the operator's Disconnect: no cap (it all goes)
+    const left = (s.noCap ? Infinity : capMs) - elapsed; // the operator's Disconnect: no cap (it all goes)
     if (falling && left > 50) {
       const step = Math.min(STOP_DISCONNECT_EXTEND_MS, left);
-      debug(`Stop: no DISCONNECTED yet, but the peer heard ${sinceSn} ms ago and our BUFFER down ${s.lastBuffer} -> ${state.buffer}: waiting ${step} ms more (${elapsed} ms after Stop, ${s.noCap ? 'no cap' : `cap ${STOP_DISCONNECT_CAP_MS}`})`);
+      debug(`Stop: no DISCONNECTED yet, but the peer heard ${sinceSn} ms ago and our BUFFER down ${s.lastBuffer} -> ${state.buffer}: waiting ${step} ms more (${elapsed} ms after Stop, ${s.noCap ? 'no cap' : `cap ${capMs}`}, ${hops.label})`);
       Object.assign(s, { noReply: false, fallback: false, lastBuffer: state.buffer, why: 'DISCONNECT, extended' });
       s.timer = setTimeout(stopFallback, step);
       syncClosing();
       return;
     }
-    stopFallbackGap(STOP_SN_WAIT_MS, `the peer heard ${sinceSn} ms ago, ${falling ? `the ${STOP_DISCONNECT_CAP_MS} ms cap` : `BUFFER not falling (${state.buffer})`}`);
+    stopFallbackGap(snWaitMs, `the peer heard ${sinceSn} ms ago, ${falling ? `the ${capMs} ms cap` : `BUFFER not falling (${state.buffer})`} (${hops.label})`);
     return;
   }
   s.phase = 'busy';
@@ -3378,7 +3431,8 @@ function stopOnPttOff() {
     stopAbortWhenClear();
     return;
   }
-  stopFallbackGap(STOP_AFTER_OWN_TX_MS, 'just after our PTT OFF');
+  const hops = stopHops();
+  stopFallbackGap(stopAfterOwnTxMs(hops), `just after our PTT OFF (${hops.label})`);
 }
 
 // No SN within STOP_SN_WAIT_MS: the peer has gone quiet.
@@ -3390,7 +3444,7 @@ function stopSnTimedOut() {
     stopAbortWhenClear();
     return;
   }
-  debug(`Stop: the SN wait timed out (no SN line within ${STOP_SN_WAIT_MS} ms)`);
+  debug(`Stop: the SN wait timed out (no SN line within ${stopping.snWaitMs || STOP_SN_WAIT_MS} ms)`);
   // A few bytes of ours (up to STOP_SMALL_QUEUE_BYTES) don't count: DISCONNECT sends them first.
   if (!stopOursQueued()) { stopDisconnect(stopping.peer, `the peer quiet, ${state.buffer ? `only ${state.buffer} bytes of ours queued` : 'nothing of ours queued'}`); return; }
   Object.assign(stopping, { phase: 'busy', why: 'the peer quiet, our data queued', timer: null });
@@ -3434,8 +3488,9 @@ function stopAbort(when) {
   // answer it; the gap path for the rest of STOP_AFTER_OWN_TX_MS first. Not when the
   // peer hasn't been heard for STOP_SN_WAIT_MS on a modem that sends SN (peerQuiet).
   const sinceOff = ownBusy.pttOffAt ? Date.now() - ownBusy.pttOffAt : Infinity;
-  if (ruled && sinceOff < STOP_AFTER_OWN_TX_MS) {
-    if (!peerQuiet()) { stopFallbackGap(STOP_AFTER_OWN_TX_MS - sinceOff, `clear (${when}), but our PTT OFF ${sinceOff} ms ago`); return; }
+  const afterTxMs = stopAfterOwnTxMs();
+  if (ruled && sinceOff < afterTxMs) {
+    if (!peerQuiet()) { stopFallbackGap(afterTxMs - sinceOff, `clear (${when}), but our PTT OFF ${sinceOff} ms ago`); return; }
     debug(`Stop (${s.why}): our PTT OFF ${sinceOff} ms ago, but ${peerUnheard()}: no wait`);
   }
   debug(`Stop (${s.why}): ABORT (${when}) ${Date.now() - s.startedAt} ms after Stop`);
@@ -3567,7 +3622,7 @@ let closingTimer = null;
 function closingDisconnecting() {
   disconnectingSince = Date.now();
   clearTimeout(closingTimer);
-  closingTimer = setTimeout(syncClosing, STOP_DISCONNECT_MAX_MS + 20);
+  closingTimer = setTimeout(syncClosing, stopDisconnectMaxMs() + 20);
 }
 function closingDisconnectingEnded(session) {
   clearTimeout(closingTimer);
@@ -3592,7 +3647,8 @@ function closingNow() {
   const mode = closingMode();
   if (!mode) return null;
   const since = s ? s.startedAt : disconnectingSince;
-  const timedOut = !!(s && s.fallback) || (mode === 'disconnect' && since > 0 && Date.now() - since >= STOP_DISCONNECT_MAX_MS);
+  const maxMs = (s && s.maxMs) || stopDisconnectMaxMs();
+  const timedOut = !!(s && s.fallback) || (mode === 'disconnect' && since > 0 && Date.now() - since >= maxMs);
   return { mode, by: (s && s.by) || discBy || 'operator', since, timedOut, deliveryId: (s && s.deliveryId) || null, why: (s && s.phase === 'wait' && s.why) || '' };
 }
 // Sends the state if the closing changed without a setState (a Stop phase moved on).
@@ -4220,17 +4276,24 @@ function relayFail(reason, { final = false, call: c = null, stopped = false } = 
   clearTimeout(job.timer);
   let item = relay.get(job.item.id);
   if (item && item.own && sentFinal(item.msgid)) { relay.remove(item.id); item = null; } // outcome already known
-  const busy = !!c && (peerBusy() || !c.clearSeen || lastPeerBusyAt >= (c.airAt || (c.holdUntil ? Math.min(c.holdUntil, Date.now()) : c.startedAt)) - BUSY_LOOKBACK_MS);
+  // The BUSY that keeps this attempt from counting, and when it was (relayCallLine).
+  const busyNow = !!c && peerBusy();
+  const busyAt = !c ? 0 : busyNow ? Date.now() : !c.clearSeen ? c.startedAt
+    : lastPeerBusyAt >= (c.airAt || (c.holdUntil ? Math.min(c.holdUntil, Date.now()) : c.startedAt)) - BUSY_LOOKBACK_MS ? lastPeerBusyAt : 0;
+  const busy = !!busyAt;
+  const calling = job.phase === 'calling';
   // A Retry-now call that did not connect: not counted, and the schedule it
   // jumped stays as it was (unless that time has passed meanwhile: then it
   // stood in for the scheduled try and is handled as one).
   const retryAt = item && item.retryAt != null ? item.retryAt : null;
   if (item && retryAt != null) relay.update(item.id, { retryAt: null });
   if (item && retryAt != null && retryAt > Date.now() && job.phase === 'calling' && !final) {
+    if (calling) relayCallLine(job, reason, 'not counted: Retry now');
     relay.update(item.id, { status: 'queued', nextAt: retryAt, lastError: reason });
     relayRow(relay.get(item.id), { status: 'queued' });
     addLog('sys', `${relayLabel(item)}: retry now: ${reason} (not counted); next try still at ${nextTryText(retryAt)}`);
   } else if (item && busy && !final) {
+    if (calling) relayCallLine(job, reason, `not counted: BUSY at ${new Date(busyAt).toISOString().slice(11, 19)}`);
     const step = Math.min(item.attempts || 0, RETRY_DELAYS_MS.length - 1); // same backoff step again
     const nextAt = Date.now() + RETRY_DELAYS_MS[step];
     relay.update(item.id, { status: 'queued', nextAt, lastError: reason });
@@ -4238,6 +4301,7 @@ function relayFail(reason, { final = false, call: c = null, stopped = false } = 
     addLog('sys', `${relayLabel(item)}: ${reason}; not counted: channel was busy; next try at ${nextTryText(nextAt)}`);
   } else if (item) {
     const attempts = (item.attempts || 0) + 1;
+    if (calling) relayCallLine(job, reason, `attempt ${attempts} counted`);
     if (final || attempts > RETRY_DELAYS_MS.length) {
       relayGiveUp(item, reason, attempts);
     } else {
@@ -4252,6 +4316,12 @@ function relayFail(reason, { final = false, call: c = null, stopped = false } = 
     }
   }
   relayHangUp();
+}
+
+// One debug line per failed queue call: whether it counted as an attempt, and if not, why
+// (the BUSY's time is UTC, as the debug log's).
+function relayCallLine(job, reason, what) {
+  debug(`relay: call to ${job.item.nextHop} failed: ${reason}; ${what}`);
 }
 
 // Short reason for an undeliverable notice sent back over the air.
