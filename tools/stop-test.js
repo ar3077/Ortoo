@@ -1659,7 +1659,7 @@ async function run() {
     } finally { if (talk) await talk.stop(); await fakeDone(st, f); }
   });
 
-  await scenario('via-ptt-heard', 'T9: via 1 digi, no reply, our PTT on at the 6 s timeout, the peer heard 3.6 s before its PTT OFF (under 1 hop\'s 4 s): not quiet, the gap path, ABORT on the peer\'s SN 1 s after it', async () => {
+  await scenario('via-ptt-heard', 'T9: via 1 digi, no reply, our PTT on at the 6 s timeout, the peer heard 3.6 s before its PTT OFF (under 1 hop\'s 4 s): not quiet, the gap path, ABORT on the peer\'s SN 1.5 s after it', async () => {
     const st = HP;
     const f = await fakeStation(st);
     try {
@@ -1669,7 +1669,8 @@ async function run() {
       await sleepUntil(s0 + 5800); f.pttOn();
       await sleepUntil(s0 + 6500); f.pttOff();
       const offAt = Date.now();
-      await sleepUntil(offAt + 1000);
+      // 1.5 s: halfway between the unscaled 1 s and the 1-hop 2 s wait after our PTT OFF, so an unscaled wait would ABORT first
+      await sleepUntil(offAt + 1500);
       check(!f.abort, `no ABORT at our PTT OFF (${f.abort ? `ABORT ${f.abort.at - offAt} ms after it` : 'none'})`);
       if (!f.ended) peerSn(f);
       await waitFor(() => f.abort, 3000, 'ABORT').catch(() => null);
