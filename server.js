@@ -474,15 +474,15 @@ let txFile = null; // { name, size, sawBuffer, fallback }
 
 let lastCmd = '';
 // VardeFM answers every command with exactly one OK or WRONG, in order
-// (vardeFM docs/PROTOCOL.md §4.1), so on VardeFM each command waits here for
-// its answer and an OK / WRONG is credited to the oldest one: at connect
-// MYCALL, LISTEN, CHAT ON, UNPROTO SN ON and the LEVELS OFF probe go out
-// together, and the dialog's LEVELS ON / OFF can come between a CONNECT and
-// its answer. VARA FM never queues: lastCmd as before.
+// (vardeFM docs/PROTOCOL.md §4.1), so each command waits here for its answer
+// and an OK / WRONG is credited to the oldest one: at connect MYCALL, LISTEN,
+// CHAT ON, UNPROTO SN ON and the LEVELS OFF probe go out together, and the
+// dialog's LEVELS ON / OFF can come between a CONNECT and its answer. VERSION
+// (sent before the modem is known) isn't queued: lastCmd.
 const AWAIT_REPLY_MAX = 20;
 let awaitReply = [];
 function expectReply(cmd) {
-  if (!state.modem || state.modem.name !== 'VardeFM') return;
+  if (!state.modem) return;
   awaitReply.push(cmd);
   if (awaitReply.length > AWAIT_REPLY_MAX) {
     debug(`awaitReply: more than ${AWAIT_REPLY_MAX} commands without an answer (last: ${cmd}); cleared`);
@@ -590,32 +590,18 @@ let replyWatchdog = null;
 let gotCmdReply = false;
 
 // Turn a socket error into a plain explanation of what's wrong and what to check.
-// The VARA-specific hints (one program at a time, VARA Chat, VARA's TCP Ports
-// page) only when the modem is, or may be, VARA FM; see expectedModem().
 function explain(err, which, host, port) {
   const where = `${host}:${port} (${which} port)`;
-  const other = expectedModem() && expectedModem() !== 'VARA FM' ? expectedModem() : null;
-  if (other) {
-    switch (err && err.code) {
-      case 'ECONNREFUSED':
-        return `Nothing is listening on ${where}. Is the modem (${other}) running? Check the modem host and ports in Settings.`;
-      case 'ECONNRESET':
-        return `The modem (${other}) reset the ${which} connection at ${where}. It may have been stopped or restarted.`;
-      default: break;
-    }
-  }
   switch (err && err.code) {
     case 'ECONNREFUSED':
-      return `Connection refused at ${where}. Nothing is accepting connections there. `
-        + 'VARA FM only serves ONE program at a time: close VARA Chat (or Winlink/any other app using VARA), '
-        + 'and check the port numbers in VARA FM → Settings → TCP Ports.';
+      return `Nothing is listening on ${where}. Is the modem (${expectedModem()}) running? Check the modem host and ports in Settings.`;
+    case 'ECONNRESET':
+      return `The modem (${expectedModem()}) reset the ${which} connection at ${where}. It may have been stopped or restarted.`;
     case 'ETIMEDOUT':
       return `No answer from ${where} within ${CONNECT_TIMEOUT_MS / 1000} s. Check the modem host address and firewall.`;
     case 'ENOTFOUND':
     case 'EAI_AGAIN':
       return `Modem host "${host}" could not be found. Check the modem host in Settings.`;
-    case 'ECONNRESET':
-      return `The modem reset the ${which} connection at ${where}. The modem may have been closed, or another program took over its TCP link.`;
     case 'EHOSTUNREACH':
     case 'ENETUNREACH':
       return `Network unreachable for ${where}. Check the modem host address.`;
@@ -642,7 +628,6 @@ function varaSend(cmd) {
   }
   lastCmd = cmd;
   expectReply(cmd);
-  if (/^(CQFRAME|CONNECT) /i.test(cmd)) { lastOwnTxAt = Date.now(); ownTxPending = true; }
   if (linkEnd && (cmd === 'ABORT' || cmd === 'DISCONNECT')) linkEnd.ours = true; // VardeFM session (see linkEndClassify)
   if (cmd === 'ABORT' || cmd === 'DISCONNECT') snrDropReply(`our ${cmd}`);
   debug(`CMD > ${cmd.length > 200 ? cmd.slice(0, 200) + '…' : cmd}`);
@@ -735,11 +720,8 @@ function connectVara() {
     teardownVara();
     setState({ vara: 'offline', session: 'idle', peer: null, ptt: false, busy: false });
     if (wasOnline) lastReportedProblem = ''; // a fresh drop is always worth showing
-    const other = expectedModem() && expectedModem() !== 'VARA FM' ? expectedModem() : null;
     reportProblem(err ? explain(err, which, host, port)
-      : other
-        ? `The modem (${other}) closed the ${which} connection (${host}:${port}). It may have been stopped or restarted.`
-        : `The modem closed the ${which} connection (${host}:${port}). The modem may have been closed, or another program took over its TCP link.`);
+      : `The modem (${expectedModem()}) closed the ${which} connection (${host}:${port}). It may have been stopped or restarted.`);
     scheduleReconnect();
   };
 
@@ -771,19 +753,10 @@ function connectVara() {
   });
 }
 
-// LISTEN CQ = accept incoming connections AND report decoded CQ frames
-// ("CQFRAME <src> …" on the command port). LISTEN ON accepts connections but
-// suppresses CQ reports. If this VARA build rejects LISTEN CQ, the WRONG
-// handler falls back to LISTEN ON so incoming calls still work.
-let listenCqUnsupported = false;
-
+// LISTEN ON accepts incoming connections (Settings → Listen); CQs from other
+// stations come as KISS UI frames (see "KISS").
 function sendListen() {
-  if (!settings.listen) return varaSend('LISTEN OFF');
-  if (!modemCaps().listenCq) {
-    debug(`LISTEN CQ is not supported by ${modemName()}; sending LISTEN ON`);
-    return varaSend('LISTEN ON');
-  }
-  varaSend(listenCqUnsupported ? 'LISTEN ON' : 'LISTEN CQ');
+  return varaSend(settings.listen ? 'LISTEN ON' : 'LISTEN OFF');
 }
 
 // Both ports are up: ask the modem what it is before anything else.
@@ -962,7 +935,6 @@ function handleVaraLine(line) {
       onConnected(rest);
       break;
     case 'DISCONNECTED':
-      ownTxPending = false;
       clearStop('DISCONNECTED'); // the link is down: no ABORT for it
       snrDropReply('DISCONNECTED');
       linkEndClassify(); // VardeFM: ours / the peer's / lost, from the lines before it
@@ -999,18 +971,6 @@ function handleVaraLine(line) {
     case 'BUFFER':
       onBuffer(Number(rest[0]) || 0);
       break;
-    case 'PENDING':
-      // Debug log only: the message display shows a call once it is actually
-      // CONNECTED. VARA also sends PENDING/CANCELPENDING around our own CQ and
-      // our own outgoing CONNECT, so tell those apart for the log.
-      debug(ownTxPending && Date.now() - lastOwnTxAt < OWN_TX_WINDOW_MS
-        ? 'PENDING belongs to our own CQ/CONNECT'
-        : 'PENDING: incoming call detected (not shown until connected)');
-      break;
-    case 'CANCELPENDING':
-      debug('CANCELPENDING: pending call did not complete (not shown)');
-      ownTxPending = false;
-      break;
     case 'WRONG': {
       const cmd = answeredCmd();
       if (/^LEVELS (ON|OFF)$/.test(cmd)) { levelsAnswered(cmd, false); break; }
@@ -1020,17 +980,10 @@ function handleVaraLine(line) {
         unprotoSnReset('unsupported');
         break;
       }
-      if (cmd === 'LISTEN CQ') {
-        listenCqUnsupported = true;
-        addLog('sys', 'This modem does not support LISTEN CQ, so CQs from other stations will not be shown. Using LISTEN ON (incoming calls still accepted).');
-        varaSend('LISTEN ON');
-        break;
-      }
       if (/^CONNECT /i.test(cmd) && state.session === 'connecting') {
         // Don't stay stuck on "connecting": no CONNECTED/DISCONNECTED will follow.
         const c = endCall();
-        ownTxPending = false;
-        if (c && c.vias.length && modemName() === 'VardeFM') {
+        if (c && c.vias.length) {
           // Our own checks (call signs, at most 2 Vias, idle) passed, so this
           // VardeFM can't connect via other stations whatever its VERSION said:
           // the Via fields are off until the modem connects again.
@@ -1054,14 +1007,6 @@ function handleVaraLine(line) {
     case 'VERSION':
       debug('VERSION reply after modem detection finished; ignored');
       break;
-    case 'CQFRAME': {
-      // A CQ frame from another station was decoded (needs LISTEN CQ):
-      //   CQFRAME <Source> [Digi1 Digi2]  (VARA FM)    CQFRAME <Source> <BW>  (VARA HF)
-      const [src, ...more] = rest;
-      const digis = more.filter((t) => !/^\d+$/.test(t)); // drop an HF bandwidth figure
-      if (src) logCq(src, digis, '');
-      break;
-    }
     case 'SN':
       stopOnSn(); // first: the ACK slot is short
       stopLastSnAt = Date.now();
@@ -1199,13 +1144,6 @@ function firstLineBreak(buf) {
 // For an incoming call Source is the caller. VARA has already accepted the link
 // by the time it says CONNECTED, so we send nothing back — we just switch state.
 
-// After we send CQFRAME/CONNECT, VARA answers with its own PENDING (and later
-// CANCELPENDING). ownTxPending marks that expected PENDING so it isn't shown as
-// an incoming call; the window is a safety net if CANCELPENDING never comes.
-const OWN_TX_WINDOW_MS = 10000;
-let lastOwnTxAt = 0;
-let ownTxPending = false;
-
 const callBase = (c) => String(c || '').toUpperCase().replace(/-\d+$/, '');
 
 function parseConnected(tokens) {
@@ -1279,7 +1217,6 @@ function onConnected(tokens) {
   if (call) { clearTimeout(call.timer); call = null; } // connected: no timeout (pendingConnect is used below)
   if (drain) finishDrain('new link'); // finish the old link before this one replaces it
   const peer = pickPeer(calls) || 'UNKNOWN';
-  ownTxPending = false;
 
   // Fresh link: drop anything left over from a previous one.
   settleHeld();
@@ -5532,9 +5469,6 @@ const routes = {
       } catch (err) {
         return sendJson(res, 400, { error: err.message });
       }
-      // VARA may answer our own transmission with PENDING/CANCELPENDING on the command port.
-      lastOwnTxAt = Date.now();
-      ownTxPending = true;
       debug(`KISS > CQ ${frame.length} bytes: ${frame.toString('hex')}`);
       kissSock.write(frame);
       addLog('tx', `CQ DE ${settings.callsign}`, { peer: null, via: 'cqframe' });
