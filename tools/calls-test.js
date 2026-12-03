@@ -7,7 +7,9 @@
 // ("never called", "1 call, none counted"), and a row made at startup for a queued
 // item keeps the item's own time (row-time); a queued call the modem holds
 // after our ABORT of a live link, then unanswered, counts (abort-hold-noanswer;
-// a new link inside the hold ends it: abort-hold-newlink).
+// a new link inside the hold ends it: abort-hold-newlink). busy-not-counted also checks the
+// one debug line per failed queue call: "attempt N counted" / "not counted: BUSY at
+// HH:MM:SS" / "not counted: Retry now".
 //
 //   node tools/calls-test.js [workdir] [--only name,name]
 //
@@ -218,6 +220,19 @@ const logsSince = (st, since, re = /./) => st.logs.filter((l) => l.at >= since &
 const idle = (st) => st.state && st.state.session === 'idle';
 const online = (st) => !!st.state && st.state.vara === 'online' && !!st.state.modem;
 const fmtLines = (ls) => ls.map((l) => `"${l.text}"`).join(' | ');
+// The station's debug log from `since` on: [{ at, text }].
+function debugSince(st, since) {
+  let txt = '';
+  try { txt = fs.readFileSync(path.join(st.dir, 'ortoo-debug.log'), 'utf8'); } catch { return []; }
+  return txt.split(/\r?\n/).map((l) => /^\[([^\]]+)\] (.*)$/.exec(l)).filter(Boolean)
+    .map((m) => ({ at: Date.parse(m[1]), text: m[2] })).filter((l) => l.at >= since);
+}
+// The relay's one debug line per failed call: "relay: call to X failed: <reason>; attempt N counted"
+// or "...; not counted: BUSY at HH:MM:SS" (UTC) / "...; not counted: Retry now".
+const failedCallLines = (st, since, to) => debugSince(st, since).filter((l) => l.text.startsWith(`relay: call to ${to} failed: `));
+const fmtDebug = (ls) => ls.map((l) => `"${l.text}"`).join(' | ') || '(none)';
+const utcHms = (ms) => new Date(ms).toISOString().slice(11, 19);
+const hmsDiff = (a, b) => { const s = (x) => x.split(':').reduce((t, v) => t * 60 + Number(v), 0); return Math.abs(s(a) - s(b)); };
 const NEXT_TRY_RE = /next try at \d\d:\d\d \(in (\d+) min\)/;
 
 // ------------------------------------------------------------- scenarios --
@@ -477,6 +492,12 @@ async function run() {
     check(lines.length === 1 && /: No answer from W6DEF \(busy, out of range, or not listening\); not counted: channel was busy; next try at \d\d:\d\d \(in 2 min\)$/.test(lines[0].text),
       `one line: ${fmtLines(lines)}`);
     check(/· next try at \d\d:\d\d \(in 2 min\)$/.test(rowOf(A, name).text), `row: "${rowOf(A, name).text}"`);
+    {
+      const d = failedCallLines(A, s0, 'W6DEF');
+      const m = d.length === 1 && /; not counted: BUSY at (\d\d:\d\d:\d\d)$/.exec(d[0].text);
+      check(m && /^relay: call to W6DEF failed: No answer from W6DEF /.test(d[0].text) && hmsDiff(m[1], utcHms(lastBusyOff)) <= 1,
+        `debug, one line naming the BUSY (BUSY OFF at ${utcHms(lastBusyOff)} UTC): ${fmtDebug(d)}`);
+    }
 
     out(`   (waiting until 36 s after BUSY OFF: ${Math.round((lastBusyOff + 36000 - Date.now()) / 1000)} s)`);
     await sleep(Math.max(0, lastBusyOff + 36000 - Date.now()));
@@ -491,6 +512,8 @@ async function run() {
       const m = l.length === 1 && NEXT_TRY_RE.exec(l[0].text);
       check(m && Number(m[1]) === mins && !/not counted/.test(l[0].text), `counted (attempts ${n}): "${l[0] && l[0].text}"`);
       check(new RegExp(`· next try at \\d\\d:\\d\\d \\(in ${mins} min\\)$`).test(rowOf(A, name).text), `row: "${rowOf(A, name).text}"`);
+      const d = failedCallLines(A, r0, 'W6DEF');
+      check(d.length === 1 && new RegExp(`; attempt ${n} counted$`).test(d[0].text), `debug: ${fmtDebug(d)} (wanted "attempt ${n} counted")`);
     }
     // The live case: attempt 2 failed (next try in 5 min), then Retry now gets no answer.
     {
@@ -507,6 +530,8 @@ async function run() {
       check(logsSince(A, r0, /calling W6DEF \(retry now\)…$/).length === 1 && !logsSince(A, r0, /attempt 3/).length, 'announced as "(retry now)", not "attempt 3"');
       check(l.length === 1 && new RegExp(`: retry now: No answer from W6DEF \\(busy, out of range, or not listening\\) \\(not counted\\); next try still at ${hhmm} \\(in [45] min\\)$`).test(l[0].text), `"${l[0] && l[0].text}"`);
       check(new RegExp(`· next try at ${hhmm} \\(in [45] min\\)$`).test(rowOf(A, name).text), `row still at ${hhmm}: "${rowOf(A, name).text}"`);
+      const d = failedCallLines(A, r0, 'W6DEF');
+      check(d.length === 1 && /; not counted: Retry now$/.test(d[0].text), `debug: ${fmtDebug(d)} (wanted "not counted: Retry now")`);
     }
 
     // Linked with the next hop (it is not due for 5 min): both refused.

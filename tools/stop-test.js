@@ -82,12 +82,27 @@
 //                     modem reconnects (fake kick), no SN on it: the guard again
 //   second-stop-fallback-busy  a second Stop in the fallback's BUSY wait: forced, ABORT at BUSY OFF
 //   (each: one DISCONNECT only)
+// VardeFM (scripted fake modem N0HOP, short timers: see HP): the Stop waits scaled by the
+// link's digipeater hops (logs 12-03 S6: the polite close through one digi took 13.1 s,
+// the 10 s fallback ABORTed 2.5 s before its DiscAck):
+//   via-disconnect-slow  T1: our call via 1 digi, the Disc keyed past the direct max, the
+//                     DISCONNECTED inside 1 hop's: no ABORT, not "timed out" on the page
+//   direct-disconnect T2: direct: the fallback at the direct max, as before; "(direct)"
+//   via-incoming-hops T3: the hops counted: incoming hello + VIA (one chunk, or VIA in the
+//                     next chunk: the VIA wins), hello alone (direct), nothing (2: route
+//                     unknown), our call via 2 digis
+//   via-file-stop     T4: file Stop via 1 digi: ABORT on the next SN (1 hop's SN wait)
+//   via-fallback-peer-heard  T5: the "peer heard" test at the timeout uses 1 hop's SN wait
+//   via-dead-peer     T6: the peer gone: ABORT once clear at 1 hop's max
+//   via-after-own-tx  T7: the wait after our PTT OFF: 1 hop's
+//   via-cap           T8: the extension cap: 1 hop's
+//   via-ptt-heard     T9: "the peer quiet" at our PTT OFF: 1 hop's SN wait
 //
 //   node tools/stop-test.js [workdir] [--only name,name]
 //
 // Scratch ports only: mock-net 9700 / 9710 / 9720 (+1 data, +2 KISS), fake VardeFM
 // 9760/9761 (Go Box) and 9770/9771 (Beelink), dead KISS port 9759, fake VardeFM
-// 9780/9781 (N0FBK), Ortoo HTTP 3311 / 3312 / 3315-3318. Your settings.json is never
+// 9780/9781 (N0FBK), 9740/9741 (N0HOP), Ortoo HTTP 3311-3313 / 3315-3318. Your settings.json is never
 // touched and no server is pointed at KISS port 8100.
 //
 // mock-net: N3LO hears W6ABC, W6ABC hears K6DEF. N3LO and W6ABC run with
@@ -131,6 +146,22 @@ const FB = {
   env: {
     ORTOO_STOP_DISCONNECT_MAX_MS: String(FB_MAX_MS), ORTOO_STOP_ABORT_BUSY_WAIT_MS: String(BUSY_MS), ORTOO_STOP_SN_WAIT_MS: String(FB_SN_MS),
     ORTOO_STOP_AFTER_OWN_TX_MS: String(FB_AFTER_TX_MS), ORTOO_STOP_DISCONNECT_EXTEND_MS: String(FB_EXTEND_MS), ORTOO_STOP_DISCONNECT_CAP_MS: String(FB_CAP_MS),
+  },
+};
+
+// The Stop waits scaled by hops (N0HOP): each base, and what each digipeater adds.
+const HP_MAX_MS = 3000; const HP_MAX_HOP_MS = 3000;     // ORTOO_STOP_DISCONNECT_MAX_MS / _PER_HOP_MS
+const HP_SN_MS = 2000; const HP_SN_HOP_MS = 2000;       // ORTOO_STOP_SN_WAIT_MS / _PER_HOP_MS
+const HP_AFTER_MS = 1000; const HP_AFTER_HOP_MS = 1000; // ORTOO_STOP_AFTER_OWN_TX_MS / _PER_HOP_MS
+const HP_CAP_MS = 8000; const HP_CAP_HOP_MS = 4000;     // ORTOO_STOP_DISCONNECT_CAP_MS / _PER_HOP_MS
+const HP = {
+  call: 'N0HOP', port: 9740, http: 3313, kissPort: DEAD_KISS, goBox: false,
+  env: {
+    ORTOO_STOP_DISCONNECT_MAX_MS: String(HP_MAX_MS), ORTOO_STOP_DISCONNECT_PER_HOP_MS: String(HP_MAX_HOP_MS),
+    ORTOO_STOP_SN_WAIT_MS: String(HP_SN_MS), ORTOO_STOP_SN_WAIT_PER_HOP_MS: String(HP_SN_HOP_MS),
+    ORTOO_STOP_AFTER_OWN_TX_MS: String(HP_AFTER_MS), ORTOO_STOP_AFTER_OWN_TX_PER_HOP_MS: String(HP_AFTER_HOP_MS),
+    ORTOO_STOP_DISCONNECT_CAP_MS: String(HP_CAP_MS), ORTOO_STOP_DISCONNECT_CAP_PER_HOP_MS: String(HP_CAP_HOP_MS),
+    ORTOO_STOP_DISCONNECT_EXTEND_MS: '2000', ORTOO_STOP_ABORT_BUSY_WAIT_MS: String(BUSY_MS),
   },
 };
 
@@ -1396,13 +1427,264 @@ async function run() {
       fbEnd(st, f, s0);
     } finally { await fakeDone(st, f); }
   });
+
+  // ---- Stop waits scaled by the link's digipeater hops (N0HOP, short timers: see HP) ----
+  // Hops as abortCall's: our call's route; an incoming link's \x01VIA; an incoming Ortoo
+  // peer's hello with no VIA: direct; nothing known: 2. Read when each wait starts.
+  const hopStop = async (st, f, buffer = 0) => {
+    f.answerDisconnect = false;
+    f.holdBuffer = true;
+    if (buffer) { f.pending = buffer; f.say(`BUFFER ${buffer}`); await sleep(200); }
+    const s0 = Date.now();
+    await stop(st);
+    await sleep(150);
+    check(f.disconnects.length === 1 && !f.abort && showsDisconnecting(st, f.peer || 'K1PER'), `Stop: DISCONNECT (BUFFER ${st.state.buffer}), session ${st.state.session}`);
+    return s0;
+  };
+  // Our call via `vias` (VardeFM's CONNECTED names no path: the route is the Connect dialog's).
+  const hopLinkVia = async (st, f, vias) => {
+    await waitFor(() => idle(st), 15000, `${st.call} idle`);
+    f.reset();
+    f.peer = 'K1PER';
+    const r = await api(st, 'POST', '/api/connect', { callsign: 'K1PER', via1: vias[0], via2: vias[1] });
+    if (r.status !== 200) throw new Error(`connect: ${r.status} ${r.json && r.json.error}`);
+    await waitFor(() => f.calling, 3000, 'CONNECT');
+    check(f.connects.length && /VIA/.test(f.connects[0].l), `CONNECT: ${f.connects[0] && f.connects[0].l}`);
+    f.connected(st.call, 'K1PER');
+    await waitFor(() => connectedTo(st, 'K1PER'), 3000, `${st.call} connected`);
+    await sleep(800);
+  };
+  // An incoming link from `peer`; then each chunk on the data port, HOP_CHUNK_GAP_MS apart.
+  const HOP_CHUNK_GAP_MS = 400;
+  const hopIncoming = async (st, f, peer, chunks = []) => {
+    await waitFor(() => idle(st), 15000, `${st.call} idle`);
+    f.reset();
+    f.peer = peer;
+    f.linked = true;
+    f.say(`CONNECTED ${peer} ${st.call} NARROW`);
+    await waitFor(() => connectedTo(st, peer), 3000, `${st.call} connected with ${peer}`);
+    for (const c of chunks) { await sleep(HOP_CHUNK_GAP_MS); f.sendData(Buffer.from(c, 'latin1')); }
+    await sleep(800);
+  };
+  const HELLO = '9 \x01ORTOO 1\r';
+  const viaChunk = (v) => { const t = `\x01VIA ${v}`; return `${t.length} ${t}`; };
+  // The fallback's debug line: { ms, hops } (null: none).
+  const FALLBACK_RE = /^Stop \([^)]*\): DISCONNECT, the fallback if no DISCONNECTED within (\d+) ms \(([^)]+)\)$/;
+  const fallbackLine = (st, s0) => {
+    const l = debugSince(st, s0).find((x) => FALLBACK_RE.test(x.text));
+    if (!l) return null;
+    const m = FALLBACK_RE.exec(l.text);
+    return { ms: Number(m[1]), hops: m[2], text: l.text };
+  };
+  const anyFallbackText = (st, s0) => (debugSince(st, s0).find((x) => /DISCONNECT, the fallback if no DISCONNECTED/.test(x.text)) || {}).text || '(none)';
+
+  await scenario('via-disconnect-slow', 'T1: our call via 1 digi, Stop: the modem keys its Disc 3.3 s on (the direct max is 3 s), DISCONNECTED 5.2 s on: no ABORT; the wait 6 s (1 digipeater)', async () => {
+    const st = HP;
+    const f = await fakeStation(st);
+    try {
+      await hopLinkVia(st, f, ['K1DIG']);
+      const s0 = await hopStop(st, f, 11);
+      const fb = fallbackLine(st, s0);
+      check(fb && fb.ms === HP_MAX_MS + HP_MAX_HOP_MS && /^1 digipeater$/.test(fb.hops), `debug: ${anyFallbackText(st, s0)} (wanted ${HP_MAX_MS + HP_MAX_HOP_MS} ms, 1 digipeater)`);
+      // As S6 (GB 12-03 16:31:50): the peer's burst through the digi, our ack, the modem's silent wait, the Disc.
+      await sleepUntil(s0 + 400); f.busyOn();
+      await sleepUntil(s0 + 1200); peerSn(f); f.pending = 0; f.say('BUFFER 0'); f.busyOff();
+      await sleepUntil(s0 + 1400); f.pttOn();
+      await sleepUntil(s0 + 1900); f.pttOff();
+      await sleepUntil(s0 + 3300); if (!f.ended) f.pttOn(); // our Disc
+      await sleepUntil(s0 + 3900); if (!f.ended) f.pttOff();
+      await sleepUntil(s0 + 4500);
+      check(!f.abort && st.state.closing && st.state.closing.mode === 'disconnect' && st.state.closing.timedOut === false,
+        `${secs(Date.now() - s0)}: ${f.abort ? `ABORT at ${secs(f.abort.at - s0)}` : 'no ABORT'}, closing ${JSON.stringify(st.state.closing && { mode: st.state.closing.mode, timedOut: st.state.closing.timedOut })} (wanted disconnect, not timed out)`);
+      await sleepUntil(s0 + 5200); if (!f.ended) { f.say('SN 20.0'); await sleep(3); f.down(); } // the DiscAck through the digi
+      await waitFor(() => idle(st), 5000, `${st.call} idle`).catch(() => null);
+      check(!f.abort && f.disconnects.length === 1, `no ABORT (${f.abort ? secs(f.abort.at - s0) : 'none'}), one DISCONNECT (${f.disconnects.length})`);
+      check(logsSince(st, s0, /^Disconnected from K1PER$/).length === 1 && !logsSince(st, s0, /Link aborted/).length, `log: ${fmtLines(logsSince(st, s0))}`);
+    } finally { await fakeDone(st, f); }
+  });
+
+  await scenario('direct-disconnect', 'T2: our direct call, Stop, the peer silent: the fallback at exactly the direct max (3 s), its debug line says "direct"', async () => {
+    const st = HP;
+    const f = await fakeStation(st);
+    try {
+      await fakeLink(st, f);
+      f.peer = 'K1PER';
+      const s0 = await hopStop(st, f);
+      peerSn(f); // an SN on this modem connection, then silence: the peer not heard
+      const fb = fallbackLine(st, s0);
+      check(fb && fb.ms === HP_MAX_MS && fb.hops === 'direct', `debug: ${anyFallbackText(st, s0)} (wanted ${HP_MAX_MS} ms, direct)`);
+      await waitFor(() => f.abort, HP_MAX_MS + 3000, 'ABORT').catch(() => null);
+      check(f.abort && f.abort.at - s0 >= HP_MAX_MS - 100 && f.abort.at - s0 <= HP_MAX_MS + 700, `ABORT ${f.abort ? secs(f.abort.at - s0) : 'never'} after Stop (wanted ${secs(HP_MAX_MS)})`);
+      await waitFor(() => idle(st), 5000, `${st.call} idle`).catch(() => null);
+      const line = fbEnd(st, f, s0);
+      check(line.length === 1 && line[0].text === 'Link aborted (no reply to disconnect)', `log: ${fmtLines(line)}`);
+    } finally { await fakeDone(st, f); }
+  });
+
+  await scenario('via-incoming-hops', 'T3: the hops each Stop wait counts: incoming hello+VIA in one chunk 1, hello then VIA in the next chunk 1, hello alone direct, no hello 2 (unknown); our call via 2 digis 2', async () => {
+    const st = HP;
+    const f = await fakeStation(st);
+    const cases = [
+      { label: 'a) incoming, hello + VIA K1DIG in one chunk', peer: 'K1PEA', chunks: [HELLO + viaChunk('K1DIG')], ms: HP_MAX_MS + HP_MAX_HOP_MS, hops: /^1 digipeater$/ },
+      { label: 'b) incoming, hello, then VIA K1DIG in the next chunk', peer: 'K1PEB', chunks: [HELLO, viaChunk('K1DIG')], ms: HP_MAX_MS + HP_MAX_HOP_MS, hops: /^1 digipeater$/ },
+      { label: 'c) incoming, hello with no VIA', peer: 'K1PEC', chunks: [HELLO], ms: HP_MAX_MS, hops: /^direct$/ },
+      { label: 'd) incoming, nothing from the peer (no hello)', peer: 'K1PED', chunks: [], ms: HP_MAX_MS + 2 * HP_MAX_HOP_MS, hops: /^2 digipeaters, route unknown$/ },
+      { label: 'e) our call via K1DIG and K1DIH', vias: ['K1DIG', 'K1DIH'], ms: HP_MAX_MS + 2 * HP_MAX_HOP_MS, hops: /^2 digipeaters$/ },
+    ];
+    for (const c of cases) {
+      try {
+        if (c.vias) await hopLinkVia(st, f, c.vias);
+        else await hopIncoming(st, f, c.peer, c.chunks);
+        const s0 = Date.now();
+        f.holdBuffer = false;
+        await stop(st); // answered (the fake's DiscAck 300 ms on): only the wait's length matters here
+        await waitFor(() => fallbackLine(st, s0), 3000, 'the fallback debug line').catch(() => null);
+        const fb = fallbackLine(st, s0);
+        check(fb && fb.ms === c.ms && c.hops.test(fb.hops), `${c.label}: ${fb ? `${fb.ms} ms (${fb.hops})` : anyFallbackText(st, s0)}, wanted ${c.ms} ms (${c.hops.source})`);
+        await waitFor(() => idle(st), 5000, `${st.call} idle`).catch(() => null);
+      } finally { await fakeDone(st, f); }
+    }
+  });
+
+  await scenario('via-file-stop', 'T4: our file going via 1 digi, the peer\'s ACK every 3.1 s (over the direct 2 s SN wait, under 1 hop\'s 4 s): Stop mid-cycle, ABORT on the next SN, in the ACK slot', async () => {
+    const st = HP;
+    const f = await fakeStation(st);
+    let go = true;
+    let loop = null;
+    try {
+      await hopLinkVia(st, f, ['K1DIG']);
+      f.holdBuffer = true;
+      const r = await sendFileRaw(st, 'via-file.bin', noise(60000, 29));
+      check(r.status === 200, `sendfile: ${r.status}`);
+      await waitFor(() => f.pending > 20000 && st.state.buffer > 0, 5000, 'the file in the modem buffer');
+      // Our data burst 1 s; the digi repeats it (BUSY 1 s); the peer's ACK (not heard here);
+      // the digi repeats that (BUSY 0.3 s): the SN; our next burst 0.2 s on. 3.1 s a cycle.
+      loop = (async () => {
+        while (go && !f.ended && f.pending > 0) {
+          f.pttOn(); await sleep(1000); if (f.ended) break; f.pttOff();
+          await sleep(300); if (f.ended) break; f.busyOn();
+          await sleep(1000); if (f.ended) break; f.busyOff();
+          await sleep(300); if (f.ended) break; f.busyOn();
+          await sleep(300); if (f.ended) break;
+          f.pending = Math.max(1, f.pending - 2000);
+          peerSn(f); f.say(`BUFFER ${f.pending}`); f.busyOff();
+          await sleep(200);
+        }
+      })();
+      await waitFor(() => pttOns(f) >= 2 && f.ptt, 15000, 'our 2nd data burst on the air');
+      await sleep(50);
+      const s0 = Date.now();
+      await stop(st);
+      await waitFor(() => f.abort || f.disconnects.some((t) => t >= s0), 8000, 'ABORT or DISCONNECT');
+      check(f.abort && f.abort.inSlot && f.abort.sinceDecode <= 100, `ABORT ${secs(f.abort && f.abort.at - s0)} after Stop: ${slotText(f.abort)}`);
+      check(!f.disconnects.some((t) => t >= s0), 'no DISCONNECT');
+      const dbg = debugSince(st, s0);
+      check(dbg.some((l) => /ABORT on the next SN line \(the ACK slot\), at most 4000 ms \(1 digipeater\)$/.test(l.text)) && !dbg.some((l) => /SN wait timed out/.test(l.text)),
+        `debug: ${(dbg.find((l) => /ABORT on the next SN line|SN wait timed out/.test(l.text)) || {}).text || '(none)'}`);
+      await waitFor(() => idle(st), 5000, `${st.call} idle`).catch(() => null);
+    } finally { go = false; await fakeDone(st, f); if (loop) await loop; }
+  });
+
+  await scenario('via-fallback-peer-heard', 'T5: via 1 digi, DISCONNECT unanswered, the peer heard 3.5 s before the 6 s timeout (under 1 hop\'s 4 s), BUFFER flat: the gap path, ABORT on its next SN (6.8 s)', async () => {
+    const st = HP;
+    const f = await fakeStation(st);
+    try {
+      await hopLinkVia(st, f, ['K1DIG']);
+      const s0 = await hopStop(st, f, 280);
+      await sleepUntil(s0 + 2500); peerSn(f); f.say('BUFFER 280');
+      await sleepUntil(s0 + 6800);
+      check(!f.abort, `no ABORT before the peer's next SN (${f.abort ? `ABORT at ${secs(f.abort.at - s0)}` : 'none'})`);
+      if (!f.ended) peerSn(f);
+      await waitFor(() => f.abort, 3000, 'ABORT').catch(() => null);
+      check(f.abort && f.abort.sinceDecode <= 100 && f.abort.at - s0 >= 6700, `ABORT ${f.abort ? `${secs(f.abort.at - s0)} after Stop, ${f.abort.sinceDecode} ms after an SN` : 'never'} (wanted on the SN at 6.8 s)`);
+      await waitFor(() => idle(st), 5000, `${st.call} idle`).catch(() => null);
+      const line = fbEnd(st, f, s0);
+      check(line.length === 1 && line[0].text === 'Link aborted (no reply to disconnect)', `log: ${fmtLines(line)}`);
+    } finally { await fakeDone(st, f); }
+  });
+
+  await scenario('via-dead-peer', 'T6: via 1 digi, the peer gone (one SN just after Stop, then silence): ABORT once clear at 1 hop\'s 6 s, not the direct 3 s', async () => {
+    const st = HP;
+    const f = await fakeStation(st);
+    try {
+      await hopLinkVia(st, f, ['K1DIG']);
+      const s0 = await hopStop(st, f);
+      peerSn(f);
+      const want = HP_MAX_MS + HP_MAX_HOP_MS;
+      await waitFor(() => f.abort, want + 3000, 'ABORT').catch(() => null);
+      check(f.abort && f.abort.at - s0 >= want - 100 && f.abort.at - s0 <= want + 700, `ABORT ${f.abort ? secs(f.abort.at - s0) : 'never'} after Stop (wanted ${secs(want)})`);
+      await waitFor(() => idle(st), 5000, `${st.call} idle`).catch(() => null);
+      const line = fbEnd(st, f, s0);
+      check(line.length === 1 && line[0].text === 'Link aborted (no reply to disconnect)', `log: ${fmtLines(line)}`);
+    } finally { await fakeDone(st, f); }
+  });
+
+  await scenario('via-after-own-tx', 'T7: via 1 digi, no reply; our burst ends 0.5 s before the 6 s timeout, the peer heard at 4 s: the wait after our PTT OFF is 1 hop\'s 2 s: ABORT on the peer\'s SN 1.7 s after it', async () => {
+    const st = HP;
+    const f = await fakeStation(st);
+    try {
+      await hopLinkVia(st, f, ['K1DIG']);
+      const s0 = await hopStop(st, f, 280);
+      await sleepUntil(s0 + 4000); peerSn(f); f.say('BUFFER 280');
+      await sleepUntil(s0 + 5000); f.pttOn();
+      await sleepUntil(s0 + 5500); f.pttOff();
+      const offAt = Date.now();
+      await sleepUntil(offAt + 1700);
+      check(!f.abort, `no ABORT within 1.7 s of our PTT OFF (${f.abort ? `ABORT ${f.abort.at - offAt} ms after it` : 'none'})`);
+      if (!f.ended) peerSn(f);
+      await waitFor(() => f.abort, 3000, 'ABORT').catch(() => null);
+      check(f.abort && f.abort.sinceDecode <= 100 && !f.abort.ptt, `ABORT ${f.abort ? `${f.abort.at - offAt} ms after our PTT OFF, ${f.abort.sinceDecode} ms after an SN` : 'never'} (wanted on that SN)`);
+      await waitFor(() => idle(st), 5000, `${st.call} idle`).catch(() => null);
+      fbEnd(st, f, s0);
+    } finally { await fakeDone(st, f); }
+  });
+
+  await scenario('via-cap', 'T8: via 1 digi, no reply, the peer heard and our BUFFER falling all the time: extended up to 1 hop\'s cap (12 s), then ABORT on the next SN', async () => {
+    const st = HP;
+    const f = await fakeStation(st);
+    let talk = null;
+    try {
+      await hopLinkVia(st, f, ['K1DIG']);
+      const s0 = await hopStop(st, f, 280);
+      talk = peerTalks(f, { start: 500, every: 1000, buffer: (i) => Math.max(1, 280 - 10 * (i + 1)) });
+      const cap = HP_CAP_MS + HP_CAP_HOP_MS;
+      await sleepUntil(s0 + cap - 300);
+      check(!f.abort, `no ABORT before 1 hop's cap (${f.abort ? `ABORT ${secs(f.abort.at - s0)} after Stop` : `none, ${secs(Date.now() - s0)}`})`);
+      await waitFor(() => f.abort, 4000, 'ABORT').catch(() => null);
+      check(f.abort && f.abort.at - s0 >= cap && f.abort.at - s0 <= cap + 1200 && f.abort.sinceDecode <= 100,
+        `ABORT ${f.abort ? `${secs(f.abort.at - s0)} after Stop, ${f.abort.sinceDecode} ms after an SN` : 'never'} (wanted on the first SN after ${secs(cap)})`);
+      await talk.stop();
+      await waitFor(() => idle(st), 5000, `${st.call} idle`).catch(() => null);
+      fbEnd(st, f, s0);
+    } finally { if (talk) await talk.stop(); await fakeDone(st, f); }
+  });
+
+  await scenario('via-ptt-heard', 'T9: via 1 digi, no reply, our PTT on at the 6 s timeout, the peer heard 3.6 s before its PTT OFF (under 1 hop\'s 4 s): not quiet, the gap path, ABORT on the peer\'s SN 1 s after it', async () => {
+    const st = HP;
+    const f = await fakeStation(st);
+    try {
+      await hopLinkVia(st, f, ['K1DIG']);
+      const s0 = await hopStop(st, f, 280);
+      await sleepUntil(s0 + 2900); peerSn(f); f.say('BUFFER 280');
+      await sleepUntil(s0 + 5800); f.pttOn();
+      await sleepUntil(s0 + 6500); f.pttOff();
+      const offAt = Date.now();
+      await sleepUntil(offAt + 1000);
+      check(!f.abort, `no ABORT at our PTT OFF (${f.abort ? `ABORT ${f.abort.at - offAt} ms after it` : 'none'})`);
+      if (!f.ended) peerSn(f);
+      await waitFor(() => f.abort, 3000, 'ABORT').catch(() => null);
+      check(f.abort && f.abort.sinceDecode <= 100, `ABORT ${f.abort ? `${f.abort.at - offAt} ms after our PTT OFF, ${f.abort.sinceDecode} ms after an SN` : 'never'} (wanted on that SN)`);
+      await waitFor(() => idle(st), 5000, `${st.call} idle`).catch(() => null);
+      fbEnd(st, f, s0);
+    } finally { await fakeDone(st, f); }
+  });
 }
 
 async function main() {
   let fatal = null;
   try { await run(); } catch (err) { fatal = err; }
   finished = true;
-  await Promise.all([A, B, D, GB, BL, FB].map(stopOrtoo));
+  await Promise.all([A, B, D, GB, BL, FB, HP].map(stopOrtoo));
   mock.stop();
   Object.values(fakeVardes).forEach((x) => x.stop());
   fs.writeFileSync(path.join(workdir, 'mock-net.log'), `${mockLog.join('\n')}\n`);
