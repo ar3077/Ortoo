@@ -23,9 +23,13 @@
 //   old-settings    Modem 'VARA FM' in settings.json and a VardeFM: VardeFM; Modem
 //                   'VardeFM' and VARA FM: refused; the setting reads 'auto'
 //   offline         no modem ever detected: the lines and answers above
+//   download-dir    a new install's received-files folder: Documents\Ortoo\Received
+//                   (ORTOO_DOCUMENTS, from the app, else under the user profile);
+//                   settings.default.json names none
 //
 // Ports: fake modems 9970-9979 and 9990-9999 (+1 data), fake KISS 9980-9988 and
-// 9995-9997, Ortoo HTTP 3470-3482. Nothing listens on 9950-9952 (offline).
+// 9995-9997, Ortoo HTTP 3470-3483. Nothing listens on 9950-9952 (offline)
+// or 9956-9958 (download-dir).
 //
 //   node tools/detect-test.js [--only a,b] [workdir]
 'use strict';
@@ -308,6 +312,35 @@ async function run() {
       const fileNoTo = await api(st, 'POST', '/api/sendfile', Buffer.from('x\n'), { 'Content-Type': 'application/octet-stream', 'X-Filename': 'x.txt' });
       check(fileNoTo.status === 400 && fileNoTo.json && fileNoTo.json.error === 'Enter the station to send to (To)', `Send File without To: ${fileNoTo.status} ${J(fileNoTo.json)}`);
     } finally { await stopOrtoo(st); }
+  });
+
+  await scenario('download-dir', 'a new install (settings.json seeded from settings.default.json): received files go to Documents\\Ortoo\\Received', async () => {
+    const seed = JSON.parse(fs.readFileSync(path.join(REPO, 'settings.default.json'), 'utf8'));
+    check(!Object.hasOwn(seed, 'downloadDir'), `settings.default.json has no downloadDir (${J(seed.downloadDir)})`);
+    const home = path.join(workdir, 'home');
+    const docs = path.join(workdir, 'OneDrive', 'Documents');
+    const cases = [
+      ['Documents under the user profile', { USERPROFILE: home, HOME: home, ORTOO_DOCUMENTS: '' }, path.join(home, 'Documents', 'Ortoo', 'Received')],
+      ['ORTOO_DOCUMENTS (the app passes Windows\' Documents folder)', { USERPROFILE: home, HOME: home, ORTOO_DOCUMENTS: docs }, path.join(docs, 'Ortoo', 'Received')],
+    ];
+    for (const [i, [what, env, want]] of cases.entries()) {
+      const st = { name: `download-dir-${i}`, http: 3483 };
+      st.dir = path.join(workdir, st.name);
+      fs.mkdirSync(st.dir, { recursive: true });
+      const settingsPath = path.join(st.dir, 'settings.json');
+      // As main.js seeds it, with ports nothing listens on and no log file.
+      fs.writeFileSync(settingsPath, JSON.stringify({ ...seed, varaCmdPort: 9956, varaDataPort: 9957, kissPort: 9958, httpPort: st.http, saveLog: false }, null, 2));
+      const o = fs.openSync(path.join(st.dir, 'server.out'), 'a');
+      st.proc = spawn(process.execPath, [SERVER_JS], {
+        env: { ...process.env, ORTOO_SETTINGS: settingsPath, PORT: String(st.http), ...env },
+        stdio: ['ignore', o, o], windowsHide: true,
+      });
+      procs.push(st);
+      try {
+        const r = await waitFor(async () => { const x = await api(st, 'GET', '/api/settings'); return x.status === 200 && x.json; }, 8000, 'the settings');
+        check(r.downloadDir === want, `${what}: ${J(r.downloadDir)} (wanted ${J(want)})`);
+      } finally { await stopOrtoo(st); }
+    }
   });
 }
 
