@@ -95,6 +95,13 @@ function readPort(settingsPath) {
 
 // ------------------------------------------------------------------ server --
 
+// Windows' Documents folder (wherever it has been moved, e.g. OneDrive), for
+// server.js's default received-files folder; '' lets server.js use the one
+// under the user profile.
+function documentsDir() {
+  try { return app.getPath('documents'); } catch { return ''; }
+}
+
 // Starts server.js and resolves once it is listening AND answering HTTP.
 // server.js picks the port itself (3000, then 3001, 3002, … if busy) and
 // reports it in its "ready" message.
@@ -117,7 +124,7 @@ function startServer() {
       // fork() runs the script with Electron's bundled Node runtime, so
       // the installed app does not need Node.js on the user's machine.
       proc = fork(path.join(__dirname, 'server.js'), [], {
-        env: { ...process.env, ORTOO_SETTINGS: settingsPath, PORT: String(firstPort) },
+        env: { ...process.env, ORTOO_SETTINGS: settingsPath, PORT: String(firstPort), ORTOO_DOCUMENTS: documentsDir() },
         stdio: ['ignore', 'pipe', 'pipe', 'ipc'],
       });
     } catch (err) {

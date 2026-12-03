@@ -111,7 +111,7 @@ In a browser:
 
   http://localhost:3000
 
-The status bar should show the modem as VardeFM (found by Modem = Auto).
+The status bar should show the modem as VardeFM (found from its VERSION reply).
 
 
 10. SET YOUR CALLSIGN (and the received-files folder)
@@ -119,9 +119,9 @@ The status bar should show the modem as VardeFM (found by Modem = Auto).
 Settings > Chat Setup... (Ctrl+S):
 
   My callsign              your callsign (it starts as N0CALL - must be changed)
-  Save received files to   e.g. C:\OrtooBundle\Received (it starts as C:\VARA FM)
+  Save received files to   e.g. C:\OrtooBundle\Received (it starts as Documents\Ortoo\Received)
 
-Leave Modem = Auto, Host 127.0.0.1, Command port 8300, Data port 8301,
+Leave Host 127.0.0.1, Command port 8300, Data port 8301,
 KISS Host 127.0.0.1, KISS Port 8100. Click Save.
 
 Your settings are kept in C:\OrtooBundle\Ortoo\settings.json; the debug log,

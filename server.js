@@ -1,4 +1,5 @@
-// Ortoo server — bridges the VARA FM modem (TCP command + data ports)
+// Ortoo server — bridges the VardeFM modem (TCP command + data ports, and
+// the KISS port of its unproto-kiss build)
 // to a browser UI over HTTP + Server-Sent Events. No external dependencies.
 //
 // Run standalone:  node server.js   → http://localhost:3000
@@ -10,6 +11,7 @@ const http = require('http');
 const net = require('net');
 const fs = require('fs');
 const path = require('path');
+const os = require('os');
 const { execFile } = require('child_process');
 const zlib = require('zlib');
 const crypto = require('crypto');
@@ -44,6 +46,14 @@ const APP_VERSION = PKG.version || '?';
 
 const SETTINGS_PATH = process.env.ORTOO_SETTINGS || path.join(__dirname, 'settings.json');
 
+// A new install's folder for received files (and Sent\, Logs\):
+// Documents\Ortoo\Received. ORTOO_DOCUMENTS is Windows' Documents folder as
+// the app (main.js) knows it, wherever it has been moved (OneDrive);
+// standalone, Documents under the user profile.
+function defaultDownloadDir() {
+  return path.join(process.env.ORTOO_DOCUMENTS || path.join(os.homedir(), 'Documents'), 'Ortoo', 'Received');
+}
+
 const DEFAULT_SETTINGS = {
   callsign: 'N0CALL',
   varaHost: '127.0.0.1',
@@ -51,12 +61,12 @@ const DEFAULT_SETTINGS = {
   varaDataPort: 8301,
   httpPort: 3000,
   listen: true,
-  modem: 'auto',          // auto (detect with VERSION) | VARA FM | VardeFM
+  modem: 'auto',          // always auto: the VERSION reply decides (VardeFM only)
   kissHost: '127.0.0.1',
   kissPort: 8100,
   saveLog: true,
   autoDisconnectAfterFile: false,
-  downloadDir: 'C:\\VARA FM',
+  downloadDir: defaultDownloadDir(),
   // Message display (Settings → Font Size / Colour). These and showDeliveries
   // are taken from settings.default.json (below); the values here are only
   // used if that file is missing or unreadable.
@@ -87,8 +97,8 @@ const DEFAULT_SETTINGS = {
   // this station (digipeating, see "Relay broadcasts"). Default from
   // settings.default.json.
   relayBroadcasts: true,
-  // Last modem that answered VERSION ('VARA FM' | 'VardeFM'); with Modem = Auto
-  // it picks the wording of connection errors while the modem is down.
+  // Last modem that answered VERSION ('VardeFM'). Nothing reads it now that
+  // VardeFM is the only modem (connection errors always name it).
   lastModem: null,
 };
 
@@ -166,7 +176,7 @@ const MAX_BROADCAST_VIAS = 2;
 // one per line of the Broadcast dialog, with nothing in between.
 
 const PAGE_SIZE = 500;
-const MAX_SEND_FILE = 1024 * 1024;        // 1 MB — VARA FM is slow; bigger files take many minutes
+const MAX_SEND_FILE = 1024 * 1024;        // 1 MB — the radio link is slow; bigger files take many minutes
 const MAX_RECV_FILE = 10 * 1024 * 1024;   // refuse absurd incoming lengths
 const MAX_BROADCAST = 20000;
 const FILE_PREFIX_RE = /^(\d{1,9})#/;
@@ -443,7 +453,7 @@ function pickFolder(startDir) {
   });
 }
 
-// -------------------------------------------------------------- VARA link --
+// ------------------------------------------------------------- modem link --
 
 let cmdSock = null;
 let dataSock = null;
@@ -862,7 +872,7 @@ function refuseModem(found, reply) {
   scheduleReconnect(MODEM_REFUSED_RETRY_MS);
 }
 
-// Unsolicited modem status lines (e.g. VARA FM's "MISSING SOUNDCARD"): each
+// Unsolicited modem status lines (e.g. "MISSING SOUNDCARD"): each
 // distinct line shown once per connection. Routine reports stay in the debug log.
 const ROUTINE_LINE_RE = /^(SN|BITRATE|REGISTERED|UNREGISTERED|LINK|ENCRYPTION|TUNING)\b/i;
 function showModemNote(line) {
@@ -2284,8 +2294,7 @@ const parkedRowStatus = (item) => (item.parked === 'stopped' ? 'stopped' : 'canc
 
 // ------------------------------------------------------------- S/N reports --
 //
-// VardeFM only (MODEM_CAPS.snr). Nothing here is ever sent to VARA FM, whose
-// traffic stays byte for byte what it was. After every modem connection:
+// After every modem connection:
 //   CHAT ON        the modem reports "SN <dB>" after each burst of our own session
 //   UNPROTO SN ON  and "UNPROTO SN <dB> <crc32> …" after each received Unproto
 //                  burst (CQ / broadcast / beacon frames on the KISS port)
@@ -2378,7 +2387,7 @@ function snrOn() { return state.vara === 'online'; }
 // The Audio level check dialog (VardeFM fork 0.3.2-ortoo.2, vardeFM
 // docs/PROTOCOL.md "Receive level (LEVELS)"). After detection one LEVELS OFF
 // asks whether the modem has it (probeLevels(); OK -> caps.levels, WRONG on
-// older VardeFM; VARA FM is never asked). While a page has the dialog open it
+// older VardeFM). While a page has the dialog open it
 // posts /api/levels { id, on: true } every 2 s; LEVELS ON goes to the modem
 // while any page (tab id) has done so in the last LEVELS_KEEPALIVE_MS, and
 // LEVELS OFF once none has, on { on: false } (dialog closed, or the unload
@@ -3065,8 +3074,8 @@ function abortCall() {
 //     -> ABORT once the channel is clear
 // "Clear": no BUSY but our own (peerBusy), or at most STOP_ABORT_BUSY_WAIT_MS.
 // Meanwhile the session is "disconnecting": Stop stays enabled, sends are
-// refused and the queue doesn't call. Stop before CONNECTED, Stop during the
-// drain after DISCONNECTED, and every Stop on VARA FM send ABORT at once, as before.
+// refused and the queue doesn't call. Stop before CONNECTED and Stop during the
+// drain after DISCONNECTED send ABORT at once, as before.
 // ORTOO_STOP_DISCONNECT_MAX_MS / ORTOO_STOP_ABORT_BUSY_WAIT_MS /
 // ORTOO_STOP_SN_WAIT_MS / ORTOO_STOP_SMALL_QUEUE_BYTES / ORTOO_STOP_AFTER_OWN_TX_MS /
 // ORTOO_STOP_DISCONNECT_EXTEND_MS / ORTOO_STOP_DISCONNECT_CAP_MS (read at startup)
@@ -3176,8 +3185,7 @@ function peerBusy() {
 // stop: "Cancelled"; peer: "Stopped by <call>" (a file relayed for another
 // station: undeliverable at once). Both parked (parkTxFile): never retried by
 // themselves; Retry now / Cancel in Deliveries. lost and ours: as before.
-// VARA FM: never (linkEnd stays null). ORTOO_PEER_DISC_* (read at startup)
-// override the four.
+// ORTOO_PEER_DISC_* (read at startup) override the four.
 const PEER_DISC_TURN_MIN_MS = envMs('ORTOO_PEER_DISC_TURN_MIN_MS', 150);
 const PEER_DISC_TURN_MAX_MS = envMs('ORTOO_PEER_DISC_TURN_MAX_MS', 400);
 const PEER_DISC_BURST_MAX_MS = envMs('ORTOO_PEER_DISC_BURST_MAX_MS', 1000);
@@ -3515,7 +3523,7 @@ function forceEndpoint(res) {
   if (drain) return sendJson(res, 409, { error: 'The link is already closed' });
   if (state.session === 'connecting') return sendJson(res, 409, { error: 'Not linked yet: use Cancel call' });
   if (state.session === 'idle') return sendJson(res, 409, { error: 'Not connected' });
-  if (!gentleLink()) { rxStoppedByUs(); legacyAbort(); return sendJson(res, 200, { ok: true }); } // VARA FM: ABORT at once, as Stop
+  if (!gentleLink()) { rxStoppedByUs(); legacyAbort(); return sendJson(res, 200, { ok: true }); } // not a gentle close: ABORT at once, as Stop
   forceDisconnect();
   return sendJson(res, 200, { ok: true, mode: closingMode() || 'force' });
 }
@@ -3533,13 +3541,13 @@ function transfersNow() {
 
 // state.closing: how the link is closing, for the page's link button and status.
 //   wait        the operator's Disconnect waiting for files / ACKs (why says which)
-//   disconnect  DISCONNECT sent, waiting for DISCONNECTED (also the queue's,
-//               after-file's, and VARA FM's)
+//   disconnect  DISCONNECT sent, waiting for DISCONNECTED (also the queue's
+//               and after-file's)
 //   gap         Stop (or a file's Stop): ABORT on the peer's next SN line
 //   fallback    DISCONNECT unanswered: ABORT once clear
 //   force       Force disconnect, or a second Stop
 //   drain       DISCONNECTED; the last data still being read
-// timedOut: no DISCONNECTED within STOP_DISCONNECT_MAX_MS (VARA FM: the label only).
+// timedOut: no DISCONNECTED within STOP_DISCONNECT_MAX_MS.
 let disconnectingSince = 0;
 let closingTimer = null;
 function closingDisconnecting() {
@@ -4171,8 +4179,8 @@ function relayHangUp() {
     setImmediate(pumpRelay); // something new for this station meanwhile
     return;
   }
-  // VardeFM, Ortoo peer: our first S/N report goes before DISCONNECT (nothing
-  // on VARA FM). DISCONNECT goes on the command port, the report on the data
+  // Ortoo peer: our first S/N report goes before DISCONNECT. DISCONNECT goes
+  // on the command port, the report on the data
   // port: give the report a head start so the modem has it queued first.
   if (snrFlush({ hangUp: true })) { hangUpTimer = setTimeout(relayHangUp, SNR_HANGUP_LEAD_MS); return; }
   debug(`relay: done with ${relayLinkOurs}; disconnecting`);
@@ -4339,7 +4347,7 @@ debug(`relay: time scale ${TIME_SCALE}; retries after ${RETRY_DELAYS_MS.map((ms)
 
 // ------------------------------------------------------ KISS / UI broadcast --
 //
-// Unconnected broadcasts go out as AX.25 UI frames through VARA's KISS TCP port
+// Unconnected broadcasts go out as AX.25 UI frames through the modem's KISS TCP port
 // (VarAC's method, per W9SSJ's hfmodem on-air captures):
 //   KISS:  C0 00 <AX.25 frame, FEND/FESC-escaped> C0
 //   AX.25: dest "ALL" | source MYCALL | control 0x03 (UI) | PID 0xF0 | UTF-8 text
@@ -4442,9 +4450,8 @@ function kissUnescape(buf) {
   return Buffer.from(out);
 }
 
-// "CQ from N3LO-4". The same CQ can be reported twice, on the KISS port
-// (dest "CQ") and on the command port (CQFRAME), so a repeat from the same
-// station within CQ_DEDUPE_MS is not shown again.
+// "CQ from N3LO-4". A repeat of the same station's CQ within CQ_DEDUPE_MS
+// (heard again, e.g. digipeated) is not shown again.
 const CQ_DEDUPE_MS = 5000;
 const lastCqAt = new Map();
 
@@ -4635,9 +4642,8 @@ function uiDuplicate(type, f) {
 
 // ------------------------------------------------------- Relay broadcasts --
 //
-// VardeFM: Ortoo digipeats UI frames itself (VARA FM's network does that
-// for VARA). A received frame is repeated when its next unused digipeater
-// (the first without the H bit) is this station's exact call (N3LO ≠ N3LO-5)
+// Ortoo digipeats UI frames itself (VardeFM doesn't). A received frame is
+// repeated when its next unused digipeater (the first without the H bit) is this station's exact call (N3LO ≠ N3LO-5)
 // and Settings → "Relay broadcasts" is on. The copy is the frame byte for
 // byte with that digipeater's H bit set.
 //
@@ -5211,8 +5217,8 @@ const routes = {
 
   // Disconnect (link controls): polite. VardeFM, connected: operatorDisconnect
   // (waits for files going and their ACKs, then DISCONNECT with the fallback);
-  // already disconnecting: force. {force: true}: Force disconnect. VARA FM, and
-  // VardeFM while calling or in the drain: as before (DISCONNECT), same answer.
+  // already disconnecting: force. {force: true}: Force disconnect. While
+  // calling or in the drain: as before (DISCONNECT), same answer.
   'POST /api/disconnect': async (req, res) => {
     const body = await readBody(req).catch(() => ({}));
     if (body && body.force) return forceEndpoint(res);
@@ -5244,8 +5250,8 @@ const routes = {
   },
 
   // A file's own Stop (its Deliveries row or progress line): only while that file
-  // is going either way. Ends the link (a modem can't drop one file): VardeFM the
-  // gap path (ABORT in our ACK slot), VARA FM ABORT at once, as Stop did.
+  // is going either way. Ends the link (a modem can't drop one file): the gap
+  // path (ABORT in our ACK slot).
   'POST /api/file/stop': async (req, res) => {
     const body = await readBody(req).catch(() => ({}));
     const id = String((body && body.id) || '');
@@ -5744,7 +5750,7 @@ function onListening(port) {
   debug(`---- ${APP_NAME} server start (pid ${process.pid}, node ${process.version}) ----`);
   debug(`http: listening on 127.0.0.1:${port}${port !== HTTP_PORT ? ` (port ${HTTP_PORT} was busy)` : ''}`);
   debug(`settings: ${SETTINGS_PATH}`);
-  debug(`VARA: host=${settings.varaHost} cmdPort=${settings.varaCmdPort} dataPort=${settings.varaDataPort} `
+  debug(`Modem: host=${settings.varaHost} cmdPort=${settings.varaCmdPort} dataPort=${settings.varaDataPort} `
     + `callsign=${settings.callsign}`);
   debug(`debug log: ${DEBUG_LOG}`);
   // Every file this server writes is under one of these two folders.

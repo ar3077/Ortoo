@@ -53,7 +53,7 @@ Each station listens on 127.0.0.1 at three ports:
 
 | Port | Use |
 |---|---|
-| `<port>` | VARA-style command port |
+| `<port>` | command port, as VardeFM's (VARA-style) |
 | `<port>+1` | data port: the ARQ link's bytes |
 | `<port>+2` | KISS port, like the VardeFM fork's: frames go out as Unproto bursts (held during a session, batched within 0.3 s, 291/729-byte bursts, carrier sense) to every station that can hear the sender |
 
@@ -165,7 +165,7 @@ Everything a server writes is under the settings file's folder or its
 
 The app folder is only read (`public\`, `forms\`, `settings.default.json`).
 If `ORTOO_SETTINGS` names a file that doesn't exist, the server warns and
-uses the built-in defaults, whose `downloadDir` is `C:\VARA FM`: give every
+uses the built-in defaults, whose `downloadDir` is `Documents\Ortoo\Received`: give every
 instance its own `downloadDir`. `tools/instances-test.js` checks all of this.
 
 ### Control port (default 8499)

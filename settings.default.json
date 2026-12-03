@@ -12,7 +12,6 @@
   "autoDisconnectAfterFile": false,
   "relayFiles": true,
   "relayBroadcasts": true,
-  "downloadDir": "C:\\VARA FM",
   "fontSize": 16,
   "colorTheme": "dark-blue",
   "customBg": "#000000",

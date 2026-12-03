@@ -2,7 +2,7 @@
   "name": "ortoo",
   "productName": "Ortoo",
   "version": "0.1.0",
-  "description": "VARA FM Peer-to-Peer Communications",
+  "description": "VardeFM peer-to-peer chat and file transfer",
   "author": "N3LO",
   "license": "UNLICENSED",
   "private": true,

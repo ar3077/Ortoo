@@ -1074,7 +1074,7 @@ function openChatSetup() {
   f.varaCmdPort.value = settings.varaCmdPort || 8300;
   f.varaDataPort.value = settings.varaDataPort || 8301;
   f.listen.checked = settings.listen !== false;
-  f.downloadDir.value = settings.downloadDir || 'C:\\VARA FM';
+  f.downloadDir.value = settings.downloadDir || ''; // the server always has one (Documents\Ortoo\Received)
   f.autoDisconnectAfterFile.checked = !!settings.autoDisconnectAfterFile;
   f.kissHost.value = settings.kissHost || '127.0.0.1';
   f.kissPort.value = settings.kissPort || 8100;
