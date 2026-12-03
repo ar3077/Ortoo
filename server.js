@@ -105,8 +105,10 @@ try {
   console.warn(`[settings] could not read settings.default.json (${err.message}); using built-in display defaults`);
 }
 
-// Settings → Modem. "auto" detects the modem from its VERSION reply at connect.
-const MODEM_CHOICES = ['auto', 'VARA FM', 'VardeFM'];
+// The modem is always detected from its VERSION reply at connect: VardeFM is the
+// only one Ortoo works with (finishDetection; anything else is refused). An
+// older settings.json's Modem choice ('VARA FM' / 'VardeFM') reads 'auto'.
+const MODEM_CHOICES = ['auto'];
 // What each modem's host interface supports. VardeFM answers WRONG to
 // LISTEN CQ and doesn't implement CQFRAME; before 0.3.2 it also answers WRONG
 // to CONNECT … VIA. Stock VardeFM has no KISS port; the unproto-kiss fork has
@@ -129,7 +131,6 @@ const MODEM_CHOICES = ['auto', 'VARA FM', 'VardeFM'];
 // reports, VardeFM fork 0.3.2-ortoo.2) with a LEVELS OFF; levels: its answer,
 // OK = true (see "Receive level"). VARA FM has neither key and is never asked.
 const MODEM_CAPS = {
-  'VARA FM': { kiss: true, listenCq: true, cqframe: true, via: true, nativeVia: true, ackInSession: false, snr: false, gentleStop: false },
   VardeFM: { kiss: 'probe', listenCq: false, cqframe: false, via: false, nativeVia: false, ackInSession: true, snr: true, gentleStop: true, levelsProbe: true, levels: false },
 };
 // First VardeFM with CONNECT … VIA. Only x.y.z is compared, as numbers: semver
@@ -250,10 +251,10 @@ const state = {
   snr: null,              // during a session: { rx, tx, txAt } in dB (null = unknown), see "S/N reports"
 };
 
-// Capabilities of the connected modem (before detection: the Settings choice, else VARA FM).
+// Capabilities of the connected modem (before detection: VardeFM's).
 function modemCaps() {
   if (state.modem) return state.modem.caps;
-  return MODEM_CAPS[settings.modem] || MODEM_CAPS['VARA FM'];
+  return MODEM_CAPS.VardeFM;
 }
 function modemName() {
   return state.modem ? state.modem.name : 'this modem';
@@ -268,11 +269,9 @@ const kissProbe = () => modemCaps().kiss === 'probe';
 const kissAddr = () => `${settings.kissHost === 'localhost' ? '127.0.0.1' : settings.kissHost}:${settings.kissPort}`;
 // Shown when CQ / Broadcast are refused because there is no KISS port.
 const noKissText = () => `Not available on ${modemName()}${kissProbe() ? ` (no KISS port answering at ${kissAddr()})` : ''}`;
-// The modem that error messages talk about while the link is down: the
-// Settings choice, or with Auto the last one detected (kept in settings.json
-// as lastModem, so it is known from the start). null = never detected.
+// The modem that error messages talk about while the link is down.
 function expectedModem() {
-  return settings.modem !== 'auto' ? settings.modem : settings.lastModem;
+  return 'VardeFM'; // the only modem Ortoo works with
 }
 
 const MAX_LOG = 500;
@@ -631,6 +630,7 @@ function reportProblem(text) {
   setState({ varaError: text });
   if (text !== lastReportedProblem) {
     lastReportedProblem = text;
+    refusedLine = ''; // a refusal after this problem is shown again
     addLog('sys', `${text} Retrying every ${RETRY_MS / 1000} s…`);
   }
 }
@@ -650,12 +650,12 @@ function varaSend(cmd) {
   return true;
 }
 
-function scheduleReconnect() {
+function scheduleReconnect(ms = RETRY_MS) {
   if (reconnectTimer) return;
   reconnectTimer = setTimeout(() => {
     reconnectTimer = null;
     connectVara();
-  }, RETRY_MS);
+  }, ms);
 }
 
 function teardownVara() {
@@ -795,7 +795,7 @@ function onLinkUp(host, cmdPort) {
   linkAddr = `${host}:${cmdPort}`;
   modemNotes.clear();
   heldNotes = [];
-  setState({ varaError: null });
+  if (!refusedLine) setState({ varaError: null }); // a refused modem's reason stays while it is asked again
   debug(`attempt #${attempt}: command and data ports up; sending VERSION (waiting up to ${DETECT_TIMEOUT_MS / 1000} s)`);
   detecting = true;
   lastCmd = 'VERSION';
@@ -804,7 +804,7 @@ function onLinkUp(host, cmdPort) {
   clearTimeout(detectTimer);
   detectTimer = setTimeout(() => {
     debug(`no VERSION reply within ${DETECT_TIMEOUT_MS / 1000} s`);
-    finishDetection(null);
+    finishDetection(null, null);
   }, DETECT_TIMEOUT_MS);
 }
 
@@ -821,23 +821,16 @@ function classifyVersion(line) {
   return null;
 }
 
-// found: classifyVersion() result, or null (no/unknown VERSION reply).
-function finishDetection(found) {
+// found: classifyVersion() result, or null (no/unknown VERSION reply); reply:
+// the VERSION line, or null if none came. Only VardeFM is used (refuseModem).
+function finishDetection(found, reply) {
   if (!detecting) return;
   detecting = false;
   clearTimeout(detectTimer);
 
-  let modem;
-  if (settings.modem !== 'auto') {
-    // Manual choice in Settings wins; the reply is only logged.
-    const same = found && found.name === settings.modem;
-    modem = { name: settings.modem, label: same ? found.label : settings.modem, version: same ? found.version || null : null, how: 'manual' };
-    debug(`modem: ${settings.modem} chosen in Settings (VERSION reply: ${found ? found.label : 'none'})`);
-  } else if (found) {
-    modem = { ...found, how: 'detected' };
-  } else {
-    modem = { name: 'VARA FM', label: 'VARA FM', how: 'assumed' };
-  }
+  if (!found || found.name !== 'VardeFM') return refuseModem(found, reply);
+  refusedLine = '';
+  const modem = { ...found, how: 'detected' };
   if (modem.version === undefined) modem.version = null;
   modem.caps = { ...MODEM_CAPS[modem.name] };
   // VardeFM: CONNECT … VIA from 0.3.2 on. Never probed with a CONNECT.
@@ -851,9 +844,7 @@ function finishDetection(found) {
 
   setState({ vara: 'online', mycall: settings.callsign, varaError: null, modem });
   const noCq = !modem.caps.kiss && !modem.caps.cqframe;
-  addLog('sys', modem.how === 'assumed'
-    ? `Connected to modem at ${linkAddr} (type unknown, assuming VARA FM)`
-    : `Connected to ${modem.label} at ${linkAddr}${noCq ? ' (CQ and unconnected Broadcast not available)' : ''}`);
+  addLog('sys', `Connected to ${modem.label} at ${linkAddr}${noCq ? ' (CQ and unconnected Broadcast not available)' : ''}`);
   for (const line of heldNotes) showModemNote(line);
   heldNotes = [];
 
@@ -886,10 +877,35 @@ function applyKissCaps() {
     if (state.kiss === 'offline') connectKiss();
     return;
   }
+  closeKiss();
+  debug(`KISS: not used (${modemName()} has no KISS port)`);
+}
+function closeKiss() {
   clearTimeout(kissRetry);
   if (kissSock) { kissSock.removeAllListeners(); kissSock.on('error', () => {}); kissSock.destroy(); kissSock = null; }
   if (state.kiss !== 'offline') setState({ kiss: 'offline' });
-  debug(`KISS: not used (${modemName()} has no KISS port)`);
+}
+
+// A modem that isn't VardeFM (VARA FM, another VERSION reply, or none): nothing
+// more is sent, both connections close and the KISS port is let go, so the
+// modem stays free for its own programs. One line (and state.varaError) until
+// the reply changes; asked again every MODEM_REFUSED_RETRY_MS.
+const MODEM_REFUSED_RETRY_MS = Number(process.env.ORTOO_MODEM_REFUSED_RETRY_MS) > 0 ? Number(process.env.ORTOO_MODEM_REFUSED_RETRY_MS) : 30000;
+let refusedLine = ''; // the refusal shown last ('' once anything else happened)
+function refuseModem(found, reply) {
+  const text = found && found.name === 'VARA FM'
+    ? `VARA FM isn't supported; use VardeFM. The modem at ${linkAddr} answered "${reply}": `
+      + 'start VardeFM on these ports, or change the modem ports in Settings.'
+    : `No modem identified at ${linkAddr}; ${APP_NAME} needs VardeFM. ${reply ? `It answered "${reply}"` : 'Nothing answered VERSION'}: `
+      + 'check that VardeFM is running and the modem ports in Settings.';
+  debug(`modem refused (${reply ? `"${reply}"` : 'no VERSION reply'}): closing; asking again in ${MODEM_REFUSED_RETRY_MS / 1000} s`);
+  heldNotes = [];
+  teardownVara();
+  closeKiss();
+  setState({ vara: 'offline', varaError: text, modem: null });
+  lastReportedProblem = ''; // a connection problem after this is shown
+  if (text !== refusedLine) { refusedLine = text; addLog('sys', text, { tone: 'warn' }); }
+  scheduleReconnect(MODEM_REFUSED_RETRY_MS);
 }
 
 // Unsolicited modem status lines (e.g. VARA FM's "MISSING SOUNDCARD"): each
@@ -938,7 +954,7 @@ function handleVaraLine(line) {
   const [word, ...rest] = line.split(/\s+/);
   if (detecting) {
     const w = word.toUpperCase();
-    if (w === 'VERSION') return finishDetection(classifyVersion(line));
+    if (w === 'VERSION') return finishDetection(classifyVersion(line), line);
     if (w === 'OK' || w === 'WRONG') return; // answers VERSION, not MYCALL
   }
   switch (word.toUpperCase()) {

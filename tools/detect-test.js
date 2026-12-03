@@ -16,7 +16,8 @@
 //   no-reply        nothing answers VERSION: refused after 2 s
 //   unknown         VERSION Foo 1.0: refused, the reply quoted
 //   retry           a refused modem asked again every ORTOO_MODEM_REFUSED_RETRY_MS
-//                   (3 s here) with no new line; the default is 30 s (none within 12 s)
+//                   (3 s here) with no new line and its reason kept in varaError
+//                   throughout; the default is 30 s (none within 12 s)
 //   switch          VARA FM, then VardeFM on the same ports: online, MYCALL …; then
 //                   VARA FM again: the line again
 //   old-settings    Modem 'VARA FM' in settings.json and a VardeFM: VardeFM; Modem
@@ -99,6 +100,7 @@ function startOrtoo(st, extra = {}, env = {}) {
   }, null, 2));
   st.logs = [];
   st.state = null;
+  st.states = []; // every state, in order
   const o = fs.openSync(path.join(st.dir, 'server.out'), 'a');
   st.proc = spawn(process.execPath, [SERVER_JS], {
     env: { ...process.env, ORTOO_SETTINGS: st.settingsPath, PORT: String(st.http), ...env },
@@ -132,8 +134,8 @@ function watch(st) {
         const data = /^data: (.*)$/m.exec(block);
         if (!ev || !data) continue;
         const d = JSON.parse(data[1]);
-        if (ev[1] === 'init') { st.state = d.state; st.logs = d.log.slice(); }
-        if (ev[1] === 'state') st.state = d;
+        if (ev[1] === 'init') { st.state = d.state; st.logs = d.log.slice(); st.states.push(d.state); }
+        if (ev[1] === 'state') { st.state = d; st.states.push(d); }
         if (ev[1] === 'log') st.logs.push(d);
       }
     });
@@ -236,6 +238,10 @@ async function run() {
       check(sys(a, /./).length === 1, `3 s: one line (${J(sys(a, /./).map((l) => l.text))})`);
       check(J(sent(fb)) === '["VERSION"]', `default: VERSION once in 12 s (${J(sent(fb))})`);
       check(a.state.vara === 'offline' && a.state.varaError === VARA_MSG(a.port), `3 s: state ${a.state.vara}, ${J(a.state.varaError)}`);
+      // The reason stays while the modem is asked again (no blank varaError in between).
+      const first = a.states.findIndex((s) => s.varaError === VARA_MSG(a.port));
+      const after = first === -1 ? [] : a.states.slice(first).map((s) => s.varaError);
+      check(first !== -1 && after.every((e) => e === VARA_MSG(a.port)), `3 s: varaError after the refusal, every state: ${J([...new Set(after)])} (${after.length} states)`);
     } finally { await stopOrtoo(a); await stopOrtoo(b); fa.stop(); fb.stop(); }
   });
 

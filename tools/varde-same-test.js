@@ -54,10 +54,69 @@ const t0 = Date.now();
 const out = (...p) => console.log(`[${String(((Date.now() - t0) / 1000).toFixed(1)).padStart(6)} s]`, ...p);
 
 // Differences that are meant (vara-removal-proposal.txt 3.2a: with no modem
-// detected, Ortoo used VARA FM's capabilities and wording). Each:
+// detected, Ortoo used VARA FM's capabilities and wording; now VardeFM's). Each:
 //   { session, part, match: (baselineValue, nowValue) => bool, why }
 // part is one of the recorded parts; the values are that part's whole lists.
-const EXPECTED = [];
+// changed(swaps) matches only if now is baseline with exactly these swaps:
+// [was, now] replaces the element was (string) with now; [null, now] adds now
+// before the element given as its third item (or at the end). A RegExp now
+// must match the whole element.
+const changed = (swaps) => (x, y) => {
+  const want = x.slice();
+  const fit = [];
+  for (const [was, now, before] of swaps) {
+    if (was !== null) {
+      const i = want.indexOf(was);
+      if (i === -1) return false;
+      want[i] = now;
+    } else {
+      const i = before === undefined ? want.length : want.indexOf(before);
+      if (i === -1) return false;
+      want.splice(i, 0, now);
+    }
+  }
+  if (want.length !== y.length) return false;
+  return want.every((w, i) => (w instanceof RegExp ? new RegExp(`^(?:${w.source})$`).test(y[i]) : w === y[i]));
+};
+const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+const VARA_REFUSED = 'Connection refused at 127.0.0.1:9965 (command port). Nothing is accepting connections there. VARA FM only serves ONE program at a time: close VARA Chat (or Winlink/any other app using VARA), and check the port numbers in VARA FM → Settings → TCP Ports.';
+const VARDE_NOT_LISTENING = 'Nothing is listening on 127.0.0.1:9965 (command port). Is the modem (VardeFM) running? Check the modem host and ports in Settings.';
+const sysLine = (text) => JSON.stringify({ id: '<t>', kind: 'sys', text, ts: '<t>' });
+const NO_KISS = '{"error":"Not available on this modem (no KISS port answering at 127.0.0.1:9967)"}';
+const QUEUED_LOG = '{"delivery":"<t>","fileName":"off-to.txt","id":"<t>","kind":"sys","text":"File off-to.txt (16 B) queued for K1PER","ts":"<t>"}';
+const QUEUED_ROW = new RegExp(esc('{"day":"') + '\\d{4}-\\d\\d-\\d\\d' + esc('","dir":"tx","hop":"K1PER","id":"<t>","name":"off-to.txt","path":"<dir>\\\\files\\\\Sent\\\\off-to.txt","peer":"K1PER","size":16,"status":"queued","text":"Queued for K1PER","tone":"pending","ts":"<t>","via":[]} went queued'));
+const QUEUED_RELAY = '{"items":[{"attempts":0,"deliveryId":"<t>","dest":"K1PER","id":"<t>","kind":"file","msgid":"<t>","name":"off-to.txt","nextAt":"<t>","nextHop":"K1PER","origin":"N0VSM","own":true,"prevHop":null,"size":16,"status":"queued"}],"job":null}';
+const SENDFILE_SWAPS = [
+  ['sendfile to: POST /api/sendfile -> 409 {"error":"No active link"}', 'sendfile to: POST /api/sendfile -> 200 {"ok":true,"queued":true}'],
+  ['sendfile: POST /api/sendfile -> 409 {"error":"No active link"}', 'sendfile: POST /api/sendfile -> 400 {"error":"Enter the station to send to (To)"}'],
+  ['relay: GET /api/relay -> 200 {"items":[],"job":null}', `relay: GET /api/relay -> 200 ${QUEUED_RELAY}`],
+];
+const WHY_FILE = 'with no modem detected a Send File with To is queued as on VardeFM (store-and-forward), not refused as on VARA FM; without To: "Enter the station…"';
+const stateWith = (x, y, f) => x.length === 1 && y.length === 1 && JSON.stringify(f(JSON.parse(x[0]))) === y[0];
+const EXPECTED = [
+  { session: 'offline', part: 'api', why: `VardeFM wording and answers when no modem was ever detected; ${WHY_FILE}`,
+    match: (x, y) => changed([
+      [x[0], x[0] && x[0].split(VARA_REFUSED).join(VARDE_NOT_LISTENING)],
+      ['cq: POST /api/cq -> 409 {"error":"CQ needs the VARA KISS port or the modem command port, and neither is connected."}', `cq: POST /api/cq -> 409 ${NO_KISS}`],
+      ['broadcast: POST /api/broadcast -> 409 {"error":"VARA KISS port (127.0.0.1:9967) is not connected, so an unconnected broadcast can\'t be sent."}', `broadcast: POST /api/broadcast -> 409 ${NO_KISS}`],
+      ...SENDFILE_SWAPS,
+    ])(x, y) && x[0].includes(VARA_REFUSED) },
+  { session: 'offline', part: 'log', why: `the connection error in VardeFM's wording; ${WHY_FILE}`,
+    match: changed([[sysLine(`${VARA_REFUSED} Retrying every 5 s…`), sysLine(`${VARDE_NOT_LISTENING} Retrying every 5 s…`)], [null, QUEUED_LOG, sysLine('Link aborted')]]) },
+  { session: 'offline', part: 'rows', why: WHY_FILE, match: changed([[null, QUEUED_ROW]]) },
+  { session: 'offline', part: 'relay', why: WHY_FILE, match: changed([['{"items":[],"job":null}', QUEUED_RELAY]]) },
+  { session: 'offline', part: 'state', why: `the connection error in VardeFM's wording; ${WHY_FILE}`,
+    match: (x, y) => stateWith(x, y, (s) => (s.varaError === VARA_REFUSED ? { ...s, relayQueue: 1, varaError: VARDE_NOT_LISTENING } : null)) },
+  { session: 'offline-after', part: 'kiss', why: 'CQ with no modem detected is VardeFM\'s KISS frame (port 0, 6-character address), not VARA FM\'s (port 1, 7)',
+    match: changed([['c00186a24040404040609c60aca69a40406103f0c0', 'c00086a240404040609c60aca69a406103f0c0']]) },
+  { session: 'offline-after', part: 'api', why: `CQ answered as on VardeFM (digis); ${WHY_FILE}`,
+    match: changed([['cq: POST /api/cq -> 200 {"ok":true,"via":"kiss"}', 'cq: POST /api/cq -> 200 {"digis":[],"ok":true,"via":"kiss"}'], ...SENDFILE_SWAPS]) },
+  { session: 'offline-after', part: 'log', why: WHY_FILE, match: changed([[null, QUEUED_LOG, sysLine('Link aborted')]]) },
+  { session: 'offline-after', part: 'rows', why: WHY_FILE, match: changed([[null, QUEUED_ROW]]) },
+  { session: 'offline-after', part: 'relay', why: WHY_FILE, match: changed([['{"items":[],"job":null}', QUEUED_RELAY]]) },
+  { session: 'offline-after', part: 'state', why: WHY_FILE,
+    match: (x, y) => stateWith(x, y, (s) => ({ ...s, relayQueue: 1 })) },
+];
 
 // ------------------------------------------------------------------ helpers --
 
