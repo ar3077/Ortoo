@@ -2,8 +2,10 @@
 // the KISS port of its unproto-kiss build)
 // to a browser UI over HTTP + Server-Sent Events. No external dependencies.
 //
-// Run standalone:  node server.js   → http://localhost:3000
-// Under Electron:  forked by main.js (settings path passed via ORTOO_SETTINGS)
+// Run:  node server.js   → http://localhost:3000
+// ORTOO_SETTINGS: the settings file; every data file goes in its folder (an
+// installed Ortoo: %LOCALAPPDATA%\Ortoo). ORTOO_DOCUMENTS: Windows' Documents
+// folder, for the default received-files folder. Stop with Ctrl+C.
 
 'use strict';
 
@@ -21,7 +23,7 @@ const { createRelayStore } = require('./relay-store');
 const { createConsoleWriter } = require('./console-writer');
 
 // console.log / warn / error from here on go through a worker thread: a console
-// in Select mode (a click in a conhost window) or an Electron that doesn't read
+// in Select mode (a click in a conhost window) or a parent that doesn't read
 // the pipe only holds up that thread, not the server (console-writer.js).
 const consoleOut = createConsoleWriter();
 // Every exit (registered first, so it covers start-up too): the log files are
@@ -55,8 +57,8 @@ try { fs.mkdirSync(path.dirname(SETTINGS_PATH), { recursive: true }); } catch (e
 
 // A new install's folder for received files (and Sent\, Logs\):
 // Documents\Ortoo\Received. ORTOO_DOCUMENTS is Windows' Documents folder as
-// the app (main.js) knows it, wherever it has been moved (OneDrive);
-// standalone, Documents under the user profile.
+// the launcher finds it, wherever it has been moved (OneDrive); without it,
+// Documents under the user profile.
 function defaultDownloadDir() {
   return path.join(process.env.ORTOO_DOCUMENTS || path.join(os.homedir(), 'Documents'), 'Ortoo', 'Received');
 }
@@ -408,9 +410,8 @@ function writeLogHeader() {
 
 // ----------------------------------------------------------- folder picker --
 
-// Native Windows folder dialog via PowerShell, for the browser / `node
-// server.js` (the Electron app uses its own dialog: main.js). The starting
-// folder is passed in an environment variable rather than spliced into the
+// Native Windows folder dialog via PowerShell, for the page's Settings
+// (Change…). The starting folder is passed in an environment variable rather than spliced into the
 // script, so no path can inject PowerShell code.
 //
 // In front: PowerShell runs in the background, so Windows won't let it take
@@ -1922,18 +1923,6 @@ function saveSentCopy(name, data) {
   }
 }
 
-// Fallback for a sent file's quick view: the original's path as Electron
-// reported it (X-Filepath), kept only if that file really holds these bytes,
-// so the view can't be pointed elsewhere.
-function claimedPath(req, data) {
-  try {
-    const claimed = decodeURIComponent(req.headers['x-filepath'] || '');
-    if (claimed && path.isAbsolute(claimed) && fs.statSync(claimed).size === data.length
-      && zlib.crc32(fs.readFileSync(claimed)) === zlib.crc32(data)) return claimed;
-  } catch { /* unknown */ }
-  return null;
-}
-
 function fmtBytes(n) {
   if (n < 1024) return `${n} B`;
   if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
@@ -2090,7 +2079,7 @@ function onBuffer(n) {
 }
 
 // A sent file's name in a display line links to the quick view, when Ortoo
-// knows where the file is (Electron reports the path; see /api/sendfile).
+// knows where the file is (its Sent copy; see /api/sendfile).
 function sentRef(deliveryId, fileName) {
   const e = deliveries.get(deliveryId);
   return e && e.path ? { delivery: deliveryId, fileName } : {};
@@ -3792,7 +3781,6 @@ const relayQueueCount = () => relay.items().filter((i) => i.status !== 'parked')
 function relayQueueChanged() {
   const n = relay ? relayQueueCount() : 0;
   if (state.relayQueue !== n) setState({ relayQueue: n });
-  if (process.send) { try { process.send({ type: 'relayQueue', n }); } catch { /* parent gone */ } }
 }
 
 const myCall = () => settings.callsign.toUpperCase();
@@ -5492,7 +5480,7 @@ const routes = {
     sendJson(res, 200, { ok: true, lines: lines.length, packets: msgCount, via: 'link' });
   },
 
-  // Headers: X-Filename, X-Filepath (Electron), and with store-and-forward
+  // Headers: X-Filename, and with store-and-forward
   // (modem without Via) X-To, X-Via1, X-Via2. Connected to To with no Via:
   // sent at once on that link, as always. Otherwise the file is queued: Ortoo
   // calls the first hop itself (or uses the link if it is with that station).
@@ -5534,8 +5522,7 @@ const routes = {
 
     if (queued) {
       const safeName = name.replace(/#/g, '_'); // as encodeFileFrame() names it on the air
-      let localPath = saveSentCopy(safeName, data);
-      if (!localPath) localPath = claimedPath(req, data);
+      const localPath = saveSentCopy(safeName, data);
       queueOwnFile({ name: safeName, data, to, vias, localPath });
       return sendJson(res, 200, { ok: true, queued: true });
     }
@@ -5550,8 +5537,7 @@ const routes = {
     // An exact copy of the sent bytes in <downloadDir>Sent (same duplicate
     // naming as received files), for the quick view and Open folder. A copy
     // that can't be saved doesn't stop the send.
-    let localPath = saveSentCopy(safeName, data);
-    if (!localPath) localPath = claimedPath(req, data);
+    const localPath = saveSentCopy(safeName, data);
 
     const dl = deliveries.add({ dir: 'tx', peer: state.peer, name: safeName, size: data.length, path: localPath, status: 'sending' });
     // size = bytes on the wire (what VARA's BUFFER counts down); origSize for display.
@@ -5663,8 +5649,7 @@ const routes = {
     sendJson(res, 200, settings);
   },
 
-  // Opens a native folder picker (browser / dev mode; the Electron app uses its
-  // own); replies { type: 'folder-picked', path } (path null if cancelled), or
+  // Opens a native folder picker (Settings > Change…); replies { type: 'folder-picked', path } (path null if cancelled), or
   // with timedOut: true after PICK_FOLDER_TIMEOUT_MS. Doesn't change settings —
   // the dialog's Save button does that.
   'POST /api/pick-folder': async (req, res) => {
@@ -5820,12 +5805,11 @@ const server = http.createServer(async (req, res) => {
 
 // Start on HTTP_PORT (3000 unless settings/PORT say otherwise); if a port is
 // taken, try the next one up, so a busy port never stops the app starting.
-// The port actually used is printed and reported to Electron (main.js).
+// The port actually used is printed and written to the debug log.
 const MAX_PORT_TRIES = 20;
 
-function failStart(message, code) {
+function failStart(message) {
   console.error(`[http] ${message}`);
-  if (process.send) process.send({ type: 'error', message, code });
   process.exit(1);
 }
 
@@ -5847,7 +5831,7 @@ function listenFrom(port, triesLeft) {
     }
     failStart(err.code === 'EADDRINUSE'
       ? `Could not find a free local port for ${APP_NAME} (tried ${MAX_PORT_TRIES} ports). Close other programs and try again.`
-      : `${APP_NAME} could not start its local server: ${err.message}`, err.code);
+      : `${APP_NAME} could not start its local server: ${err.message}`);
   };
   server.once('listening', onListen);
   server.once('error', onError);
@@ -5869,8 +5853,7 @@ function onListening(port) {
   debug(where);
   writeLogHeader(); // before any connection messages reach the log file
   // KISS is started (or not) after modem detection: see finishDetection().
-  if (process.send) process.send({ type: 'ready', port });
-  relayQueueChanged(); // tells Electron how many items are queued (close warning)
+  relayQueueChanged(); // the page's count of queued relay items
   connectVara();
   setInterval(pumpRelay, RELAY_TICK_MS);
 }
@@ -5897,5 +5880,3 @@ if (process.platform === 'win32') {
   process.on('SIGHUP', shutdown);   // the console window closed (X)
   process.on('SIGBREAK', shutdown); // Ctrl+Break
 }
-process.on('message', (m) => { if (m && m.type === 'shutdown') shutdown('message'); });
-process.on('disconnect', () => shutdown('disconnect')); // parent (Electron) went away

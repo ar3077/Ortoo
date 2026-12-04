@@ -1112,9 +1112,7 @@ $('form-settings').addEventListener('submit', async (e) => {
 });
 
 // "Change…" — native folder picker; fills the field only. The user still
-// clicks Save to apply. In the Electron app it is Electron's dialog (preload.js
-// / main.js, in front of the window); in a browser the server opens a
-// PowerShell one (topmost). Cancelled, or no answer in 2 minutes: the button
+// clicks Save to apply. The server opens a PowerShell one (topmost). Cancelled, or no answer in 2 minutes: the button
 // comes back and the path stays as it was. The field can always be typed in.
 const PICK_FOLDER_TIMEOUT_MS = 2 * 60 * 1000; // the server closes its picker then too
 let pickSeq = 0;
@@ -1126,15 +1124,11 @@ $('btn-pick-folder').addEventListener('click', async () => {
   btn.disabled = true;
   btn.textContent = 'Choosing…';
   $('settings-error').hidden = true;
-  const host = window.ortooHost && typeof window.ortooHost.pickFolder === 'function' ? window.ortooHost : null;
-  const pick = host
-    ? host.pickFolder(field.value).then((p) => ({ type: 'folder-picked', path: p }))
-    : api('/api/pick-folder', { current: field.value });
+  const pick = api('/api/pick-folder', { current: field.value });
   let timer;
   // The server answers by itself at 2 min (it closes its picker); this is the
-  // page's own limit (Electron's dialog can't be closed, so a late pick is ignored).
-  const limit = host ? PICK_FOLDER_TIMEOUT_MS : PICK_FOLDER_TIMEOUT_MS + 5000;
-  const timeout = new Promise((resolve) => { timer = setTimeout(() => resolve({ type: 'folder-picked', path: null, timedOut: true }), limit); });
+  // page's own limit, in case that answer never comes.
+  const timeout = new Promise((resolve) => { timer = setTimeout(() => resolve({ type: 'folder-picked', path: null, timedOut: true }), PICK_FOLDER_TIMEOUT_MS + 5000); });
   try {
     const msg = await Promise.race([pick, timeout]);
     if (seq !== pickSeq) return; // a later click owns the button now
@@ -1360,15 +1354,11 @@ $('form-sendfile').addEventListener('submit', async (e) => {
   }
   $('sf-send').disabled = true;
   try {
-    // Under Electron the preload reveals the file's path, so the Deliveries
-    // panel can show the sent copy; in a browser it stays unknown.
-    const localPath = (window.ortooHost && window.ortooHost.pathForFile(file)) || '';
     const res = await fetch('/api/sendfile', {
       method: 'POST',
       headers: {
         'Content-Type': 'application/octet-stream',
         'X-Filename': encodeURIComponent(file.name),
-        'X-Filepath': encodeURIComponent(localPath),
         ...(storeForward() ? {
           'X-To': encodeURIComponent($('sf-to').value.trim()),
           'X-Via1': encodeURIComponent($('sf-via1').value.trim()),

@@ -2,7 +2,7 @@
 // error) written by a worker thread, so a blocked console never stops the
 // server. On Windows a console write blocks while the console is in Select mode
 // (a click in a conhost window) and a pipe write blocks while nobody reads the
-// pipe (a stalled Electron); Node makes both blocking for stdout and stderr.
+// pipe (a parent that stopped reading); Node makes both blocking for stdout and stderr.
 //
 // The worker opens its own handle on fd 1 / fd 2: a console gets the text via
 // tty.WriteStream (WriteConsoleW: "→ … é" shown right, checked in conhost and

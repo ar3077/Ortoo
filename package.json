@@ -6,63 +6,8 @@
   "author": "John N3LO",
   "license": "GPL-3.0-or-later",
   "private": true,
-  "main": "main.js",
+  "main": "server.js",
   "scripts": {
-    "start": "electron .",
-    "dev": "node server.js",
-    "build": "electron-builder"
-  },
-  "devDependencies": {
-    "electron": "^39.2.0",
-    "electron-builder": "^26.0.12"
-  },
-  "build": {
-    "appId": "com.kdxdesigns.ortoo",
-    "copyright": "Copyright © 2026 N3LO",
-    "directories": {
-      "output": "dist"
-    },
-    "files": [
-      "main.js",
-      "server.js",
-      "deliveries.js",
-      "relay-store.js",
-      "console-writer.js",
-      "preload.js",
-      "form-loader.js",
-      "forms/**/*",
-      "package.json",
-      "public/**/*",
-      "settings.default.json",
-      "assets/icon.ico",
-      "assets/icon.png"
-    ],
-    "win": {
-      "target": [
-        {
-          "target": "nsis",
-          "arch": [
-            "x64"
-          ]
-        }
-      ],
-      "icon": "assets/icon.ico"
-    },
-    "nsis": {
-      "oneClick": true,
-      "perMachine": false,
-      "createDesktopShortcut": true,
-      "createStartMenuShortcut": true,
-      "shortcutName": "${productName} ${version}",
-      "include": "build/installer.nsh",
-      "artifactName": "${productName}-Setup-${version}.${ext}",
-      "installerIcon": "assets/icon.ico",
-      "uninstallerIcon": "assets/icon.ico"
-    },
-    "icon": "assets/icon.png"
-  },
-  "allowScripts": {
-    "electron@39.8.10": true,
-    "electron-winstaller@5.4.0": true
+    "start": "node server.js"
   }
 }

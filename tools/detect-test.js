@@ -354,7 +354,7 @@ async function run() {
       st.dir = path.join(workdir, st.name);
       fs.mkdirSync(st.dir, { recursive: true });
       const settingsPath = path.join(st.dir, 'settings.json');
-      // As main.js seeds it, with ports nothing listens on and no log file.
+      // As a new install's settings (from settings.default.json), with ports nothing listens on and no log file.
       fs.writeFileSync(settingsPath, JSON.stringify({ ...seed, varaCmdPort: 9956, varaDataPort: 9957, kissPort: 9958, httpPort: st.http, saveLog: false, ...extra }, null, 2));
       const o = fs.openSync(path.join(st.dir, 'server.out'), 'a');
       st.proc = spawn(process.execPath, [SERVER_JS], {
