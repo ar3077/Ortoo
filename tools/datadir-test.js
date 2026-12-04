@@ -108,6 +108,7 @@ async function run() {
   await scenario('missing-folder', 'ORTOO_SETTINGS in a folder that does not exist: created at startup; debug log and the first Settings save land in it', async () => {
     const dir = path.join(workdir, 'LocalAppData', 'Ortoo');
     const settingsPath = path.join(dir, 'settings.json');
+    fs.rmSync(path.dirname(dir), { recursive: true, force: true }); // a rerun in the same workdir
     check(!fs.existsSync(path.dirname(dir)), `the folder does not exist before the start (${dir})`);
     const proc = startServer(settingsPath, 'missing-folder');
     try {

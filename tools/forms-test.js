@@ -45,7 +45,8 @@ const ARGS = process.argv.slice(2);
 const SKIP_LAX = ARGS.includes('--skip-lax');
 const workdir = ARGS.find((a) => !a.startsWith('--')) || fs.mkdtempSync(path.join(os.tmpdir(), 'ortoo-forms-test-'));
 // The LAXNORTHEAST forms and samples (not in the public repo).
-const HAVE_LAX = !SKIP_LAX && fs.existsSync(SAMPLES) && fs.existsSync(path.join(REPO, 'forms', 'LAXNORTHEAST_CheckIn.html'));
+const HAVE_LAX = !SKIP_LAX && fs.existsSync(SAMPLES)
+  && ['LAXNORTHEAST_CheckIn.html', 'LAXNORTHEAST_CheckOut.html', 'forms.json'].every((f) => fs.existsSync(path.join(REPO, 'forms', f)));
 const LAX_SCENARIOS = [
   ['view-Check-In', 'received Check-In V02 opens read-only in its form, every field shown'],
   ['view-Check-Out', 'received Check-Out V02 opens read-only in its form, every field shown'],
@@ -506,6 +507,9 @@ async function dataFormScenarios() {
   const app = path.join(workdir, 'app');
   const data = path.join(workdir, 'data');
   const files = path.join(data, 'files');
+  // A rerun in the same workdir starts clean (old forms, debug log).
+  fs.rmSync(app, { recursive: true, force: true });
+  fs.rmSync(data, { recursive: true, force: true });
   fs.mkdirSync(app, { recursive: true });
   for (const f of APP_FILES) fs.copyFileSync(path.join(REPO, f), path.join(app, f));
   fs.cpSync(path.join(REPO, 'public'), path.join(app, 'public'), { recursive: true });
@@ -561,7 +565,7 @@ async function dataFormScenarios() {
     putForms(data, null);
     const reg = await registry();
     check(Array.isArray(reg) && reg.length === 0, `/api/forms is empty (${JSON.stringify(reg)})`);
-    for (const [id, what] of [[checkInId, 'a Check-In'], [noteId, 'a Test Note']]) {
+    for (const [id, what, value] of [[checkInId, 'a Check-In', /N0ABC/], [noteId, 'a Test Note', /Hello/]]) {
       await evalIn("(() => { const d = document.getElementById('dlg-view'); if (d.open) d.close(); })()");
       await evalIn(`openView(${JSON.stringify(id)})`);
       await waitFor(() => evalIn("document.getElementById('dlg-view').open && !document.getElementById('view-generic').hidden"), 5000, 'fields view');
@@ -572,11 +576,51 @@ async function dataFormScenarios() {
       })`);
       check(!st.frame && st.banners.length === 1 && st.banners[0] === 'No forms installed: shown as fields.',
         `${what}: no form frame, banner ${JSON.stringify(st.banners)}`);
-      check(/N0ABC|Hello/.test(st.fields), `${what}: its values shown as fields`);
+      check(value.test(st.fields), `${what}: its values shown as fields`);
     }
     await evalIn("(() => { const d = document.getElementById('dlg-view'); if (d.open) d.close(); })()");
     const log = (() => { try { return fs.readFileSync(path.join(data, 'ortoo-debug.log'), 'utf8'); } catch { return ''; } })();
     check(!/forms: could not read/.test(log), 'no "could not read forms.json" lines in the debug log for a missing forms\\ folder');
+  });
+
+  await scenario('same-file', 'two different forms with the same file name, one in each folder: each JSON opens in its own form\'s page', async () => {
+    putForms(app, 'T1'); // "Ortoo Test Note", TestNote.html
+    const df = path.join(data, 'forms');
+    fs.rmSync(df, { recursive: true, force: true });
+    fs.mkdirSync(df, { recursive: true });
+    fs.writeFileSync(path.join(df, 'forms.json'), JSON.stringify({ forms: [{ form: 'Other Note', name: 'Other Note', file: 'TestNote.html', version: 'X1', token: 'OtherNote' }] }, null, 2));
+    fs.writeFileSync(path.join(df, 'TestNote.html'), testNoteHtml('X1').replace(/Test Note X1/g, 'Other Note X1'));
+    const reg = await registry();
+    check(reg.length === 2, `/api/forms lists both (${reg.map((f) => `${f.form} ${f.version}`).join(', ')})`);
+    const v = await view(noteId);
+    check(v.title === `${NOTE_FORM} · T1` && v.snap.h1 === 'Test Note T1', `an "${NOTE_FORM}" file: viewer "${v.title}", page "${v.snap.h1}" (wanted the app's Test Note T1, not the data folder's Other Note)`);
+  });
+
+  await scenario('missing-html', 'a data-folder entry whose HTML file is missing: skipped (debug line), the app\'s copy of that form is used', async () => {
+    putForms(app, 'T1');
+    putForms(data, 'T2');
+    fs.rmSync(path.join(data, 'forms', 'TestNote.html'));
+    const reg = await registry();
+    check(reg.length === 1 && reg[0].version === 'T1', `/api/forms lists the app's T1 (${JSON.stringify(reg.map((f) => f.version))})`);
+    const v = await view(noteId).catch((err) => ({ title: `(${err.message})`, snap: {} }));
+    check(v.title === `${NOTE_FORM} · T1` && v.snap.h1 === 'Test Note T1', `viewer "${v.title}", page "${v.snap.h1}"`);
+    const log = (() => { try { return fs.readFileSync(path.join(data, 'ortoo-debug.log'), 'utf8'); } catch { return ''; } })();
+    check(/forms: .*TestNote\.html.*not found/.test(log), 'a debug line names the missing file');
+  });
+
+  // Last: before the fix, this one ended the server.
+  await scenario('bad-forms-json', 'a data-folder forms.json that is null, or has "forms" that is not a list: no form from it, the server keeps running', async () => {
+    putForms(app, null);
+    for (const text of ['null', '{"forms": 5}', '[1, 2]']) {
+      putForms(data, null);
+      fs.mkdirSync(path.join(data, 'forms'), { recursive: true });
+      fs.writeFileSync(path.join(data, 'forms', 'forms.json'), text);
+      const r = await fetch(`http://127.0.0.1:${HTTP2}/api/forms`).then(async (x) => ({ status: x.status, body: await x.json() })).catch((err) => ({ status: 0, body: err.message }));
+      check(r.status === 200 && Array.isArray(r.body) && !r.body.length, `forms.json ${text}: /api/forms 200 [] (${r.status} ${JSON.stringify(r.body)})`);
+      const f = await fetch(`http://127.0.0.1:${HTTP2}/forms/view/TestNote.html`).then((x) => x.status).catch((err) => err.message);
+      await sleep(300);
+      check(f === 404 && srv2.exitCode === null, `forms.json ${text}: /forms/view/TestNote.html 404, server still running (${f}, exit ${srv2.exitCode})`);
+    }
   });
 }
 
@@ -594,7 +638,8 @@ async function main() {
   const skips = results.filter((r) => r.skipped).length;
   const failed = results.length - passed - skips;
   const ok = !fatal && !failed && passed > 0;
-  console.log(`\n${passed} passed, ${failed} failed, ${skips} skipped (of ${results.length})${ok ? ' - ALL PASS' : ''}`);
+  // "ALL PASS" only when nothing was skipped: a lost tools/test-files/forms must show.
+  console.log(`\n${passed} passed, ${failed} failed, ${skips} skipped (of ${results.length})${ok ? (skips ? ` - no failures, ${skips} SKIPPED` : ' - ALL PASS') : ''}`);
   console.log(`logs: ${workdir}`);
   setTimeout(() => process.exit(ok ? 0 : 1), 300);
 }
