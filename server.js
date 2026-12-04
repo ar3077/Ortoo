@@ -46,6 +46,13 @@ const APP_VERSION = PKG.version || '?';
 
 const SETTINGS_PATH = process.env.ORTOO_SETTINGS || path.join(__dirname, 'settings.json');
 
+// The data folder (settings, debug log, Deliveries, relay queue) may not exist yet, e.g. an
+// installer's %LOCALAPPDATA%\Ortoo before the first start: created here, before anything is
+// written to it.
+try { fs.mkdirSync(path.dirname(SETTINGS_PATH), { recursive: true }); } catch (err) {
+  console.warn(`[settings] could not create ${path.dirname(SETTINGS_PATH)}: ${err.message}`);
+}
+
 // A new install's folder for received files (and Sent\, Logs\):
 // Documents\Ortoo\Received. ORTOO_DOCUMENTS is Windows' Documents folder as
 // the app (main.js) knows it, wherever it has been moved (OneDrive);
