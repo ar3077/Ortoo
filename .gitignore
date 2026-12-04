@@ -8,3 +8,9 @@ tools/test-files/
 deliveries-*.json
 relay-queue/
 relay-queue.json*
+.claude/
+*.log.*
+update-log.txt
+Ortoo-backup-*/
+installer/output/
+installer/payload/
