@@ -5125,15 +5125,19 @@ const PUBLIC_DIR = path.join(__dirname, 'public');
 
 // ----------------------------------------------------------- forms viewer --
 //
-// forms/forms.json maps a JSON "form" value to its LAXNORTHEAST form HTML
-// (forms/README.md). The quick view shows a received/sent .json inside that
+// A forms.json maps a JSON "form" value to its form HTML (forms/README.md).
+// Forms come from two folders, each with its own forms.json, either of which
+// may be missing (then no forms are installed): the data folder's forms\ (the
+// folder of settings.json, e.g. %LOCALAPPDATA%\Ortoo\forms) and the app's
+// forms\. A form in the data folder wins over the app's with the same "form"
+// value. The quick view shows a received/sent .json inside that
 // form: GET /forms/view/<file> serves the HTML unchanged on disk, with
 // form-loader.js added inline, under a CSP that lets it run its own inline
 // code but reach nothing (no fetch, no images from anywhere, no form posts).
 // The page runs in <iframe sandbox="allow-scripts allow-modals">; the CSP
 // sandbox makes it sandboxed even if opened directly.
 
-const FORMS_DIR = path.join(__dirname, 'forms');
+const FORMS_DIRS = [...new Set([path.join(path.dirname(SETTINGS_PATH), 'forms'), path.join(__dirname, 'forms')].map((d) => path.resolve(d)))];
 const FORM_LOADER_PATH = path.join(__dirname, 'form-loader.js');
 const FORM_CSP = [
   "default-src 'none'",
@@ -5148,15 +5152,27 @@ const FORM_CSP = [
   'sandbox allow-scripts allow-modals',
 ].join('; ');
 
-// Read on every use, so a new or updated form needs no restart.
+// Read on every use, so a new or updated form needs no restart. Each entry
+// keeps the folder it came from (dir); a folder without forms.json is skipped
+// quietly. Only a plain file name counts (no folders in "file").
 function formsRegistry() {
-  try {
-    const reg = JSON.parse(fs.readFileSync(path.join(FORMS_DIR, 'forms.json'), 'utf8'));
-    return (Array.isArray(reg.forms) ? reg.forms : []).filter((f) => f && typeof f.file === 'string' && typeof f.form === 'string');
-  } catch (err) {
-    debug(`forms: could not read forms.json: ${err.message}`);
-    return [];
+  const all = [];
+  const seen = new Set();
+  for (const dir of FORMS_DIRS) {
+    let reg;
+    try {
+      reg = JSON.parse(fs.readFileSync(path.join(dir, 'forms.json'), 'utf8').replace(/^﻿/, ''));
+    } catch (err) {
+      if (err.code !== 'ENOENT') debug(`forms: could not read ${path.join(dir, 'forms.json')}: ${err.message}`);
+      continue;
+    }
+    for (const f of Array.isArray(reg.forms) ? reg.forms : []) {
+      if (!f || typeof f.file !== 'string' || typeof f.form !== 'string' || path.basename(f.file) !== f.file || seen.has(f.form)) continue;
+      seen.add(f.form);
+      all.push({ ...f, dir });
+    }
   }
+  return all;
 }
 
 function serveForm(file, res) {
@@ -5167,7 +5183,7 @@ function serveForm(file, res) {
   let html;
   let loader;
   try {
-    html = fs.readFileSync(path.join(FORMS_DIR, entry.file), 'utf8');
+    html = fs.readFileSync(path.join(entry.dir, entry.file), 'utf8');
     loader = fs.readFileSync(FORM_LOADER_PATH, 'utf8');
   } catch (err) {
     res.writeHead(500); return res.end(`Form not available: ${err.message}`);
@@ -5697,7 +5713,7 @@ const routes = {
     return sendJson(res, 200, { ok: true });
   },
 
-  // Forms viewer registry (forms/forms.json): which form shows which JSON.
+  // Forms viewer registry (the data folder's and the app's forms.json): which form shows which JSON.
   'GET /api/forms': (req, res) => sendJson(res, 200, formsRegistry().map(({ form, name, file, version, token }) => ({ form, name, file, version, token }))),
 
   // alert() from a form frame: debug log only. The text comes from the

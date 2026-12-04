@@ -13,11 +13,23 @@ own **Load JSON** file input.
    `token` as a separate word, e.g. `..._HAvBED_V08_...` or `20261031 ICS214 ...`
    (separated by `_`, space, `-` or `.`).
 
-No match (or invalid JSON): Ortoo shows a readable generic view instead.
+No match (or invalid JSON): Ortoo shows a readable generic view instead. With
+no forms installed at all, a file that has a `"form"` value gets the banner
+"No forms installed: shown as fields."
+
+## Where Ortoo looks for forms
+
+Two folders, each with its own `forms.json`; either may be missing:
+
+1. `forms\` in the data folder: the folder of `settings.json` (for an installed
+   Ortoo, `%LOCALAPPDATA%\Ortoo\forms`). Survives updates. A form here wins over
+   the app's with the same `"form"` value.
+2. `forms\` in the app folder (this folder).
+
 
 ## Adding or updating a form
 
-1. Drop the form's HTML file into this folder. Don't edit it for Ortoo; the form
+1. Drop the form's HTML file into one of those folders. Don't edit it for Ortoo; the form
    only needs its usual hidden `<input type="file" accept=".json">` import.
 2. Add or update its entry in `forms.json`:
 
@@ -25,12 +37,11 @@ No match (or invalid JSON): Ortoo shows a readable generic view instead.
    |-----------|--------------------------------------------------------------|
    | `form`    | the exact `"form"` value the form writes into its JSON       |
    | `name`    | short name for the viewer title and version banner           |
-   | `file`    | the HTML file name in this folder                            |
+   | `file`    | the HTML file name in the same folder (a plain name, no path) |
    | `version` | the form version this file is (e.g. `V08`); a JSON whose `"version"` differs gets a banner: "This file is HAvBED V09; Ortoo has V08. Some fields may not display." |
    | `token`   | file-name word used when a JSON has no `"form"` value        |
 
-3. No restart needed: `forms.json` and the HTML are read on each view. The
-   installer packages this whole folder with the app.
+3. No restart needed: `forms.json` and the HTML are read on each view.
 
 ## What the viewer changes (in the browser only, never on disk)
 

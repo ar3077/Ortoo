@@ -1645,9 +1645,11 @@ function renderJson(pre, value) {
   pre.append(text.slice(last));
 }
 
-// A .json from a known LAXNORTHEAST form is shown inside that form (forms/,
-// served by server.js with form-loader.js); anything else as readable fields,
-// or as text. "Raw JSON" switches to the coloured JSON.
+// A .json from a known form is shown inside that form (the data folder's or
+// the app's forms\, served by server.js with form-loader.js); anything else as
+// readable fields, or as text. With no forms installed at all, a file that
+// names a form ("form" value) says so in a banner. "Raw JSON" switches to the
+// coloured JSON.
 
 const dlgView = $('dlg-view');
 let view = null;     // { id, v, data, form, raw }
@@ -1783,7 +1785,7 @@ async function openView(id) {
   try {
     [v, registry] = await Promise.all([
       api(`/api/deliveries/view?id=${encodeURIComponent(id)}`),
-      api('/api/forms').catch(() => []),
+      api('/api/forms').catch(() => null), // null: unknown (no "No forms installed" banner)
     ]);
   } catch (err) {
     return toast(err.message);
@@ -1797,8 +1799,12 @@ async function openView(id) {
       addViewBanner(`Not valid JSON (${err.message}); shown as text.`);
     }
   }
-  const form = data && typeof data === 'object' && !Array.isArray(data) ? matchForm(registry, data, v.name) : null;
+  const isObject = data && typeof data === 'object' && !Array.isArray(data);
+  const form = isObject ? matchForm(registry || [], data, v.name) : null;
   view = { id, v, data, form, raw: false };
+  if (isObject && registry && !registry.length && typeof data.form === 'string' && data.form.trim()) {
+    addViewBanner('No forms installed: shown as fields.');
+  }
 
   $('view-title').textContent = form ? `${form.form} · ${form.version}` : v.name;
   $('view-meta').textContent = `${form ? `${v.name} · ` : ''}${v.path} · ${fmtBytes(v.size)}${v.truncated ? ' · first 2 MB shown' : ''}`;
