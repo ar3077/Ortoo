@@ -12,15 +12,19 @@
 //
 // Scenarios:
 //   stdout-blocked   stdout and stderr on a pipe nobody reads (a console in
-//                    Select mode, a stalled Electron): 20000 lines; /api/heard
+//                    Select mode, a stalled reader): 20000 lines; /api/heard
 //                    answers within 500 ms throughout, a Connect reaches the modem;
 //                    the debug log has every line in order; once read, the console
 //                    lines are in order with a "[console: N lines not shown" marker
 //   crash-flush      a throw and an unhandled rejection with stdout blocked: exit 1,
 //                    the lines before it and the CRASH line (stack) in the debug log
-//   exit-flush       Electron's "shutdown" message right after 500 lines: exit 0,
-//                    every line in the debug log and on the console, "shutdown (message)"
-//                    and with the console slow at exit (read 300 ms later): exit 0, all of it
+//   exit-flush       a real console Ctrl+C (tools/conpty-run.ps1: the server runs attached to
+//                    a pseudoconsole, Ctrl+C typed into it, as Ortoo's Stop will send it) right
+//                    after 500 lines: exit 0, every line in the debug log and on the console,
+//                    "shutdown (SIGINT)"; and with the console slow at exit (read 300 ms
+//                    later): exit 0, all of it
+//   no-ipc           a server started with an IPC channel ignores it: a "shutdown" message
+//                    and the parent letting go of the channel don't stop it (no Electron)
 //   signals          SIGHUP (console window closed) and SIGBREAK run shutdown()
 //   chatlog-order    "Save Log File": 1500 lines across a Download folder change go
 //                    to the two day files in order, and back to the first one (its file
@@ -98,8 +102,12 @@ function api(st, method, p, body, timeoutMs = 3000) {
 const stations = new Set();
 let seq = 0;
 // A server and its fake VardeFM. mode: 'blocked' (stdout/stderr pipes nobody reads
-// until st.readConsole()), 'read' (read at once). ipc: an IPC channel (Electron's fork).
-async function startStation({ mode = 'read', ipc = false, hooks = false, saveLog = false, env = {} } = {}) {
+// until st.readConsole()), 'read' (read at once). ipc: an IPC channel. ctrlc: run it
+// attached to a pseudoconsole (tools/conpty-run.ps1), so st.ctrlc() sends a real console
+// Ctrl+C (child.kill('SIGINT') would terminate it without running any handler); st.proc is
+// then the helper, whose stdout / stderr are the server's and whose exit code is the server's.
+const CONPTY_RUN = path.join(__dirname, 'conpty-run.ps1');
+async function startStation({ mode = 'read', ipc = false, ctrlc = false, hooks = false, saveLog = false, env = {} } = {}) {
   const st = { name: `N${++seq}LOG`, dir: path.join(workdir, `st-${seq}`) };
   st.files = path.join(st.dir, 'files');
   fs.mkdirSync(st.files, { recursive: true });
@@ -113,11 +121,15 @@ async function startStation({ mode = 'read', ipc = false, hooks = false, saveLog
   st.debugLog = path.join(st.dir, 'ortoo-debug.log');
   st.fake = fakeVarde(st.port, { goBox: false });
   st.console = '';
-  st.proc = spawn(process.execPath, [SERVER_JS], {
-    env: { ...process.env, ORTOO_SETTINGS: st.settingsPath, PORT: String(st.http), ORTOO_TIME_SCALE: '1', ...(hooks ? { ORTOO_TEST_HOOKS: '1' } : {}), ...env },
-    stdio: ['ignore', 'pipe', 'pipe', ...(ipc ? ['ipc'] : [])],
-    windowsHide: true,
-  });
+  const childEnv = { ...process.env, ORTOO_SETTINGS: st.settingsPath, PORT: String(st.http), ORTOO_TIME_SCALE: '1', ...(hooks ? { ORTOO_TEST_HOOKS: '1' } : {}), ...env };
+  st.proc = ctrlc
+    ? spawn('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', CONPTY_RUN, process.execPath, SERVER_JS], {
+      env: childEnv, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true,
+    })
+    : spawn(process.execPath, [SERVER_JS], {
+      env: childEnv, stdio: ['ignore', 'pipe', 'pipe', ...(ipc ? ['ipc'] : [])], windowsHide: true,
+    });
+  st.ctrlc = () => st.proc.stdin.write('ctrlc\n');
   st.exit = new Promise((resolve) => st.proc.on('exit', (code, signal) => resolve({ code, signal, at: Date.now() })));
   st.readConsole = () => {
     if (st.reading) return;
@@ -200,27 +212,41 @@ async function run() {
     }
   });
 
-  await scenario('exit-flush', 'Electron\'s "shutdown" message right after 500 lines: exit 0; every line in the debug log and on the console', async () => {
-    const st = await startStation({ mode: 'read', ipc: true });
+  await scenario('exit-flush', 'a real console Ctrl+C right after 500 lines: exit 0; every line in the debug log and on the console', async () => {
+    const st = await startStation({ mode: 'read', ctrlc: true });
     await sendBuffers(st, 1, 500, 100);
     await waitFor(() => debugText(st).includes('CMD < BUFFER 500'), 5000, 'BUFFER 500 in the debug log');
-    st.proc.send({ type: 'shutdown' });
+    st.ctrlc();
     const ex = await Promise.race([st.exit, sleep(8000).then(() => null)]);
     await sleep(300);
     check(ex && ex.code === 0, `exit ${ex ? ex.code : 'none within 8 s'}`);
-    check(inOrder(bufferNums(debugText(st)), 500) && /shutdown \(message\)/.test(debugText(st)), `debug log: ${describe(bufferNums(debugText(st)), 500)}; "shutdown (message)" ${/shutdown \(message\)/.test(debugText(st)) ? 'there' : 'missing'}`);
-    check(inOrder(bufferNums(st.console), 500) && /shutdown \(message\)/.test(st.console), `console: ${describe(bufferNums(st.console), 500)}; "shutdown (message)" ${/shutdown \(message\)/.test(st.console) ? 'there' : 'missing'}`);
+    check(inOrder(bufferNums(debugText(st)), 500) && /shutdown \(SIGINT\)/.test(debugText(st)), `debug log: ${describe(bufferNums(debugText(st)), 500)}; "shutdown (SIGINT)" ${/shutdown \(SIGINT\)/.test(debugText(st)) ? 'there' : 'missing'}`);
+    check(inOrder(bufferNums(st.console), 500) && /shutdown \(SIGINT\)/.test(st.console), `console: ${describe(bufferNums(st.console), 500)}; "shutdown (SIGINT)" ${/shutdown \(SIGINT\)/.test(st.console) ? 'there' : 'missing'}`);
     // The console slow at exit (its reader paused, 3000 lines waiting): the exit waits for it.
-    const st2 = await startStation({ mode: 'blocked', ipc: true });
+    const st2 = await startStation({ mode: 'blocked', ctrlc: true });
     await sendBuffers(st2, 1, 3000, 200);
     await waitFor(() => debugText(st2).includes('CMD < BUFFER 3000'), 10000, 'BUFFER 3000 in the debug log');
-    st2.proc.send({ type: 'shutdown' });
+    st2.ctrlc();
     setTimeout(() => st2.readConsole(), 300);
     const ex2 = await Promise.race([st2.exit, sleep(8000).then(() => null)]);
     await sleep(300);
     const shown = bufferNums(st2.console);
-    check(ex2 && ex2.code === 0, `console read only 300 ms after the shutdown: exit ${ex2 ? ex2.code : 'none within 8 s'}`);
-    check(inOrder(shown, 3000) && /shutdown \(message\)/.test(st2.console), `that console: ${describe(shown, 3000)}; "shutdown (message)" ${/shutdown \(message\)/.test(st2.console) ? 'there' : 'missing'}`);
+    check(ex2 && ex2.code === 0, `console read only 300 ms after the Ctrl+C: exit ${ex2 ? ex2.code : 'none within 8 s'}`);
+    check(inOrder(shown, 3000) && /shutdown \(SIGINT\)/.test(st2.console), `that console: ${describe(shown, 3000)}; "shutdown (SIGINT)" ${/shutdown \(SIGINT\)/.test(st2.console) ? 'there' : 'missing'}`);
+  });
+
+  await scenario('no-ipc', 'started with an IPC channel: a "shutdown" message and the parent letting go of the channel don\'t stop the server', async () => {
+    const st = await startStation({ mode: 'read', ipc: true });
+    const stopped = () => /shutdown \(/.test(debugText(st));
+    st.proc.send({ type: 'shutdown' });
+    await sleep(1500);
+    let alive = st.proc.exitCode === null && (await api(st, 'GET', '/api/heard', undefined, 1000).catch(() => ({}))).status === 200;
+    check(alive && !stopped(), `after a "shutdown" message: ${alive ? 'still answering' : 'stopped'}${stopped() ? ', "shutdown (" in the debug log' : ''}`);
+    st.proc.disconnect();
+    await sleep(1500);
+    alive = st.proc.exitCode === null && (await api(st, 'GET', '/api/heard', undefined, 1000).catch(() => ({}))).status === 200;
+    check(alive && !stopped(), `after the channel is let go: ${alive ? 'still answering' : 'stopped'}${stopped() ? ', "shutdown (" in the debug log' : ''}`);
+    await stopStation(st);
   });
 
   await scenario('chatlog-release', 'the chat log file is let go: Save Log File off, or another Download folder -> the old Logs folder can be renamed at once', async () => {

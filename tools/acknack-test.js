@@ -236,7 +236,8 @@ const scenarios = {
     r.sbCmd('/ack off'); await sleep(300);
     await r.sendFile(a, quietF); await r.waitFor('A', /no confirmation from/, 40000);                   // sent ? (30 s timeout)
     r.sbCmd('/ack on'); r.sbCmd(`/send ${inF}`); await r.waitFor('A', /Received file incoming-net/, 8000); // received
-    // Sent copy fails: the claimed path is the fallback, kept only if it holds the sent bytes.
+    // Sent copy fails: no path. An X-Filepath header (what the Electron app sent) is ignored,
+    // even one naming a file with the sent bytes.
     r.blockSent('A');
     await r.sendFile(a, badClaimF, otherF); await r.waitFor('A', /Delivered: nocopy-badclaim/, 8000);   // claim = a DIFFERENT file
     await r.sendFile(a, goodClaimF, goodClaimF); await r.waitFor('A', /Delivered: nocopy-claim/, 8000); // claim = the same bytes
@@ -251,7 +252,7 @@ const scenarios = {
     r.check(by(before, 'rejected.txt').text === '✗ Rejected: DECODE ERROR' && by(before, 'rejected.txt').tone === 'fail', `sent ✗: "${by(before, 'rejected.txt').text}"`);
     r.check(by(before, 'rejected.txt').path === path.join(sentDir, 'rejected.txt'), `sent ✗ row path = Sent copy, wrong claim ignored (${by(before, 'rejected.txt').path})`);
     r.check(by(before, 'nocopy-badclaim.txt').path === null, `Sent copy failed + claimed path holding other bytes -> NOT recorded (path ${by(before, 'nocopy-badclaim.txt').path})`);
-    r.check(by(before, 'nocopy-claim.txt').path === goodClaimF, `Sent copy failed + claimed path holding the same bytes -> claim recorded (${by(before, 'nocopy-claim.txt').path})`);
+    r.check(by(before, 'nocopy-claim.txt').path === null, `Sent copy failed + X-Filepath naming a file with the same bytes -> ignored, no path (path ${by(before, 'nocopy-claim.txt').path})`);
     r.check(by(before, 'unanswered.txt').text === '? No confirmation' && by(before, 'unanswered.txt').tone === 'warn', `sent ?: "${by(before, 'unanswered.txt').text}"`);
     r.check(by(before, 'incoming-net.json').text === '✓ Saved, confirmation sent' && by(before, 'incoming-net.json').dir === 'rx' && by(before, 'incoming-net.json').peer === 'N0BBB', `received: "${by(before, 'incoming-net.json').text}"`);
     r.check(by(before, 'in-flight.txt').text === 'Awaiting confirmation', `in flight: "${by(before, 'in-flight.txt').text}"`);
