@@ -3,8 +3,8 @@
   "productName": "Ortoo",
   "version": "0.1.0",
   "description": "VardeFM peer-to-peer chat and file transfer",
-  "author": "N3LO",
-  "license": "UNLICENSED",
+  "author": "John N3LO",
+  "license": "GPL-3.0-or-later",
   "private": true,
   "main": "main.js",
   "scripts": {
