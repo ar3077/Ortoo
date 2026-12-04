@@ -618,6 +618,24 @@ async function dataFormScenarios() {
     check(/forms: .*TestNote\.html.*not found/.test(log), 'a debug line names the missing file');
   });
 
+  // A close event that arrives after the viewer was opened again (headless Edge
+  // can deliver it that late) must not clear the new view: it is dispatched here
+  // by hand while the dialog is open, so the timing is the same on every run.
+  await scenario('late-close', 'a close event that arrives after the viewer was reopened: the reopened form stays', async () => {
+    putForms(app, 'T1');
+    putForms(data, null);
+    await view(noteId);
+    await evalIn("document.getElementById('dlg-view').dispatchEvent(new Event('close'))");
+    await sleep(300);
+    const st = await evalIn(`({
+      open: document.getElementById('dlg-view').open,
+      frame: !!document.querySelector('#view-form iframe'),
+      view: typeof view !== 'undefined' && view !== null,
+    })`);
+    check(st.open && st.frame && st.view, `dialog open, form frame and view kept (${JSON.stringify(st)})`);
+    await closeView();
+  });
+
   // Last: before the fix, this one ended the server.
   await scenario('bad-forms-json', 'a data-folder forms.json that is null, or has "forms" that is not a list: no form from it, the server keeps running', async () => {
     putForms(app, null);
