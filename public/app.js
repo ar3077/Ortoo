@@ -1818,7 +1818,11 @@ $('view-print').addEventListener('click', () => {
   if (viewFrame) viewFrame.el.contentWindow.postMessage({ type: 'print' }, '*');
 });
 // Closing ends the form page (and anything a received file's script was doing).
-dlgView.addEventListener('close', () => { viewFrame = null; $('view-form').replaceChildren(); view = null; });
+// A close event that arrives after the viewer was opened again leaves the new view.
+dlgView.addEventListener('close', () => {
+  if (dlgView.open) return;
+  viewFrame = null; $('view-form').replaceChildren(); view = null;
+});
 
 // --------------------------------------------------------------- send --
 
