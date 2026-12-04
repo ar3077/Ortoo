@@ -1723,7 +1723,7 @@ function showForm(form, text, name) {
   // can't touch this page or Ortoo's API (server.js also sends a strict CSP).
   frame.setAttribute('sandbox', 'allow-scripts allow-modals');
   frame.title = `${form.name} ${form.version}`;
-  frame.src = `/forms/view/${encodeURIComponent(form.file)}`;
+  frame.src = `/forms/view/${encodeURIComponent(form.file)}?form=${encodeURIComponent(form.form)}`;
   viewFrame = { el: frame, text, name };
   $('view-form').replaceChildren(frame);
 }

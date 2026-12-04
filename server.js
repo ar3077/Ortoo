@@ -5142,20 +5142,30 @@ const FORM_CSP = [
 
 // Read on every use, so a new or updated form needs no restart. Each entry
 // keeps the folder it came from (dir); a folder without forms.json is skipped
-// quietly. Only a plain file name counts (no folders in "file").
+// quietly. An entry counts only with a "form", a plain file name in "file" (no
+// folders) and that file present: otherwise a debug line, and the app's copy
+// of the same form (if any) is used instead.
 function formsRegistry() {
   const all = [];
   const seen = new Set();
   for (const dir of FORMS_DIRS) {
+    const regFile = path.join(dir, 'forms.json');
     let reg;
     try {
-      reg = JSON.parse(fs.readFileSync(path.join(dir, 'forms.json'), 'utf8').replace(/^﻿/, ''));
+      reg = JSON.parse(fs.readFileSync(regFile, 'utf8').replace(/^﻿/, ''));
     } catch (err) {
-      if (err.code !== 'ENOENT') debug(`forms: could not read ${path.join(dir, 'forms.json')}: ${err.message}`);
+      if (err.code !== 'ENOENT') debug(`forms: could not read ${regFile}: ${err.message}`);
       continue;
     }
-    for (const f of Array.isArray(reg.forms) ? reg.forms : []) {
-      if (!f || typeof f.file !== 'string' || typeof f.form !== 'string' || path.basename(f.file) !== f.file || seen.has(f.form)) continue;
+    const list = reg && Array.isArray(reg.forms) ? reg.forms : null;
+    if (!list) { debug(`forms: ${regFile} has no "forms" list; ignored`); continue; }
+    for (const f of list) {
+      if (!f || typeof f.file !== 'string' || typeof f.form !== 'string' || path.basename(f.file) !== f.file) {
+        debug(`forms: ${regFile}: entry ${JSON.stringify(f).slice(0, 120)} ignored (needs "form" and a plain file name in "file")`);
+        continue;
+      }
+      if (seen.has(f.form)) continue; // a data-folder form wins over the app's
+      if (!fs.existsSync(path.join(dir, f.file))) { debug(`forms: ${regFile}: "${f.form}": ${f.file} not found; entry ignored`); continue; }
       seen.add(f.form);
       all.push({ ...f, dir });
     }
@@ -5163,10 +5173,13 @@ function formsRegistry() {
   return all;
 }
 
-function serveForm(file, res) {
+// /forms/view/<file>?form=<form value>: the form value picks the entry when two
+// folders each have a different form with the same file name.
+function serveForm(file, form, res) {
   let name;
   try { name = decodeURIComponent(file); } catch { name = ''; }
-  const entry = formsRegistry().find((f) => f.file === name); // only registered files, so no path tricks
+  // only registered files, so no path tricks
+  const entry = formsRegistry().find((f) => f.file === name && (form === null || f.form === form));
   if (!entry) { res.writeHead(404); return res.end('Unknown form'); }
   let html;
   let loader;
@@ -5784,13 +5797,14 @@ function foreignOrigin(req) {
 }
 
 const server = http.createServer(async (req, res) => {
-  const pathname = new URL(req.url, 'http://x').pathname;
+  const url = new URL(req.url, 'http://x');
+  const pathname = url.pathname;
   const key = `${req.method} ${pathname}`;
   if (req.method !== 'GET' && req.method !== 'HEAD' && foreignOrigin(req)) {
     debug(`refused ${key} from origin ${req.headers.origin}`);
     return sendJson(res, 403, { error: 'Forbidden' });
   }
-  if (req.method === 'GET' && pathname.startsWith('/forms/view/')) return serveForm(pathname.slice('/forms/view/'.length), res);
+  if (req.method === 'GET' && pathname.startsWith('/forms/view/')) return serveForm(pathname.slice('/forms/view/'.length), url.searchParams.get('form'), res);
   const handler = routes[key];
   if (!handler) {
     if (req.method === 'GET') return serveStatic(req, res);

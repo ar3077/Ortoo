@@ -230,9 +230,19 @@ async function openPage(port) {
   await waitFor(() => evalIn("typeof openView === 'function' && typeof deliveries !== 'undefined' && deliveries.size > 0"), 15000, 'Ortoo page');
 }
 
+// Closes the viewer and waits for its close event: the page's handler clears the view
+// and its form frame, and in headless Edge that event can come late, after the next
+// openView() has already put a new frame there.
+const closeView = () => evalIn(`new Promise((resolve) => {
+  const d = document.getElementById('dlg-view');
+  if (!d.open) return resolve();
+  d.addEventListener('close', () => setTimeout(resolve, 0), { once: true });
+  d.close();
+})`);
+
 // Opens a row in the viewer; returns { title, banners, snap, frame }.
 async function view(rowId) {
-  await evalIn("(() => { const d = document.getElementById('dlg-view'); if (d.open) d.close(); })()");
+  await closeView();
   frameSessions.length = 0;
   await evalIn(`openView(${JSON.stringify(rowId)})`);
   await waitFor(() => evalIn("!!(document.querySelector('#view-form iframe') && document.querySelector('#view-form iframe').dataset.imported === '1')"), 10000, 'form imported');
@@ -315,7 +325,7 @@ async function laxScenarios(ids) {
       check(filled > 3 && / · /.test(v.title), `${f.slice(0, 48)}…: "${v.title}", ${filled} fields filled`);
     }
   });
-  await evalIn("(() => { const d = document.getElementById('dlg-view'); if (d.open) d.close(); })()");
+  await closeView();
 
   // ---- standalone (file://), the form as an operator uses it ----
   for (const [file, title, sample, csvForm] of [
@@ -566,7 +576,7 @@ async function dataFormScenarios() {
     const reg = await registry();
     check(Array.isArray(reg) && reg.length === 0, `/api/forms is empty (${JSON.stringify(reg)})`);
     for (const [id, what, value] of [[checkInId, 'a Check-In', /N0ABC/], [noteId, 'a Test Note', /Hello/]]) {
-      await evalIn("(() => { const d = document.getElementById('dlg-view'); if (d.open) d.close(); })()");
+      await closeView();
       await evalIn(`openView(${JSON.stringify(id)})`);
       await waitFor(() => evalIn("document.getElementById('dlg-view').open && !document.getElementById('view-generic').hidden"), 5000, 'fields view');
       const st = await evalIn(`({
@@ -578,7 +588,7 @@ async function dataFormScenarios() {
         `${what}: no form frame, banner ${JSON.stringify(st.banners)}`);
       check(value.test(st.fields), `${what}: its values shown as fields`);
     }
-    await evalIn("(() => { const d = document.getElementById('dlg-view'); if (d.open) d.close(); })()");
+    await closeView();
     const log = (() => { try { return fs.readFileSync(path.join(data, 'ortoo-debug.log'), 'utf8'); } catch { return ''; } })();
     check(!/forms: could not read/.test(log), 'no "could not read forms.json" lines in the debug log for a missing forms\\ folder');
   });

@@ -21,10 +21,15 @@ no forms installed at all, a file that has a `"form"` value gets the banner
 
 Two folders, each with its own `forms.json`; either may be missing:
 
-1. `forms\` in the data folder: the folder of `settings.json` (for an installed
-   Ortoo, `%LOCALAPPDATA%\Ortoo\forms`). Survives updates. A form here wins over
-   the app's with the same `"form"` value.
+1. `forms\` in the data folder: the folder of `settings.json` (`ORTOO_SETTINGS`;
+   the planned installer puts it in `%LOCALAPPDATA%\Ortoo`, so there it is
+   `%LOCALAPPDATA%\Ortoo\forms`). Survives updates. A form here wins over the
+   app's with the same `"form"` value.
 2. `forms\` in the app folder (this folder).
+
+An entry counts only if its HTML file is in the same folder; otherwise the debug
+log says so and the app's copy of that form (if any) is used. A `forms.json` that
+isn't valid, or has no `"forms"` list, is ignored (debug log).
 
 
 ## Adding or updating a form
