@@ -1,6 +1,17 @@
 // forms-test.js — the forms viewer and the Check-In / Check-Out forms (V02).
 //
-//   node tools/forms-test.js [workdir]
+//   node tools/forms-test.js [workdir] [--skip-lax]
+//
+// 0. Data-folder forms (always run; a small made-up form, no LAXNORTHEAST
+//    file needed): a scratch copy of the app WITHOUT forms\ (HTTP 3162; modem
+//    ports 8873-8875 with nothing on them) whose data folder (the folder of its
+//    settings.json) has forms\: a received "Ortoo Test Note" opens in the
+//    form from the data folder; the same form in the app's forms\ and the
+//    data folder's: the data folder's wins; no forms anywhere: the file opens
+//    as readable fields with the banner "No forms installed: shown as fields."
+// The LAXNORTHEAST parts (1 and 2) need forms\LAXNORTHEAST_*.html in the repo
+// and the samples in tools/test-files/forms (git-ignored): without them, or
+// with --skip-lax, those scenarios are SKIPPED, not failed.
 //
 // 1. Viewer: a scratch Ortoo (HTTP 3161; modem ports 8870-8872 with nothing on
 //    them, so it never goes online) gets a Deliveries list of "received" files:
@@ -27,9 +38,21 @@ const { spawn } = require('child_process');
 const REPO = path.join(__dirname, '..');
 const SAMPLES = path.join(__dirname, 'test-files', 'forms');
 const HTTP = 3161;
+const HTTP2 = 3162;
 const CDP = 9361;
 const { launchEdge } = require('./edge'); // headless Edge, closed by snapshot (never other Edges)
-const workdir = process.argv[2] || fs.mkdtempSync(path.join(os.tmpdir(), 'ortoo-forms-test-'));
+const ARGS = process.argv.slice(2);
+const SKIP_LAX = ARGS.includes('--skip-lax');
+const workdir = ARGS.find((a) => !a.startsWith('--')) || fs.mkdtempSync(path.join(os.tmpdir(), 'ortoo-forms-test-'));
+// The LAXNORTHEAST forms and samples (not in the public repo).
+const HAVE_LAX = !SKIP_LAX && fs.existsSync(SAMPLES) && fs.existsSync(path.join(REPO, 'forms', 'LAXNORTHEAST_CheckIn.html'));
+const LAX_SCENARIOS = [
+  ['view-Check-In', 'received Check-In V02 opens read-only in its form, every field shown'],
+  ['view-Check-Out', 'received Check-Out V02 opens read-only in its form, every field shown'],
+  ['view-V01', 'a V01 Check-In still opens'], ['view-hostile', 'hostile values in the Check-In form'],
+  ['view-noform', 'no "form" value: matched by its file name'], ['view-existing', 'the older sample forms'],
+  ['edit-Check-In', 'Check-In standalone'], ['edit-Check-Out', 'Check-Out standalone'],
+];
 const sleep = (ms) => new Promise((r) => { setTimeout(r, ms); });
 const t0 = Date.now();
 const out = (...p) => console.log(`[${String(((Date.now() - t0) / 1000).toFixed(1)).padStart(5)} s]`, ...p);
@@ -43,6 +66,7 @@ async function scenario(name, title, fn) {
   try { await fn(); } catch (err) { check(false, `error: ${err.message}`); }
   results.push({ name, title, ok: checks.length > 0 && checks.every((c) => c.ok) });
 }
+function skipped(name, title, why) { out(`--- ${name}: SKIPPED (${why})`); results.push({ name, title, skipped: true }); }
 
 // ------------------------------------------------------------------ CDP --
 let ws; let id = 0;
@@ -132,7 +156,20 @@ const HOSTILE = {
 
 let srv; let edge;
 async function run() {
-  out(`workdir ${workdir}`);
+  out(`workdir ${workdir}${HAVE_LAX ? '' : `; LAXNORTHEAST scenarios skipped (${SKIP_LAX ? '--skip-lax' : 'forms or samples not found'})`}`);
+  // Edge first: launchEdge() takes about 1 s (its process snapshot), and Edge
+  // starting that long after the server made view-existing time out on one
+  // sample 3 runs in 4 (not understood yet; with Edge first, 4 in 4 passed).
+  edge = launchEdge({ cdp: CDP, profile: path.join(workdir, 'edge') });
+  const ids = HAVE_LAX ? startLaxOrtoo() : null;
+  await connectEdge();
+  await dataFormScenarios();
+  if (HAVE_LAX) await laxScenarios(ids);
+  else LAX_SCENARIOS.forEach(([name, title]) => skipped(name, title, SKIP_LAX ? '--skip-lax' : 'no LAXNORTHEAST forms or samples'));
+}
+
+// The LAXNORTHEAST scratch Ortoo (the repo's own app folder and forms\).
+function startLaxOrtoo() {
   // Files "received" by this station.
   const files = path.join(workdir, 'files');
   fs.mkdirSync(files, { recursive: true });
@@ -157,12 +194,11 @@ async function run() {
     httpPort: HTTP, listen: false, saveLog: false, showDeliveries: true, downloadDir: files,
   }, null, 2));
   const o = fs.openSync(path.join(workdir, 'server.out'), 'a');
-  // Edge first: launchEdge() takes about 1 s (its process snapshot), and Edge
-  // starting that long after the server made view-existing time out on one
-  // sample 3 runs in 4 (not understood yet; with Edge first, 4 in 4 passed).
-  edge = launchEdge({ cdp: CDP, profile: path.join(workdir, 'edge') });
   srv = spawn(process.execPath, [path.join(REPO, 'server.js')], { env: { ...process.env, ORTOO_SETTINGS: sp, PORT: String(HTTP) }, stdio: ['ignore', o, o], windowsHide: true });
+  return ids;
+}
 
+async function connectEdge() {
   await waitFor(async () => {
     const p = (await (await fetch(`http://127.0.0.1:${CDP}/json/list`)).json()).find((t) => t.type === 'page');
     if (!p) return false;
@@ -184,25 +220,34 @@ async function run() {
   await send('Runtime.enable');
   await send('Network.enable');
   await send('Target.setAutoAttach', { autoAttach: true, waitForDebuggerOnStart: false, flatten: true });
-  await waitFor(async () => (await fetch(`http://127.0.0.1:${HTTP}/api/forms`)).ok, 20000, 'scratch Ortoo');
-  await send('Page.navigate', { url: `http://127.0.0.1:${HTTP}/` });
-  await waitFor(() => evalIn("typeof openView === 'function' && typeof deliveries !== 'undefined' && deliveries.size > 0"), 15000, 'Ortoo page');
+}
 
-  // Opens a row in the viewer; returns { title, banners, snap, frame }.
-  async function view(rowId) {
-    await evalIn("(() => { const d = document.getElementById('dlg-view'); if (d.open) d.close(); })()");
-    frameSessions.length = 0;
-    await evalIn(`openView(${JSON.stringify(rowId)})`);
-    await waitFor(() => evalIn("!!(document.querySelector('#view-form iframe') && document.querySelector('#view-form iframe').dataset.imported === '1')"), 10000, 'form imported');
-    await sleep(300);
-    const frame = await waitFor(formFrame, 5000, 'form frame');
-    return {
-      title: await evalIn("document.getElementById('view-title').textContent"),
-      banners: await evalIn("[...document.querySelectorAll('#view-banners .view-banner')].map((b) => b.textContent)"),
-      snap: await evalIn(SNAPSHOT, frame),
-      frame,
-    };
-  }
+// Opens the page of the scratch Ortoo on `port` once it answers.
+async function openPage(port) {
+  await waitFor(async () => (await fetch(`http://127.0.0.1:${port}/api/forms`)).ok, 20000, `scratch Ortoo on ${port}`);
+  await send('Page.navigate', { url: `http://127.0.0.1:${port}/` });
+  await waitFor(() => evalIn("typeof openView === 'function' && typeof deliveries !== 'undefined' && deliveries.size > 0"), 15000, 'Ortoo page');
+}
+
+// Opens a row in the viewer; returns { title, banners, snap, frame }.
+async function view(rowId) {
+  await evalIn("(() => { const d = document.getElementById('dlg-view'); if (d.open) d.close(); })()");
+  frameSessions.length = 0;
+  await evalIn(`openView(${JSON.stringify(rowId)})`);
+  await waitFor(() => evalIn("!!(document.querySelector('#view-form iframe') && document.querySelector('#view-form iframe').dataset.imported === '1')"), 10000, 'form imported');
+  await sleep(300);
+  const frame = await waitFor(formFrame, 5000, 'form frame');
+  return {
+    title: await evalIn("document.getElementById('view-title').textContent"),
+    banners: await evalIn("[...document.querySelectorAll('#view-banners .view-banner')].map((b) => b.textContent)"),
+    snap: await evalIn(SNAPSHOT, frame),
+    frame,
+  };
+}
+
+// The LAXNORTHEAST viewer and standalone scenarios.
+async function laxScenarios(ids) {
+  await openPage(HTTP);
 
   for (const [sample, title, la, le] of [
     [SAMPLE_IN, 'Check-In', 'a. Date/Time (local)', 'e. Initial Operator(s)'],
@@ -418,18 +463,139 @@ async function run() {
   }
 }
 
+// ------------------------------------------------- data-folder forms --
+// A scratch copy of the app without forms\, its data folder (the folder of its
+// settings.json) with or without forms\, and a small made-up form.
+let srv2;
+const APP_FILES = ['server.js', 'deliveries.js', 'relay-store.js', 'console-writer.js', 'form-loader.js', 'package.json', 'settings.default.json'];
+const NOTE_FORM = 'Ortoo Test Note';
+const NOTE = { form: NOTE_FORM, version: 'T1', subject: 'Hello <b>there</b>', body: 'Line 1\nLine 2' };
+const testNoteHtml = (version) => `<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>Test Note ${version}</title></head>
+<body>
+<h1>Test Note ${version}</h1>
+<label for="subject">Subject</label> <input id="subject" type="text">
+<label for="body">Body</label> <textarea id="body"></textarea>
+<div class="import-section"><input type="file" id="file-loader-json" accept=".json"></div>
+<script>
+document.getElementById('file-loader-json').addEventListener('change', (e) => {
+  const f = e.target.files[0];
+  if (!f) return;
+  const r = new FileReader();
+  r.onload = () => {
+    const d = JSON.parse(r.result);
+    document.getElementById('subject').value = d.subject || '';
+    document.getElementById('body').value = d.body || '';
+  };
+  r.readAsText(f);
+});
+</script>
+</body></html>
+`;
+// forms\ with the made-up form in `dir` (version shown in its heading), or none.
+function putForms(dir, version) {
+  const f = path.join(dir, 'forms');
+  fs.rmSync(f, { recursive: true, force: true });
+  if (!version) return;
+  fs.mkdirSync(f, { recursive: true });
+  fs.writeFileSync(path.join(f, 'forms.json'), JSON.stringify({ forms: [{ form: NOTE_FORM, name: 'Test Note', file: 'TestNote.html', version, token: 'TestNote' }] }, null, 2));
+  fs.writeFileSync(path.join(f, 'TestNote.html'), testNoteHtml(version));
+}
+
+async function dataFormScenarios() {
+  const app = path.join(workdir, 'app');
+  const data = path.join(workdir, 'data');
+  const files = path.join(data, 'files');
+  fs.mkdirSync(app, { recursive: true });
+  for (const f of APP_FILES) fs.copyFileSync(path.join(REPO, f), path.join(app, f));
+  fs.cpSync(path.join(REPO, 'public'), path.join(app, 'public'), { recursive: true });
+  fs.mkdirSync(files, { recursive: true });
+  const day = (() => { const d = new Date(); const p = (n) => String(n).padStart(2, '0'); return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`; })();
+  const rows = [];
+  const addRow = (name, text) => {
+    const p = path.join(files, name);
+    fs.writeFileSync(p, text);
+    rows.push({ id: `d${rows.length + 1}`, ts: Date.now() + rows.length, day, dir: 'rx', peer: 'W6ABC', name, size: Buffer.byteLength(text), path: p, status: 'saved', text: '✓ Saved, confirmation sent', tone: 'ok' });
+    return rows[rows.length - 1].id;
+  };
+  const noteId = addRow('20261204_1200_UTC_TestNote_N0FRM.json', JSON.stringify(NOTE, null, 2));
+  const checkInId = addRow('20261204_1210_UTC_CheckIn_N0ABC.json', JSON.stringify({ form: 'Check-In', version: 'V02', station: { from: 'N0ABC' } }, null, 2));
+  fs.writeFileSync(path.join(data, `deliveries-${day}.json`), JSON.stringify(rows, null, 1));
+  const sp = path.join(data, 'settings.json');
+  fs.writeFileSync(sp, JSON.stringify({
+    callsign: 'N0FRM', varaHost: '127.0.0.1', varaCmdPort: 8873, varaDataPort: 8874, kissHost: '127.0.0.1', kissPort: 8875,
+    httpPort: HTTP2, listen: false, saveLog: false, showDeliveries: true, downloadDir: files,
+  }, null, 2));
+  const o = fs.openSync(path.join(workdir, 'server2.out'), 'a');
+  srv2 = spawn(process.execPath, [path.join(app, 'server.js')], { env: { ...process.env, ORTOO_SETTINGS: sp, PORT: String(HTTP2) }, stdio: ['ignore', o, o], windowsHide: true });
+  const registry = async () => (await fetch(`http://127.0.0.1:${HTTP2}/api/forms`)).json();
+  await openPage(HTTP2);
+
+  await scenario('data-form', 'a form in the data folder\'s forms\\ (the app has none): the received file opens in it, read-only', async () => {
+    putForms(app, null);
+    putForms(data, 'T1');
+    const reg = await registry();
+    check(reg.length === 1 && reg[0].form === NOTE_FORM && reg[0].version === 'T1', `/api/forms lists the data folder's form (${JSON.stringify(reg)})`);
+    const v = await view(noteId);
+    check(v.title === `${NOTE_FORM} · T1` && !v.banners.length, `viewer title "${v.title}", no banner`);
+    check(v.snap.h1 === 'Test Note T1', `the form's own page ("${v.snap.h1}")`);
+    check(v.snap.fields.subject.value === NOTE.subject && v.snap.fields.body.value === NOTE.body, `fields as in the file ("${v.snap.fields.subject.value}")`);
+    check(v.snap.fields.subject.readOnly && v.snap.fields.body.readOnly && !v.snap.buttons.length, 'read-only, nothing to click');
+  });
+
+  await scenario('data-form-wins', 'the same form in the app\'s forms\\ (T1) and the data folder\'s (T2): the data folder\'s is used', async () => {
+    putForms(app, 'T1');
+    putForms(data, 'T2');
+    const reg = await registry();
+    check(reg.length === 1 && reg[0].version === 'T2', `/api/forms lists it once, the data folder's T2 (${JSON.stringify(reg)})`);
+    const v = await view(noteId);
+    check(v.title === `${NOTE_FORM} · T2` && v.snap.h1 === 'Test Note T2', `viewer "${v.title}", page "${v.snap.h1}"`);
+    check(v.banners.length === 1 && /This file is Test Note T1; Ortoo has T2/.test(v.banners[0]), `the version banner as for any newer form ("${v.banners[0]}")`);
+    putForms(data, null);
+    const v1 = await view(noteId);
+    check(v1.title === `${NOTE_FORM} · T1` && v1.snap.h1 === 'Test Note T1', `data folder's forms\\ removed: the app's T1 again ("${v1.title}"), no restart`);
+  });
+
+  await scenario('no-forms', 'no forms\\ in the app nor the data folder: files open as readable fields, banner "No forms installed: shown as fields."', async () => {
+    putForms(app, null);
+    putForms(data, null);
+    const reg = await registry();
+    check(Array.isArray(reg) && reg.length === 0, `/api/forms is empty (${JSON.stringify(reg)})`);
+    for (const [id, what] of [[checkInId, 'a Check-In'], [noteId, 'a Test Note']]) {
+      await evalIn("(() => { const d = document.getElementById('dlg-view'); if (d.open) d.close(); })()");
+      await evalIn(`openView(${JSON.stringify(id)})`);
+      await waitFor(() => evalIn("document.getElementById('dlg-view').open && !document.getElementById('view-generic').hidden"), 5000, 'fields view');
+      const st = await evalIn(`({
+        frame: !!document.querySelector('#view-form iframe'),
+        banners: [...document.querySelectorAll('#view-banners .view-banner')].map((b) => b.textContent),
+        fields: document.getElementById('view-generic').textContent,
+      })`);
+      check(!st.frame && st.banners.length === 1 && st.banners[0] === 'No forms installed: shown as fields.',
+        `${what}: no form frame, banner ${JSON.stringify(st.banners)}`);
+      check(/N0ABC|Hello/.test(st.fields), `${what}: its values shown as fields`);
+    }
+    await evalIn("(() => { const d = document.getElementById('dlg-view'); if (d.open) d.close(); })()");
+    const log = (() => { try { return fs.readFileSync(path.join(data, 'ortoo-debug.log'), 'utf8'); } catch { return ''; } })();
+    check(!/forms: could not read/.test(log), 'no "could not read forms.json" lines in the debug log for a missing forms\\ folder');
+  });
+}
+
 async function main() {
   let fatal = null;
   try { await run(); } catch (err) { fatal = err; }
   try { await send('Browser.close'); } catch { /* */ }
   if (edge) await edge.close();
   if (srv) srv.kill();
+  if (srv2) srv2.kill();
   console.log('');
-  for (const r of results) console.log(`${r.ok ? 'PASS' : 'FAIL'}  ${r.name.padEnd(16)} ${r.title}`);
+  for (const r of results) console.log(`${r.skipped ? 'SKIP' : r.ok ? 'PASS' : 'FAIL'}  ${r.name.padEnd(16)} ${r.title}`);
   if (fatal) console.log(`ERROR ${fatal.stack}`);
   const passed = results.filter((r) => r.ok).length;
-  console.log(`\n${passed} passed, ${results.length - passed} failed (of ${results.length})${!fatal && passed === results.length ? ' - ALL PASS' : ''}`);
+  const skips = results.filter((r) => r.skipped).length;
+  const failed = results.length - passed - skips;
+  const ok = !fatal && !failed && passed > 0;
+  console.log(`\n${passed} passed, ${failed} failed, ${skips} skipped (of ${results.length})${ok ? ' - ALL PASS' : ''}`);
   console.log(`logs: ${workdir}`);
-  setTimeout(() => process.exit(!fatal && passed === results.length ? 0 : 1), 300);
+  setTimeout(() => process.exit(ok ? 0 : 1), 300);
 }
 main();
