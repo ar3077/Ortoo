@@ -117,6 +117,17 @@
 //                  non-ASCII digits in a call sign refused.
 // setup-ptt-stop   Test PTT stopped early from a caller with "ignore Ctrl+C" set: T 0, exit 0.
 // start-badstation a station.json that is not JSON: Start does not offer Setup (it can't fix it).
+//
+// The installer's steps (bin\ortoo-install.ps1, release step 2c stage 1), run from a copy of bin\ in a
+// folder with no Ortoo layout (as from the installer's {tmp}), never with ORTOO_SETTINGS:
+// install-check    -Check -Data: exit 0 with nothing running; exit 2 naming a modem, this data folder's
+//                  Ortoo or the stick bundle; nothing stopped; no -Data = refused.
+// install-backup   -Backup: backups\app-<old version> (no node\), backups\data-<time>-before-<new>
+//                  (no logs); the last 2 / last 5 kept; a locked file = exit 2, nothing half-made.
+// install-migrate  -Migrate from a fake stick bundle: settings (downloadDir kept where it was),
+//                  deliveries, relay queue, debug logs, forms\ copied byte for byte; the bundle
+//                  unchanged except MIGRATED.txt; a data folder with settings.json = nothing done;
+//                  a locked file or the bundle running = exit 2, nothing half-migrated.
 
 'use strict';
 
@@ -1669,6 +1680,246 @@ $o.code = $t.Process.ExitCode
     check(!/started \(console/.test(r.text), 'nothing started');
   });
 
+  // ------------------------------------------------- the installer's steps --
+  // bin\ortoo-install.ps1 (release step 2c, stage 1): run as the installer will, from a copy of bin\
+  // in a folder with no Ortoo layout ({tmp}\bin), with explicit -Data / -App / -Bundle; never with
+  // ORTOO_SETTINGS (it must not need it, and must never fall back to %LOCALAPPDATA%\Ortoo).
+
+  await scenario('install-check', 'ortoo-install.ps1 -Check from {tmp} (no layout): exit 0 with nothing running; exit 2 naming a modem, this data folder\'s Ortoo or the stick bundle; nothing stopped; no -Data = refused', async () => {
+    const dir = freshDataDir('install-check');
+    const data = path.join(dir, 'data');
+    fs.mkdirSync(data, { recursive: true });
+    writeSettings(data);
+    const bin = tmpInstallBin(dir);
+    const r0 = await runInstall(bin, ['-Check']);
+    check(r0.code === 2 && /-Data/.test(r0.text), `no -Data: exit 2, says -Data is needed (${r0.code})`);
+    const others = (await procList()).filter((p) => /^vardefm\.exe$/i.test(p.Name) || /\\OrtooBundle\\/i.test(`${p.ExecutablePath} ${p.CommandLine}`));
+    if (others.length) out(`   (a modem or the bundle already runs on this PC: ${others.map((p) => `${p.Name} ${p.ProcessId}`).join(', ')}; the "nothing running" check is skipped)`);
+    else {
+      const r1 = await runInstall(bin, ['-Check', '-Data', data]);
+      check(r1.code === 0 && /nothing/i.test(r1.text), `nothing running: exit 0 (${r1.code})`);
+    }
+    const mark = path.join(dir, 'got-ctrlc.txt');
+    const fake = linkExe(process.execPath, path.join(dir, 'modem', 'vardefm.exe'));
+    const m = await launchConsole([fake, standInJs(dir, mark)], 'vardefm.exe', {});
+    const r2 = await runInstall(bin, ['-Check', '-Data', data]);
+    check(r2.code === 2 && new RegExp(`pid ${m.pid}`).test(r2.text), `a vardefm.exe running: exit 2, named (${r2.code})`);
+    check(alive(m.pid) && !fs.existsSync(mark), 'it still runs, no Ctrl+C reached it');
+    for (const p of [m.pid, m.wrapper, m.conhost]) { try { process.kill(p); } catch { /* gone */ } }
+    await waitFor(() => !alive(m.pid), 5000);
+    const o = await launchConsole([process.execPath, SERVER_JS], 'node.exe', { ORTOO_SETTINGS: path.join(data, 'settings.json') });
+    await waitFor(() => readText(path.join(data, 'port.txt')), 15000);
+    const r3 = await runInstall(bin, ['-Check', '-Data', data]);
+    check(r3.code === 2 && new RegExp(`pid ${o.pid}`).test(r3.text), `this data folder's Ortoo (port.txt): exit 2, named (${r3.code})`);
+    check(alive(o.pid), 'it still runs');
+    for (const p of [o.pid, o.wrapper, o.conhost]) { try { process.kill(p); } catch { /* gone */ } }
+    await waitFor(() => !alive(o.pid), 5000);
+    try { fs.rmSync(path.join(data, 'port.txt')); } catch { /* gone */ }
+    const bnode = linkExe(process.execPath, path.join(dir, 'OrtooBundle', 'node.exe'));
+    const b = await launchConsole([bnode, standInJs(dir, mark)], 'node.exe', {});
+    const r4 = await runInstall(bin, ['-Check', '-Data', data]);
+    check(r4.code === 2 && /bundle/i.test(r4.text) && new RegExp(`pid ${b.pid}`).test(r4.text), `the stick bundle's Ortoo: exit 2, named as the bundle's (${r4.code})`);
+    check(alive(b.pid) && !fs.existsSync(mark), 'it still runs, no Ctrl+C reached it');
+  });
+
+  await scenario('install-backup', 'ortoo-install.ps1 -Backup: app-<old version> (app, bin, modem, version.txt; no node\\) and data-<time>-before-<new> (settings, station, deliveries, relay queue, forms; no logs); last 2 / last 5 kept; a locked file = exit 2, nothing half-made', async () => {
+    const dir = freshDataDir('install-backup');
+    const bin = tmpInstallBin(dir);
+    const app = path.join(dir, 'Programs', 'Ortoo');
+    const files = {
+      'app/server.js': 'server', 'app/public/index.html': '<html>', 'bin/ortoo-start.ps1': 'start', 'modem/vardefm.exe': 'vardefm 0.3.2-ortoo.6',
+      'node/node.exe': 'node', 'version.txt': 'Ortoo 0.1.0 (abc1234), VardeFM 0.3.2-ortoo.6, Node 24.23.0, built 2026-12-05\r\n',
+    };
+    for (const [f, t] of Object.entries(files)) { fs.mkdirSync(path.dirname(path.join(app, f)), { recursive: true }); fs.writeFileSync(path.join(app, f), t); }
+    const data = path.join(dir, 'data');
+    const dfiles = {
+      'settings.json': '{"callsign": "K1ABC", "ortooPeers": ["W1AW"]}\n', 'station.json': '{"version": 1}\n', 'deliveries-2026-12.json': '[]',
+      'relay-queue.json': '{"items": []}', 'relay-queue/item1.bin': Buffer.from([0, 255, 1, 2]), 'forms/forms.json': '{}', 'forms/A.html': '<p>',
+      'ortoo-debug.log': 'log', 'ortoo-debug.log.old': 'old', 'logs/modem-20261205-120000.txt': 'modem log', 'port.txt': '3000 1\r\n', 'run.json': '{}',
+    };
+    for (const [f, t] of Object.entries(dfiles)) { fs.mkdirSync(path.dirname(path.join(data, f)), { recursive: true }); fs.writeFileSync(path.join(data, f), t); }
+    const bk = path.join(data, 'backups');
+    for (const v of ['0.0.8', '0.0.9']) { fs.mkdirSync(path.join(bk, `app-${v}`, 'app'), { recursive: true }); await sleep(1100); }
+    for (const d of ['20200101-000000', '20200102-000000', '20200103-000000', '20200104-000000', '20200105-000000']) fs.mkdirSync(path.join(bk, `data-${d}-before-0.0.9`), { recursive: true });
+    const r = await runInstall(bin, ['-Backup', '-App', app, '-Data', data, '-NewVersion', '0.1.1']);
+    check(r.code === 0, `exit 0 (${r.code})`);
+    const ab = path.join(bk, 'app-0.1.0');
+    const appOk = ['app/server.js', 'app/public/index.html', 'bin/ortoo-start.ps1', 'modem/vardefm.exe', 'version.txt'].every((f) => readText(path.join(ab, f)) === files[f]);
+    check(appOk && !fs.existsSync(path.join(ab, 'node')), `backups\\app-0.1.0: app, bin, modem, version.txt, no node\\ (${fs.existsSync(ab) ? fs.readdirSync(ab).join(', ') : 'missing'})`);
+    const dbs = fs.existsSync(bk) ? fs.readdirSync(bk).filter((n) => /^data-\d{8}-\d{6}-before-0\.1\.1$/.test(n)) : [];
+    const db = dbs.length === 1 ? path.join(bk, dbs[0]) : null;
+    const want = ['settings.json', 'station.json', 'deliveries-2026-12.json', 'relay-queue.json', 'relay-queue/item1.bin', 'forms/forms.json', 'forms/A.html'];
+    check(db && want.every((f) => fs.existsSync(path.join(db, f)) && Buffer.compare(fs.readFileSync(path.join(db, f)), fs.readFileSync(path.join(data, f))) === 0),
+      `backups\\data-<time>-before-0.1.1: settings, station, deliveries, relay queue (incl. relay-queue\\), forms, byte for byte (${dbs.join(', ') || 'none'})`);
+    check(db && ['ortoo-debug.log', 'ortoo-debug.log.old', 'logs', 'port.txt', 'run.json', 'backups'].every((f) => !fs.existsSync(path.join(db, f))), 'no logs, port.txt, run.json or backups\\ in the data backup');
+    const names = fs.existsSync(bk) ? fs.readdirSync(bk).sort() : [];
+    check(JSON.stringify(names.filter((n) => n.startsWith('app-'))) === '["app-0.0.9","app-0.1.0"]', `the last 2 app backups kept (${JSON.stringify(names.filter((n) => n.startsWith('app-')))})`);
+    const dn = names.filter((n) => n.startsWith('data-'));
+    check(dn.length === 5 && !dn.includes('data-20200101-000000-before-0.0.9') && dn.includes(dbs[0]), `the last 5 data backups kept (${JSON.stringify(dn)})`);
+    check(!names.some((n) => /partial|tmp/i.test(n)), 'nothing half-made left');
+    // A locked data file: refused, nothing made.
+    const before = fs.readdirSync(bk).sort();
+    const lock = await lockFile(path.join(data, 'relay-queue.json'));
+    const r2 = await runInstall(bin, ['-Backup', '-App', app, '-Data', data, '-NewVersion', '0.1.2']);
+    await lock.release();
+    check(r2.code === 2 && /relay-queue\.json/.test(r2.text), `a locked relay-queue.json: exit 2, named (${r2.code})`);
+    check(JSON.stringify(fs.readdirSync(bk).sort()) === JSON.stringify(before), `backups\\ unchanged: nothing half-made, nothing pruned (${JSON.stringify(fs.readdirSync(bk).sort())})`);
+    // No data folder yet: the app backup only.
+    const data2 = path.join(dir, 'data2');
+    const r3 = await runInstall(bin, ['-Backup', '-App', app, '-Data', data2, '-NewVersion', '0.1.1']);
+    check(r3.code === 0 && fs.existsSync(path.join(data2, 'backups', 'app-0.1.0', 'version.txt')) && !fs.readdirSync(path.join(data2, 'backups')).some((n) => n.startsWith('data-')),
+      `no data folder yet: exit 0, the app backup only (${r3.code})`);
+  });
+
+  await scenario('install-migrate', 'ortoo-install.ps1 -Migrate from the stick bundle: settings, deliveries, relay queue, logs, forms COPIED (the bundle unchanged but MIGRATED.txt), downloadDir kept where it was; refused or skipped safely', async () => {
+    const dir = freshDataDir('install-migrate');
+    const bin = tmpInstallBin(dir);
+    const received = path.join(dir, 'profile', 'Documents', 'Ortoo', 'Received');
+    fs.mkdirSync(received, { recursive: true });
+    const mkBundle = (name, settings) => {
+      const b = path.join(dir, name, 'OrtooBundle');
+      const files = {
+        'Ortoo/settings.json': settings, 'Ortoo/deliveries-2026-11.json': '[{"id": 1}]', 'Ortoo/deliveries-2026-12.json': '[]',
+        'Ortoo/relay-queue.json': '{"items": [{"id": "q1"}]}', 'Ortoo/relay-queue/q1.bin': Buffer.from([0, 255, 13, 10, 7]),
+        'Ortoo/ortoo-debug.log': 'debug \u00e9\n', 'Ortoo/ortoo-debug.log.old': 'older\n', 'Ortoo/forms/forms.json': '{"forms": []}', 'Ortoo/forms/LAXNORTHEAST_ICS213.html': '<form>',
+        'Ortoo/server.js': '// program', 'Ortoo/node_modules/x/index.js': '// dep', 'Ortoo/public/app.js': '// ui',
+        'start-modem.ps1': BUNDLE_TEMPLATE.replace("'CHANGE_ME'    # input", "'CABLE Output'    # input").replace("'CHANGE_ME'    # output", "'CABLE Input'    # output").replace("'rts:COMx'", "'vox'"),
+        'vardefm.exe': 'vardefm 0.3.2-ortoo.5',
+      };
+      for (const [f, t] of Object.entries(files)) { fs.mkdirSync(path.dirname(path.join(b, f)), { recursive: true }); fs.writeFileSync(path.join(b, f), t); }
+      return b;
+    };
+    const settingsNoDir = '{\n  "callsign": "K1ABC",\n  "recentPaths": ["C:\\\\x"],\n  "ortooPeers": [],\n  "note": "h\u00e9llo \u2713"\n}\n';
+    const b = mkBundle('b1', settingsNoDir);
+    const before = treeHashes(b);
+    const data = path.join(dir, 'd1', 'Ortoo');
+    const r = await runInstall(bin, ['-Migrate', '-Bundle', b, '-Data', data, '-OldReceived', received, '-Node', process.execPath]);
+    check(r.code === 0, `exit 0 (${r.code})`);
+    const copied = ['deliveries-2026-11.json', 'deliveries-2026-12.json', 'relay-queue.json', 'relay-queue/q1.bin', 'ortoo-debug.log', 'ortoo-debug.log.old', 'forms/forms.json', 'forms/LAXNORTHEAST_ICS213.html'];
+    check(copied.every((f) => fs.existsSync(path.join(data, f)) && Buffer.compare(fs.readFileSync(path.join(data, f)), fs.readFileSync(path.join(b, 'Ortoo', f))) === 0),
+      'deliveries, relay queue (incl. relay-queue\\), both debug logs, forms\\ copied byte for byte');
+    let st = null;
+    try { st = JSON.parse(readText(path.join(data, 'settings.json'))); } catch { /* below */ }
+    check(st && st.callsign === 'K1ABC' && JSON.stringify(st.recentPaths) === '["C:\\\\x"]' && Array.isArray(st.ortooPeers) && st.ortooPeers.length === 0 && st.note === 'h\u00e9llo \u2713',
+      `settings.json copied, every key kept (one-element and empty arrays, unicode) (${JSON.stringify(st)})`);
+    check(st && st.downloadDir === received, `downloadDir was missing: set to the bundle's Received folder, ${received} (${st && st.downloadDir})`);
+    check(['server.js', 'node_modules', 'public', 'start-modem.ps1', 'vardefm.exe'].every((f) => !fs.existsSync(path.join(data, f))), 'no program files copied');
+    check(!fs.existsSync(`${data}.migrating`) && !(fs.existsSync(path.dirname(data)) && fs.readdirSync(path.dirname(data)).some((n) => /migrating/i.test(n))), 'no staging folder left');
+    const after = treeHashes(b);
+    const mig = readText(path.join(b, 'MIGRATED.txt')) || '';
+    delete after['MIGRATED.txt'];
+    check(JSON.stringify(after) === JSON.stringify(before), 'the bundle unchanged, byte for byte (only MIGRATED.txt added)');
+    check(mig && !/[^\x00-\x7F]/.test(mig) && mig.includes(data) && /twice/i.test(mig) && /relay-queue\.json/.test(mig), `MIGRATED.txt: ASCII, names the data folder, what was copied, and why not to run both (${mig.length} bytes)`);
+    // Again: the data folder has settings.json now: nothing done.
+    const d1 = treeHashes(data);
+    const r2 = await runInstall(bin, ['-Migrate', '-Bundle', b, '-Data', data, '-OldReceived', received, '-Node', process.execPath]);
+    check(r2.code === 1 && /settings\.json/.test(r2.text) && JSON.stringify(treeHashes(data)) === JSON.stringify(d1) && readText(path.join(b, 'MIGRATED.txt')) === mig,
+      `a data folder with settings.json: exit 1 (nothing done), data and MIGRATED.txt untouched (${r2.code})`);
+    // A bundle whose settings.json has its downloadDir: kept as it is; no old Received folder: none added.
+    const b2 = mkBundle('b2', '{"callsign": "K1ABC", "downloadDir": "D:\\\\Radio\\\\Received"}');
+    const data2 = path.join(dir, 'd2', 'Ortoo');
+    const r3 = await runInstall(bin, ['-Migrate', '-Bundle', b2, '-Data', data2, '-OldReceived', received, '-Node', process.execPath]);
+    let st2 = null;
+    try { st2 = JSON.parse(readText(path.join(data2, 'settings.json'))); } catch { /* below */ }
+    check(r3.code === 0 && st2 && st2.downloadDir === 'D:\\Radio\\Received', `its own downloadDir kept (${r3.code}, ${st2 && st2.downloadDir})`);
+    const b3 = mkBundle('b3', '{"callsign": "K1ABC"}');
+    const data3 = path.join(dir, 'd3', 'Ortoo');
+    const r4 = await runInstall(bin, ['-Migrate', '-Bundle', b3, '-Data', data3, '-OldReceived', path.join(dir, 'no-such-folder'), '-Node', process.execPath]);
+    check(r4.code === 0 && readText(path.join(data3, 'settings.json')) === '{"callsign": "K1ABC"}', `no old Received folder: settings.json copied unchanged, no downloadDir added (${r4.code})`);
+    // A data folder that exists without settings.json (logs from an earlier run): migrated into it, its files kept.
+    const data4 = path.join(dir, 'd4', 'Ortoo');
+    fs.mkdirSync(path.join(data4, 'logs'), { recursive: true });
+    fs.writeFileSync(path.join(data4, 'logs', 'keep.txt'), 'keep');
+    const r5 = await runInstall(bin, ['-Migrate', '-Bundle', b3, '-Data', data4, '-OldReceived', received, '-Node', process.execPath]);
+    check(r5.code === 0 && readText(path.join(data4, 'logs', 'keep.txt')) === 'keep' && fs.existsSync(path.join(data4, 'relay-queue', 'q1.bin')), `an existing data folder without settings.json: migrated into it, its files kept (${r5.code})`);
+    // Nothing to migrate.
+    const b5 = path.join(dir, 'b5', 'OrtooBundle');
+    fs.mkdirSync(path.join(b5, 'Ortoo'), { recursive: true });
+    const data5 = path.join(dir, 'd5', 'Ortoo');
+    const r6 = await runInstall(bin, ['-Migrate', '-Bundle', b5, '-Data', data5, '-Node', process.execPath]);
+    check(r6.code === 1 && !fs.existsSync(data5) && !fs.existsSync(path.join(b5, 'MIGRATED.txt')), `a bundle without settings.json: exit 1, nothing made (${r6.code})`);
+    // A copy that fails (a locked file): nothing half-migrated.
+    const b6 = mkBundle('b6', '{"callsign": "K1ABC"}');
+    const data6 = path.join(dir, 'd6', 'Ortoo');
+    const lock = await lockFile(path.join(b6, 'Ortoo', 'relay-queue.json'));
+    const r7 = await runInstall(bin, ['-Migrate', '-Bundle', b6, '-Data', data6, '-OldReceived', received, '-Node', process.execPath]);
+    await lock.release();
+    check(r7.code === 2 && /relay-queue\.json/.test(r7.text) && !fs.existsSync(data6) && !fs.existsSync(path.join(b6, 'MIGRATED.txt'))
+      && !(fs.existsSync(path.dirname(data6)) && fs.readdirSync(path.dirname(data6)).some((n) => /migrating/i.test(n))), `a locked relay-queue.json: exit 2, named; no data folder, no staging left, no MIGRATED.txt (${r7.code})`);
+    // The bundle running: refused.
+    const b7 = mkBundle('b7', '{"callsign": "K1ABC"}');
+    const data7 = path.join(dir, 'd7', 'Ortoo');
+    const mark = path.join(dir, 'got-ctrlc.txt');
+    const bnode = linkExe(process.execPath, path.join(b7, 'node.exe'));
+    const run = await launchConsole([bnode, standInJs(dir, mark)], 'node.exe', {});
+    const r8 = await runInstall(bin, ['-Migrate', '-Bundle', b7, '-Data', data7, '-OldReceived', received, '-Node', process.execPath]);
+    check(r8.code === 2 && new RegExp(`pid ${run.pid}`).test(r8.text) && !fs.existsSync(data7), `the bundle running: exit 2, named, nothing copied (${r8.code})`);
+    check(alive(run.pid) && !fs.existsSync(mark), 'it still runs, no Ctrl+C reached it');
+    // No -Data / -Bundle: refused (never a default data folder).
+    const r9 = await runInstall(bin, ['-Migrate', '-Bundle', b3]);
+    check(r9.code === 2 && /-Data/.test(r9.text), `no -Data: exit 2 (${r9.code})`);
+    // What Station Setup then opens with: the bundle's start-modem.ps1 (the import).
+    const v = await common(`$p = [pscustomobject]@{ DataDir = $env:OT_DATA; Settings = (Join-Path $env:OT_DATA 'settings.json') }
+$o.v = Get-OrtooSetupValues $p (ConvertFrom-OrtooDeviceList $env:OT_PC) (Join-Path $env:OT_B 'start-modem.ps1')`, { OT_DATA: data, OT_B: b, OT_PC: DEV_PC });
+    check(v.v && v.v.Source === 'bundle' && v.v.Callsign === 'K1ABC' && v.v.Values.audioIn === 'CABLE Output (VB-Audio Virtual Cable)' && v.v.Values.ptt === 'vox',
+      `Station Setup then opens with the bundle's start-modem.ps1 values and the migrated call sign (${JSON.stringify(v.v && v.v.Values)})`);
+  });
+
+}
+
+// bin\ortoo-install.ps1 and what it dot-sources, copied to <dir>\tmp\bin (as the installer's {tmp}).
+function tmpInstallBin(dir) {
+  const bin = path.join(dir, 'tmp', 'bin');
+  fs.mkdirSync(bin, { recursive: true });
+  for (const f of ['ortoo-install.ps1', 'ortoo-common.ps1', 'ortoo-json.js']) {
+    const src = path.join(REPO, 'bin', f);
+    if (fs.existsSync(src)) fs.copyFileSync(src, path.join(bin, f));
+  }
+  return bin;
+}
+
+// ortoo-install.ps1 with these arguments; ORTOO_SETTINGS removed from its environment.
+function runInstall(bin, argv) {
+  return new Promise((resolve) => {
+    const env = { ...process.env };
+    delete env.ORTOO_SETTINGS;
+    const p = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', path.join(bin, 'ortoo-install.ps1'), ...argv], { env, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
+    let text = '';
+    p.stdout.on('data', (d) => { text += d; });
+    p.stderr.on('data', (d) => { text += d; });
+    p.on('exit', (code) => {
+      out(`   install ${argv[0]}: exit ${code}`);
+      text.trim().split(/\r?\n/).filter(Boolean).slice(0, 12).forEach((l) => out(`     | ${l}`));
+      resolve({ code, text });
+    });
+  });
+}
+
+// A file held open with no sharing by another process (as an antivirus or a running program can).
+function lockFile(file) {
+  return new Promise((resolve) => {
+    const p = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command',
+      `$f = [IO.File]::Open(${psq(file)}, 'Open', 'ReadWrite', 'None'); 'locked'; [Console]::In.ReadLine() | Out-Null; $f.Close()`], { stdio: ['pipe', 'pipe', 'ignore'], windowsHide: true });
+    let t = '';
+    const release = () => new Promise((r) => { p.on('exit', r); try { p.stdin.end('\n'); } catch { r(); } setTimeout(() => { try { p.kill(); } catch { /* gone */ } r(); }, 3000); });
+    cleanups.push(async () => { try { p.kill(); } catch { /* gone */ } });
+    p.stdout.on('data', (d) => { t += d; if (/locked/.test(t)) resolve({ release }); });
+    p.on('exit', () => resolve({ release: async () => {} }));
+  });
+}
+
+// Every file under a folder: relative path -> SHA-256.
+function treeHashes(root) {
+  const outp = {};
+  const walk = (d) => {
+    for (const e of fs.readdirSync(d, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
+      const p = path.join(d, e.name);
+      if (e.isDirectory()) walk(p);
+      else outp[path.relative(root, p).replace(/\\/g, '/')] = require('crypto').createHash('sha256').update(fs.readFileSync(p)).digest('hex');
+    }
+  };
+  if (fs.existsSync(root)) walk(root);
+  return outp;
 }
 
 // Interrupted (Ctrl+C on the test): end what it started (consoles, the modem) before going.
