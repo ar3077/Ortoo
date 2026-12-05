@@ -1956,8 +1956,10 @@ $o.v = Get-OrtooSetupValues $p (ConvertFrom-OrtooDeviceList $env:OT_PC) (Join-Pa
     const r7 = await runInstallEnv(bin, ['-Backup', '-App', app, '-Data', db, '-NewVersion', '0.1.1']);
     await l1.release();
     await l2.release();
-    check(r7.code === 0 && readText(path.join(bk, 'app-0.1.0', 'app', 'server.js')) === 'new' && readText(path.join(bk, 'app-0.1.0', 'version.txt')) === 'Ortoo 0.1.0 (def5678)\r\n',
-      `the same version again over a locked old copy, and an old backup that can't be removed: exit 0, app-0.1.0 is the new copy (${r7.code})`);
+    // (Windows can't rename a folder with a file open in it: the new copy then gets a time stamp.)
+    const newCopy = fs.readdirSync(bk).filter((n) => /^app-0\.1\.0(-\d{8}-\d{6})?$/.test(n)).find((n) => readText(path.join(bk, n, 'app', 'server.js')) === 'new');
+    check(r7.code === 0 && newCopy && readText(path.join(bk, newCopy, 'version.txt')) === 'Ortoo 0.1.0 (def5678)\r\n',
+      `the same version again over a locked old copy, and an old backup that can't be removed: exit 0, the new copy complete as app-0.1.0 or app-0.1.0-<time> (${r7.code}, ${newCopy}; ${JSON.stringify(fs.readdirSync(bk).sort())})`);
     check(/could not|warning/i.test(r7.text) && !fs.readdirSync(bk).some((n) => /\.partial$/.test(n)), 'the failures said as warnings; no .partial left');
     // 5. A data folder with only a leftover debug log: migrated, that log kept.
     const b8 = mkB('b8');
