@@ -28,7 +28,10 @@
 // stop-hung     a stand-in modem that ignores Ctrl+C (it notes when one arrives):
 //               killed 5 s after the Ctrl+C, not before; exit 1; the stuck-PTT
 //               warning.
-// stop-stale    run.json names a live process whose start time differs (its pid
+// stop-timing   stand-ins that end 0 ms / 700 ms after their Ctrl+C: the report says
+//               "after N ms" (N as measured) and "(Ctrl+C at HH:mm:ss.fffZ)", the UTC time
+//               the Ctrl+C arrived, so it can be matched against ortoo-debug.log / the modem log.
+// stop-stale   run.json names a live process whose start time differs (its pid
 //               was reused) and a pid that is gone: neither is touched, exit 0,
 //               run.json removed.
 // stop-nothing  an empty data folder: exit 0, "not running".
@@ -305,6 +308,13 @@ function linkExe(src, dest) {
 function standInJs(dir, mark) {
   const js = path.join(dir, 'stand-in.js');
   fs.writeFileSync(js, `process.on('SIGINT', () => require('fs').writeFileSync(${JSON.stringify(mark)}, String(Date.now())));\nsetInterval(() => {}, 1000);\n`);
+  return js;
+}
+
+// A stand-in that ends by itself: notes when its Ctrl+C arrives (ms), exits with code 0 delay ms later.
+function standInExitJs(dir, name, mark, delay) {
+  const js = path.join(dir, `stand-in-${name}.js`);
+  fs.writeFileSync(js, `process.on('SIGINT', () => { require('fs').writeFileSync(${JSON.stringify(mark)}, String(Date.now())); setTimeout(() => process.exit(0), ${Number(delay)}); });\nsetInterval(() => {}, 1000);\n`);
   return js;
 }
 
@@ -723,6 +733,29 @@ async function run() {
     check(r.code === 1, `exit code 1 (${r.code})`);
     check(/killed/i.test(r.text) && /PTT/.test(r.text), 'the report says it was killed, with the PTT warning');
     check(!fs.existsSync(path.join(dir, 'run.json')), 'run.json removed');
+  });
+
+  await scenario('stop-timing', 'the report says how long each took after its Ctrl+C, in ms, and when the Ctrl+C went out (UTC, to match against the logs)', async () => {
+    const dir = freshDataDir('stop-timing');
+    const marks = { ortoo: path.join(dir, 'ortoo-ctrlc.txt'), modem: path.join(dir, 'modem-ctrlc.txt') };
+    const delays = { ortoo: 0, modem: 700 };
+    const o = await launchConsole([process.execPath, standInExitJs(dir, 'ortoo', marks.ortoo, delays.ortoo)], 'node.exe', {});
+    const m = await launchConsole([process.execPath, standInExitJs(dir, 'modem', marks.modem, delays.modem)], 'node.exe', {});
+    fs.writeFileSync(path.join(dir, 'run.json'), runJson(o, m));
+    const r = await runStop(dir);
+    check(r.code === 0, `exit code 0 (${r.code})`);
+    for (const role of ['ortoo', 'modem']) {
+      const got = Number(readText(marks[role]));
+      const x = new RegExp(`${role} pid \\d+ \\(run\\.json\\): Ctrl\\+C sent; exited \\(code 0\\) after (\\d+) ms \\(Ctrl\\+C at (\\d\\d):(\\d\\d):(\\d\\d)\\.(\\d{3})Z\\)`, 'i').exec(r.text);
+      check(got > 0, `${role}: the stand-in got the Ctrl+C`);
+      check(x && Math.abs(Number(x[1]) - delays[role]) <= 150, `${role}: "after N ms", N about ${delays[role]} (${x ? x[1] : 'no "after N ms (Ctrl+C at ...Z)" in the report'})`);
+      if (x && got) {
+        const d = new Date(got);
+        const said = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate(), Number(x[2]), Number(x[3]), Number(x[4]), Number(x[5]));
+        check(Math.abs(said - got) <= 150, `${role}: the Ctrl+C time in the report is when the Ctrl+C arrived (${said - got} ms off)`);
+      } else check(false, `${role}: no Ctrl+C time to compare`);
+    }
+    check(/ortoo pid \d+ .*Ctrl\+C sent; exited/i.test(r.text) && /modem pid \d+ .*Ctrl\+C sent; exited \(code 0\)/i.test(r.text), 'the existing "Ctrl+C sent; exited (code N)" texts still match');
   });
 
   await scenario('stop-stale', 'run.json with a reused pid (other start time) and a gone pid: nothing touched, exit 0', async () => {
