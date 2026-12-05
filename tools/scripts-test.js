@@ -58,6 +58,7 @@
 // quickedit-off    both consoles' input mode has QuickEdit off (and extended flags
 //                  on) while the programs run.
 // modem-log        the modem's output in <data>\logs\modem-<yyyyMMdd-HHmmss>.txt
+//                  (each line starting with the UTC time, "HH:mm:ss.fffZ ")
 //                  AND in its window; modem-*.txt older than 30 days deleted, others
 //                  kept; neither output ever makes the modem wait: during a selection
 //                  in its window (Edit > Mark: conhost holds every write to the window
@@ -1016,6 +1017,12 @@ async function run() {
     const logText = () => (logFile && readText(logFile)) || '';
     const levelLines = () => logText().split(/\r?\n/).filter((l) => /dBFS/.test(l));
     check(await waitFor(() => /VardeFM narrow mode/.test(logText()) && levelLines().length > 0, 10000), 'the file has the modem\'s lines ("VardeFM narrow mode", a --levels line)');
+    // Each line starts with the time of day in UTC, "HH:mm:ss.fffZ", as ortoo-debug.log's times are UTC.
+    const fileLines = logText().split(/\r?\n/).filter(Boolean);
+    const utcNow = new Date().toISOString().slice(11, 16);
+    const recent = [0, 1, 2].map((m) => new Date(Date.now() - m * 60000).toISOString().slice(11, 16));   // HH:mm of the last 2 minutes, UTC
+    check(fileLines.length > 0 && fileLines.every((l) => /^\d\d:\d\d:\d\d\.\d{3}Z /.test(l)) && recent.includes(fileLines.slice(-1)[0].slice(0, 5)),
+      `every line starts with the UTC time "HH:mm:ss.fffZ " (last: "${(fileLines.slice(-1)[0] || '').slice(0, 14)}", UTC now ${utcNow})`);
     const s = await started(dir);
     const win = s.run.modem ? await consoleInfo(s.run.modem.pid) : { text: '' };
     check(/VardeFM narrow mode/.test(win.text) && /dBFS/.test(win.text), 'the window shows them too');
