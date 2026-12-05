@@ -128,6 +128,11 @@
 //                  deliveries, relay queue, debug logs, forms\ copied byte for byte; the bundle
 //                  unchanged except MIGRATED.txt; a data folder with settings.json = nothing done;
 //                  a locked file or the bundle running = exit 2, nothing half-migrated.
+// install-review   review findings: a failed move into an existing data folder rolled back
+//                  (ORTOO_INSTALL_FAULT=move:<item>, a test-only fault); -Migrate needs -Node first;
+//                  the bundle check (exit 1 before it, its programs only, not our own parents; -Check
+//                  too); prune / same-version failures are warnings; a leftover debug log is no clash;
+//                  MIGRATED.txt nowhere still exit 0; -Check -App sees programs run from the install.
 
 'use strict';
 
@@ -1865,6 +1870,125 @@ $o.v = Get-OrtooSetupValues $p (ConvertFrom-OrtooDeviceList $env:OT_PC) (Join-Pa
       `Station Setup then opens with the bundle's start-modem.ps1 values and the migrated call sign (${JSON.stringify(v.v && v.v.Values)})`);
   });
 
+  await scenario('install-review', 'review findings on ortoo-install.ps1: a failed move into an existing data folder rolled back; -Migrate needs node first; the bundle check (order, only its programs, not our own parents; -Check too); prune / same-version failures are warnings; a leftover debug log is no clash; MIGRATED.txt nowhere = still migrated; -Check sees programs run from -App', async () => {
+    const dir = freshDataDir('install-review');
+    const bin = tmpInstallBin(dir);
+    const received = path.join(dir, 'Received');
+    fs.mkdirSync(received, { recursive: true });
+    const mkB = (name) => {
+      const b = path.join(dir, name, 'OrtooBundle');
+      for (const [f, t] of Object.entries({ 'Ortoo/settings.json': '{"callsign": "K1ABC"}', 'Ortoo/relay-queue.json': '{"items": []}', 'Ortoo/relay-queue/q1.bin': 'q',
+        'Ortoo/forms/forms.json': '{}', 'Ortoo/deliveries-2026-12.json': '[]', 'Ortoo/ortoo-debug.log': 'bundle log', 'README.txt': 'readme' })) {
+        fs.mkdirSync(path.dirname(path.join(b, f)), { recursive: true });
+        fs.writeFileSync(path.join(b, f), t);
+      }
+      return b;
+    };
+    const mig = (b, data, extra = [], env = {}) => runInstallEnv(bin, ['-Migrate', '-Bundle', b, '-Data', data, '-OldReceived', received, '-Node', process.execPath, ...extra], env);
+    // 1. A move into an existing data folder that fails half-way: what was moved goes back; a rerun migrates.
+    const b1 = mkB('b1');
+    const d1 = path.join(dir, 'd1', 'Ortoo');
+    fs.mkdirSync(path.join(d1, 'backups'), { recursive: true });
+    const r1 = await mig(b1, d1, [], { ORTOO_INSTALL_FAULT: 'move:relay-queue' });
+    const left = fs.readdirSync(d1).sort();
+    check(r1.code === 2 && JSON.stringify(left) === '["backups"]', `a move failing half-way: exit 2, the data folder as before (${r1.code}, ${JSON.stringify(left)})`);
+    check(!fs.existsSync(path.join(b1, 'MIGRATED.txt')) && !fs.readdirSync(path.dirname(d1)).some((n) => /migrating/i.test(n)), 'no MIGRATED.txt, no staging left');
+    const r1b = await mig(b1, d1);
+    check(r1b.code === 0 && fs.existsSync(path.join(d1, 'settings.json')) && fs.existsSync(path.join(d1, 'relay-queue', 'q1.bin')), `then migrated by a rerun (${r1b.code})`);
+    // 2. No -Node (and no -App): refused before anything is made.
+    const b2 = mkB('b2');
+    const d2 = path.join(dir, 'd2', 'Ortoo');
+    const r2 = await runInstallEnv(bin, ['-Migrate', '-Bundle', b2, '-Data', d2, '-OldReceived', received]);
+    check(r2.code === 2 && /-Node/.test(r2.text) && !fs.existsSync(d2) && !fs.existsSync(`${d2}.migrating`), `no -Node: exit 2 saying so, nothing made (${r2.code})`);
+    // 3a. A program that only names a bundle file (an editor on README.txt): not "the bundle running".
+    const b3 = mkB('b3');
+    const viewer = linkExe(process.execPath, path.join(dir, 'tools', 'viewer.exe'));
+    const v = spawn(viewer, ['-e', 'setInterval(() => {}, 1000)', path.join(b3, 'README.txt')], { stdio: 'ignore', windowsHide: true });
+    cleanups.push(async () => { try { v.kill(); } catch { /* gone */ } });
+    await sleep(500);
+    const r3 = await mig(b3, path.join(dir, 'd3', 'Ortoo'));
+    check(r3.code === 0, `an editor-like program naming a bundle file (viewer.exe ...\\README.txt): migrated, exit 0 (${r3.code})`);
+    try { v.kill(); } catch { /* gone */ }
+    // 3b. Run by a parent whose command line names the bundle (Setup.exe run from C:\OrtooBundle): not refused.
+    const b4 = mkB('b4');
+    const d4 = path.join(dir, 'd4', 'Ortoo');
+    // (-Command in plain text, so the parent's command line holds "<bundle>\setup.exe"; the script runs in a child.)
+    const r4 = await new Promise((resolve) => {
+      const env = { ...process.env };
+      delete env.ORTOO_SETTINGS;
+      const cmd = `$null = ${psq(path.join(b4, 'setup.exe'))}; & powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File ${psq(path.join(bin, 'ortoo-install.ps1'))} -Migrate -Bundle ${psq(b4)} -Data ${psq(d4)} -OldReceived ${psq(received)} -Node ${psq(process.execPath)}; 'EXIT=' + $LASTEXITCODE`;
+      const p = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', cmd], { env, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
+      let so = '';
+      p.stdout.on('data', (d) => { so += d; });
+      p.stderr.on('data', (d) => { so += d; });
+      p.on('exit', () => resolve({ out: so }));
+    });
+    check(/EXIT=0/.test(r4.out), `run by a PowerShell whose command line names the bundle: not refused (${(r4.out.match(/EXIT=\d+/) || ['none'])[0]})`);
+    // 3c. Already migrated, the bundle running: exit 1 (nothing to do), not 2.
+    const bnode = linkExe(process.execPath, path.join(b4, 'node.exe'));
+    const mark = path.join(dir, 'got-ctrlc.txt');
+    const run = await launchConsole([bnode, standInJs(dir, mark)], 'node.exe', {});
+    const r5 = await mig(b4, d4);
+    check(r5.code === 1, `already migrated while the bundle runs: exit 1 (${r5.code})`);
+    for (const p of [run.pid, run.wrapper, run.conhost]) { try { process.kill(p); } catch { /* gone */ } }
+    await waitFor(() => !alive(run.pid), 5000);
+    // 3d. -Check -Bundle: the bundle's start-modem.ps1 running in its PowerShell counts (as -Migrate counts it).
+    const b6 = mkB('b6');
+    fs.writeFileSync(path.join(b6, 'start-modem.ps1'), 'Start-Sleep -Seconds 60\n');
+    const pm = spawn('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', path.join(b6, 'start-modem.ps1')], { stdio: 'ignore', windowsHide: true });
+    cleanups.push(async () => { try { pm.kill(); } catch { /* gone */ } });
+    await sleep(1500);
+    const dc = path.join(dir, 'dc');
+    fs.mkdirSync(dc, { recursive: true });
+    const r6 = await runInstallEnv(bin, ['-Check', '-Data', dc, '-Bundle', b6]);
+    check(r6.code === 2 && new RegExp(`pid ${pm.pid}`).test(r6.text), `-Check -Bundle: the bundle's start-modem.ps1 running (powershell pid ${pm.pid}): exit 2, named (${r6.code})`);
+    const r6b = await mig(b6, path.join(dir, 'd6', 'Ortoo'));
+    check(r6b.code === 2 && new RegExp(`pid ${pm.pid}`).test(r6b.text), `-Migrate: the same, refused (${r6b.code})`);
+    try { pm.kill(); } catch { /* gone */ }
+    // 4. Backup: an old backup that can't be pruned, and the same version again over a locked copy: warnings, exit 0.
+    const app = path.join(dir, 'Programs', 'Ortoo');
+    for (const [f, t] of Object.entries({ 'app/server.js': 'new', 'version.txt': 'Ortoo 0.1.0 (def5678)\r\n' })) { fs.mkdirSync(path.dirname(path.join(app, f)), { recursive: true }); fs.writeFileSync(path.join(app, f), t); }
+    const db = path.join(dir, 'db');
+    const bk = path.join(db, 'backups');
+    for (const vv of ['0.0.7', '0.0.8', '0.1.0']) { fs.mkdirSync(path.join(bk, `app-${vv}`, 'app'), { recursive: true }); fs.writeFileSync(path.join(bk, `app-${vv}`, 'app', 'server.js'), `old ${vv}`); await sleep(1100); }
+    const l1 = await lockFile(path.join(bk, 'app-0.0.7', 'app', 'server.js'));
+    const l2 = await lockFile(path.join(bk, 'app-0.1.0', 'app', 'server.js'));
+    const r7 = await runInstallEnv(bin, ['-Backup', '-App', app, '-Data', db, '-NewVersion', '0.1.1']);
+    await l1.release();
+    await l2.release();
+    check(r7.code === 0 && readText(path.join(bk, 'app-0.1.0', 'app', 'server.js')) === 'new' && readText(path.join(bk, 'app-0.1.0', 'version.txt')) === 'Ortoo 0.1.0 (def5678)\r\n',
+      `the same version again over a locked old copy, and an old backup that can't be removed: exit 0, app-0.1.0 is the new copy (${r7.code})`);
+    check(/could not|warning/i.test(r7.text) && !fs.readdirSync(bk).some((n) => /\.partial$/.test(n)), 'the failures said as warnings; no .partial left');
+    // 5. A data folder with only a leftover debug log: migrated, that log kept.
+    const b8 = mkB('b8');
+    const d8 = path.join(dir, 'd8', 'Ortoo');
+    fs.mkdirSync(d8, { recursive: true });
+    fs.writeFileSync(path.join(d8, 'ortoo-debug.log'), 'installed log');
+    const r8 = await mig(b8, d8);
+    check(r8.code === 0 && readText(path.join(d8, 'ortoo-debug.log')) === 'installed log' && fs.existsSync(path.join(d8, 'settings.json')), `a leftover ortoo-debug.log: migrated, that log kept (${r8.code})`);
+    // 6. MIGRATED.txt can be written nowhere: still exit 0 (the data was migrated), said.
+    const b9 = mkB('b9');
+    fs.mkdirSync(path.join(b9, 'MIGRATED.txt'));
+    const d9 = path.join(dir, 'd9', 'Ortoo');
+    fs.mkdirSync(path.join(d9, 'MIGRATED.txt'), { recursive: true });
+    const r9 = await mig(b9, d9);
+    check(r9.code === 0 && fs.existsSync(path.join(d9, 'settings.json')) && /MIGRATED\.txt/.test(r9.text), `MIGRATED.txt can't be written anywhere: exit 0, said (${r9.code})`);
+    // 7. -Check -App: a program run from the install folder (no port.txt, no run.json) counts.
+    const anode = linkExe(process.execPath, path.join(app, 'node', 'node.exe'));
+    const a = await launchConsole([anode, standInJs(dir, mark)], 'node.exe', {});
+    const r10 = await runInstallEnv(bin, ['-Check', '-Data', dc, '-App', app, '-Bundle', path.join(dir, 'no-bundle')]);
+    check(r10.code === 2 && new RegExp(`pid ${a.pid}`).test(r10.text), `-Check -App: a node.exe from <app>\\node running: exit 2, named (${r10.code})`);
+  });
+
+}
+
+// runInstall with extra environment variables.
+function runInstallEnv(bin, argv, env = {}) {
+  const saved = {};
+  for (const k of Object.keys(env)) { saved[k] = process.env[k]; process.env[k] = env[k]; }
+  const p = runInstall(bin, argv);
+  for (const k of Object.keys(env)) { if (saved[k] === undefined) delete process.env[k]; else process.env[k] = saved[k]; }
+  return p;
 }
 
 // bin\ortoo-install.ps1 and what it dot-sources, copied to <dir>\tmp\bin (as the installer's {tmp}).
