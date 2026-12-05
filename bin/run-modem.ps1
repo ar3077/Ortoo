@@ -23,7 +23,7 @@ $ErrorActionPreference = 'Stop'
 
 $OrtooModemRunSource = @'
 using System; using System.IO; using System.Text; using System.Threading; using System.Diagnostics;
-using System.Collections.Concurrent; using System.Runtime.InteropServices;
+using System.Collections.Concurrent; using System.Runtime.InteropServices; using System.Globalization;
 public static class OrtooModemRun {
   // One output (the window or the file): a bounded queue the readers never wait on, and the
   // thread that drains it.
@@ -53,7 +53,9 @@ public static class OrtooModemRun {
 
   static Thread Pump(TextReader r, Sink a, Sink b) {
     Thread t = new Thread(() => {
-      try { string l; while ((l = r.ReadLine()) != null) { a.Put(l); b.Put(l); } } catch { }
+      // Whatever Put does, the pipe is read to its end: a reader that stopped would let the pipe
+      // fill, and then vardefm would wait in println.
+      try { string l; while ((l = r.ReadLine()) != null) { try { a.Put(l); b.Put(l); } catch { } } } catch { }
     });
     t.IsBackground = true;
     t.Start();
@@ -72,19 +74,24 @@ public static class OrtooModemRun {
     Thread fileT = new Thread(() => {
       StreamWriter w = null;
       DateTime retry = DateTime.MinValue;
+      bool openFailed = false;
       foreach (string l in file.Queue.GetConsumingEnumerable()) {
         if (w == null && DateTime.Now >= retry) {
           try {
             FileStream fs = new FileStream(logFile, FileMode.Append, FileAccess.Write, FileShare.ReadWrite | FileShare.Delete);
             w = new StreamWriter(fs, new UTF8Encoding(false));
             w.AutoFlush = true;
-          } catch { retry = DateTime.Now.AddSeconds(5); }
+          } catch (Exception ex) {
+            retry = DateTime.Now.AddSeconds(5);
+            if (!openFailed) { openFailed = true; win.Put("Note: the modem log " + logFile + " can't be written (" + ex.Message + "); retrying every 5 s."); }
+          }
         }
         if (w == null) { Interlocked.Increment(ref file.Dropped); continue; }
         try {
           string d = file.DroppedNote("the log file");
-          if (d != null) w.WriteLine(DateTime.Now.ToString("HH:mm:ss.fff") + " " + d);
-          w.WriteLine(DateTime.Now.ToString("HH:mm:ss.fff") + " " + l);
+          string t = DateTime.Now.ToString("HH:mm:ss.fff", CultureInfo.InvariantCulture);
+          if (d != null) w.WriteLine(t + " " + d);
+          w.WriteLine(t + " " + l);
         } catch {
           Interlocked.Increment(ref file.Dropped);
           try { w.Dispose(); } catch { }
@@ -120,7 +127,7 @@ public static class OrtooModemRun {
       code = -1;
     }
     win.Queue.CompleteAdding(); file.Queue.CompleteAdding();
-    fileT.Join(5000); winT.Join(3000);
+    fileT.Join(15000); winT.Join(3000);   // the file's tail (the modem's last lines) matters most
     SetConsoleCtrlHandler(handler, false);
     return code;
   }
@@ -169,7 +176,7 @@ try {
     Write-Host "Log: $log"
     if (-not ('OrtooModemRun' -as [type])) { Add-Type -TypeDefinition $OrtooModemRunSource }
     [Console]::OutputEncoding = New-Object Text.UTF8Encoding $false   # the modem's UTF-8 lines, shown as they are
-    $code = [OrtooModemRun]::Run($paths.Vardefm, $line, $log, "--- Ortoo modem log, $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss'): $($paths.Vardefm) $line")
+    $code = [OrtooModemRun]::Run($paths.Vardefm, $line, $log, "--- Ortoo modem log, $((Get-Date).ToString('yyyy-MM-dd HH:mm:ss', [Globalization.CultureInfo]::InvariantCulture)): $($paths.Vardefm) $line")
     if ($code -ne 0) { $why = "The modem ended with exit code $code (the reason is above)." }
 } catch {
     $code = 1

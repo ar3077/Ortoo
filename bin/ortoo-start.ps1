@@ -11,7 +11,10 @@
 # run by hand) holding them is a refusal - and "vardefm devices" must list the station's sound
 # devices and PTT port. A sound device whose name changed only in Windows' "N- " prefix (another
 # USB port) is offered to be saved under its new name (DECISIONS 2b #4). Before Ortoo starts: an
-# Ortoo started another way on this data folder (its port.txt) is a refusal. run.json is written
+# Ortoo started another way on this data folder (its port.txt) is a refusal, and so is the USB-stick
+# bundle's Ortoo or modem running at all. One Start at a time per data folder (a named mutex): a
+# second click waits for the first, then finds what it started. A console Start gives up on is
+# ended, so nothing runs that run.json does not name. run.json is written
 # as each one starts; Ortoo's port comes from its port.txt (it moves up from 3000 if that is in use).
 #
 # Problems go to a message box (and the output). For tests: -Answer yes|no answers the question
@@ -123,6 +126,14 @@ try {
     $read = Read-OrtooStation $Paths
     if ($read.Error) { Tell "Not started: $($read.Error)"; exit 1 }
 
+    # One Start at a time per data folder (a second click while the first is busy): the second
+    # waits, then finds what the first started in run.json.
+    $sha = New-Object Security.Cryptography.SHA1Managed
+    $key = -join ($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($Paths.DataDir.ToLowerInvariant())) | ForEach-Object { $_.ToString('x2') })
+    $mutex = New-Object Threading.Mutex($false, "Local\OrtooStart-$key")
+    try { $mine = $mutex.WaitOne(120000) } catch [Threading.AbandonedMutexException] { $mine = $true }
+    if (-not $mine) { Tell 'Not started: another Start Ortoo for this station is still busy (2 minutes). Try again.'; exit 1 }
+
     # What is running already (run.json, still the same processes).
     $run = Read-OrtooRun $Paths
     if ($OrtooRunError) { Say $OrtooRunError }
@@ -133,20 +144,31 @@ try {
     }
 
     # Refusals, before anything starts.
+    if (-not $procs.modem -or -not $procs.ortoo) {
+        # The USB-stick bundle (its own data folder: it holds none of our ports while its modem is
+        # off, yet its Ortoo would link to our modem and send the same relay queue).
+        $b = Get-OrtooBundleProcesses | Select-Object -First 1
+        if ($b) {
+            $what = if ($b.Name -eq 'node.exe') { 'Ortoo' } else { 'modem' }
+            Tell ("Not started: the USB-stick bundle's $what is running ($(Get-OrtooProcessLabel $b.ProcessId)). " +
+                'Running both would use the radio twice and send queued items twice. Stop it with Ctrl+C in its window first.')
+            exit 1
+        }
+    }
     if (-not $procs.modem) {
         foreach ($p in (Get-ModemPorts $read.Station)) {
             $owners = Get-OrtooPortOwners $p.Port
             if ($owners) {
                 $who = ($owners | ForEach-Object { Get-OrtooProcessLabel $_ }) -join '; '
-                $bundle = if ($who -match '\\OrtooBundle\\') { " That is the USB-stick bundle's modem: stop it with Ctrl+C in its window first." } else { ' Stop it first (Ctrl+C in its window).' }
-                Tell "Not started: port $($p.Port), $($p.What), is in use by $who, which Start Ortoo did not start for this station.$bundle"
+                Tell "Not started: port $($p.Port), $($p.What), is in use by $who, which Start Ortoo did not start for this station. Stop it first (Ctrl+C in its window)."
                 exit 1
             }
         }
     }
     if (-not $procs.ortoo) {
         $pf = Read-OrtooPortFile $Paths
-        if ($pf -and (Get-Process -Id $pf.Pid -ErrorAction SilentlyContinue) -and (Test-OrtooListening $pf.Port $pf.Pid)) {
+        $w = if ($pf) { Get-CimInstance Win32_Process -Filter "ProcessId=$($pf.Pid)" -ErrorAction SilentlyContinue } else { $null }
+        if ($w -and $w.Name -eq 'node.exe' -and (Test-OrtooListening $pf.Port $pf.Pid)) {
             Tell ("Not started: an Ortoo that Start Ortoo did not start is already running on this station's data folder: $(Get-OrtooProcessLabel $pf.Pid), http://localhost:$($pf.Port)/. " +
                 'Two would send the relay queue twice. Stop it first (Ctrl+C in its window).')
             exit 1
@@ -161,9 +183,24 @@ try {
     $env:ORTOO_DOCUMENTS = [Environment]::GetFolderPath('MyDocuments')
     if ($Paths.Layout -eq 'dev') { $env:ORTOO_NODE = $Paths.Node; $env:ORTOO_VARDEFM = $Paths.Vardefm }
 
+    # A console Start gives up on is ended (nothing may run that run.json does not name); a program
+    # that still runs in it after that is recorded after all.
+    function Close-Console($R, [string]$Role, [string]$Want) {
+        $late = Stop-OrtooStartedConsole $R $Want
+        if ($late) {
+            $procs[$Role] = $late
+            Write-OrtooRun $Paths $procs
+            Say ("{0} pid {1}: came up late and still runs (console {2}); in run.json: Stop Ortoo stops it" -f $roleName[$Role], $late.Id, $R.Conhost)
+        }
+    }
+    $modemNote = ''
     if (-not $procs.modem) {
         $m = Start-OrtooConsole 'run-modem.ps1' 'vardefm.exe' $Timeout
-        if ($m.Error) { Tell "Not started: the modem did not start ($($m.Error); console $($m.Conhost)). Its window says why."; exit 1 }
+        if ($m.Error) {
+            Close-Console $m 'modem' 'vardefm.exe'
+            Tell "Not started: the modem did not start ($($m.Error); console $($m.Conhost)). If its window stayed open, it says why."
+            exit 1
+        }
         Say "modem pid $($m.Pid): started (console $($m.Conhost))"
         $procs.modem = $m.Process
         Write-OrtooRun $Paths $procs
@@ -171,21 +208,31 @@ try {
         $end = (Get-Date).AddSeconds($Timeout)
         while (-not (Test-OrtooListening $cmdPort $m.Pid)) {
             if ($m.Process.HasExited) { Tell "Not started: the modem stopped at once (exit code $($m.Process.ExitCode)). Its window says why."; exit 1 }
-            if ((Get-Date) -gt $end) { Tell "Not started: the modem does not listen on port $cmdPort after $Timeout s. See its window."; exit 1 }
+            if ((Get-Date) -gt $end) { Tell "Not started: the modem does not listen on port $cmdPort after $Timeout s. See its window (Stop Ortoo stops it)."; exit 1 }
             Start-Sleep -Milliseconds 200
         }
     }
+    if ($procs.modem) { $modemNote = ' The modem is running: Stop Ortoo stops it.' }
     if (-not $procs.ortoo) {
         $o = Start-OrtooConsole 'run-ortoo.ps1' 'node.exe' $Timeout
-        if ($o.Error) { Tell "Not started: Ortoo did not start ($($o.Error); console $($o.Conhost)). Its window says why."; exit 1 }
+        if ($o.Error) {
+            Close-Console $o 'ortoo' 'node.exe'
+            Tell "Ortoo did not start ($($o.Error); console $($o.Conhost)). If its window stayed open, it says why.$modemNote"
+            exit 1
+        }
         Say "Ortoo pid $($o.Pid): started (console $($o.Conhost))"
         $procs.ortoo = $o.Process
         Write-OrtooRun $Paths $procs
     }
 
     $port = Wait-Ortoo $procs.ortoo
-    if ($port -eq 0) { Tell 'Ortoo stopped at once. Its window says why.'; exit 1 }
-    if ($port -lt 0) { Tell "Ortoo runs, but does not answer after $Timeout s. See its window."; exit 1 }
+    if ($port -eq 0) { Tell "Ortoo stopped at once. Its window says why.$modemNote"; exit 1 }
+    if ($port -lt 0) { Tell "Ortoo runs, but does not answer after $Timeout s. See its window (Stop Ortoo stops it)."; exit 1 }
+    # The modem may have died while Ortoo was starting (an audio or PTT error after it listened).
+    if ($procs.modem.HasExited) {
+        Tell "Ortoo is running (http://localhost:$port/), but the modem stopped (exit code $($procs.modem.ExitCode)). Its window says why; Stop Ortoo, fix it, then Start Ortoo again."
+        exit 1
+    }
     $url = "http://localhost:$port/"
     Say "Ortoo is running: $url"
     if ($NoBrowser) { Say '(-NoBrowser: the browser was not opened)' } else { Start-Process $url }

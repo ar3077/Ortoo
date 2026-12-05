@@ -138,7 +138,7 @@ public static class OrtooCtrlC {
 
 function Send-OrtooCtrlC([int]$Id) {
     $script = "`$ProgressPreference = 'SilentlyContinue'`r`nAdd-Type -TypeDefinition @'`r`n$OrtooCtrlCSource`r`n'@`r`n[Environment]::Exit([OrtooCtrlC]::Send($Id))"
-    $si = New-Object Diagnostics.ProcessStartInfo 'powershell.exe'
+    $si = New-Object Diagnostics.ProcessStartInfo (Get-OrtooPowerShell)
     $si.Arguments = '-NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand ' +
         [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($script))
     $si.UseShellExecute = $false
@@ -188,8 +188,34 @@ function Read-OrtooStation($Paths) {
         $n = 0
         if (-not [int]::TryParse([string]$v, [ref]$n) -or $n -lt 1 -or $n -gt 65534) { $r.Error = "$f has a bad $k ($v)."; return $r }
     }
+    # Numbers as vardefm takes them (a hand edit must fail here, with its name, not in the modem's window).
+    $inv = [Globalization.CultureInfo]::InvariantCulture
+    $num = { param($v) $d = 0.0; if ([double]::TryParse([string]$v, [Globalization.NumberStyles]::Float, $inv, [ref]$d)) { $d } else { $null } }
+    $td = $r.Station.txDelay
+    if ($null -ne $td -and [string]$td -ne '') {
+        $d = & $num $td
+        if ($null -eq $d -or $d -lt 0 -or $d -gt 5) { $r.Error = "$f has a bad txDelay ($td): seconds, such as 0.25."; return $r }
+    }
+    $tg = $r.Station.txGain
+    if ($null -ne $tg -and [string]$tg -ne '') {
+        $d = & $num $tg
+        if ($null -eq $d -or $d -le 0 -or $d -gt 10) { $r.Error = "$f has a bad txGain ($tg): a number such as 1.0, or null for none."; return $r }
+    }
+    $mode = $r.Station.mode
+    if ($null -ne $mode -and [string]$mode -ne '' -and [string]$mode -notin 'narrow', 'wide') { $r.Error = "$f has a bad mode ($mode): narrow or wide."; return $r }
     $r
 }
+
+# The USB-stick bundle's Ortoo (node.exe) and modem (vardefm.exe) running now (DECISIONS 2b #8:
+# never stopped by these scripts; Start refuses while they run).
+function Get-OrtooBundleProcesses {
+    @(Get-CimInstance Win32_Process -Filter "Name='vardefm.exe' OR Name='node.exe'" -ErrorAction SilentlyContinue |
+        Where-Object { ([string]$_.ExecutablePath -match '\\OrtooBundle\\') -or ([string]$_.CommandLine -match '\\OrtooBundle\\') })
+}
+
+# Windows PowerShell by its full path (a bare powershell.exe is searched for in the current folder
+# first). conhost.exe is 64-bit, so System32 is the real one for it; a 32-bit caller gets SysWOW64's.
+function Get-OrtooPowerShell { Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe' }
 
 # A station.json value, or its default.
 function Get-OrtooStationValue($Station, [string]$Name) {
@@ -387,7 +413,7 @@ function Get-OrtooConhost {
 # runs under it. Returns Conhost, Wrapper, Pid, Process, Error.
 function Start-OrtooConsole([string]$Script, [string]$Want, [int]$Seconds = 20) {
     $r = [pscustomobject]@{ Conhost = $null; Wrapper = $null; Pid = $null; Process = $null; Error = $null }
-    $cmd = 'powershell.exe -NoProfile -ExecutionPolicy Bypass -File "' + (Join-Path $OrtooBin $Script) + '"'
+    $cmd = '"' + (Get-OrtooPowerShell) + '" -NoProfile -ExecutionPolicy Bypass -File "' + (Join-Path $OrtooBin $Script) + '"'
     $c = Start-Process -FilePath (Get-OrtooConhost) -ArgumentList $cmd -WindowStyle Minimized -PassThru
     $r.Conhost = $c.Id
     $end = (Get-Date).AddSeconds($Seconds)
@@ -407,6 +433,28 @@ function Start-OrtooConsole([string]$Script, [string]$Want, [int]$Seconds = 20) 
     }
     $r.Error = "$Want did not start within $Seconds s"
     $r
+}
+
+# Ends a console Start gave up on (Start-OrtooConsole's result), so no program runs that run.json
+# does not name: a Ctrl+C to it (its PowerShell stops; a program already started gets it too and
+# ends by itself), up to 10 s. Returns the Process of a program (Want) still running in it after
+# that, or $null.
+function Stop-OrtooStartedConsole($R, [string]$Want) {
+    $end = (Get-Date).AddSeconds(10)
+    $sent = $false
+    while ((Get-Date) -lt $end) {
+        if (-not (Get-Process -Id $R.Conhost -ErrorAction SilentlyContinue)) { return $null }
+        $wrap = Get-CimInstance Win32_Process -Filter "ParentProcessId=$($R.Conhost) AND Name='powershell.exe'" -ErrorAction SilentlyContinue | Select-Object -First 1
+        if ($wrap -and -not $sent) { $null = Send-OrtooCtrlC $wrap.ProcessId; $sent = $true }
+        if (-not $wrap -and $sent) { return $null }
+        Start-Sleep -Milliseconds 200
+    }
+    $wrap = Get-CimInstance Win32_Process -Filter "ParentProcessId=$($R.Conhost) AND Name='powershell.exe'" -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($wrap) {
+        $prog = Get-CimInstance Win32_Process -Filter "ParentProcessId=$($wrap.ProcessId) AND Name='$Want'" -ErrorAction SilentlyContinue | Select-Object -First 1
+        if ($prog) { return Get-Process -Id $prog.ProcessId -ErrorAction SilentlyContinue }
+    }
+    $null
 }
 
 # Ortoo answers GET /api/state on this port (no proxy).
