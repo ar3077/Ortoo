@@ -40,7 +40,7 @@
 // end, also after a failure or Ctrl+C, and one left by an earlier run is removed first (its uninstaller
 // only if it is under the temp folder). The modem runs only on VB-Cable with the fake rigctld.
 // install        test build a (-TestLabel a): the files = the payload; the shortcuts (powershell.exe
-//                -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "{app}\bin\...", minimized,
+//                -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden, minimized, setting ORTOO_SETTINGS to the test's data folder,
 //                ortoo.ico; the data folder through explorer.exe); the HKCU uninstall entry, with the data
 //                folder for the uninstaller; the migration from a fake bundle (MIGRATED.txt); -Check and
 //                -Migrate in the Setup log, no path with a trailing backslash.
@@ -385,7 +385,7 @@ async function run() {
   // /DIR, /DATADIR and /BUNDLE in the workdir. These scenarios build on each other (install, then
   // run-installed, update, update-refused, uninstall); each one SKIPs if the one before left no install.
   const IN = {
-    root: path.join(workdir, 'inst'),
+    root: INST_ROOT,   // non-ASCII on purpose (a user profile such as C:\Users\Mueller with the u-umlaut)
     get app() { return path.join(this.root, 'app'); },
     get data() { return path.join(this.root, 'data'); },
     get bundle() { return path.join(this.root, 'bundle'); },
@@ -396,6 +396,7 @@ async function run() {
   const setupArgs = (log) => ['/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', `/DIR=${IN.app}`, `/DATADIR=${IN.data}`, `/BUNDLE=${IN.bundle}`, `/LOG=${log}`];
 
   await scenario('install', 'the test build installs into <tmp>\\app: the payload, the shortcuts ("Ortoo Test" group, desktop), the HKCU uninstall entry with the data folder, the migration from the fake bundle; nothing of a real Ortoo touched', async () => {
+    if (!underTemp(IN.root)) throw new Skip(`the installer scenarios need a workdir under ${os.tmpdir()} (the cleanup only uninstalls from there)`);
     fs.mkdirSync(IN.root, { recursive: true });
     IN.a = buildSetup('a');
     check(IN.a && fs.existsSync(IN.a.setup), `test build a: ${IN.a ? path.basename(IN.a.setup) : 'failed'}`);
@@ -428,13 +429,17 @@ async function run() {
     // the shortcuts
     const sc = shortcutsOf(path.join(START_MENU, TEST_GROUP));
     const psExe = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe').toLowerCase();
-    const psLink = (s, script) => s && s.Target.toLowerCase() === psExe && s.Args.includes(`-File "${path.join(IN.app, 'bin', script)}"`) &&
+    // A test build's shortcuts set ORTOO_SETTINGS to its own data folder (the installed scripts would use
+    // %LOCALAPPDATA%\Ortoo otherwise); a release's run the script with -File (installer\README.md).
+    const psq = (s) => `'${s.replace(/'/g, "''")}'`;
+    const psLink = (s, script) => s && s.Target.toLowerCase() === psExe &&
+      s.Args.includes(`-Command "$env:ORTOO_SETTINGS=${psq(path.join(IN.data, 'settings.json'))}; & ${psq(path.join(IN.app, 'bin', script))}"`) &&
       /-ExecutionPolicy Bypass/.test(s.Args) && /-WindowStyle Hidden/.test(s.Args) && /-NoProfile/.test(s.Args) && s.Style === 7 &&
       s.Icon.toLowerCase().startsWith(path.join(IN.app, 'ortoo.ico').toLowerCase());
     const wantNames = ['Ortoo Station Setup.lnk', 'Ortoo data folder.lnk', 'Start Ortoo.lnk', 'Stop Ortoo.lnk'].concat(fs.existsSync(path.join(IN.a.payload, 'README.txt')) ? ['Ortoo README.lnk'] : []).sort();
     check(JSON.stringify(Object.keys(sc).sort()) === JSON.stringify(wantNames), `Start menu "${TEST_GROUP}": ${JSON.stringify(Object.keys(sc).sort())}`);
     check(psLink(sc['Start Ortoo.lnk'], 'ortoo-start.ps1') && psLink(sc['Stop Ortoo.lnk'], 'ortoo-stop.ps1') && psLink(sc['Ortoo Station Setup.lnk'], 'ortoo-setup.ps1'),
-      'Start / Stop / Station Setup: powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "{app}\\bin\\...", minimized, ortoo.ico');
+      'Start / Stop / Station Setup: powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -Command "$env:ORTOO_SETTINGS=<test data>; & {app}\\bin\\..." (a test build), minimized, ortoo.ico');
     const df = sc['Ortoo data folder.lnk'];
     check(df && /explorer\.exe$/i.test(df.Target) && df.Args.includes(IN.data), `"Ortoo data folder": explorer.exe "${IN.data}" (${df ? `${df.Target} ${df.Args}` : 'none'})`);
     const desk = shortcutsOf(DESKTOP)[`${TEST_DESKTOP}.lnk`];
@@ -452,8 +457,10 @@ async function run() {
       fs.existsSync(path.join(IN.data, 'relay-queue.json')) && fs.existsSync(path.join(IN.data, 'forms', 'forms.json')), 'migrated: settings, deliveries, relay queue, forms in the data folder');
     const bundleAfter = treeHashes(IN.bundle);
     check(fs.existsSync(path.join(IN.bundle, 'MIGRATED.txt')) && Object.keys(bundleBefore).every((f) => bundleAfter[f] === bundleBefore[f]), 'the bundle unchanged but MIGRATED.txt');
-    check(/-Check\b[^\r\n]*-Data "?[^\r\n]*data"?[^\r\n]*-Bundle/i.test(setupLog) && /-Migrate\b/.test(setupLog) && /exit 0/.test(setupLog),
-      'Setup log: ortoo-install.ps1 -Check and -Migrate run, with their exit codes');
+    check(/ortoo-install\.ps1 -Check\b[^\r\n]*-Data "?[^\r\n]*data"?[^\r\n]*-Bundle[^\r\n]*: exit 0/i.test(setupLog) && /ortoo-install\.ps1 -Migrate\b[^\r\n]*: exit 0/.test(setupLog),
+      'Setup log: ortoo-install.ps1 -Check and -Migrate, each exit 0');
+    check(setupLog.includes(`Copied (not moved) from ${path.join(IN.bundle, 'Ortoo')} to ${IN.data}:`),
+      'Setup log: the scripts\' output with the non-ASCII path intact (PowerShell writes UTF-8 when redirected)');
     check(!/-(Data|Bundle|App) "[^"]*\\"/.test(setupLog), 'Setup log: no -Data / -Bundle / -App path with a trailing backslash');
     check(sameReal(), 'nothing of a real Ortoo touched (%LOCALAPPDATA%\\Ortoo, %LOCALAPPDATA%\\Programs\\Ortoo, C:\\OrtooBundle, the "Ortoo" Start menu folder, the real uninstall entry)');
   });
@@ -480,6 +487,9 @@ async function run() {
     let st = null;
     try { st = await startInstalled(); } catch (err) { if (!(err instanceof Skip)) throw err; out(`   (no station: ${err.message})`); }
     if (st) check(st.started, `the test station runs (${st.why || 'ok'})`);
+    // without VB-Cable the scenario's main point (the OLD Stop stopping a running station) is not tested:
+    // reported as SKIPPED below when everything else passed, never as a plain PASS
+    const noStation = !st;
     const settingsBefore = readText(path.join(IN.data, 'settings.json'));
     fs.writeFileSync(path.join(IN.app, 'app', 'removed-upstream.js'), '// not in build b');
     // an .exe: Inno's Restart Manager only looks at CloseApplicationsFilter's files (*.exe, *.dll, *.chm)
@@ -513,6 +523,7 @@ async function run() {
     check(!fs.existsSync(path.join(IN.data, 'run.json')), 'no run.json left');
     check(!/-Migrate\b/.test(setupLog), 'no migration on an update');
     check(sameReal(), 'nothing of a real Ortoo touched');
+    if (noStation && checks.every(Boolean)) throw new Skip('the rest passed, but without VB-Cable no station ran, so the old Stop stopping it was not tested');
   });
 
   await scenario('update-refused', 'the installed Stop exits 2 (a modem in run.json the Ctrl+C cannot reach): Setup refuses with Stop\'s report (exit 7), nothing copied, no backup, the modem left running', async () => {
@@ -580,7 +591,8 @@ const alive = (pid) => { try { process.kill(pid, 0); return true; } catch (err) 
 function runPs1Text(script) {
   const env = { ...process.env };
   delete env.PSModulePath;
-  const r = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', Buffer.from(script, 'utf16le').toString('base64')],
+  const utf8 = `[Console]::OutputEncoding = New-Object Text.UTF8Encoding $false\n${script}`;   // non-ASCII paths intact
+  const r = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', Buffer.from(utf8, 'utf16le').toString('base64')],
     { encoding: 'utf8', env, windowsHide: true, timeout: 120000 });
   return r.stdout || '';
 }
@@ -617,15 +629,11 @@ function shortcutsOf(dir) {
 }
 
 // The values of a registry key ({} if it does not exist).
+// Through PowerShell (UTF-8 out): reg.exe writes the OEM code page, which garbles a non-ASCII path.
 function regValues(key) {
-  const r = spawnSync('reg.exe', ['query', key], { encoding: 'utf8', windowsHide: true });
-  const o = {};
-  if (r.status !== 0) return o;
-  for (const line of r.stdout.split(/\r?\n/)) {
-    const m = /^ {4}(.+?) {4}REG_\w+ {4}(.*)$/.exec(line);
-    if (m) o[m[1]] = m[2];
-  }
-  return o;
+  const k = key.replace(/^HKCU\\/, 'HKCU:\\').replace(/'/g, "''");
+  const t = runPs1Text(`$k = Get-Item -LiteralPath '${k}' -ErrorAction SilentlyContinue; if ($k) { $o = [ordered]@{}; foreach ($n in $k.GetValueNames()) { $o[$n] = [string]$k.GetValue($n) }; [pscustomobject]$o | ConvertTo-Json -Compress }`);
+  try { return JSON.parse(t) || {}; } catch { return {}; }
 }
 
 // Every file under a folder: relative path -> SHA-256.
@@ -668,7 +676,7 @@ function buildSetup(label) {
 
 async function runSetup(exe, argv) {
   const r = await runAsync(exe, argv, process.env, 600000);
-  out(`   ${path.basename(exe)} ${argv.filter((a) => /^\/(VERY|DIR|DATA|BUNDLE)/.test(a)).join(' ')}: exit ${r.status}`);
+  out(`   ${path.basename(exe)} ${argv.filter((a) => /^\/(VERY|DIR|DATA|BUNDLE)/.test(a)).join(' ')}: exit ${r.code}`);
   return { code: r.code };
 }
 
@@ -689,17 +697,20 @@ async function uninstallTest(app, log) {
 async function cleanupTestInstall() {
   const reg = regValues(TEST_KEY);
   const loc = reg.InstallLocation ? path.resolve(reg.InstallLocation) : null;
-  const tmp = path.resolve(os.tmpdir()).toLowerCase();
+  let leftAlone = false;
   for (const app of [loc, IN_APP()].filter(Boolean)) {
-    if (!app.toLowerCase().startsWith(tmp)) { out(`   (cleanup: ${app} is not under ${tmp}: left alone)`); continue; }
+    if (!underTemp(app)) { out(`   (cleanup: ${app} is not under ${os.tmpdir()}: left alone, its uninstall entry too)`); leftAlone = true; continue; }
     killUnder(app);
     await uninstallTest(app, null);
   }
-  if (Object.keys(regValues(TEST_KEY)).length) spawnSync('reg.exe', ['delete', TEST_KEY, '/f'], { windowsHide: true });
+  if (!leftAlone && Object.keys(regValues(TEST_KEY)).length) spawnSync('reg.exe', ['delete', TEST_KEY, '/f'], { windowsHide: true });
+  if (!START_MENU || !DESKTOP) throw new Error('the Start menu / desktop folders could not be read');
   fs.rmSync(path.join(START_MENU, TEST_GROUP), { recursive: true, force: true });
   fs.rmSync(path.join(DESKTOP, `${TEST_DESKTOP}.lnk`), { force: true });
 }
-const IN_APP = () => path.join(workdir, 'inst', 'app');
+const underTemp = (p) => path.resolve(p).toLowerCase().startsWith(path.resolve(os.tmpdir()).toLowerCase() + path.sep);
+const INST_ROOT = path.join(workdir, 'inst-Müller');
+const IN_APP = () => path.join(INST_ROOT, 'app');
 
 // End every process whose exe is under a folder (the test station of a test install).
 function killUnder(dir) {
@@ -771,13 +782,13 @@ function testDevices(vardefm) {
 async function startInstalled() {
   for (const p of [HTTP, CMD, CMD + 1, KISS, RIG]) if (!(await portFree(p))) throw new Error(`port ${p} is in use: stop what uses it, then run this again`);
   const dev = testDevices(path.join(IN_APP(), 'modem', 'vardefm.exe'));
-  fs.writeFileSync(path.join(workdir, 'inst', 'data', 'station.json'), JSON.stringify({ version: 1, ...dev, ptt: `rigctld:127.0.0.1:${RIG}`, txDelay: 0.25, mode: 'narrow', cmdPort: CMD, kissPort: KISS, extraArgs: [] }, null, 2));
+  fs.writeFileSync(path.join(INST_ROOT, 'data', 'station.json'), JSON.stringify({ version: 1, ...dev, ptt: `rigctld:127.0.0.1:${RIG}`, txDelay: 0.25, mode: 'narrow', cmdPort: CMD, kissPort: KISS, extraArgs: [] }, null, 2));
   const rig = fakeRigctld(RIG);
   cleanups.push(async () => killUnder(IN_APP()));
-  const r = await runPs1(path.join(IN_APP(), 'bin', 'ortoo-start.ps1'), ['-NoBrowser', '-Answer', 'no', '-Timeout', '30'], { ORTOO_SETTINGS: path.join(workdir, 'inst', 'data', 'settings.json') });
+  const r = await runPs1(path.join(IN_APP(), 'bin', 'ortoo-start.ps1'), ['-NoBrowser', '-Answer', 'no', '-Timeout', '30'], { ORTOO_SETTINGS: path.join(INST_ROOT, 'data', 'settings.json') });
   say(r.text);
   let run = null;
-  try { run = JSON.parse(readText(path.join(workdir, 'inst', 'data', 'run.json'))); } catch { /* below */ }
+  try { run = JSON.parse(readText(path.join(INST_ROOT, 'data', 'run.json'))); } catch { /* below */ }
   const app = IN_APP().toLowerCase();
   const ok = r.code === 0 && run && run.ortoo && run.modem && String(run.ortoo.exe).toLowerCase() === path.join(app, 'node', 'node.exe') &&
     String(run.modem.exe).toLowerCase() === path.join(app, 'modem', 'vardefm.exe');
