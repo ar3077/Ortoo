@@ -6,14 +6,17 @@
 #
 # Each one gets a real console Ctrl+C and 5 seconds to end. Only a process still running after that
 # is ended by force; for the modem that comes with a warning, because a modem ended by force can't
-# release PTT (a CM108 / AIOC interface can stay keyed).
+# release PTT (a CM108 / AIOC interface can stay keyed). A modem the Ctrl+C can't reach at all is
+# never ended by force: the operator is told to press Ctrl+C in its window.
 # What it stops: the processes in the data folder's run.json, while they are still the same
-# processes. Without a usable run.json: the Ortoo named by the data folder's port.txt (running this
-# layout's server.js) and the modem listening on station.json's cmdPort. Nothing else; the USB-stick
-# bundle's Ortoo or modem is only reported.
+# processes. Without a usable run.json: the Ortoo named by the data folder's port.txt (that pid
+# listening on that port and running this layout's server.js) and this layout's vardefm.exe
+# listening on station.json's cmdPort. Nothing else. The USB-stick bundle's Ortoo or modem is only
+# reported; in the installed layout, a node.exe / vardefm.exe of this install still running at the
+# end is reported too, and the exit code is then 2 (an installer must not go on).
 # The report goes to the output; without -Quiet it is also shown in a message box.
 # Exit code: 0 stopped by Ctrl+C (or nothing was running), 1 something had to be ended by force,
-# 2 something could not be stopped.
+# 2 something could not be stopped (or Stop itself failed).
 
 param([switch]$Quiet)
 
@@ -25,16 +28,35 @@ function Say([string]$Line) { $report.Add($Line); [Console]::Out.WriteLine($Line
 
 function Show-Report([int]$Code) {
     if ($Quiet) { return }
-    Add-Type -AssemblyName System.Windows.Forms
-    $icon = if ($Code -eq 0) { 'Information' } else { 'Warning' }
-    [void][Windows.Forms.MessageBox]::Show(($report -join "`r`n"), 'Stop Ortoo', 'OK', $icon)
+    try {
+        Add-Type -AssemblyName System.Windows.Forms
+        $icon = if ($Code -eq 0) { 'Information' } else { 'Warning' }
+        [void][Windows.Forms.MessageBox]::Show(($report -join "`r`n"), 'Stop Ortoo', 'OK', $icon)
+    } catch { }
+}
+
+# "<port> <pid>" from port.txt, or $null.
+function Read-PortFile($Paths) {
+    $f = Join-Path $Paths.DataDir 'port.txt'
+    try { $line = [IO.File]::ReadAllText($f) } catch { return $null }
+    if ($line -notmatch '^(\d+) (\d+)\s*$') { return $null }
+    [pscustomobject]@{ Port = [int]$Matches[1]; Pid = [int]$Matches[2]; File = $f }
+}
+
+function Test-Listening([int]$Port, [int]$Id) {
+    [bool](Get-NetTCPConnection -State Listen -LocalPort $Port -ErrorAction SilentlyContinue | Where-Object { $_.OwningProcess -eq $Id })
 }
 
 # Ctrl+C, 5 s, then by force. Returns 0 / 1 / 2 as the exit code.
 function Stop-OrtooProcess([string]$Role, $Proc, [string]$Found) {
     $id = $Proc.Id
-    $null = $Proc.Handle   # keeps the exit code readable after the process has gone
+    $null = $Proc.Handle   # keeps the exit code readable, and the pid ours, until we are done
     $why = Send-OrtooCtrlC $id
+    if ($why -and $Role -eq 'modem') {
+        # Ended by force it could not release PTT: leave it to the operator.
+        Say ("modem pid {0} ({1}): Ctrl+C could not be sent ({2}); left running. Press Ctrl+C in the modem window (ending it by force could leave the radio transmitting)." -f $id, $Found, $why)
+        return 2
+    }
     $sent = if ($why) { "Ctrl+C could not be sent ($why)" } else { 'Ctrl+C sent' }
     $t0 = Get-Date
     if ($Proc.WaitForExit(5000)) {
@@ -50,33 +72,31 @@ function Stop-OrtooProcess([string]$Role, $Proc, [string]$Found) {
     if ($gone) { 1 } else { 2 }
 }
 
-# Without run.json: Ortoo by port.txt ("<port> <pid>"), if that pid runs this layout's server.js.
+# Without run.json: Ortoo by port.txt, if that pid listens on that port and runs this layout's server.js.
 function Find-OrtooByPortFile($Paths) {
-    $f = Join-Path $Paths.DataDir 'port.txt'
-    if (-not (Test-Path -LiteralPath $f -PathType Leaf)) { return $null }
-    if ((Get-Content -LiteralPath $f -TotalCount 1) -notmatch '^\d+ (\d+)\s*$') { return $null }
-    $id = [int]$Matches[1]
-    $w = Get-CimInstance Win32_Process -Filter "ProcessId=$id" -ErrorAction SilentlyContinue
+    $pf = Read-PortFile $Paths
+    if (-not $pf) { return $null }
+    $w = Get-CimInstance Win32_Process -Filter "ProcessId=$($pf.Pid)" -ErrorAction SilentlyContinue
     if (-not $w -or $w.Name -ne 'node.exe' -or -not $w.CommandLine -or
         $w.CommandLine.IndexOf($Paths.Server, [StringComparison]::OrdinalIgnoreCase) -lt 0) { return $null }
-    Get-Process -Id $id -ErrorAction SilentlyContinue
+    if (-not (Test-Listening $pf.Port $pf.Pid)) { return $null }
+    Get-Process -Id $pf.Pid -ErrorAction SilentlyContinue
 }
 
-# Without run.json: the vardefm.exe listening on station.json's cmdPort (the installed layout's own
-# modem\vardefm.exe only; never a USB-stick bundle's).
+# Without run.json: this layout's vardefm.exe (Get-OrtooPaths: installed {app}\modem, or the dev
+# checkout's choice) listening on station.json's cmdPort. Never another build or a bundle's.
 function Find-ModemByStation($Paths) {
+    if (-not $Paths.Vardefm) { return $null }
     $f = Join-Path $Paths.DataDir 'station.json'
-    if (-not (Test-Path -LiteralPath $f -PathType Leaf)) { return $null }
     try { $st = ([IO.File]::ReadAllText($f) -replace '^\uFEFF', '') | ConvertFrom-Json } catch { return $null }
     $port = 0
     if (-not $st -or -not [int]::TryParse([string]$st.cmdPort, [ref]$port) -or $port -le 0) { return $null }
     $owners = @(Get-NetTCPConnection -State Listen -LocalPort $port -ErrorAction SilentlyContinue | Select-Object -ExpandProperty OwningProcess -Unique)
     foreach ($id in $owners) {
-        $p = Get-Process -Id $id -ErrorAction SilentlyContinue
-        if (-not $p -or $p.ProcessName -ne 'vardefm' -or -not $p.Path) { continue }
-        if ($p.Path -match '\\OrtooBundle\\') { continue }
-        if ($Paths.Layout -eq 'installed' -and -not [string]::Equals($p.Path, $Paths.Vardefm, [StringComparison]::OrdinalIgnoreCase)) { continue }
-        return $p
+        $exe = Get-OrtooExePath $id
+        if ($exe -and [string]::Equals($exe, $Paths.Vardefm, [StringComparison]::OrdinalIgnoreCase)) {
+            return Get-Process -Id $id -ErrorAction SilentlyContinue
+        }
     }
     $null
 }
@@ -84,50 +104,59 @@ function Find-ModemByStation($Paths) {
 $code = 0
 try {
     $paths = Get-OrtooPaths
+
+    $run = Read-OrtooRun $paths
+    if ($OrtooRunError) { Say $OrtooRunError }
+    $targets = @()
+    foreach ($role in 'ortoo', 'modem') {
+        $found = $null
+        $entry = if ($run) { $run.$role } else { $null }
+        $r = Resolve-OrtooRunEntry $entry
+        if ($r -and $r.State -eq 'running') {
+            $found = [pscustomobject]@{ Role = $role; Proc = $r.Process; How = 'run.json' }
+        } elseif ($r) {
+            Say ("{0} pid {1} (run.json): {2}; left alone" -f $role, $r.Pid, $(if ($r.State -eq 'gone') { 'not running' } else { "that pid is another process now ($($r.Why))" }))
+        }
+        if (-not $found) {
+            $p = if ($role -eq 'ortoo') { Find-OrtooByPortFile $paths } else { Find-ModemByStation $paths }
+            if ($p) { $found = [pscustomobject]@{ Role = $role; Proc = $p; How = $(if ($role -eq 'ortoo') { 'port.txt' } else { 'station.json cmdPort' }) } }
+        }
+        if ($found) { $targets += $found }
+    }
+
+    if (-not $targets) { Say 'Ortoo is not running.' }
+    foreach ($t in $targets) {   # Ortoo first, then the modem
+        $c = Stop-OrtooProcess $t.Role $t.Proc $t.How
+        if ($c -gt $code) { $code = $c }
+    }
+
+    if ($code -lt 2) { Remove-OrtooRun $paths }
+    # A port.txt left by an Ortoo that was ended by force (Ortoo removes its own on Ctrl+C).
+    $pf = Read-PortFile $paths
+    if ($pf -and -not (Get-Process -Id $pf.Pid -ErrorAction SilentlyContinue)) {
+        try { Remove-Item -LiteralPath $pf.File -Force } catch { }
+    }
+
+    # Installed layout: anything of this install still running now was not stopped (another data
+    # folder's, or one Stop could not find): say so, and never report success.
+    if ($paths.Layout -eq 'installed') {
+        $mine = @($paths.Node, $paths.Vardefm) | Where-Object { $_ }
+        Get-CimInstance Win32_Process -Filter "Name='node.exe' OR Name='vardefm.exe'" -ErrorAction SilentlyContinue |
+            Where-Object { $exe = $_.ExecutablePath; $exe -and ($mine | Where-Object { [string]::Equals($_, $exe, [StringComparison]::OrdinalIgnoreCase) }) } |
+            ForEach-Object {
+                Say ("Still running, not stopped: {0} pid {1} ({2}). It was not started by Start Ortoo for this data folder: stop it with Ctrl+C in its window." -f $(if ($_.Name -eq 'node.exe') { 'Ortoo' } else { 'modem' }), $_.ProcessId, $_.ExecutablePath)
+                $code = 2
+            }
+    }
+
+    # The USB-stick bundle (DECISIONS 2b #8): reported, never stopped.
+    Get-CimInstance Win32_Process -Filter "Name='vardefm.exe' OR Name='node.exe'" -ErrorAction SilentlyContinue |
+        Where-Object { ([string]$_.ExecutablePath -match '\\OrtooBundle\\') -or ([string]$_.CommandLine -match '\\OrtooBundle\\') } |
+        ForEach-Object { Say ("Not stopped: the USB-stick bundle's {0} (pid {1}) is running; stop it with Ctrl+C in its own window." -f $(if ($_.Name -eq 'node.exe') { 'Ortoo' } else { 'modem' }), $_.ProcessId) }
 } catch {
-    Say "Stop Ortoo: $($_.Exception.Message)"
-    Show-Report 2
-    exit 2
+    Say "Stop Ortoo failed: $($_.Exception.Message)"
+    $code = 2
 }
-
-$run = Read-OrtooRun $paths
-if ($OrtooRunError) { Say $OrtooRunError }
-$targets = @()
-foreach ($role in 'ortoo', 'modem') {
-    $found = $null
-    $entry = if ($run) { $run.$role } else { $null }
-    $r = Resolve-OrtooRunEntry $entry
-    if ($r -and $r.State -eq 'running') {
-        $found = [pscustomobject]@{ Role = $role; Proc = $r.Process; How = 'run.json' }
-    } elseif ($r) {
-        Say ("{0} pid {1} (run.json): {2}; left alone" -f $role, $r.Pid, $(if ($r.State -eq 'gone') { 'not running' } else { "that pid is another process now ($($r.Why))" }))
-    }
-    if (-not $found) {
-        $p = if ($role -eq 'ortoo') { Find-OrtooByPortFile $paths } else { Find-ModemByStation $paths }
-        if ($p) { $found = [pscustomobject]@{ Role = $role; Proc = $p; How = $(if ($role -eq 'ortoo') { 'port.txt' } else { 'station.json cmdPort' }) } }
-    }
-    if ($found) { $targets += $found }
-}
-
-if (-not $targets) { Say 'Ortoo is not running.' }
-foreach ($t in $targets) {   # Ortoo first, then the modem
-    $c = Stop-OrtooProcess $t.Role $t.Proc $t.How
-    if ($c -gt $code) { $code = $c }
-}
-
-if ($code -lt 2) { Remove-OrtooRun $paths }
-# A port.txt left by an Ortoo that was ended by force (Ortoo removes its own on Ctrl+C).
-$pf = Join-Path $paths.DataDir 'port.txt'
-if ((Test-Path -LiteralPath $pf -PathType Leaf) -and (Get-Content -LiteralPath $pf -TotalCount 1) -match '^\d+ (\d+)\s*$' -and
-    -not (Get-Process -Id ([int]$Matches[1]) -ErrorAction SilentlyContinue)) {
-    Remove-Item -LiteralPath $pf -Force
-}
-
-# The USB-stick bundle (DECISIONS 2b #8): reported, never stopped.
-$stopped = @($targets | ForEach-Object { $_.Proc.Id })
-Get-CimInstance Win32_Process -Filter "Name='vardefm.exe' OR Name='node.exe'" -ErrorAction SilentlyContinue |
-    Where-Object { $stopped -notcontains $_.ProcessId -and (([string]$_.ExecutablePath -match '\\OrtooBundle\\') -or ([string]$_.CommandLine -match '\\OrtooBundle\\')) } |
-    ForEach-Object { Say ("Not stopped: the USB-stick bundle's {0} (pid {1}) is running; stop it with Ctrl+C in its own window." -f $(if ($_.Name -eq 'node.exe') { 'Ortoo' } else { 'modem' }), $_.ProcessId) }
 
 Show-Report $code
 exit $code

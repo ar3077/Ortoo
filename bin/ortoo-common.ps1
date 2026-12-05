@@ -52,11 +52,19 @@ function Get-OrtooPaths {
     [pscustomobject]$p
 }
 
+# A process's exe path, read through CIM: Get-Process's .Path reads the main module, which a 32-bit
+# PowerShell (what a 32-bit installer starts as powershell.exe) can't do for a 64-bit node.exe or
+# vardefm.exe ($null there).
+function Get-OrtooExePath([int]$Id) {
+    $w = Get-CimInstance Win32_Process -Filter "ProcessId=$Id" -ErrorAction SilentlyContinue
+    if ($w) { $w.ExecutablePath } else { $null }
+}
+
 # A process's identity as run.json holds it, or $null (gone, or not readable).
 function Get-OrtooProcessStamp([int]$Id) {
     $proc = Get-Process -Id $Id -ErrorAction SilentlyContinue
     if (-not $proc) { return $null }
-    try { [pscustomobject]@{ pid = $proc.Id; started = $proc.StartTime.ToUniversalTime().ToString('o'); exe = $proc.Path; process = $proc } }
+    try { [pscustomobject]@{ pid = $proc.Id; started = $proc.StartTime.ToUniversalTime().ToString('o'); exe = (Get-OrtooExePath $Id); process = $proc } }
     catch { $null }
 }
 
@@ -146,6 +154,7 @@ function Send-OrtooCtrlC([int]$Id) {
     if ($line.Result -eq 'sent') { return '' }
     $null = $h.WaitForExit(10000)
     switch ($h.ExitCode) {
+        0 { '' }   # sent, but the "sent" line was lost
         2 { 'its console could not be reached' }
         3 { 'Windows did not send the Ctrl+C' }
         default { "the Ctrl+C helper failed (exit $($h.ExitCode))" }
