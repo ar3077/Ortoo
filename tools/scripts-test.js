@@ -1896,10 +1896,13 @@ function runInstall(bin, argv) {
 }
 
 // A file held open with no sharing by another process (as an antivirus or a running program can).
+// The path goes in the environment, not the command line: a command line naming a path under an
+// OrtooBundle folder counts as the bundle running.
 function lockFile(file) {
   return new Promise((resolve) => {
     const p = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command',
-      `$f = [IO.File]::Open(${psq(file)}, 'Open', 'ReadWrite', 'None'); 'locked'; [Console]::In.ReadLine() | Out-Null; $f.Close()`], { stdio: ['pipe', 'pipe', 'ignore'], windowsHide: true });
+      "$f = [IO.File]::Open($env:OT_LOCK, 'Open', 'ReadWrite', 'None'); 'locked'; [Console]::In.ReadLine() | Out-Null; $f.Close()"],
+    { env: { ...process.env, OT_LOCK: file }, stdio: ['pipe', 'pipe', 'ignore'], windowsHide: true });
     let t = '';
     const release = () => new Promise((r) => { p.on('exit', r); try { p.stdin.end('\n'); } catch { r(); } setTimeout(() => { try { p.kill(); } catch { /* gone */ } r(); }, 3000); });
     cleanups.push(async () => { try { p.kill(); } catch { /* gone */ } });
