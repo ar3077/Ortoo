@@ -140,10 +140,13 @@ async function startedOf(pid) {
   return r.out.trim();
 }
 
-function runStop(dataDir, extra = []) {
+// ps32: the 32-bit Windows PowerShell (what a 32-bit program such as the Inno Setup installer
+// starts as "powershell.exe"); ps1: another copy of ortoo-stop.ps1 (a scratch installed layout).
+const PS32 = path.join(process.env.SystemRoot || 'C:\\Windows', 'SysWOW64', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+function runStop(dataDir, { ps32 = false, ps1 = STOP_PS1 } = {}) {
   return new Promise((resolve) => {
     const at = Date.now();
-    const p = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', STOP_PS1, '-Quiet', ...extra], {
+    const p = spawn(ps32 ? PS32 : 'powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', ps1, '-Quiet'], {
       env: { ...process.env, ORTOO_SETTINGS: path.join(dataDir, 'settings.json') }, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true,
     });
     let text = '';
@@ -202,12 +205,28 @@ function getJson(port, p) {
   });
 }
 
-function portFree(port) {
+function portFreeOn(port, host) {
   return new Promise((resolve) => {
     const s = net.createServer();
     s.once('error', () => resolve(false));
-    s.listen(port, '127.0.0.1', () => s.close(() => resolve(true)));
+    s.listen(port, host, () => s.close(() => resolve(true)));
   });
+}
+// Free on 127.0.0.1 and on all addresses (a modem listening on 0.0.0.0 counts too).
+const portFree = async (port) => (await portFreeOn(port, '127.0.0.1')) && portFreeOn(port, '0.0.0.0');
+
+// A hard link (same volume) or else a copy of an exe, so a test can run it from another folder.
+function linkExe(src, dest) {
+  fs.mkdirSync(path.dirname(dest), { recursive: true });
+  try { fs.linkSync(src, dest); } catch { fs.copyFileSync(src, dest); }
+  return dest;
+}
+
+// A stand-in program: notes a Ctrl+C in mark (and ignores it), runs until ended.
+function standInJs(dir, mark) {
+  const js = path.join(dir, 'stand-in.js');
+  fs.writeFileSync(js, `process.on('SIGINT', () => require('fs').writeFileSync(${JSON.stringify(mark)}, String(Date.now())));\nsetInterval(() => {}, 1000);\n`);
+  return js;
 }
 
 function freshDataDir(name) {
@@ -226,11 +245,11 @@ function writeSettings(dir) {
 }
 
 // The modem and Ortoo, each in its own console, as Start opens them.
-async function startStation(dir) {
+async function startStation(dir, { modemExe = VARDEFM } = {}) {
   const rig = fakeRigctld(RIG);
   writeSettings(dir);
   const env = { ORTOO_SETTINGS: path.join(dir, 'settings.json') };
-  const modem = await launchConsole([VARDEFM, 'modem', '--ptt', `rigctld:127.0.0.1:${RIG}`, '--port', CMD, '--kiss-port', KISS, '--txdelay', '0.25'], 'vardefm.exe', env);
+  const modem = await launchConsole([modemExe, 'modem', '--ptt', `rigctld:127.0.0.1:${RIG}`, '--port', CMD, '--kiss-port', KISS, '--txdelay', '0.25'], 'vardefm.exe', env);
   const modemUp = await waitFor(async () => !(await portFree(CMD)) && rig.lines.length > 0, 15000);
   check(modemUp, `modem up: listening on ${CMD}, PTT connected to the fake rigctld (pid ${modem.pid})`);
   const ortoo = await launchConsole([process.execPath, SERVER_JS], 'node.exe', env);
@@ -257,7 +276,8 @@ async function run() {
     check(!/kill/i.test(r.text), 'nothing killed (no "kill" in the report)');
     const log = readText(path.join(dir, 'ortoo-debug.log')) || '';
     check(/shutdown \(SIGINT\)/.test(log), 'Ortoo\'s debug log: "shutdown (SIGINT)"');
-    check(/modem pid \d+ .*exited \(code 0\)/i.test(r.text), 'the report: the modem exited with code 0');
+    check(/ortoo pid \d+ .*Ctrl\+C sent; exited/i.test(r.text), 'the report: Ortoo got the Ctrl+C and exited');
+    check(/modem pid \d+ .*Ctrl\+C sent; exited \(code 0\)/i.test(r.text), 'the report: the modem got the Ctrl+C and exited with code 0');
     const last = rig.cmds().slice(-1)[0];
     check(last && last.line === 'T 0' && last.at >= r.at, `rigctld's last line is a "T 0" sent after Stop began (${last ? `${last.line}, ${last.at - r.at} ms after` : 'none'})`);
     check(gone[ortoo.pid] && last && gone[ortoo.pid] <= last.at, 'Ortoo was gone before the modem released PTT (Ortoo first)');
@@ -270,9 +290,7 @@ async function run() {
   await scenario('stop-hung', 'a modem that ignores Ctrl+C is killed 5 s after the Ctrl+C, not before; exit 1', async () => {
     const dir = freshDataDir('stop-hung');
     const mark = path.join(dir, 'got-ctrlc.txt');
-    const js = path.join(dir, 'stand-in.js');
-    fs.writeFileSync(js, `process.on('SIGINT', () => require('fs').writeFileSync(${JSON.stringify(mark)}, String(Date.now())));\nsetInterval(() => {}, 1000);\n`);
-    const standIn = await launchConsole([process.execPath, js], 'node.exe', {});
+    const standIn = await launchConsole([process.execPath, standInJs(dir, mark)], 'node.exe', {});
     fs.writeFileSync(path.join(dir, 'run.json'), runJson(null, standIn));
     const gone = watchExits([standIn.pid]);
     const r = await runStop(dir);
@@ -287,8 +305,9 @@ async function run() {
 
   await scenario('stop-stale', 'run.json with a reused pid (other start time) and a gone pid: nothing touched, exit 0', async () => {
     const dir = freshDataDir('stop-stale');
-    const sleeper = spawn(process.execPath, ['-e', 'setInterval(()=>{},1000)'], { stdio: 'ignore', windowsHide: true });
-    cleanups.push(async () => { try { sleeper.kill(); } catch { /* gone */ } });
+    // In a console of its own: a broken check would send Ctrl+C to that one, not to the test's.
+    const mark = path.join(dir, 'got-ctrlc.txt');
+    const sleeper = await launchConsole([process.execPath, standInJs(dir, mark)], 'node.exe', {});
     const gonePid = await new Promise((resolve) => { const g = spawn(process.execPath, ['-e', '0'], { stdio: 'ignore' }); g.on('exit', () => resolve(g.pid)); });
     const started = await startedOf(sleeper.pid);
     check(/^\d{4}-/.test(started), `the sleeper runs (pid ${sleeper.pid}, started ${started})`);
@@ -298,7 +317,7 @@ async function run() {
     }, null, 2));
     const r = await runStop(dir);
     await sleep(500);
-    check(alive(sleeper.pid), 'the process with the reused pid still runs');
+    check(alive(sleeper.pid) && !fs.existsSync(mark), 'the process with the reused pid still runs, no Ctrl+C reached it');
     check(r.code === 0, `exit code 0 (${r.code})`);
     check(!/kill|ctrl\+c sent/i.test(r.text), 'no Ctrl+C sent, nothing killed');
     check(!fs.existsSync(path.join(dir, 'run.json')), 'run.json removed');
@@ -315,15 +334,111 @@ async function run() {
     const dir = freshDataDir('stop-fallback');
     const { rig, modem, ortoo } = await startStation(dir);
     fs.writeFileSync(path.join(dir, 'station.json'), JSON.stringify({ version: 1, cmdPort: CMD, kissPort: KISS }, null, 2));
+    const gone = watchExits([ortoo.pid, modem.pid]);
     const r = await runStop(dir);
     check(r.code === 0, `exit code 0 (${r.code})`);
     check(!/kill/i.test(r.text), 'nothing killed');
+    check(/ortoo pid \d+ \(port\.txt\): Ctrl\+C sent; exited/.test(r.text) && /modem pid \d+ \(station\.json cmdPort\): Ctrl\+C sent; exited \(code 0\)/.test(r.text),
+      'the report: each found as expected, got the Ctrl+C and exited');
     check(/shutdown \(SIGINT\)/.test(readText(path.join(dir, 'ortoo-debug.log')) || ''), 'Ortoo: "shutdown (SIGINT)"');
+    const last = rig.cmds().slice(-1)[0];
+    check(last && last.line === 'T 0' && last.at >= r.at, `the modem released PTT after Stop began (${last ? last.line : 'none'})`);
+    check(gone[ortoo.pid] && last && gone[ortoo.pid] <= last.at, 'Ortoo was gone before the modem released PTT (Ortoo first)');
+    check(await waitFor(() => !alive(ortoo.pid) && !alive(modem.pid), 3000), 'both gone');
+  });
+
+  await scenario('stop-fallback-strict', 'no run.json: a modem from another folder on cmdPort and a port.txt whose pid is not on that port are left alone', async () => {
+    const dir = freshDataDir('stop-fallback-strict');
+    const otherExe = linkExe(VARDEFM, path.join(workdir, 'other-build', 'vardefm.exe'));
+    const { modem, ortoo } = await startStation(dir, { modemExe: otherExe });
+    fs.writeFileSync(path.join(dir, 'station.json'), JSON.stringify({ version: 1, cmdPort: CMD, kissPort: KISS }, null, 2));
+    fs.writeFileSync(path.join(dir, 'port.txt'), `${HTTP + 5} ${ortoo.pid}\r\n`); // the right pid, a port it does not hold
+    const r = await runStop(dir);
+    await sleep(500);
+    check(alive(modem.pid), `the modem from ${otherExe} (not this checkout's vardefm.exe) still runs`);
+    check(alive(ortoo.pid), 'the Ortoo named by a port.txt it does not match (port) still runs');
+    check(r.code === 0 && !/ctrl\+c sent|kill/i.test(r.text), `exit 0, no Ctrl+C, nothing killed (${r.code})`);
+  });
+
+  await scenario('stop-32bit', 'Stop run by the 32-bit Windows PowerShell (as a 32-bit installer starts it): the same Ctrl+C stop, not "left alone"', async () => {
+    const dir = freshDataDir('stop-32bit');
+    if (!fs.existsSync(PS32)) { check(false, `no 32-bit PowerShell at ${PS32}`); return; }
+    const { rig, modem, ortoo } = await startStation(dir);
+    fs.writeFileSync(path.join(dir, 'run.json'), runJson(ortoo, modem));
+    const r = await runStop(dir, { ps32: true });
+    check(r.code === 0, `exit code 0 (${r.code})`);
+    check(/ortoo pid \d+ .*Ctrl\+C sent; exited/i.test(r.text) && /modem pid \d+ .*Ctrl\+C sent; exited \(code 0\)/i.test(r.text), 'both got the Ctrl+C and exited');
     const last = rig.cmds().slice(-1)[0];
     check(last && last.line === 'T 0' && last.at >= r.at, `the modem released PTT after Stop began (${last ? last.line : 'none'})`);
     check(await waitFor(() => !alive(ortoo.pid) && !alive(modem.pid), 3000), 'both gone');
   });
+
+  await scenario('stop-hung-ortoo', 'an Ortoo that ignores Ctrl+C is ended after 5 s; exit 1, no PTT warning (that is for the modem)', async () => {
+    const dir = freshDataDir('stop-hung-ortoo');
+    const mark = path.join(dir, 'got-ctrlc.txt');
+    const standIn = await launchConsole([process.execPath, standInJs(dir, mark)], 'node.exe', {});
+    fs.writeFileSync(path.join(dir, 'run.json'), runJson(standIn, null));
+    const gone = watchExits([standIn.pid]);
+    const r = await runStop(dir);
+    const got = Number(readText(mark));
+    const after = gone[standIn.pid] && got ? gone[standIn.pid] - got : null;
+    check(after !== null && after >= 4900 && after < 6500, `killed ${after === null ? '(not at all)' : `${(after / 1000).toFixed(1)} s`} after its Ctrl+C`);
+    check(r.code === 1, `exit code 1 (${r.code})`);
+    check(/ortoo pid .*killed/i.test(r.text) && !/PTT/.test(r.text), 'killed, without the PTT warning');
+  });
+
+  await scenario('stop-noconsole', 'a modem the Ctrl+C cannot reach (no console) is NOT ended by force: exit 2, the operator told to press Ctrl+C in its window', async () => {
+    const dir = freshDataDir('stop-noconsole');
+    const mark = path.join(dir, 'got-ctrlc.txt');
+    // detached: DETACHED_PROCESS, so it has no console to attach to
+    const p = spawn(process.execPath, [standInJs(dir, mark)], { detached: true, stdio: 'ignore', windowsHide: true });
+    p.unref();
+    cleanups.push(async () => { try { process.kill(p.pid); } catch { /* gone */ } });
+    await sleep(300);
+    fs.writeFileSync(path.join(dir, 'run.json'), runJson(null, { pid: p.pid, started: await startedOf(p.pid), exe: process.execPath }));
+    const r = await runStop(dir);
+    await sleep(300);
+    check(alive(p.pid), 'still running (not ended by force)');
+    check(r.code === 2, `exit code 2 (${r.code})`);
+    check(/could not be sent/i.test(r.text) && /Ctrl\+C in (its|the modem) window/i.test(r.text), 'the report: Ctrl+C could not be sent, press Ctrl+C in its window');
+    check(fs.existsSync(path.join(dir, 'run.json')), 'run.json kept (the modem still runs)');
+  });
+
+  await scenario('stop-installed', 'installed layout: a node.exe from {app}\\node that Stop did not find is reported and NOT stopped; exit 2, never 0', async () => {
+    const dir = freshDataDir('stop-installed');
+    const app = path.join(workdir, 'installed');
+    fs.rmSync(app, { recursive: true, force: true });
+    fs.mkdirSync(path.join(app, 'app'), { recursive: true });
+    fs.cpSync(path.join(REPO, 'bin'), path.join(app, 'bin'), { recursive: true });
+    fs.copyFileSync(SERVER_JS, path.join(app, 'app', 'server.js'));
+    const node = linkExe(process.execPath, path.join(app, 'node', 'node.exe'));
+    linkExe(VARDEFM, path.join(app, 'modem', 'vardefm.exe'));
+    const mark = path.join(dir, 'got-ctrlc.txt');
+    const stray = await launchConsole([node, standInJs(dir, mark)], 'node.exe', {});
+    const r = await runStop(dir, { ps1: path.join(app, 'bin', 'ortoo-stop.ps1') });
+    await sleep(300);
+    check(alive(stray.pid) && !fs.existsSync(mark), 'it still runs, no Ctrl+C reached it');
+    check(r.code === 2, `exit code 2 (${r.code})`);
+    check(new RegExp(`still running.*pid ${stray.pid}|pid ${stray.pid}.*still running`, 'i').test(r.text), 'the report names it as still running');
+  });
+
+  await scenario('stop-bundle', 'the USB-stick bundle\'s Ortoo running: reported, not stopped', async () => {
+    const dir = freshDataDir('stop-bundle');
+    const node = linkExe(process.execPath, path.join(workdir, 'OrtooBundle', 'node.exe'));
+    const mark = path.join(dir, 'got-ctrlc.txt');
+    const b = await launchConsole([node, standInJs(dir, mark)], 'node.exe', {});
+    const r = await runStop(dir);
+    await sleep(300);
+    check(alive(b.pid) && !fs.existsSync(mark), 'it still runs, no Ctrl+C reached it');
+    check(r.code === 0 && new RegExp(`bundle's Ortoo \\(pid ${b.pid}\\)`).test(r.text), `exit 0, reported (${r.code})`);
+  });
 }
+
+// Interrupted (Ctrl+C on the test): end what it started (consoles, the modem) before going.
+process.on('SIGINT', async () => {
+  while (cleanups.length) { try { await cleanups.pop()(); } catch { /* best effort */ } }
+  process.exit(130);
+});
 
 async function main() {
   fs.mkdirSync(workdir, { recursive: true });
