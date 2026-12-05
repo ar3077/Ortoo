@@ -38,16 +38,22 @@ Inno script with `/DOrtooTest=1`:
 Other options: `-Iss <file>` (default `installer\ortoo.iss`), `-WorkDir <dir>` (where `payload\` and
 `output\` go; default `installer\`), `-Cache <dir>` (default `installer\payload\cache`).
 
-The payload is always the commit's files (`git archive`), never the worktree's; only the build
-script and the notices template are taken from the worktree.
+The payload is always the commit's files (`git archive`), never the worktree's, and so is the
+notices template; only the build script itself is the worktree's. Every run first removes the
+`Ortoo-*-Setup.exe` files (and their `.sha256`) already in `output\`, so a stopped build never leaves
+an older Setup.exe next to its log.
 
 ## What the build checks (it stops, exit 1, with the reason in `build.log`)
 
-1. The tag exists and `package.json` at the tag says the same version.
+1. The tag exists by its exact name (case too) and `package.json` at the tag says the same version;
+   `installer\THIRD-PARTY-NOTICES.txt` exists at the commit.
 2. `.gitignore` ignores `installer/payload/` and `installer/output/`; the `.iss` and `ISCC.exe` exist.
+   The fork has the tag `v<modem version>`, and its worktree is at that tag with no changes (the
+   licences come from the tag, so `vardefm.exe` must be built from it): a release refuses otherwise,
+   a test build writes a WARNING.
 3. The modem: `vardefm --version` says the pinned version, and the exe names no `VCRUNTIME140` /
    `api-ms-win-crt` (a static CRT, so no Visual C++ runtime is needed). It is run as its copy in the
-   payload.
+   payload, with stdin closed and at most 30 s (so does `node --version`).
 4. Node: the zip's SHA256 equals the hash pinned in the script AND the line in nodejs.org's
    `SHASUMS256.txt`. A cached zip that does not match is not replaced: delete it and build again.
    Only `node.exe` and `LICENSE` are taken; `node --version` must say the pinned version.

@@ -84,16 +84,52 @@ function Expand-Tar([string]$Tar, [string]$Dest) {
 
 function Test-Ascii([string]$File) { -not (@([IO.File]::ReadAllBytes($File) | Where-Object { $_ -ge 0x80 }).Count) }
 
+# "<exe> --version", stdin closed, at most 30 s: a wrong exe that waits for input or opens a window
+# does not hang the build.
+function Get-ExeVersion([string]$Exe) {
+    $psi = New-Object Diagnostics.ProcessStartInfo
+    $psi.FileName = $Exe
+    $psi.Arguments = '--version'
+    $psi.UseShellExecute = $false
+    $psi.RedirectStandardInput = $true
+    $psi.RedirectStandardOutput = $true
+    $psi.RedirectStandardError = $true
+    $psi.CreateNoWindow = $true
+    $p = [Diagnostics.Process]::Start($psi)
+    try {
+        $p.StandardInput.Close()
+        $so = $p.StandardOutput.ReadToEndAsync()
+        $se = $p.StandardError.ReadToEndAsync()
+        if (-not $p.WaitForExit(30000)) { try { $p.Kill() } catch { }; Stop-Build "$Exe --version did not end within 30 s." }
+        ($so.Result + $se.Result).Trim()
+    } finally { $p.Dispose() }
+}
+
+# Two paths the same folder (any case, with or without a trailing backslash)?
+function Test-SamePath([string]$A, [string]$B) {
+    $a1 = [IO.Path]::GetFullPath($A).TrimEnd('\'); $b1 = [IO.Path]::GetFullPath($B).TrimEnd('\')
+    [string]::Equals($a1, $b1, [StringComparison]::OrdinalIgnoreCase)
+}
+
 $code = 0
 try {
     Log ("Ortoo installer build, {0:yyyy-MM-ddTHH:mm:ssZ}" -f [DateTime]::UtcNow)
     Log "Repo: $repo"
     Log "Work folder: $WorkDir"
 
+    # Setup files of an earlier build go first, whatever happens next: output\ never holds one next to the
+    # log of a build that stopped (or of another version), for someone to upload by mistake.
+    if (Test-Path -LiteralPath $outDir) {
+        Get-ChildItem -LiteralPath $outDir -File -Filter 'Ortoo-*-Setup.exe*' | ForEach-Object { Log "Removed from output: $($_.Name)"; Remove-Item -LiteralPath $_.FullName -Force }
+    }
+    Remove-Tree $building
+
     # 1. The commit and the version.
     if ([bool]$Tag -eq [bool]$Test) { Stop-Build 'Give -Tag <tag> (a release) or -Test [-Commit <rev>] (a test build).' }
     $rev = if ($Tag) { "refs/tags/$Tag" } else { $Commit }
     $r = Invoke-Git $repo @('rev-parse', '--verify', '--quiet', "$rev^{commit}")
+    # A tag by its exact name: git finds a loose ref in any case on NTFS (V0.1.0 for v0.1.0).
+    if ($r.Code -eq 0 -and $Tag -and -not ((Invoke-Git $repo @('for-each-ref', '--format=%(refname)', "refs/tags/$Tag")).Out -ccontains "refs/tags/$Tag")) { $r.Code = 1 }
     if ($r.Code -ne 0) { Stop-Build $(if ($Tag) { "Tag $Tag not found in $repo." } else { "Commit $Commit not found in $repo." }) }
     $commitId = $r.Text
     $r = Invoke-Git $repo @('show', "${commitId}:package.json")
@@ -101,12 +137,16 @@ try {
     try { $pkgVersion = [string](($r.Out -join "`n") | ConvertFrom-Json).version } catch { }
     if (-not $pkgVersion) { Stop-Build "package.json at $rev has no version." }
     if ($Tag) {
-        if ("v$pkgVersion" -ne $Tag) { Stop-Build "package.json at $Tag says version $($pkgVersion): the tag must be v$pkgVersion." }
+        if ("v$pkgVersion" -cne $Tag) { Stop-Build "package.json at $Tag says version $($pkgVersion): the tag must be v$pkgVersion." }
         $version = $pkgVersion
     } else {
         $version = "$pkgVersion-dev+$($commitId.Substring(0, 12))"
     }
     Log "Ortoo $version, commit $commitId$(if ($Tag) { " (tag $Tag)" } else { ' (test build)' })"
+    # The notices template is the commit's, like the files it describes (not the worktree's).
+    $r = Invoke-Git $repo @('show', "${commitId}:installer/THIRD-PARTY-NOTICES.txt")
+    if ($r.Code -ne 0) { Stop-Build "installer\THIRD-PARTY-NOTICES.txt is missing at $rev (the notices template)." }
+    $noticesTemplate = ($r.Out -join "`r`n") + "`r`n"
 
     # 2. The tools: git-ignored output folders, the .iss, ISCC, cargo-about.
     foreach ($p in 'installer/payload/cache/x', 'installer/payload/files/x', 'installer/output/x') {
@@ -125,6 +165,23 @@ try {
     }
     Log "ISCC: $Iscc (its version comes with the compile: ISCC.exe's file version says 0.0.0.0)"
 
+    # The fork: its tag for the modem's version, and its worktree. The licences come from the tag, so the
+    # exe must be built from it: a release refuses a fork whose HEAD is not the tag or has changes (the exe
+    # in target\dist is built from the worktree); a test build only warns.
+    $forkTag = "v$VardefmVersion"
+    $r = Invoke-Git $VardeFMRepo @('rev-parse', '--verify', '--quiet', "refs/tags/$forkTag^{commit}")
+    if ($r.Code -ne 0) { Stop-Build "Tag $forkTag not found in the VardeFM fork at $VardeFMRepo." }
+    $forkCommit = $r.Text
+    Log "VardeFM fork: $VardeFMRepo, tag $forkTag = $forkCommit"
+    $forkHead = (Invoke-Git $VardeFMRepo @('rev-parse', 'HEAD')).Text
+    $forkChanged = @((Invoke-Git $VardeFMRepo @('status', '--porcelain')).Out | Where-Object { $_.Trim() })
+    if ($forkHead -eq $forkCommit -and -not $forkChanged.Count) { Log "VardeFM fork worktree: at $forkTag, clean" }
+    else {
+        $why = "HEAD $forkHead, $($forkChanged.Count) changed or new files"
+        if ($Tag) { Stop-Build "The VardeFM fork's worktree must be at $forkTag and clean for a release, with vardefm.exe built from it ($why)." }
+        Log "WARNING: the VardeFM fork's worktree is not at $forkTag or not clean ($why): vardefm.exe may not match the tag's licences."
+    }
+
     # 3. A clean payload (the cache is kept).
     foreach ($d in $files, (Join-Path $payload 'src'), (Join-Path $payload 'fork'), $building) { Remove-Tree $d }
     foreach ($f in 'src.tar', 'fork.tar', 'SHASUMS256.txt', 'strip-forms.js') { Remove-Tree (Join-Path $payload $f) }
@@ -134,8 +191,8 @@ try {
     if (-not (Test-Path -LiteralPath $Vardefm -PathType Leaf)) { Stop-Build "vardefm.exe not found at $Vardefm (build it in the fork, or pass -Vardefm <exe>)." }
     $vexe = Join-Path $files 'modem\vardefm.exe'
     Copy-Item -LiteralPath $Vardefm -Destination $vexe
-    $r = Invoke-Native $vexe @('--version')
-    if ($r.Text -ne "vardefm $VardefmVersion") { Stop-Build "$Vardefm says '$($r.Text)', not 'vardefm $VardefmVersion' (the pinned modem version)." }
+    $said = Get-ExeVersion $vexe
+    if ($said -cne "vardefm $VardefmVersion") { Stop-Build "$Vardefm says '$said', not 'vardefm $VardefmVersion' (the pinned modem version)." }
     $bytes = [Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes($vexe))
     foreach ($dll in 'vcruntime140', 'api-ms-win-crt') {
         if ($bytes.IndexOf($dll, [StringComparison]::OrdinalIgnoreCase) -ge 0) { Stop-Build "$Vardefm names $dll`: not a static-CRT build (build the fork with crt-static)." }
@@ -177,8 +234,8 @@ try {
         }
     } finally { $z.Dispose() }
     $nodeExe = Join-Path $files 'node\node.exe'
-    $r = Invoke-Native $nodeExe @('--version')
-    if ($r.Text -ne "v$NodeVersion") { Stop-Build "node.exe from $zipName says '$($r.Text)', not v$NodeVersion." }
+    $said = Get-ExeVersion $nodeExe
+    if ($said -cne "v$NodeVersion") { Stop-Build "node.exe from $zipName says '$said', not v$NodeVersion." }
 
     # 6. Ortoo's files, from the commit (git archive), never from the worktree.
     $src = Join-Path $payload 'src'
@@ -224,12 +281,8 @@ console.log(before - j.forms.length);
     if ((Get-Content -Raw -LiteralPath (Join-Path $forms 'forms.json')) -match 'LAXNORTHEAST_') { $lax += 'app\forms\forms.json' }
     if ($lax.Count) { Stop-Build "LAXNORTHEAST forms must not ship (DECISIONS 2c #16): $($lax -join ', ')." }
 
-    # 7. The fork at the modem's tag: its licences and the crates' (cargo-about), in the work folder only.
-    $forkTag = "v$VardefmVersion"
-    $r = Invoke-Git $VardeFMRepo @('rev-parse', '--verify', '--quiet', "refs/tags/$forkTag^{commit}")
-    if ($r.Code -ne 0) { Stop-Build "Tag $forkTag not found in the VardeFM fork at $VardeFMRepo." }
-    $forkCommit = $r.Text
-    Log "VardeFM fork: $VardeFMRepo, tag $forkTag = $forkCommit"
+    # 7. The fork at the modem's tag (checked in step 2): its licences and the crates' (cargo-about), in
+    # the work folder only.
     $fork = Join-Path $payload 'fork'
     $tar = Join-Path $payload 'fork.tar'
     $r = Invoke-Git $VardeFMRepo @('archive', '--format=tar', '-o', $tar, $forkCommit)
@@ -249,9 +302,8 @@ console.log(before - j.forms.length);
     if ($r.Code -ne 0 -or -not (Test-Path -LiteralPath $html)) { Stop-Build "cargo about generate failed (exit $($r.Code)): $($r.Text)" }
     Remove-Tree $fork
 
-    # 8. THIRD-PARTY-NOTICES.txt (the template next to this script) and version.txt.
-    $t = [IO.File]::ReadAllText((Join-Path $here 'THIRD-PARTY-NOTICES.txt'))
-    $t = $t.Replace('{{ORTOO_VERSION}}', $version).Replace('{{ORTOO_COMMIT}}', $commitId).Replace('{{NODE_VERSION}}', $NodeVersion).Replace('{{VARDEFM_VERSION}}', $VardefmVersion).Replace('{{VARDEFM_TAG}}', $forkTag).Replace('{{VARDEFM_COMMIT}}', $forkCommit)
+    # 8. THIRD-PARTY-NOTICES.txt (the commit's template, read in step 1) and version.txt.
+    $t = $noticesTemplate.Replace('{{ORTOO_VERSION}}', $version).Replace('{{ORTOO_COMMIT}}', $commitId).Replace('{{NODE_VERSION}}', $NodeVersion).Replace('{{VARDEFM_VERSION}}', $VardefmVersion).Replace('{{VARDEFM_TAG}}', $forkTag).Replace('{{VARDEFM_COMMIT}}', $forkCommit)
     if ($t -match '\{\{|\}\}') { Stop-Build "THIRD-PARTY-NOTICES.txt: a placeholder was not filled in ($([regex]::Match($t, '\{\{[^}]*\}\}').Value))." }
     [IO.File]::WriteAllText((Join-Path $files 'THIRD-PARTY-NOTICES.txt'), $t, (New-Object Text.ASCIIEncoding))
     if (-not (Test-Ascii (Join-Path $files 'THIRD-PARTY-NOTICES.txt')) -or $t -match '[^\x00-\x7F]') { Stop-Build 'THIRD-PARTY-NOTICES.txt must be ASCII.' }
@@ -259,7 +311,7 @@ console.log(before - j.forms.length);
     [IO.File]::WriteAllText((Join-Path $files 'version.txt'), "Ortoo $version ($commitId), VardeFM $VardefmVersion, Node $NodeVersion, built $built`r`n", (New-Object Text.ASCIIEncoding))
 
     # 9. The payload, every file with its SHA256.
-    $left = @(Get-ChildItem -LiteralPath $payload -Force | Where-Object { $_.FullName -ne $files -and $_.FullName -ne (Resolve-Path -LiteralPath $Cache).Path } | ForEach-Object Name)
+    $left = @(Get-ChildItem -LiteralPath $payload -Force | Where-Object { -not (Test-SamePath $_.FullName $files) -and -not (Test-SamePath $_.FullName $Cache) } | ForEach-Object Name)
     if ($left.Count) { Stop-Build "Left in the payload folder: $($left -join ', ')." }
     Log 'Payload:'
     $root = (Resolve-Path -LiteralPath $files).Path.TrimEnd('\') + '\'
@@ -277,11 +329,12 @@ console.log(before - j.forms.length);
     $r = Invoke-Native $Iscc $isccArgs
     foreach ($l in $r.Out) { if ($l.Trim()) { Log "  | $l" } }
     $exe = Join-Path $building "$name.exe"
-    if ($r.Code -ne 0 -or -not (Test-Path -LiteralPath $exe)) { Stop-Build "ISCC failed (exit $($r.Code))." }
-    # 6.3 or later: x64compatible and ExecAndCaptureOutput (the .iss needs both).
+    # 6.3 or later: x64compatible and ExecAndCaptureOutput (the .iss needs both). Checked first, so an older
+    # ISCC that fails on the .iss is named as the reason.
     $m = [regex]::Match(($r.Out -join "`n"), 'Compiler engine version: Inno Setup (\d+\.\d+\.\d+)')
+    if ($m.Success -and [version]$m.Groups[1].Value -lt [version]'6.3.0') { Stop-Build "ISCC is Inno Setup $($m.Groups[1].Value): 6.3 or later is needed." }
+    if ($r.Code -ne 0 -or -not (Test-Path -LiteralPath $exe)) { Stop-Build "ISCC failed (exit $($r.Code))." }
     if (-not $m.Success) { Stop-Build 'ISCC did not say its version ("Compiler engine version: Inno Setup X.Y.Z").' }
-    if ([version]$m.Groups[1].Value -lt [version]'6.3.0') { Stop-Build "ISCC is Inno Setup $($m.Groups[1].Value): 6.3 or later is needed." }
     Log "ISCC version: Inno Setup $($m.Groups[1].Value)"
     $final = Join-Path $outDir "$name.exe"
     Remove-Tree $final

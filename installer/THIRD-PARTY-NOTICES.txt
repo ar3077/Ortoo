@@ -16,4 +16,6 @@ VardeFM {{VARDEFM_VERSION}} (modem\vardefm.exe)
   License: MIT OR Apache-2.0, at your choice. Both texts are in modem\LICENSE-MIT and
   modem\LICENSE-APACHE.
   The Rust crates built into vardefm.exe, each with its licence: modem\THIRD-PARTY-LICENSES.html.
+  The Rust standard library, also built into it: MIT OR Apache-2.0 (the same two texts),
+  https://github.com/rust-lang/rust.
   Source: https://github.com/ar3077/vardeFM, tag {{VARDEFM_TAG}} (commit {{VARDEFM_COMMIT}}).
