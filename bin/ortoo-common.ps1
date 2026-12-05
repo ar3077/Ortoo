@@ -121,22 +121,34 @@ public static class OrtooCtrlC {
     if (!AttachConsole(pid)) return 2;                   // no such process, or it has no console
     bool sent = GenerateConsoleCtrlEvent(0, 0);          // CTRL_C_EVENT to every process on the console
     FreeConsole();
+    Console.Out.WriteLine(sent ? "sent" : "failed");     // at once: the caller's wait starts here
+    Console.Out.Flush();
     return sent ? 0 : 3;
   }
 }
 '@
 
 function Send-OrtooCtrlC([int]$Id) {
-    $script = "Add-Type -TypeDefinition @'`r`n$OrtooCtrlCSource`r`n'@`r`n[Environment]::Exit([OrtooCtrlC]::Send($Id))"
-    $enc = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($script))
-    try {
-        $h = Start-Process powershell.exe -ArgumentList @('-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', $enc) `
-            -WindowStyle Hidden -PassThru -Wait
-    } catch { return "the Ctrl+C helper did not start: $($_.Exception.Message)" }
+    $script = "`$ProgressPreference = 'SilentlyContinue'`r`nAdd-Type -TypeDefinition @'`r`n$OrtooCtrlCSource`r`n'@`r`n[Environment]::Exit([OrtooCtrlC]::Send($Id))"
+    $si = New-Object Diagnostics.ProcessStartInfo 'powershell.exe'
+    $si.Arguments = '-NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand ' +
+        [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($script))
+    $si.UseShellExecute = $false
+    $si.CreateNoWindow = $true
+    $si.RedirectStandardOutput = $true
+    $si.RedirectStandardError = $true   # its PowerShell noise stays out of our report
+    try { $h = [Diagnostics.Process]::Start($si) } catch { return "the Ctrl+C helper did not start: $($_.Exception.Message)" }
+    # The helper prints "sent" the moment the event is out; its own exit can take seconds more, and
+    # the caller's 5 s count must start at the Ctrl+C.
+    $null = $h.StandardError.ReadToEndAsync()
+    $line = $h.StandardOutput.ReadLineAsync()
+    if (-not $line.Wait(30000)) { try { $h.Kill() } catch { }; return 'the Ctrl+C helper did not finish' }
+    if ($line.Result -eq 'sent') { return '' }
+    $null = $h.WaitForExit(10000)
     switch ($h.ExitCode) {
-        0 { '' }
         2 { 'its console could not be reached' }
         3 { 'Windows did not send the Ctrl+C' }
         default { "the Ctrl+C helper failed (exit $($h.ExitCode))" }
     }
 }
+

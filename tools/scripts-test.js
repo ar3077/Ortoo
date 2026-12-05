@@ -257,12 +257,12 @@ async function run() {
     check(!/kill/i.test(r.text), 'nothing killed (no "kill" in the report)');
     const log = readText(path.join(dir, 'ortoo-debug.log')) || '';
     check(/shutdown \(SIGINT\)/.test(log), 'Ortoo\'s debug log: "shutdown (SIGINT)"');
-    check(/modem pid \d+: .*exited \(code 0\)/i.test(r.text), 'the report: the modem exited with code 0');
+    check(/modem pid \d+ .*exited \(code 0\)/i.test(r.text), 'the report: the modem exited with code 0');
     const last = rig.cmds().slice(-1)[0];
     check(last && last.line === 'T 0' && last.at >= r.at, `rigctld's last line is a "T 0" sent after Stop began (${last ? `${last.line}, ${last.at - r.at} ms after` : 'none'})`);
     check(gone[ortoo.pid] && last && gone[ortoo.pid] <= last.at, 'Ortoo was gone before the modem released PTT (Ortoo first)');
     check(!fs.existsSync(path.join(dir, 'run.json')), 'run.json removed');
-    check(!fs.existsSync(path.join(dir, 'port.txt')), 'port.txt removed (by Ortoo)');
+    check(!fs.existsSync(path.join(dir, 'port.txt')), 'port.txt removed (by Ortoo, or by Stop after a kill; datadir-test proves Ortoo does)');
     const allGone = await waitFor(() => [ortoo, modem].every((x) => !alive(x.pid) && !alive(x.wrapper) && !alive(x.conhost)), 5000);
     check(allGone, 'both consoles gone (conhost, wrapper, program)');
   });
@@ -279,7 +279,7 @@ async function run() {
     const got = Number(readText(mark));
     check(got > 0, 'the stand-in got the Ctrl+C (and ignored it)');
     const after = gone[standIn.pid] && got ? gone[standIn.pid] - got : null;
-    check(after !== null && after >= 4900 && after < 9000, `killed ${after === null ? '(not at all)' : `${(after / 1000).toFixed(1)} s`} after its Ctrl+C (5 s wanted)`);
+    check(after !== null && after >= 4900 && after < 6500, `killed ${after === null ? '(not at all)' : `${(after / 1000).toFixed(1)} s`} after its Ctrl+C (5 s wanted)`);
     check(r.code === 1, `exit code 1 (${r.code})`);
     check(/killed/i.test(r.text) && /PTT/.test(r.text), 'the report says it was killed, with the PTT warning');
     check(!fs.existsSync(path.join(dir, 'run.json')), 'run.json removed');
