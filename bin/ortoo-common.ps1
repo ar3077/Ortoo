@@ -531,11 +531,23 @@ function ConvertFrom-OrtooPttText([string]$Text) {
     if ($t -match '^(\S+)') { $Matches[1] } else { '' }
 }
 
-# '' if vardefm takes this --ptt value, else the reason.
-function Test-OrtooPtt([string]$Ptt) {
+# '' if vardefm takes this --ptt value, else the reason. Devices (ConvertFrom-OrtooDeviceList), if
+# given: the reason's examples are this PC's own (its COM ports, its CM108 device), else the forms.
+# Which values are taken does not depend on Devices (a port not plugged in now is still a value).
+function Test-OrtooPtt([string]$Ptt, $Devices = $null) {
     if (-not $Ptt) { return 'No PTT chosen.' }
     if ($Ptt -match '^(none|vox|cm108(:\d+)?(@\S+)?|-?(rts|dtr):\S+|rigctld(:\S+)?|gpio:\d+)$') { return '' }
-    "'$Ptt' is not a PTT setting vardefm takes (rts:COM5, dtr:COM5, cm108, cm108@<path>, vox, rigctld:<host>:<port>)."
+    if ($Devices -and -not $Devices.Error) {   # a list that could not be read: the forms
+        $ex = New-Object Collections.Generic.List[string]
+        if (-not @($Devices.Serial).Count) { $ex.Add('rts:<COM port>') }
+        foreach ($c in @(Get-OrtooPttChoices $Devices)) {
+            $v = if ($c.Value -like 'cm108@*') { 'cm108@<path>' } else { $c.Value }
+            if (-not $ex.Contains($v)) { $ex.Add($v) }
+        }
+        $ex.Add('rigctld:<host>:<port>')
+        $list = $ex -join ', '
+    } else { $list = 'rts:<COM port>, dtr:<COM port>, cm108, cm108@<path>, vox, rigctld:<host>:<port>' }
+    "'$Ptt' is not a PTT setting vardefm takes (e.g. $list)."
 }
 
 # A device name as the station has it (full, or a part, as the stick bundle's start-modem.ps1 told
@@ -588,7 +600,7 @@ function Import-OrtooBundleStation([string]$File, $Devices) {
     }
     $ptt = ([string](& $get 'Ptt')).Trim()
     if (-not $ptt -or $ptt -match 'COMx') { $notes.Add('PTT: $Ptt is not set in start-modem.ps1.') }
-    elseif (Test-OrtooPtt $ptt) { $notes.Add("PTT from start-modem.ps1: $(Test-OrtooPtt $ptt)") }
+    elseif (Test-OrtooPtt $ptt $Devices) { $notes.Add("PTT from start-modem.ps1: $(Test-OrtooPtt $ptt $Devices)") }
     else {
         $v.ptt = $ptt
         if ($ptt -match '^-?(rts|dtr):(.+)$' -and -not (@($Devices.Serial) | Where-Object { $_ -ieq $Matches[2] })) {

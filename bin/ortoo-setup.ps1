@@ -233,7 +233,7 @@ try {
     $pttBox.Add_TextChanged({ Update-Buttons })
     $testPtt.Add_Click({
         $ptt = ConvertFrom-OrtooPttText $pttBox.Text
-        $bad = Test-OrtooPtt $ptt
+        $bad = Test-OrtooPtt $ptt $script:dev
         if ($bad) { $null = Show-Box $bad; return }
         if ((Show-Box "Test PTT keys the transmitter ($ptt) for 2 seconds.`r`n`r`nIs the radio on a dummy load or a clear frequency?" 'OKCancel' 'Question') -ne 'OK') { return }
         Add-Info "--- Test PTT: vardefm ptt-test --ptt $ptt --seconds 2"
@@ -245,7 +245,7 @@ try {
         $out = $outBox.Text.Trim()
         $ptt = ConvertFrom-OrtooPttText $pttBox.Text
         if (-not $out) { $null = Show-Box 'Choose the audio output first.'; return }
-        $bad = Test-OrtooPtt $ptt
+        $bad = Test-OrtooPtt $ptt $script:dev
         if ($bad) { $null = Show-Box $bad; return }
         if ((Show-Box "Test tone transmits a 1000 Hz tone on '$out' for 10 seconds (PTT: $ptt). Stop ends it early.`r`n`r`nIs the radio on a dummy load or a clear frequency?" 'OKCancel' 'Question') -ne 'OK') { return }
         Add-Info "--- Test tone: vardefm tone --audio-out `"$out`" --ptt $ptt --seconds 10"
@@ -297,7 +297,7 @@ try {
             }
         }
         $ptt = ConvertFrom-OrtooPttText $pttBox.Text
-        $bad = Test-OrtooPtt $ptt
+        $bad = Test-OrtooPtt $ptt $script:dev
         if ($bad) { $null = Show-Box $bad; $pttBox.Focus(); return }
         $values.ptt = $ptt
         $values.txDelay = [double]$delay.Value
