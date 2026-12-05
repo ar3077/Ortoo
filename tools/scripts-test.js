@@ -105,6 +105,12 @@
 //                  Test tone (VB-Cable, 10 s, stopped after 2.5 s by Ctrl+C from a caller with the
 //                  "ignore Ctrl+C" flag set: exit 0, T 0 last) with the fake rigctld.
 // start-nosetup    Start with no station.json: exit 1, it offers to open Station Setup.
+// setup-review     review findings: a data folder not there yet (first install) is created; a
+//                  hand-set txDelay (0-5 s) kept; a station.json that is not an object not taken;
+//                  bad station.json ports and a modem on another PC (varaHost) in the ports check;
+//                  non-ASCII digits in a call sign refused.
+// setup-ptt-stop   Test PTT stopped early from a caller with "ignore Ctrl+C" set: T 0, exit 0.
+// start-badstation a station.json that is not JSON: Start does not offer Setup (it can't fix it).
 
 'use strict';
 
@@ -1504,6 +1510,72 @@ $o.output = Get-OrtooToneOutput $tone
     const after = (await procList()).filter((p) => /ortoo-setup\.ps1/i.test(p.CommandLine || '') && !before.includes(p.ProcessId));
     check(after.length === 0, 'no Setup opened');
     check(!/started \(console/.test(r.text) && !fs.existsSync(path.join(dir, 'run.json')), 'nothing started');
+  });
+
+  await scenario('setup-review', 'review findings on Setup\'s logic: a data folder not there yet (first install), a hand-set txDelay kept, a station.json that is not an object, bad ports and a modem on another PC in the ports check, a call sign with non-ASCII digits', async () => {
+    const dir = freshDataDir('setup-review');
+    const missing = path.join(dir, 'not-yet', 'settings.json');   // %LOCALAPPDATA%\Ortoo before Ortoo's first run
+    const r = await common(`
+$p = Get-OrtooPaths
+$o.call = Set-OrtooCallsign $p 'K1ABC'
+$o.station = Save-OrtooStation $p ([ordered]@{ audioIn = 'a'; audioOut = 'b'; ptt = 'vox'; txDelay = 0.3 })
+`, { ORTOO_SETTINGS: missing, ORTOO_NODE: process.execPath });
+    check(r.call === '' && r.station === '' && readText(missing) === '{\n  "callsign": "K1ABC"\n}\n' && fs.existsSync(path.join(path.dirname(missing), 'station.json')),
+      `a data folder that does not exist yet: created, both files written (${JSON.stringify(r.call)}, ${JSON.stringify(r.station)})`);
+    const st = path.join(dir, 'station.json');
+    const env = { ORTOO_SETTINGS: path.join(dir, 'settings.json'), ORTOO_NODE: process.execPath, OT_PC: DEV_PC };
+    fs.writeFileSync(st, JSON.stringify({ version: 1, audioIn: 'C922', audioOut: 'CABLE Input', ptt: 'vox', txDelay: 3 }));
+    const r1 = await common('$o.v = Get-OrtooSetupValues (Get-OrtooPaths) (ConvertFrom-OrtooDeviceList $env:OT_PC) (Join-Path $env:TEMP "none.ps1")', env);
+    check(r1.v && r1.v.Values && Number(r1.v.Values.txDelay) === 3, `station.json's txDelay 3 (Start takes 0-5 s): Setup opens with 3, not 0.25 (${r1.v && r1.v.Values && r1.v.Values.txDelay})`);
+    for (const bad of ['5', '""', '[1]', 'null']) {
+      fs.writeFileSync(st, bad);
+      const r2 = await common('$o.v = Get-OrtooSetupValues (Get-OrtooPaths) (ConvertFrom-OrtooDeviceList $env:OT_PC) (Join-Path $env:TEMP "none.ps1")', env);
+      check(r2.v && r2.v.Source !== 'station.json' && arr(r2.v.Notes).some((n) => /station\.json/.test(n)), `station.json holding ${bad}: not taken as the station's values, said in Notes (${r2.v && r2.v.Source})`);
+    }
+    fs.writeFileSync(path.join(dir, 'settings.json'), JSON.stringify({ varaHost: '192.168.1.20', varaCmdPort: 8300, varaDataPort: 8301, kissHost: '192.168.1.20', kissPort: 8100 }));
+    const r3 = await common(`
+$p = Get-OrtooPaths
+$o.remote = @(Compare-OrtooPorts $p ([pscustomobject]@{ cmdPort = 8302; kissPort = 8102 }))
+[IO.File]::WriteAllText($p.Settings, '{"varaCmdPort": 8300}')
+$o.badCmd = @(Compare-OrtooPorts $p ([pscustomobject]@{ cmdPort = 'abc'; kissPort = 8100 }))
+$o.badKiss = @(Compare-OrtooPorts $p ([pscustomobject]@{ cmdPort = 8300; kissPort = 'x' }))
+$o.digits = Test-OrtooCallsign ('K1ABC-' + [char]0x0661)
+$o.digits2 = Test-OrtooCallsign ('K1' + [char]0xFF10 + 'AB')
+`, env);
+    check(Array.isArray(r3.remote) && r3.remote.length === 0, `settings.json's modem on another PC (varaHost / kissHost 192.168.1.20): this station.json's ports not compared (${JSON.stringify(r3.remote)})`);
+    check(Array.isArray(r3.badCmd) && Array.isArray(r3.badKiss), `a station.json port that is not a number: no error (${JSON.stringify(r3.badCmd)}, ${JSON.stringify(r3.badKiss)})`);
+    check(r3.digits && r3.digits2, `call signs with non-ASCII digits refused (server.js's \\d is ASCII only) (${JSON.stringify(r3.digits)}, ${JSON.stringify(r3.digits2)})`);
+  });
+
+  await scenario('setup-ptt-stop', 'Test PTT stopped early from a caller that ignores Ctrl+C (Setup started by an installer): the Ctrl+C reaches ptt-test, it releases PTT itself (T 0 last), exit 0 within 5 s', async () => {
+    freshDataDir('setup-ptt-stop');
+    const rig = fakeRigctld(RIG);
+    const r = await common(`
+Add-Type -Name H -Namespace OrtooTestIgn3 -MemberDefinition '[DllImport("kernel32.dll")] public static extern bool SetConsoleCtrlHandler(System.IntPtr h, bool add);'
+$null = [OrtooTestIgn3.H]::SetConsoleCtrlHandler([IntPtr]::Zero, $true)
+$t = Start-OrtooHidden $env:OT_VARDEFM @('ptt-test', '--ptt', $env:OT_PTT, '--seconds', '20')
+$o.pid = $t.Process.Id
+Start-Sleep -Milliseconds 2000
+$o.running = -not $t.Process.HasExited
+$t0 = Get-Date
+$o.stop = Stop-OrtooTone $t
+$o.stopMs = [int]((Get-Date) - $t0).TotalMilliseconds
+$o.code = $t.Process.ExitCode
+`, { OT_VARDEFM: VARDEFM, OT_PTT: `rigctld:127.0.0.1:${RIG}` });
+    out(`   ${JSON.stringify(r)}`);
+    const c = rig.cmds();
+    check(r.running === true && r.stop === '' && r.stopMs < 5000 && r.code === 0, `stopped by its Ctrl+C within 5 s, exit 0 (${JSON.stringify(r.stop)}, ${r.stopMs} ms, exit ${r.code})`);
+    check(c.some((l) => l.line === 'T 1') && c.length > 0 && c[c.length - 1].line === 'T 0', `T 1, then T 0 last (${c.map((l) => l.line).join(', ')})`);
+    check(!alive(r.pid), 'no ptt-test left running');
+  });
+
+  await scenario('start-badstation', 'Start with a station.json that is not JSON: refused, and Setup is NOT offered (it would refuse to overwrite the file); the fix named', async () => {
+    const dir = freshDataDir('start-badstation');
+    writeSettings(dir);
+    fs.writeFileSync(path.join(dir, 'station.json'), '{"audioIn": ');
+    const r = await runStart(dir, { answer: 'yes' });
+    check(r.code === 1 && !/open it now\?/i.test(r.text) && /station\.json/.test(r.text) && /fix it or delete it/i.test(r.text), `exit 1, no "Open it now?", says to fix or delete station.json (${r.code})`);
+    check(!/started \(console/.test(r.text), 'nothing started');
   });
 
 }
