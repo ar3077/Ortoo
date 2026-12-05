@@ -1,5 +1,6 @@
-// scripts-test.js — the installed app's scripts in bin\ (release step 2b): for now
-// ortoo-stop.ps1 and the parts of ortoo-common.ps1 it uses.
+// scripts-test.js — the installed app's scripts in bin\ (release step 2b):
+// ortoo-stop.ps1, ortoo-start.ps1 with run-modem.ps1 / run-ortoo.ps1, and the
+// parts of ortoo-common.ps1 they use.
 //
 //   node tools/scripts-test.js [workdir] [--only name,name]
 //
@@ -34,6 +35,37 @@
 // stop-fallback no run.json: Ortoo found by port.txt (its pid, running this
 //               checkout's server.js), the modem by station.json's cmdPort (the
 //               vardefm.exe listening there); both stopped by Ctrl+C, exit 0.
+// (stop-fallback-strict, stop-32bit, stop-hung-ortoo, stop-noconsole,
+// stop-installed, stop-bundle: see each scenario's title.)
+//
+// Start (ortoo-start.ps1 -NoBrowser -Answer yes|no: no dialogs, questions
+// answered by -Answer): the real modem on this PC's sound devices (VB-Cable if
+// there is one, else the first listed; the scenarios are SKIPPED if vardefm lists
+// none), PTT through the fake rigctld, scratch ports in station.json.
+// start            both started, each in its own minimized conhost console (titled
+//                  "Ortoo - <call>" / "Ortoo modem - <call>"), run.json right,
+//                  port.txt, Ortoo linked to the modem, the modem's command line
+//                  from station.json (no --tx-gain without txGain).
+// start-again      a second Start starts nothing; the same pids; the URL.
+// start-half-modem / start-half-ortoo   one console gone: only that one started.
+// port-busy        Ortoo's port held: Start reports the next one (from port.txt).
+// refuse-other     a modem not in run.json on the station's command port, or an
+//                  Ortoo started another way on the data folder: refused, nothing
+//                  started, the other left running.
+// device-missing   station.json names a device that is not listed: refused.
+// device-renumbered  only Windows' "N- " prefix changed: -Answer no = refused,
+//                  station.json untouched; -Answer yes = the new name saved (every
+//                  other byte kept), the modem started with it.
+// quickedit-off    both consoles' input mode has QuickEdit off (and extended flags
+//                  on) while the programs run.
+// modem-log        the modem's output in <data>\logs\modem-<yyyyMMdd-HHmmss>.txt
+//                  AND in its window; modem-*.txt older than 30 days deleted, others
+//                  kept; the file write never makes the modem wait: with the modem's
+//                  console host frozen (NtSuspendProcess on its conhost.exe), the
+//                  modem still keys PTT for a KISS frame and the file still grows;
+//                  after Stop the file ends with "Stopped; PTT released.".
+// start-stop       Start, then Stop: exit 0, both by Ctrl+C, "T 0" after Stop,
+//                  run.json / port.txt gone, both consoles gone.
 
 'use strict';
 
@@ -64,13 +96,15 @@ const results = [];
 let checks;
 const check = (ok, what) => { checks.push(!!ok); out(`   ${ok ? 'ok  ' : 'FAIL'} ${what}`); };
 const cleanups = [];
+class Skip extends Error {}
 async function scenario(name, title, fn) {
   if (only && !only.includes(name)) return;
   out(`--- ${name}: ${title}`);
   checks = [];
-  try { await fn(); } catch (err) { check(false, `error: ${err.message}`); }
+  let skipped = null;
+  try { await fn(); } catch (err) { if (err instanceof Skip) { skipped = err.message; out(`   SKIP ${skipped}`); } else check(false, `error: ${err.message}`); }
   while (cleanups.length) { try { await cleanups.pop()(); } catch { /* best effort */ } }
-  results.push({ name, title, ok: checks.length > 0 && checks.every(Boolean) });
+  results.push({ name, title, skipped, ok: !skipped && checks.length > 0 && checks.every(Boolean) });
 }
 
 const readText = (f) => { try { return fs.readFileSync(f, 'utf8'); } catch { return null; } };
@@ -260,6 +294,223 @@ async function startStation(dir, { modemExe = VARDEFM } = {}) {
   return { rig, modem, ortoo };
 }
 
+// ------------------------------------------------------------------ Start --
+
+const START_PS1 = path.join(REPO, 'bin', 'ortoo-start.ps1');
+
+// This PC's devices as "vardefm devices" lists them.
+let devicesCache = null;
+function thisPcDevices() {
+  if (devicesCache) return devicesCache;
+  const r = require('child_process').spawnSync(VARDEFM, ['devices'], { encoding: 'utf8', timeout: 30000, windowsHide: true });
+  const d = { in: [], out: [], serial: [] };
+  let sec = null;
+  for (const line of String(r.stdout || '').split(/\r?\n/)) {
+    if (/^Audio input devices/.test(line)) sec = 'in';
+    else if (/^Audio output devices/.test(line)) sec = 'out';
+    else if (/^Serial ports/.test(line)) sec = 'serial';
+    else if (/^\S/.test(line)) sec = null;
+    else if (sec && /^ {2}\S/.test(line) && !/^ {2}(none found|cannot list)/.test(line)) d[sec].push(line.slice(2).trimEnd());
+  }
+  devicesCache = d;
+  return d;
+}
+const pickDevice = (list, re) => list.find((n) => re.test(n)) || list[0];
+
+// station.json for the scratch station (this PC's devices, the scratch ports, PTT via the fake rigctld).
+function stationFor(over = {}) {
+  const d = thisPcDevices();
+  if (!d.in.length || !d.out.length) throw new Skip('vardefm lists no audio input or output device on this PC');
+  return {
+    version: 1, audioIn: pickDevice(d.in, /^CABLE Output \(/), audioOut: pickDevice(d.out, /^CABLE Input \(/),
+    ptt: `rigctld:127.0.0.1:${RIG}`, txDelay: 0.25, mode: 'narrow', cmdPort: CMD, kissPort: KISS, extraArgs: [], ...over,
+  };
+}
+function writeStation(dir, over) {
+  const st = stationFor(over);
+  fs.writeFileSync(path.join(dir, 'station.json'), JSON.stringify(st, null, 2));
+  return st;
+}
+
+// What Start reported starting, per data folder: its consoles (conhost pids), for the cleanup.
+const startedConsoles = new Map();
+async function endStarted(dir) {
+  const list = await procList();
+  const kill = new Set(startedConsoles.get(dir) || []);
+  let grew = true;
+  while (grew) {   // the consoles and everything under them
+    grew = false;
+    for (const p of list) if (kill.has(p.ParentProcessId) && !kill.has(p.ProcessId)) { kill.add(p.ProcessId); grew = true; }
+  }
+  let run = null;
+  try { run = JSON.parse(readText(path.join(dir, 'run.json'))); } catch { /* none */ }
+  for (const e of Object.values(run || {})) {
+    const p = list.find((x) => x.ProcessId === e.pid);
+    if (p && p.ExecutablePath && [VARDEFM, process.execPath].some((x) => x.toLowerCase() === p.ExecutablePath.toLowerCase())) kill.add(e.pid);
+  }
+  for (const pid of [...kill].reverse()) { try { process.kill(pid); } catch { /* gone */ } }
+}
+
+// Start -NoBrowser -Answer <answer>; the scratch station's settings, node and vardefm.
+function runStart(dir, { answer = 'no', timeout = 30 } = {}) {
+  if (!startedConsoles.has(dir)) {
+    startedConsoles.set(dir, new Set());
+    cleanups.push(() => endStarted(dir));
+  }
+  return new Promise((resolve) => {
+    const at = Date.now();
+    const p = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', START_PS1,
+      '-NoBrowser', '-Answer', answer, '-Timeout', String(timeout)], {
+      env: { ...process.env, ORTOO_SETTINGS: path.join(dir, 'settings.json'), ORTOO_VARDEFM: VARDEFM, ORTOO_NODE: process.execPath },
+      stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true,
+    });
+    let text = '';
+    p.stdout.on('data', (d) => { text += d; });
+    p.stderr.on('data', (d) => { text += d; });
+    p.on('exit', (code) => {
+      fs.appendFileSync(path.join(dir, 'start-output.txt'), `${text}\r\n(exit ${code})\r\n\r\n`);
+      for (const m of text.matchAll(/\(console (\d+)\)/g)) startedConsoles.get(dir).add(Number(m[1]));
+      out(`   start: exit ${code} in ${((Date.now() - at) / 1000).toFixed(1)} s`);
+      text.trim().split(/\r?\n/).filter(Boolean).forEach((l) => out(`     | ${l}`));
+      resolve({ code, text, at, ms: Date.now() - at });
+    });
+  });
+}
+const startedLine = (text, who) => { const m = new RegExp(`^${who} pid (\\d+): started \\(console (\\d+)\\)`, 'm').exec(text); return m ? { pid: Number(m[1]), conhost: Number(m[2]) } : null; };
+const urlOf = (text) => { const m = /Ortoo is running: (http:\/\/localhost:\d+\/)/.exec(text); return m ? m[1] : null; };
+const readRun = (dir) => { try { return JSON.parse(readText(path.join(dir, 'run.json'))); } catch { return null; } };
+
+// Every process: ProcessId, ParentProcessId, Name, ExecutablePath, CommandLine.
+async function procList() {
+  const r = await ps('@(Get-CimInstance Win32_Process | Select-Object ProcessId, ParentProcessId, Name, ExecutablePath, CommandLine) | ConvertTo-Json -Compress');
+  try { return [].concat(JSON.parse(r.out)); } catch { return []; }
+}
+// The console a program runs in: its wrapper PowerShell and that one's conhost.exe.
+function consoleOf(pid, list) {
+  const prog = list.find((p) => p.ProcessId === pid);
+  const wrap = prog && list.find((p) => p.ProcessId === prog.ParentProcessId);
+  const con = wrap && list.find((p) => p.ProcessId === wrap.ParentProcessId);
+  return { prog, wrap, con };
+}
+// The pids of programs from this test's exes (the scratch station's modem and any node server.js).
+const ourPrograms = (list) => list.filter((p) => p.ExecutablePath && (p.ExecutablePath.toLowerCase() === VARDEFM.toLowerCase()
+  || (p.Name === 'node.exe' && (p.CommandLine || '').toLowerCase().includes(SERVER_JS.toLowerCase())))).map((p) => p.ProcessId).sort();
+
+// A console seen from inside (a helper attaches to it): input mode, title, minimized, screen text.
+const CONSOLE_INFO = `
+Add-Type -TypeDefinition @'
+using System; using System.Text; using System.Runtime.InteropServices;
+public static class OrtooTestConInfo {
+  [DllImport("kernel32.dll")] static extern bool FreeConsole();
+  [DllImport("kernel32.dll")] static extern bool AttachConsole(uint pid);
+  [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern IntPtr CreateFileW(string n, uint a, uint s, IntPtr sa, uint d, uint f, IntPtr t);
+  [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr h);
+  [DllImport("kernel32.dll")] static extern bool GetConsoleMode(IntPtr h, out uint m);
+  [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern uint GetConsoleTitleW(StringBuilder b, uint n);
+  [DllImport("kernel32.dll")] static extern IntPtr GetConsoleWindow();
+  [DllImport("user32.dll")] static extern bool IsIconic(IntPtr h);
+  [StructLayout(LayoutKind.Sequential)] public struct COORD { public short X, Y; }
+  [StructLayout(LayoutKind.Sequential)] public struct RECT16 { public short L, T, R, B; }
+  [StructLayout(LayoutKind.Sequential)] public struct CSBI { public COORD Size, Cursor; public ushort Attr; public RECT16 Win; public COORD Max; }
+  [DllImport("kernel32.dll")] static extern bool GetConsoleScreenBufferInfo(IntPtr h, out CSBI i);
+  [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern bool ReadConsoleOutputCharacterW(IntPtr h, StringBuilder b, uint n, COORD at, out uint read);
+  public static string Get(uint pid) {
+    FreeConsole();
+    if (!AttachConsole(pid)) return "attach failed";
+    IntPtr i = CreateFileW("CONIN$", 0xC0000000, 3, IntPtr.Zero, 3, 0, IntPtr.Zero);
+    IntPtr o = CreateFileW("CONOUT$", 0xC0000000, 3, IntPtr.Zero, 3, 0, IntPtr.Zero);
+    uint mode; GetConsoleMode(i, out mode);
+    StringBuilder t = new StringBuilder(1024); GetConsoleTitleW(t, 1024);
+    bool iconic = IsIconic(GetConsoleWindow());
+    CSBI b; GetConsoleScreenBufferInfo(o, out b);
+    StringBuilder sb = new StringBuilder();
+    for (short y = 0; y <= b.Cursor.Y; y++) {
+      StringBuilder line = new StringBuilder(b.Size.X + 1); uint r; COORD at; at.X = 0; at.Y = y;
+      ReadConsoleOutputCharacterW(o, line, (uint)b.Size.X, at, out r);
+      sb.Append(line.ToString(0, (int)Math.Min(r, (uint)line.Length)).TrimEnd()).Append('\\n');
+    }
+    CloseHandle(i); CloseHandle(o); FreeConsole();
+    return mode + "\\t" + (iconic ? 1 : 0) + "\\t" + t + "\\n" + sb;
+  }
+}
+'@
+[OrtooTestConInfo]::Get($env:OT_PID)
+`;
+async function consoleInfo(pid) {
+  const r = await ps(CONSOLE_INFO, { OT_PID: String(pid) });
+  const m = /^(\d+)\t([01])\t(.*)\r?\n([\s\S]*)$/.exec(r.out);
+  if (!m) return { mode: null, iconic: null, title: null, text: '', raw: (r.out + r.err).slice(0, 300) };
+  return { mode: Number(m[1]), iconic: m[2] === '1', title: m[3].trim(), text: m[4] };
+}
+const QUICK_EDIT = 0x40;
+const EXTENDED_FLAGS = 0x80;
+
+// Freezes a process (NtSuspendProcess) for ms; resolves { from, to } (epoch ms). Resumed by the
+// helper itself, even if this test dies meanwhile.
+function freeze(pid, ms) {
+  const script = `
+Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public static class OrtooTestFrz { [DllImport("ntdll.dll")] public static extern int NtSuspendProcess(IntPtr h); [DllImport("ntdll.dll")] public static extern int NtResumeProcess(IntPtr h); }'
+$h = (Get-Process -Id ${Number(pid)}).Handle
+$null = [OrtooTestFrz]::NtSuspendProcess($h)
+[Console]::Out.WriteLine('frozen ' + [DateTimeOffset]::Now.ToUnixTimeMilliseconds()); [Console]::Out.Flush()
+try { Start-Sleep -Milliseconds ${Number(ms)} } finally { $null = [OrtooTestFrz]::NtResumeProcess($h) }
+[Console]::Out.WriteLine('resumed ' + [DateTimeOffset]::Now.ToUnixTimeMilliseconds())
+`;
+  const enc = Buffer.from(script, 'utf16le').toString('base64');
+  const p = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-EncodedCommand', enc], { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
+  let text = '';
+  let onFrozen;
+  const frozen = new Promise((r) => { onFrozen = r; });
+  p.stdout.on('data', (d) => { text += d; const m = /frozen (\d+)/.exec(text); if (m) onFrozen(Number(m[1])); });
+  const done = new Promise((resolve) => p.on('exit', () => {
+    const f = /frozen (\d+)/.exec(text);
+    const r = /resumed (\d+)/.exec(text);
+    onFrozen(null);
+    resolve({ from: f ? Number(f[1]) : null, to: r ? Number(r[1]) : null });
+  }));
+  return { frozen, done };
+}
+
+// AX.25 UI frame as a KISS data frame on the wire.
+function kissUi(text) {
+  const addr = (call, last) => { const b = Buffer.alloc(7); const c = call.padEnd(6, ' '); for (let i = 0; i < 6; i++) b[i] = c.charCodeAt(i) << 1; b[6] = 0x60 | (last ? 1 : 0); return b; };
+  const frame = Buffer.concat([Buffer.from([0]), addr('CQ', false), addr('N0STP', true), Buffer.from([0x03, 0xf0]), Buffer.from(text)]);
+  const o = [0xc0];
+  for (const b of frame) { if (b === 0xc0) o.push(0xdb, 0xdc); else if (b === 0xdb) o.push(0xdb, 0xdd); else o.push(b); }
+  o.push(0xc0);
+  return Buffer.from(o);
+}
+function sendKiss(port, buf) {
+  return new Promise((resolve) => {
+    const s = net.connect(port, '127.0.0.1', () => { s.write(buf, () => setTimeout(() => { s.destroy(); resolve(true); }, 300)); });
+    s.on('error', () => resolve(false));
+  });
+}
+
+function holdPort(port) {
+  return new Promise((resolve, reject) => {
+    const s = net.createServer();
+    s.once('error', reject);
+    s.listen(port, '127.0.0.1', () => { cleanups.push(async () => s.close()); resolve(s); });
+  });
+}
+
+// A fresh scratch station: data folder, settings.json, station.json (over), the fake rigctld.
+function scratchStation(name, over) {
+  const dir = freshDataDir(name);
+  const st = writeStation(dir, over);
+  writeSettings(dir);
+  const rig = fakeRigctld(RIG);
+  return { dir, st, rig };
+}
+
+// Start's processes as run.json names them, with their consoles.
+async function started(dir) {
+  const run = readRun(dir) || {};
+  const list = await procList();
+  return { run, list, modem: run.modem ? consoleOf(run.modem.pid, list) : {}, ortoo: run.ortoo ? consoleOf(run.ortoo.pid, list) : {} };
+}
+
 const runJson = (o, m) => JSON.stringify({
   ...(o ? { ortoo: { pid: o.pid, started: o.started, exe: o.exe } } : {}),
   ...(m ? { modem: { pid: m.pid, started: m.started, exe: m.exe } } : {}),
@@ -432,6 +683,212 @@ async function run() {
     check(alive(b.pid) && !fs.existsSync(mark), 'it still runs, no Ctrl+C reached it');
     check(r.code === 0 && new RegExp(`bundle's Ortoo \\(pid ${b.pid}\\)`).test(r.text), `exit 0, reported (${r.code})`);
   });
+
+  // ---------------------------------------------------------------- Start --
+
+  // Both started and up: run.json right, each in a conhost console under its run-*.ps1, port.txt, linked.
+  async function checkStarted(dir, st, r, { port = HTTP } = {}) {
+    check(r.code === 0, `Start: exit code 0 (${r.code})`);
+    const s = await started(dir);
+    for (const [role, exe, runPs1, name] of [['modem', VARDEFM, 'run-modem.ps1', 'vardefm.exe'], ['ortoo', process.execPath, 'run-ortoo.ps1', 'node.exe']]) {
+      const e = s.run[role];
+      const c = s[role];
+      check(e && c.prog && c.prog.Name === name && e.exe && e.exe.toLowerCase() === exe.toLowerCase() && e.started === await startedOf(e.pid),
+        `run.json ${role}: pid ${e && e.pid} is ${name} (${exe}), start time right`);
+      check(c.wrap && /powershell\.exe/i.test(c.wrap.Name) && (c.wrap.CommandLine || '').toLowerCase().includes(path.join(REPO, 'bin', runPs1).toLowerCase())
+        && c.con && c.con.Name === 'conhost.exe', `${role} runs under ${runPs1} in its own conhost console (${c.con ? c.con.ProcessId : 'none'})`);
+    }
+    const pf = readText(path.join(dir, 'port.txt'));
+    check(s.run.ortoo && pf === `${port} ${s.run.ortoo.pid}\r\n`, `port.txt "${port} <Ortoo's pid>" (${JSON.stringify(pf)})`);
+    check(urlOf(r.text) === `http://localhost:${port}/`, `Start reports http://localhost:${port}/ (${urlOf(r.text)})`);
+    const linked = await waitFor(async () => { const x = await getJson(port, '/api/state'); return x && x.state && x.state.modem && x.state.modem.name === 'VardeFM'; }, 20000);
+    check(linked, 'Ortoo answers /api/state and is linked to the modem (VardeFM)');
+    return s;
+  }
+
+  await scenario('start', 'Start: the modem and Ortoo, each in a minimized conhost console with its title; run.json, port.txt, linked; the modem\'s options from station.json', async () => {
+    const { dir, st } = scratchStation('start');
+    const r = await runStart(dir);
+    const s = await checkStarted(dir, st, r);
+    const cmd = s.modem.prog ? s.modem.prog.CommandLine : '';
+    const has = (flag, v) => cmd.includes(`${flag} "${v}"`) || cmd.includes(`${flag} ${v}`);
+    check(has('--audio-in', st.audioIn) && has('--audio-out', st.audioOut) && has('--ptt', st.ptt) && has('--txdelay', '0.25')
+      && has('--port', CMD) && has('--kiss-port', KISS) && has('--mode', 'narrow') && !cmd.includes('--tx-gain'),
+    `the modem's command line from station.json, no --tx-gain (${cmd})`);
+    check((readText(path.join(dir, 'ortoo-debug.log')) || '').includes(`settings: ${path.join(dir, 'settings.json')}`), 'Ortoo uses the data folder\'s settings.json (debug log)');
+    for (const [role, title] of [['modem', 'Ortoo modem - N0STP'], ['ortoo', 'Ortoo - N0STP']]) {
+      const ci = s.run[role] ? await consoleInfo(s.run[role].pid) : {};
+      check(ci.iconic === true && ci.title === title, `${role}'s console minimized, titled "${title}" (${ci.iconic}, "${ci.title}")`);
+    }
+  });
+
+  await scenario('start-again', 'a second Start starts nothing: the same processes, the URL', async () => {
+    const { dir, st } = scratchStation('start-again');
+    await checkStarted(dir, st, await runStart(dir));
+    const before = { run: readText(path.join(dir, 'run.json')), progs: ourPrograms(await procList()) };
+    const r = await runStart(dir);
+    check(r.code === 0, `exit code 0 (${r.code})`);
+    check(!/started \(console/.test(r.text) && /modem pid \d+: already running/.test(r.text) && /Ortoo pid \d+: already running/.test(r.text), 'both "already running", nothing started');
+    check(readText(path.join(dir, 'run.json')) === before.run, 'run.json unchanged');
+    check(JSON.stringify(ourPrograms(await procList())) === JSON.stringify(before.progs), 'no new modem or Ortoo process');
+    check(urlOf(r.text) === `http://localhost:${HTTP}/`, `the URL (${urlOf(r.text)})`);
+  });
+
+  for (const [gone, kept] of [['modem', 'ortoo'], ['ortoo', 'modem']]) {
+    await scenario(`start-half-${gone}`, `the ${gone}'s console gone, the ${kept} still running: Start starts only the ${gone}`, async () => {
+      const { dir, st } = scratchStation(`start-half-${gone}`);
+      const s0 = await checkStarted(dir, st, await runStart(dir));
+      const c = s0[gone];
+      for (const p of [c.prog, c.wrap, c.con]) { try { process.kill(p.ProcessId); } catch { /* gone */ } }
+      check(await waitFor(() => !alive(c.prog.ProcessId), 5000), `the ${gone} (pid ${c.prog.ProcessId}) and its console ended by the test`);
+      const r = await runStart(dir);
+      const s = await checkStarted(dir, st, r);
+      const who = gone === 'modem' ? 'modem' : 'Ortoo';
+      const keptWho = kept === 'modem' ? 'modem' : 'Ortoo';
+      check(startedLine(r.text, who) && !startedLine(r.text, keptWho) && new RegExp(`${keptWho} pid ${s0.run[kept].pid}: already running`).test(r.text),
+        `only the ${gone} started; the ${kept} "already running"`);
+      check(s.run[kept] && s.run[kept].pid === s0.run[kept].pid && s.run[kept].started === s0.run[kept].started, `run.json keeps the ${kept}'s entry`);
+      check(s.run[gone] && s.run[gone].pid !== s0.run[gone].pid, `run.json has the new ${gone}`);
+    });
+  }
+
+  await scenario('port-busy', 'Ortoo\'s port is in use: Ortoo takes the next one, Start reports it (port.txt); txGain passed as --tx-gain', async () => {
+    const { dir, st } = scratchStation('port-busy', { txGain: 0.5 });
+    await holdPort(HTTP);
+    const r = await runStart(dir);
+    const s = await checkStarted(dir, st, r, { port: HTTP + 1 });
+    const cmd = s.modem.prog ? s.modem.prog.CommandLine : '';
+    check(/--tx-gain "?0\.5"?/.test(cmd), `--tx-gain 0.5 (${cmd})`);
+  });
+
+  await scenario('refuse-other', 'a modem not in run.json on the command port, then an Ortoo started another way on the data folder: refused, nothing started, the other left running', async () => {
+    const { dir } = scratchStation('refuse-other');
+    const other = await launchConsole([VARDEFM, 'modem', '--ptt', 'none', '--port', CMD, '--kiss-port', KISS], 'vardefm.exe', {});
+    check(await waitFor(async () => !(await portFree(CMD)), 15000), `a modem not started by Start listens on ${CMD} (pid ${other.pid})`);
+    const progs = ourPrograms(await procList());
+    let r = await runStart(dir);
+    check(r.code === 1, `exit code 1 (${r.code})`);
+    check(new RegExp(`${CMD}`).test(r.text) && new RegExp(`pid ${other.pid}`).test(r.text), 'the reason names the port and the other modem\'s pid');
+    check(!/started \(console/.test(r.text) && !fs.existsSync(path.join(dir, 'run.json')), 'nothing started, no run.json');
+    check(alive(other.pid) && JSON.stringify(ourPrograms(await procList())) === JSON.stringify(progs), 'the other modem still runs; no new process');
+    try { process.kill(other.pid); } catch { /* gone */ }
+    await waitFor(async () => portFree(CMD), 5000);
+    // An Ortoo run by hand on this data folder (its port.txt names it).
+    const hand = await launchConsole([process.execPath, SERVER_JS], 'node.exe', { ORTOO_SETTINGS: path.join(dir, 'settings.json') });
+    check(await waitFor(() => readText(path.join(dir, 'port.txt')) === `${HTTP} ${hand.pid}\r\n`, 15000), `an Ortoo run by hand on this data folder (pid ${hand.pid}, port.txt)`);
+    r = await runStart(dir);
+    check(r.code === 1 && new RegExp(`pid ${hand.pid}`).test(r.text), `exit code 1, the reason names Ortoo's pid (${r.code})`);
+    check(!/started \(console/.test(r.text) && !fs.existsSync(path.join(dir, 'run.json')), 'nothing started, no run.json');
+    check(alive(hand.pid), 'that Ortoo still runs');
+  });
+
+  await scenario('device-missing', 'station.json names an audio device that is not listed: refused, nothing started', async () => {
+    const { dir } = scratchStation('device-missing', { audioOut: 'Speakers (No Such Device 99)' });
+    const r = await runStart(dir);
+    check(r.code === 1, `exit code 1 (${r.code})`);
+    check(/Speakers \(No Such Device 99\)/.test(r.text) && /not plugged in/i.test(r.text), 'the message names the device: not plugged in');
+    check(!/started \(console/.test(r.text) && !fs.existsSync(path.join(dir, 'run.json')), 'nothing started, no run.json');
+  });
+
+  await scenario('device-renumbered', 'only Windows\' "N- " prefix changed: -Answer no refuses and keeps station.json; -Answer yes saves the new name (all else kept) and starts', async () => {
+    const d = thisPcDevices();
+    const role = d.out.some((n) => /\(\d+- /.test(n)) ? 'audioOut' : d.in.some((n) => /\(\d+- /.test(n)) ? 'audioIn' : null;
+    if (!role) throw new Skip('no listed audio device with a Windows "N- " prefix');
+    const list = role === 'audioOut' ? d.out : d.in;
+    const now = list.find((n) => /\(\d+- /.test(n));
+    const was = now.replace(/\((\d+)- /, (m, n) => `(${Number(n) + 3}- `);
+    const { dir, st } = scratchStation('device-renumbered');
+    st[role] = was;
+    const J = JSON.stringify;
+    const text = `{\r\n    "version": 1,\r\n    "audioIn": ${J(st.audioIn)},\r\n    "audioOut": ${J(st.audioOut)},\r\n    "ptt": ${J(st.ptt)},\r\n`
+      + `    "txDelay": 0.25,\r\n    "mode": "narrow",\r\n    "cmdPort": ${CMD},\r\n    "kissPort": ${KISS},\r\n    "note": "hand edit, kept: café",\r\n    "extraArgs": [ ]\r\n}\r\n`;
+    fs.writeFileSync(path.join(dir, 'station.json'), text);
+    let r = await runStart(dir, { answer: 'no' });
+    check(r.code === 1, `-Answer no: exit code 1 (${r.code})`);
+    check(r.text.includes(was) && r.text.includes(now) && /Audio Level Check/.test(r.text), 'the question names the old and the new name and the Audio Level Check');
+    check(readText(path.join(dir, 'station.json')) === text, 'station.json untouched');
+    check(!/started \(console/.test(r.text) && !fs.existsSync(path.join(dir, 'run.json')), 'nothing started');
+    r = await runStart(dir, { answer: 'yes' });
+    check(r.code === 0, `-Answer yes: exit code 0 (${r.code})`);
+    check(readText(path.join(dir, 'station.json')) === text.replace(J(was), J(now)), 'station.json: only the name changed, every other byte kept');
+    const s = await started(dir);
+    const cmd = s.modem.prog ? s.modem.prog.CommandLine : '';
+    check(cmd.includes(`"${now}"`), `the modem started with the new name (${cmd})`);
+  });
+
+  await scenario('quickedit-off', 'both consoles run with QuickEdit off (a plain conhost console has it on)', async () => {
+    const { dir } = scratchStation('quickedit-off');
+    const plain = await launchConsole([process.execPath, standInJs(dir, path.join(dir, 'mark.txt'))], 'node.exe', {});
+    const pc = await consoleInfo(plain.pid);
+    out(`   (a plain conhost console here: mode 0x${(pc.mode || 0).toString(16)}, QuickEdit ${pc.mode & QUICK_EDIT ? 'on' : 'off'}${pc.mode & QUICK_EDIT ? '' : ': this PC has QuickEdit off by default, so this proves less'})`);
+    const r = await runStart(dir);
+    check(r.code === 0, `Start: exit code 0 (${r.code})`);
+    await sleep(1000);
+    const s = await started(dir);
+    for (const role of ['modem', 'ortoo']) {
+      const ci = s.run[role] ? await consoleInfo(s.run[role].pid) : { mode: null };
+      check(ci.mode !== null && !(ci.mode & QUICK_EDIT) && (ci.mode & EXTENDED_FLAGS), `${role}'s console: QuickEdit off, extended flags on (mode ${ci.mode === null ? ci.raw : `0x${ci.mode.toString(16)}`})`);
+    }
+  });
+
+  await scenario('modem-log', 'the modem\'s output in logs\\modem-<time>.txt and in its window; 30-day rotation; a frozen window never stops the modem or the file', async () => {
+    const { dir, rig } = scratchStation('modem-log', { extraArgs: ['--levels'] });
+    const logs = path.join(dir, 'logs');
+    fs.mkdirSync(logs, { recursive: true });
+    const old = (name, days) => { const f = path.join(logs, name); fs.writeFileSync(f, 'old\r\n'); const t = new Date(Date.now() - days * 864e5); fs.utimesSync(f, t, t); return f; };
+    const old40 = old('modem-20201001-000000.txt', 40);
+    const new10 = old('modem-20261101-000000.txt', 10);
+    const other = old('notes.txt', 40);
+    const r = await runStart(dir);
+    check(r.code === 0, `Start: exit code 0 (${r.code})`);
+    check(!fs.existsSync(old40) && fs.existsSync(new10) && fs.existsSync(other), 'rotation: a modem log 40 days old deleted; 10 days old and another file kept');
+    const mine = () => (fs.existsSync(logs) ? fs.readdirSync(logs) : []).filter((n) => /^modem-\d{8}-\d{6}\.txt$/.test(n) && n !== path.basename(new10));
+    const names = mine();
+    const stamp = (n) => { const m = /^modem-(\d{4})(\d\d)(\d\d)-(\d\d)(\d\d)(\d\d)/.exec(n); return new Date(+m[1], m[2] - 1, +m[3], +m[4], +m[5], +m[6]).getTime(); };
+    check(names.length === 1 && Math.abs(stamp(names[0]) - r.at) < 60000, `one new log, named with the start time (${names.join(', ') || 'none'})`);
+    const logFile = names.length ? path.join(logs, names[0]) : null;
+    const logText = () => (logFile && readText(logFile)) || '';
+    const levelLines = () => logText().split(/\r?\n/).filter((l) => /dBFS/.test(l));
+    check(await waitFor(() => /VardeFM narrow mode/.test(logText()) && levelLines().length > 0, 10000), 'the file has the modem\'s lines ("VardeFM narrow mode", a --levels line)');
+    const s = await started(dir);
+    const win = s.run.modem ? await consoleInfo(s.run.modem.pid) : { text: '' };
+    check(/VardeFM narrow mode/.test(win.text) && /dBFS/.test(win.text), 'the window shows them too');
+    // Freeze the window (its conhost.exe): the modem must keep working, the file keep growing.
+    if (!s.modem.con) { check(false, 'no modem console found'); return; }
+    const FREEZE = 7500;
+    const f = freeze(s.modem.con.ProcessId, FREEZE);
+    const from = await f.frozen;
+    check(from, `the modem's console host (conhost pid ${s.modem.con.ProcessId}) frozen`);
+    const linesAtFreeze = levelLines().length;
+    await sleep(3500);   // a --levels line was due meanwhile (every 2 s): a modem writing to its console would be stuck now
+    const sentAt = Date.now();
+    check(await sendKiss(KISS, kissUi('scripts-test modem-log')), 'a KISS frame sent to the modem while its window is frozen');
+    const keyed = await waitFor(() => rig.cmds().some((c) => c.line === 'T 1' && c.at >= sentAt), FREEZE - 3500 - 800);
+    const linesInFreeze = levelLines().length - linesAtFreeze;
+    const fr = await f.done;
+    check(keyed && rig.cmds().find((c) => c.line === 'T 1' && c.at >= sentAt).at < fr.to, `the modem keyed PTT (T 1) while its window was frozen${keyed ? '' : ': it did NOT'}`);
+    check(linesInFreeze >= 2, `the file kept growing while the window was frozen (${linesInFreeze} new --levels lines)`);
+    const lastInFile = levelLines().slice(-1)[0] || '';
+    const shown = await waitFor(async () => (await consoleInfo(s.run.modem.pid)).text.includes(lastInFile.replace(/^\S+ /, '').trim()), 5000);
+    check(shown, 'after the thaw the window shows the lines written meanwhile');
+    // Stop: the last lines reach the file.
+    const st = await runStop(dir);
+    check(st.code === 0, `Stop: exit code 0 (${st.code})`);
+    check(await waitFor(() => /Stopped; PTT released\./.test(logText()), 3000), 'the file has the modem\'s last line, "Stopped; PTT released."');
+  });
+
+  await scenario('start-stop', 'Start, then Stop: both by Ctrl+C, PTT released by the modem, nothing left', async () => {
+    const { dir, st, rig } = scratchStation('start-stop');
+    const s0 = await checkStarted(dir, st, await runStart(dir));
+    const procs = ['modem', 'ortoo'].flatMap((k) => [s0[k].prog, s0[k].wrap, s0[k].con]).filter(Boolean).map((p) => p.ProcessId);
+    const r = await runStop(dir);
+    check(r.code === 0, `Stop: exit code 0 (${r.code})`);
+    check(/ortoo pid \d+ \(run\.json\): Ctrl\+C sent; exited/i.test(r.text) && /modem pid \d+ \(run\.json\): Ctrl\+C sent; exited \(code 0\)/i.test(r.text), 'both got the Ctrl+C and exited (the modem with code 0)');
+    const last = rig.cmds().slice(-1)[0];
+    check(last && last.line === 'T 0' && last.at >= r.at, `rigctld's last line a "T 0" after Stop began (${last ? last.line : 'none'})`);
+    check(!fs.existsSync(path.join(dir, 'run.json')) && !fs.existsSync(path.join(dir, 'port.txt')), 'run.json and port.txt gone');
+    check(procs.length === 6 && await waitFor(() => procs.every((p) => !alive(p)), 5000), 'both consoles gone (conhost, run-*.ps1, program)');
+  });
 }
 
 // Interrupted (Ctrl+C on the test): end what it started (consoles, the modem) before going.
@@ -444,7 +901,7 @@ async function main() {
   fs.mkdirSync(workdir, { recursive: true });
   let fatal = null;
   try {
-    for (const p of [HTTP, CMD, CMD + 1, KISS, RIG]) {
+    for (const p of [HTTP, HTTP + 1, CMD, CMD + 1, KISS, RIG]) {
       if (!(await portFree(p))) throw new Error(`port ${p} is in use: stop what uses it, then run this again`);
     }
     if (!fs.existsSync(VARDEFM)) throw new Error(`vardefm.exe not found at ${VARDEFM} (set ORTOO_VARDEFM)`);
@@ -452,11 +909,14 @@ async function main() {
   } catch (err) { fatal = err; }
   while (cleanups.length) { try { await cleanups.pop()(); } catch { /* best effort */ } }
   console.log('');
-  for (const r of results) console.log(`${r.ok ? 'PASS' : 'FAIL'}  ${r.name.padEnd(14)} ${r.title}`);
+  for (const r of results) console.log(`${r.skipped ? 'SKIP' : r.ok ? 'PASS' : 'FAIL'}  ${r.name.padEnd(18)} ${r.title}${r.skipped ? ` (${r.skipped})` : ''}`);
   if (fatal) console.log(`ERROR ${fatal.message}`);
   const passed = results.filter((r) => r.ok).length;
-  console.log(`\n${passed} passed, ${results.length - passed} failed (of ${results.length})${!fatal && results.length && passed === results.length ? ' - ALL PASS' : ''}`);
+  const skipped = results.filter((r) => r.skipped).length;
+  const failed = results.length - passed - skipped;
+  const allOk = !fatal && passed > 0 && failed === 0;
+  console.log(`\n${passed} passed, ${failed} failed, ${skipped} skipped (of ${results.length})${allOk ? (skipped ? ' - ALL RUN PASS' : ' - ALL PASS') : ''}`);
   console.log(`logs: ${workdir}`);
-  process.exit(!fatal && results.length && passed === results.length ? 0 : 1);
+  process.exit(allOk ? 0 : 1);
 }
 main();
