@@ -10,7 +10,7 @@
 # open until Enter is pressed, so the reason can be read.
 #
 # The modem's output is shown in the window AND written to <data>\logs\modem-<yyyyMMdd-HHmmss>.txt
-# (each line with the time of day; modem-*.txt older than 30 days are deleted at each start).
+# (each line with the time of day in UTC, HH:mm:ss.fffZ as in ortoo-debug.log; modem-*.txt older than 30 days are deleted at each start).
 # Neither may ever make the modem wait: vardefm prints from its main loop, the one that also runs
 # the audio and PTT, so a stalled write would stall the modem. Its stdout / stderr therefore go to
 # a pipe read here by two reader threads that do nothing but hand each line to two bounded
@@ -89,7 +89,7 @@ public static class OrtooModemRun {
         if (w == null) { Interlocked.Increment(ref file.Dropped); continue; }
         try {
           string d = file.DroppedNote("the log file");
-          string t = DateTime.Now.ToString("HH:mm:ss.fff", CultureInfo.InvariantCulture);
+          string t = DateTime.UtcNow.ToString("HH:mm:ss.fff", CultureInfo.InvariantCulture) + "Z";   // UTC, as ortoo-debug.log
           if (d != null) w.WriteLine(t + " " + d);
           w.WriteLine(t + " " + l);
         } catch {
@@ -176,7 +176,7 @@ try {
     Write-Host "Log: $log"
     if (-not ('OrtooModemRun' -as [type])) { Add-Type -TypeDefinition $OrtooModemRunSource }
     [Console]::OutputEncoding = New-Object Text.UTF8Encoding $false   # the modem's UTF-8 lines, shown as they are
-    $code = [OrtooModemRun]::Run($paths.Vardefm, $line, $log, "--- Ortoo modem log, $((Get-Date).ToString('yyyy-MM-dd HH:mm:ss', [Globalization.CultureInfo]::InvariantCulture)): $($paths.Vardefm) $line")
+    $code = [OrtooModemRun]::Run($paths.Vardefm, $line, $log, "--- Ortoo modem log, $((Get-Date).ToString('yyyy-MM-dd HH:mm:ss zzz', [Globalization.CultureInfo]::InvariantCulture)) (times below in UTC): $($paths.Vardefm) $line")
     if ($code -ne 0) { $why = "The modem ended with exit code $code (the reason is above)." }
 } catch {
     $code = 1
