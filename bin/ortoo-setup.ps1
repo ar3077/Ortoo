@@ -1,0 +1,332 @@
+# ortoo-setup.ps1 - "Ortoo Station Setup": the station's call sign, sound devices, PTT and TX delay,
+# in a dialog. The shortcut (and the installer, at the end of a first install):
+#
+#   powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "<bin>\ortoo-setup.ps1"
+#
+# It does not open while this station's Ortoo, any modem (vardefm.exe: the sound card and COM port
+# are in use) or the USB-stick bundle runs (DECISIONS 2b #7): it offers Stop Ortoo (ortoo-stop.ps1
+# -Quiet) for what Stop stops; if Stop exits 2, or something still runs, it stays closed.
+# It opens with station.json's values, else those of the stick bundle's
+# C:\OrtooBundle\start-modem.ps1, else blanks; a device name that is only a part of a listed name is
+# replaced by the ONE full name it matches (several or none: left empty, the reason shown).
+# Save writes station.json (audioIn, audioOut, ptt, txDelay; mode, cmdPort and kissPort too when
+# they came from the bundle; every other key kept) and the call sign into settings.json, both
+# through node (bin\ortoo-json.js). If settings.json's modem ports differ from station.json's, it
+# says so and offers to set them to match.
+# Test PTT runs "vardefm ptt-test" (2 s), Test tone "vardefm tone" (10 s), each after a "this
+# transmits" question; Stop sends the test a Ctrl+C (it releases PTT itself). While a test runs,
+# Save and Cancel wait.
+#
+#   -Check   no dialog: exit 2 with the reason if something running keeps Setup closed, else 0.
+# Exit code: 0 saved (or -Check: nothing running), 1 cancelled, 2 refused or failed.
+
+param([switch]$Check)
+
+$ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'ortoo-common.ps1')
+
+function Say([string]$Line) { [Console]::Out.WriteLine($Line) }
+$Title = 'Ortoo Station Setup'
+
+function Show-Box([string]$Text, [string]$Buttons = 'OK', [string]$Icon = 'Warning') {
+    Say $Text
+    [string][Windows.Forms.MessageBox]::Show($Text, $Title, $Buttons, $Icon)
+}
+
+try {
+    $paths = Get-OrtooPaths
+    $running = @(Get-OrtooRunning $paths)
+    $lines = { param($list) ($list | ForEach-Object { "  - $($_.What): $($_.Label)" }) -join "`r`n" }
+    if ($Check) {
+        if ($running.Count) {
+            Say "Station Setup stays closed while these run (the sound card and PTT port are in use; Ortoo would overwrite settings.json):"
+            Say (& $lines $running)
+            exit 2
+        }
+        Say 'Nothing is running: Station Setup can open.'
+        exit 0
+    }
+
+    Add-Type -AssemblyName System.Windows.Forms
+    Add-Type -AssemblyName System.Drawing
+    [Windows.Forms.Application]::EnableVisualStyles()
+
+    if ($running.Count) {
+        $why = "Ortoo Station Setup can't open while these run:`r`n$(& $lines $running)`r`n`r`nThe sound card and PTT port are in use, and Ortoo would overwrite settings.json with its own copy."
+        if (@($running | Where-Object { $_.Stop }).Count) {
+            if ((Show-Box "$why`r`n`r`nStop Ortoo now?" 'YesNo' 'Question') -ne 'Yes') { exit 2 }
+            $stopOut = & (Get-OrtooPowerShell) -NoProfile -NonInteractive -ExecutionPolicy Bypass -File (Join-Path $OrtooBin 'ortoo-stop.ps1') -Quiet 2>&1
+            $stopCode = $LASTEXITCODE
+            $report = ($stopOut | ForEach-Object { [string]$_ }) -join "`r`n"
+            if ($stopCode -eq 2) { $null = Show-Box "Stop Ortoo could not stop everything:`r`n$report`r`n`r`nStation Setup stays closed."; exit 2 }
+            $running = @(Get-OrtooRunning $paths)
+            if ($running.Count) {
+                $null = Show-Box "Stop Ortoo:`r`n$report`r`n`r`nStill running:`r`n$(& $lines $running)`r`n`r`nStop it with Ctrl+C in its window, then open Station Setup again."
+                exit 2
+            }
+            if ($stopCode -eq 1) { $null = Show-Box "Stop Ortoo:`r`n$report" }
+        } else {
+            $null = Show-Box "$why`r`n`r`nStop it with Ctrl+C in its window, then open Station Setup again."
+            exit 2
+        }
+    }
+
+    $dev = if ($paths.Vardefm) { Get-OrtooDevices $paths.Vardefm } else { [pscustomobject]@{ In = @(); Out = @(); Cm108 = @(); Cm108Info = @(); Serial = @(); Error = "vardefm.exe was not found ($($paths.Layout) layout)." } }
+    $init = Get-OrtooSetupValues $paths $dev
+    $stationFile = Join-Path $paths.DataDir 'station.json'
+
+    # ---------------------------------------------------------------- the dialog --
+    $form = New-Object Windows.Forms.Form
+    $form.Text = $Title
+    $form.AutoScaleDimensions = New-Object Drawing.SizeF 96, 96
+    $form.AutoScaleMode = 'Dpi'
+    $form.Font = New-Object Drawing.Font 'Segoe UI', 9
+    $form.FormBorderStyle = 'FixedDialog'
+    $form.MaximizeBox = $false
+    $form.MinimizeBox = $false
+    $form.StartPosition = 'CenterScreen'
+    $form.ClientSize = New-Object Drawing.Size 600, 470
+    $form.ShowInTaskbar = $true
+
+    $y = 14
+    function Add-Row([string]$Label, $Control, [int]$Width = 440) {
+        $l = New-Object Windows.Forms.Label
+        $l.Text = $Label
+        $l.Location = New-Object Drawing.Point 14, ($script:y + 3)
+        $l.AutoSize = $true
+        $form.Controls.Add($l)
+        $Control.Location = New-Object Drawing.Point 140, $script:y
+        $Control.Width = $Width
+        $form.Controls.Add($Control)
+        $script:y += 32
+    }
+
+    $call = New-Object Windows.Forms.TextBox
+    $call.CharacterCasing = 'Upper'
+    $call.MaxLength = 10
+    $call.Text = $init.Callsign
+    Add-Row 'Call sign' $call 120
+
+    $inBox = New-Object Windows.Forms.ComboBox
+    $inBox.DropDownStyle = 'DropDown'
+    Add-Row 'Audio input' $inBox
+    $outBox = New-Object Windows.Forms.ComboBox
+    $outBox.DropDownStyle = 'DropDown'
+    Add-Row 'Audio output' $outBox
+    $pttBox = New-Object Windows.Forms.ComboBox
+    $pttBox.DropDownStyle = 'DropDown'
+    Add-Row 'PTT' $pttBox
+
+    $delay = New-Object Windows.Forms.NumericUpDown
+    $delay.DecimalPlaces = 2
+    $delay.Increment = [decimal]0.05
+    $delay.Minimum = [decimal]0.05
+    $delay.Maximum = [decimal]2
+    $delay.Value = [decimal]([math]::Min(2.0, [math]::Max(0.05, [double]$init.Values.txDelay)))
+    Add-Row 'TX delay (seconds)' $delay 80
+
+    function Set-Items($Box, [string[]]$Items) {
+        $keep = $Box.Text
+        $Box.Items.Clear()
+        foreach ($i in $Items) { [void]$Box.Items.Add($i) }
+        $Box.Text = $keep
+    }
+    function Fill-Devices {
+        Set-Items $inBox @($dev.In)
+        Set-Items $outBox @($dev.Out)
+        Set-Items $pttBox @(Get-OrtooPttChoices $dev | ForEach-Object { $_.Text })
+    }
+    $inBox.Text = [string]$init.Values.audioIn
+    $outBox.Text = [string]$init.Values.audioOut
+    $pttText = [string]$init.Values.ptt
+    $match = @(Get-OrtooPttChoices $dev | Where-Object { $_.Value -ieq $pttText })
+    $pttBox.Text = if ($match.Count) { $match[0].Text } else { $pttText }
+    Fill-Devices
+
+    $bx = 140
+    function New-Button([string]$Text, [int]$Width = 100) {
+        $b = New-Object Windows.Forms.Button
+        $b.Text = $Text
+        $b.Width = $Width
+        $b.Height = 28
+        $b.Location = New-Object Drawing.Point $script:bx, $script:y
+        $script:bx += $Width + 8
+        $form.Controls.Add($b)
+        $b
+    }
+    $testPtt = New-Button 'Test PTT'
+    $testTone = New-Button 'Test tone'
+    $stopTest = New-Button 'Stop' 70
+    $stopTest.Enabled = $false
+    $refresh = New-Button 'Refresh devices' 120
+    $y += 40
+
+    $info = New-Object Windows.Forms.TextBox
+    $info.Multiline = $true
+    $info.ReadOnly = $true
+    $info.ScrollBars = 'Vertical'
+    $info.Location = New-Object Drawing.Point 14, $y
+    $info.Size = New-Object Drawing.Size 572, 180
+    $form.Controls.Add($info)
+    function Add-Info([string]$Text) {
+        if ($info.Text) { $info.AppendText("`r`n") }
+        $info.AppendText(($Text -replace "`r?`n", "`r`n"))
+    }
+
+    $save = New-Object Windows.Forms.Button
+    $save.Text = 'Save'
+    $save.Size = New-Object Drawing.Size 90, 30
+    $save.Location = New-Object Drawing.Point 400, 428
+    $form.Controls.Add($save)
+    $cancel = New-Object Windows.Forms.Button
+    $cancel.Text = 'Cancel'
+    $cancel.Size = New-Object Drawing.Size 90, 30
+    $cancel.Location = New-Object Drawing.Point 496, 428
+    $form.Controls.Add($cancel)
+    $form.AcceptButton = $save
+    $form.CancelButton = $cancel
+
+    $src = switch ($init.Source) { 'station.json' { "Values from $stationFile." } 'bundle' { '' } default { 'No station.json yet: choose the devices and the PTT, then Save.' } }
+    if ($src) { Add-Info $src }
+    foreach ($n in @($init.Notes)) { Add-Info $n }
+    if ($dev.Error) { Add-Info "The device list could not be read: $($dev.Error) Type the names, or plug the interface in and press Refresh devices." }
+
+    # A test (ptt-test or tone) running: its handle; a timer notices its end.
+    $script:test = $null
+    $script:result = 1
+    $timer = New-Object Windows.Forms.Timer
+    $timer.Interval = 250
+    function Update-Buttons {
+        $busy = $null -ne $script:test
+        $ptt = ConvertFrom-OrtooPttText $pttBox.Text
+        $testPtt.Enabled = -not $busy -and [bool]$paths.Vardefm -and $ptt -notmatch '^(vox|none)$'
+        $testTone.Enabled = -not $busy -and [bool]$paths.Vardefm
+        $stopTest.Enabled = $busy
+        $refresh.Enabled = -not $busy
+        $save.Enabled = -not $busy
+        $cancel.Enabled = -not $busy
+    }
+    $timer.Add_Tick({
+        if ($script:test -and $script:test.Process.HasExited) {
+            $t = $script:test
+            $script:test = $null
+            $timer.Stop()
+            Add-Info (Get-OrtooToneOutput $t)
+            Add-Info $(if ($t.Process.ExitCode -eq 0) { '(test done)' } else { "(the test failed: exit code $($t.Process.ExitCode))" })
+            Update-Buttons
+        }
+    })
+    $pttBox.Add_TextChanged({
+        Update-Buttons
+        if ((ConvertFrom-OrtooPttText $pttBox.Text) -match '^(vox|none)$') { $testPtt.Text = 'Test PTT (vox: use Test tone)'; $testPtt.Width = 190 } else { $testPtt.Text = 'Test PTT'; $testPtt.Width = 100 }
+    })
+    $testPtt.Add_Click({
+        $ptt = ConvertFrom-OrtooPttText $pttBox.Text
+        $bad = Test-OrtooPtt $ptt
+        if ($bad) { $null = Show-Box $bad; return }
+        if ((Show-Box "Test PTT keys the transmitter ($ptt) for 2 seconds.`r`n`r`nIs the radio on a dummy load or a clear frequency?" 'OKCancel' 'Question') -ne 'OK') { return }
+        Add-Info "--- Test PTT: vardefm ptt-test --ptt $ptt --seconds 2"
+        try { $script:test = Start-OrtooHidden $paths.Vardefm @('ptt-test', '--ptt', $ptt, '--seconds', '2') } catch { Add-Info "Could not start: $($_.Exception.Message)"; return }
+        Update-Buttons
+        $timer.Start()
+    })
+    $testTone.Add_Click({
+        $out = $outBox.Text.Trim()
+        $ptt = ConvertFrom-OrtooPttText $pttBox.Text
+        if (-not $out) { $null = Show-Box 'Choose the audio output first.'; return }
+        $bad = Test-OrtooPtt $ptt
+        if ($bad) { $null = Show-Box $bad; return }
+        if ((Show-Box "Test tone transmits a 1000 Hz tone on '$out' for 10 seconds (PTT: $ptt). Stop ends it early.`r`n`r`nIs the radio on a dummy load or a clear frequency?" 'OKCancel' 'Question') -ne 'OK') { return }
+        Add-Info "--- Test tone: vardefm tone --audio-out `"$out`" --ptt $ptt --seconds 10"
+        try { $script:test = Start-OrtooTone $paths.Vardefm $out $ptt 10 } catch { Add-Info "Could not start: $($_.Exception.Message)"; return }
+        Update-Buttons
+        $timer.Start()
+    })
+    $stopTest.Add_Click({
+        if (-not $script:test) { return }
+        $form.Cursor = [Windows.Forms.Cursors]::WaitCursor
+        $w = Stop-OrtooTone $script:test
+        $form.Cursor = [Windows.Forms.Cursors]::Default
+        if ($w) { Add-Info $w; $null = Show-Box $w }
+    })
+    $refresh.Add_Click({
+        $form.Cursor = [Windows.Forms.Cursors]::WaitCursor
+        $script:dev = Get-OrtooDevices $paths.Vardefm
+        Fill-Devices
+        $form.Cursor = [Windows.Forms.Cursors]::Default
+        if ($script:dev.Error) { Add-Info "The device list could not be read: $($script:dev.Error)" }
+        else { Add-Info "Devices read again: $(@($script:dev.In).Count) input(s), $(@($script:dev.Out).Count) output(s), $(@($script:dev.Serial).Count) serial port(s), $(@($script:dev.Cm108).Count) CM108 device(s)." }
+    })
+    $form.Add_FormClosing({
+        param($s, $e)
+        if ($script:test) { $e.Cancel = $true; Add-Info 'A test is running: Stop it first.' }
+    })
+    $cancel.Add_Click({ $script:result = 1; $form.Close() })
+
+    $save.Add_Click({
+        $d = $script:dev
+        # The call sign.
+        $bad = Test-OrtooCallsign $call.Text
+        if ($bad) { $null = Show-Box $bad; $call.Focus(); return }
+        # The devices: the full listed name (DECISIONS 2b #4).
+        $values = [ordered]@{}
+        foreach ($k in @(@('audioIn', $inBox, 'Audio input', @($d.In)), @('audioOut', $outBox, 'Audio output', @($d.Out)))) {
+            $t = $k[1].Text.Trim()
+            if (-not $t) { $null = Show-Box "Choose the $($k[2].ToLowerInvariant())."; $k[1].Focus(); return }
+            $res = Resolve-OrtooDeviceName $t $k[3] $k[2].ToLowerInvariant()
+            if ($res.Name) {
+                if ($res.Name -cne $t) { $k[1].Text = $res.Name; Add-Info "$($k[2]): '$t' saved as the full name '$($res.Name)'." }
+                $values[$k[0]] = $res.Name
+            } else {
+                if ((Show-Box "$($k[2]): $($res.Why)`r`n`r`nStart Ortoo will refuse to start the modem until the name is listed. Save '$t' anyway?" 'YesNo' 'Warning') -ne 'Yes') { $k[1].Focus(); return }
+                $values[$k[0]] = $t
+            }
+        }
+        $ptt = ConvertFrom-OrtooPttText $pttBox.Text
+        $bad = Test-OrtooPtt $ptt
+        if ($bad) { $null = Show-Box $bad; $pttBox.Focus(); return }
+        $values.ptt = $ptt
+        $values.txDelay = [double]$delay.Value
+        if ($init.Source -eq 'bundle' -and -not (Test-Path -LiteralPath $stationFile)) {
+            foreach ($k in 'mode', 'cmdPort', 'kissPort') { $values[$k] = $init.Values[$k] }
+        }
+        # Nothing may have started meanwhile (Ortoo would overwrite settings.json).
+        $now = @(Get-OrtooRunning $paths)
+        if ($now.Count) { $null = Show-Box "Not saved: these run now:`r`n$(& $lines $now)`r`n`r`nStop Ortoo, then Save again."; return }
+        $before = Read-OrtooStation $paths
+        $e = Save-OrtooStation $paths $values
+        if ($e) { $null = Show-Box "station.json was not saved: $e"; return }
+        $e = Set-OrtooCallsign $paths $call.Text
+        if ($e) { $null = Show-Box "station.json was saved, but the call sign was not: $e"; return }
+        $after = Read-OrtooStation $paths
+        $done = New-Object Collections.Generic.List[string]
+        $done.Add("Saved: $stationFile and the call sign $($call.Text.Trim().ToUpperInvariant()) in $($paths.Settings).")
+        if ($after.Station) {
+            $diff = @(Compare-OrtooPorts $paths $after.Station)
+            if ($diff.Count) {
+                $list = ($diff | ForEach-Object { "  $($_.Key): $($_.Settings) in settings.json, the modem's is $($_.Station)" }) -join "`r`n"
+                if ((Show-Box "Ortoo would not find the modem: settings.json and station.json name different ports.`r`n$list`r`n`r`nSet settings.json to match the modem?" 'YesNo' 'Question') -eq 'Yes') {
+                    $e = Set-OrtooSettingsPorts $paths $after.Station
+                    if ($e) { $null = Show-Box "settings.json's ports were not changed: $e" } else { $done.Add("settings.json's modem ports set to match station.json.") }
+                } else { $done.Add('settings.json''s ports left as they are: Ortoo will not find the modem until they match.') }
+            }
+        }
+        $changed = -not $before.Station -or [string]$before.Station.audioIn -cne $values.audioIn -or [string]$before.Station.audioOut -cne $values.audioOut
+        if ($changed) { $done.Add('The sound devices are new or changed: do the Audio Level Check in Ortoo before going on air.') }
+        $done.Add('Start Ortoo to go on air.')
+        $null = Show-Box ($done -join "`r`n`r`n") 'OK' 'Information'
+        $script:result = 0
+        $form.Close()
+    })
+
+    Update-Buttons
+    $form.Add_Shown({ $form.Activate(); $call.Focus() })
+    [void]$form.ShowDialog()
+    $timer.Dispose()
+    exit $script:result
+} catch {
+    $m = "Ortoo Station Setup failed: $($_.Exception.Message)"
+    Say $m
+    if (-not $Check) { try { Add-Type -AssemblyName System.Windows.Forms; [void][Windows.Forms.MessageBox]::Show($m, $Title, 'OK', 'Error') } catch { } }
+    exit 2
+}
