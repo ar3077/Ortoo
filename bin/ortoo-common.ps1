@@ -161,3 +161,99 @@ function Send-OrtooCtrlC([int]$Id) {
     }
 }
 
+# station.json (in the data folder; written by Station Setup, read by Start and run-modem.ps1):
+#   {"version": 1, "audioIn": "...", "audioOut": "...", "ptt": "rts:COM5", "txDelay": 0.25,
+#    "mode": "narrow", "cmdPort": 8300, "kissPort": 8100, "txGain": 1.0, "extraArgs": []}
+# audioIn / audioOut / ptt are needed; the rest has defaults (txGain absent or null: no --tx-gain).
+# Returns File, Text (as read), Station (parsed) and Error (the reason it can't be used, or $null).
+function Read-OrtooStation($Paths) {
+    $f = Join-Path $Paths.DataDir 'station.json'
+    $r = [pscustomobject]@{ File = $f; Text = $null; Station = $null; Error = $null }
+    if (-not (Test-Path -LiteralPath $f -PathType Leaf)) {
+        $r.Error = "This station is not set up yet ($f is missing). Run Ortoo Station Setup first."
+        return $r
+    }
+    try {
+        $r.Text = [IO.File]::ReadAllText($f)
+        $r.Station = ($r.Text -replace '^\uFEFF', '') | ConvertFrom-Json
+    } catch {
+        $r.Error = "$f could not be read ($($_.Exception.Message)). Run Ortoo Station Setup to write it again."
+        return $r
+    }
+    $missing = @('audioIn', 'audioOut', 'ptt' | Where-Object { -not ([string]$r.Station.$_).Trim() })
+    if ($missing) { $r.Error = "$f has no $($missing -join ', '). Run Ortoo Station Setup first."; return $r }
+    foreach ($k in 'cmdPort', 'kissPort') {
+        $v = $r.Station.$k
+        if ($null -eq $v -or ($k -eq 'kissPort' -and [string]$v -eq 'off')) { continue }
+        $n = 0
+        if (-not [int]::TryParse([string]$v, [ref]$n) -or $n -lt 1 -or $n -gt 65534) { $r.Error = "$f has a bad $k ($v)."; return $r }
+    }
+    $r
+}
+
+# A station.json value, or its default.
+function Get-OrtooStationValue($Station, [string]$Name) {
+    $defaults = @{ mode = 'narrow'; txDelay = 0.25; cmdPort = 8300; kissPort = 8100 }
+    $v = $Station.$Name
+    if ($null -eq $v -or [string]$v -eq '') { $defaults[$Name] } else { $v }
+}
+
+# vardefm's arguments for this station: modem --mode --audio-in --audio-out --ptt --txdelay --port
+# --kiss-port [--tx-gain] [extraArgs...].
+function Get-OrtooModemArgs($Station) {
+    $inv = [Globalization.CultureInfo]::InvariantCulture
+    $a = @('modem',
+        '--mode', [string](Get-OrtooStationValue $Station 'mode'),
+        '--audio-in', [string]$Station.audioIn,
+        '--audio-out', [string]$Station.audioOut,
+        '--ptt', [string]$Station.ptt,
+        '--txdelay', ([double](Get-OrtooStationValue $Station 'txDelay')).ToString($inv),
+        '--port', [string](Get-OrtooStationValue $Station 'cmdPort'),
+        '--kiss-port', [string](Get-OrtooStationValue $Station 'kissPort'))
+    if ($null -ne $Station.txGain -and [string]$Station.txGain -ne '') { $a += '--tx-gain', ([double]$Station.txGain).ToString($inv) }
+    foreach ($x in @($Station.extraArgs)) { if ($null -ne $x -and [string]$x -ne '') { $a += [string]$x } }
+    , $a
+}
+
+# The call sign in settings.json ('' if none, or N0CALL).
+function Get-OrtooCallsign($Paths) {
+    try {
+        $s = ([IO.File]::ReadAllText($Paths.Settings) -replace '^\uFEFF', '') | ConvertFrom-Json
+        $c = ([string]$s.callsign).Trim().ToUpperInvariant()
+        if ($c -and $c -ne 'N0CALL') { return $c }
+    } catch { }
+    ''
+}
+
+# The console run-modem.ps1 / run-ortoo.ps1 run in (DECISIONS 2b #2): QuickEdit off, so a click in
+# the window can't start a selection that pauses the program's output (and with it the program);
+# and the window restored when it has something to show.
+$OrtooConsoleSource = @'
+using System; using System.Runtime.InteropServices;
+public static class OrtooConsole {
+  [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+  static extern IntPtr CreateFileW(string name, uint access, uint share, IntPtr sa, uint disposition, uint flags, IntPtr template);
+  [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr h);
+  [DllImport("kernel32.dll")] static extern bool GetConsoleMode(IntPtr h, out uint mode);
+  [DllImport("kernel32.dll")] static extern bool SetConsoleMode(IntPtr h, uint mode);
+  [DllImport("kernel32.dll")] static extern IntPtr GetConsoleWindow();
+  [DllImport("user32.dll")] static extern bool ShowWindow(IntPtr w, int cmd);
+  const uint ENABLE_QUICK_EDIT_MODE = 0x40, ENABLE_EXTENDED_FLAGS = 0x80;
+  // The console's input mode with QuickEdit off; -1 if it could not be set.
+  public static long QuickEditOff() {
+    IntPtr h = CreateFileW("CONIN$", 0xC0000000, 3, IntPtr.Zero, 3, 0, IntPtr.Zero);   // read/write, shared, existing
+    if (h == new IntPtr(-1)) return -1;
+    try {
+      uint mode;
+      if (!GetConsoleMode(h, out mode)) return -1;
+      uint want = (mode & ~ENABLE_QUICK_EDIT_MODE) | ENABLE_EXTENDED_FLAGS;
+      return SetConsoleMode(h, want) ? want : -1;
+    } finally { CloseHandle(h); }
+  }
+  public static void Restore() { IntPtr w = GetConsoleWindow(); if (w != IntPtr.Zero) ShowWindow(w, 9); }   // SW_RESTORE
+}
+'@
+function Initialize-OrtooConsole {
+    if (-not ('OrtooConsole' -as [type])) { Add-Type -TypeDefinition $OrtooConsoleSource }
+}
+
