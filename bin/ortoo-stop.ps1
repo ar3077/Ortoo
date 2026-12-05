@@ -46,14 +46,17 @@ function Stop-OrtooProcess([string]$Role, $Proc, [string]$Found) {
         return 2
     }
     $sent = if ($why) { "Ctrl+C could not be sent ($why)" } else { 'Ctrl+C sent' }
-    $t0 = Get-Date
+    # Send-OrtooCtrlC returns the moment the event is out: the time from here, in ms (most programs
+    # end within a few ms), and the moment itself in UTC, as ortoo-debug.log and the modem log write it.
+    $at = [DateTime]::UtcNow.ToString('HH:mm:ss.fff', [Globalization.CultureInfo]::InvariantCulture) + 'Z'
+    $watch = [Diagnostics.Stopwatch]::StartNew()
     if ($Proc.WaitForExit(5000)) {
-        Say ("{0} pid {1} ({2}): {3}; exited (code {4}) after {5:N1} s" -f $Role, $id, $Found, $sent, $Proc.ExitCode, ((Get-Date) - $t0).TotalSeconds)
+        Say ("{0} pid {1} ({2}): {3}; exited (code {4}) after {5} ms (Ctrl+C at {6})" -f $Role, $id, $Found, $sent, $Proc.ExitCode, [long]$watch.ElapsedMilliseconds, $at)
         return 0
     }
     try { Stop-Process -Id $id -Force } catch { }
     $gone = $Proc.WaitForExit(3000)
-    Say ("{0} pid {1} ({2}): {3}; still running after 5 s: {4}" -f $Role, $id, $Found, $sent, $(if ($gone) { 'killed' } else { 'could NOT be ended' }))
+    Say ("{0} pid {1} ({2}): {3}; still running after 5 s: {4} (Ctrl+C at {5})" -f $Role, $id, $Found, $sent, $(if ($gone) { 'killed' } else { 'could NOT be ended' }), $at)
     if ($Role -eq 'modem') {
         Say 'WARNING: the modem did not stop by itself and was ended by force. Check the radio is NOT transmitting. CM108 / AIOC interface: unplug its USB plug to release PTT.'
     }
