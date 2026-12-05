@@ -5852,7 +5852,34 @@ function listenFrom(port, triesLeft) {
   server.listen(port, '127.0.0.1');
 }
 
+// <data>\port.txt = "<port> <pid>": how the Start script (bin\ortoo-start.ps1)
+// finds the port this server got. Removed on shutdown if it is still ours; a
+// stale one (after a kill) is replaced at the next start.
+const PORT_FILE = path.join(path.dirname(SETTINGS_PATH), 'port.txt');
+const portFileText = (port) => `${port} ${process.pid}\r\n`;
+let portFileWritten = null;
+
+function writePortFile(port) {
+  const tmp = `${PORT_FILE}.tmp`;
+  try {
+    fs.writeFileSync(tmp, portFileText(port));
+    fs.renameSync(tmp, PORT_FILE);
+    portFileWritten = portFileText(port);
+  } catch (err) {
+    debug(`port file: could not write ${PORT_FILE}: ${err.message}`);
+    console.warn(`[http] could not write ${PORT_FILE}: ${err.message}`);
+  }
+}
+
+function removePortFile() {
+  if (!portFileWritten) return;
+  try {
+    if (fs.readFileSync(PORT_FILE, 'utf8') === portFileWritten) fs.unlinkSync(PORT_FILE);
+  } catch { /* gone already, or unreadable: leave it */ }
+}
+
 function onListening(port) {
+  writePortFile(port);
   console.log(`${APP_NAME} v${APP_VERSION} running at http://localhost:${port}`);
   debug(`---- ${APP_NAME} server start (pid ${process.pid}, node ${process.version}) ----`);
   debug(`http: listening on 127.0.0.1:${port}${port !== HTTP_PORT ? ` (port ${HTTP_PORT} was busy)` : ''}`);
@@ -5878,6 +5905,7 @@ listenFrom(HTTP_PORT, MAX_PORT_TRIES);
 
 function shutdown(why) {
   debug(`shutdown (${why})`);
+  removePortFile();
   if (reconnectTimer) clearTimeout(reconnectTimer);
   if (state.session !== 'idle') varaSend('DISCONNECT');
   for (const res of clients) res.end();
