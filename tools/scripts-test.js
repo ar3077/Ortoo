@@ -39,9 +39,8 @@
 // stop-installed, stop-bundle: see each scenario's title.)
 //
 // Start (ortoo-start.ps1 -NoBrowser -Answer yes|no: no dialogs, questions
-// answered by -Answer): the real modem on this PC's sound devices (VB-Cable if
-// there is one, else the first listed; the scenarios are SKIPPED if vardefm lists
-// none), PTT through the fake rigctld, scratch ports in station.json.
+// answered by -Answer): the real modem on VB-Cable (the scenarios are SKIPPED
+// without it), PTT through the fake rigctld, scratch ports in station.json.
 // start            both started, each in its own minimized conhost console (titled
 //                  "Ortoo - <call>" / "Ortoo modem - <call>"), run.json right,
 //                  port.txt, Ortoo linked to the modem, the modem's command line
@@ -65,8 +64,19 @@
 //                  until it ends) the modem still keys PTT for a KISS frame and the
 //                  file still grows; afterwards the window shows those lines;
 //                  after Stop the file ends with "Stopped; PTT released.".
-// start-stop       Start, then Stop: exit 0, both by Ctrl+C, "T 0" after Stop,
+// start-stop       Start (run with the "ignore Ctrl+C" flag set, which it must clear for
+//                  its consoles), then Stop: exit 0, both by Ctrl+C, "T 0" after Stop,
 //                  run.json / port.txt gone, both consoles gone.
+// start-twice      two Starts at once: one modem, one Ortoo, both Starts exit 0.
+// refuse-bundle    the USB-stick bundle's Ortoo running: refused, left alone.
+// start-timeout    -Timeout 0 (Start gives up on the console at once): no program left
+//                  running that run.json does not name.
+// bad-station      txDelay "abc": refused at once, naming it.
+// start-32bit      Start and Stop from the 32-bit Windows PowerShell.
+// modem-close      the modem's window closed (X): T 0, "Stopped; PTT released." logged.
+// renamed-logic    Find-OrtooRenamedDevice and Read-OrtooStation's checks, directly.
+// Audio: only VB-Cable (or ORTOO_TEST_AUDIO_IN / _OUT) is ever opened for the modem, and
+// device-renumbered never picks a possible radio interface (USB Audio, CODEC, AIOC, ...).
 
 'use strict';
 
@@ -316,14 +326,25 @@ function thisPcDevices() {
   devicesCache = d;
   return d;
 }
-const pickDevice = (list, re) => list.find((n) => re.test(n)) || list[0];
 
 // station.json for the scratch station (this PC's devices, the scratch ports, PTT via the fake rigctld).
-function stationFor(over = {}) {
+// The modem plays audio when it transmits (modem-log sends a KISS frame): only ever on a virtual
+// cable (VB-Cable), or on the devices ORTOO_TEST_AUDIO_IN / ORTOO_TEST_AUDIO_OUT name; never on a
+// real sound card, which on a station PC may be the radio interface (VOX would put it on the air).
+function testDevices() {
   const d = thisPcDevices();
-  if (!d.in.length || !d.out.length) throw new Skip('vardefm lists no audio input or output device on this PC');
+  const audioIn = process.env.ORTOO_TEST_AUDIO_IN || d.in.find((n) => /^CABLE Output \(VB-Audio/.test(n));
+  const audioOut = process.env.ORTOO_TEST_AUDIO_OUT || d.out.find((n) => /^CABLE Input \(VB-Audio/.test(n));
+  if (!audioIn || !audioOut) throw new Skip('no VB-Cable listed (set ORTOO_TEST_AUDIO_IN / ORTOO_TEST_AUDIO_OUT to virtual devices)');
+  return { audioIn, audioOut };
+}
+// Names that may be a radio interface: never opened by a test.
+const RADIO_LIKE = /USB Audio|USB PnP|CODEC|AIOC|Digirig|CM10[89]|SignaLink/i;
+
+function stationFor(over = {}) {
+  const { audioIn, audioOut } = testDevices();
   return {
-    version: 1, audioIn: pickDevice(d.in, /^CABLE Output \(/), audioOut: pickDevice(d.out, /^CABLE Input \(/),
+    version: 1, audioIn, audioOut,
     ptt: `rigctld:127.0.0.1:${RIG}`, txDelay: 0.25, mode: 'narrow', cmdPort: CMD, kissPort: KISS, extraArgs: [], ...over,
   };
 }
@@ -353,15 +374,28 @@ async function endStarted(dir) {
 }
 
 // Start -NoBrowser -Answer <answer>; the scratch station's settings, node and vardefm.
-function runStart(dir, { answer = 'no', timeout = 30 } = {}) {
+// ps32: the 32-bit Windows PowerShell (as a 32-bit installer starts it); ignoreCtrlC: Start
+// inherits the "ignore Ctrl+C" flag (a helper sets it, then runs Start), as from a script or an
+// installer that has it set, so Start must clear it for its consoles.
+function runStart(dir, { answer = 'no', timeout = 30, ps32 = false, ignoreCtrlC = false } = {}) {
   if (!startedConsoles.has(dir)) {
     startedConsoles.set(dir, new Set());
     cleanups.push(() => endStarted(dir));
   }
   return new Promise((resolve) => {
     const at = Date.now();
-    const p = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', START_PS1,
-      '-NoBrowser', '-Answer', answer, '-Timeout', String(timeout)], {
+    const exe = ps32 ? PS32 : 'powershell.exe';
+    let argv = ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', START_PS1,
+      '-NoBrowser', '-Answer', answer, '-Timeout', String(timeout)];
+    if (ignoreCtrlC) {
+      const q = (s) => `'${String(s).replace(/'/g, "''")}'`;
+      const script = `Add-Type -Name H -Namespace OrtooTestIgn -MemberDefinition '[DllImport("kernel32.dll")] public static extern bool SetConsoleCtrlHandler(System.IntPtr h, bool add);'
+$null = [OrtooTestIgn.H]::SetConsoleCtrlHandler([IntPtr]::Zero, $true)
+& ${q(exe)} ${argv.map(q).join(' ')}
+exit $LASTEXITCODE`;
+      argv = ['-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(script, 'utf16le').toString('base64')];
+    }
+    const p = spawn(ignoreCtrlC ? 'powershell.exe' : exe, argv, {
       env: { ...process.env, ORTOO_SETTINGS: path.join(dir, 'settings.json'), ORTOO_VARDEFM: VARDEFM, ORTOO_NODE: process.execPath },
       stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true,
     });
@@ -370,7 +404,7 @@ function runStart(dir, { answer = 'no', timeout = 30 } = {}) {
     p.stderr.on('data', (d) => { text += d; });
     p.on('exit', (code) => {
       fs.appendFileSync(path.join(dir, 'start-output.txt'), `${text}\r\n(exit ${code})\r\n\r\n`);
-      for (const m of text.matchAll(/\(console (\d+)\)/g)) startedConsoles.get(dir).add(Number(m[1]));
+      for (const m of text.matchAll(/console (\d+)\)/g)) startedConsoles.get(dir).add(Number(m[1]));
       out(`   start: exit ${code} in ${((Date.now() - at) / 1000).toFixed(1)} s`);
       text.trim().split(/\r?\n/).filter(Boolean).forEach((l) => out(`     | ${l}`));
       resolve({ code, text, at, ms: Date.now() - at });
@@ -448,7 +482,7 @@ const EXTENDED_FLAGS = 0x80;
 
 // A selection in a console window, as an operator makes one (the window menu's Edit > Mark, or a
 // click with QuickEdit on): conhost then holds every write to the window until the selection ends.
-// what: 'mark' starts it (WM_SYSCOMMAND 0xFFF2), 'esc' ends it (Esc). Returns the window title
+// what: 'mark' starts it (WM_SYSCOMMAND 0xFFF2), 'esc' ends it (Esc); 'close' closes the window (its X). Returns the window title
 // ("Mark <title>" while selecting).
 const SELECTION = `
 Add-Type -TypeDefinition @'
@@ -465,6 +499,7 @@ public static class OrtooTestMark {
     IntPtr w = GetConsoleWindow();
     FreeConsole();
     if (what == "mark") PostMessageW(w, 0x112, new IntPtr(0xFFF2), IntPtr.Zero);   // WM_SYSCOMMAND, Mark
+    else if (what == "close") PostMessageW(w, 0x10, IntPtr.Zero, IntPtr.Zero);   // WM_CLOSE: the window's X
     else { PostMessageW(w, 0x100, new IntPtr(0x1B), new IntPtr(0x00010001)); PostMessageW(w, 0x101, new IntPtr(0x1B), new IntPtr(unchecked((int)0xC0010001))); }   // Esc
     System.Threading.Thread.Sleep(300);
     StringBuilder b = new StringBuilder(512); GetWindowTextW(w, b, 512); return b.ToString();
@@ -799,10 +834,12 @@ async function run() {
 
   await scenario('device-renumbered', 'only Windows\' "N- " prefix changed: -Answer no refuses and keeps station.json; -Answer yes saves the new name (all else kept) and starts', async () => {
     const d = thisPcDevices();
-    const role = d.out.some((n) => /\(\d+- /.test(n)) ? 'audioOut' : d.in.some((n) => /\(\d+- /.test(n)) ? 'audioIn' : null;
-    if (!role) throw new Skip('no listed audio device with a Windows "N- " prefix');
+    // A device with Windows' "N- " prefix that is not a possible radio interface (the modem opens it; nothing is sent).
+    const ok = (n) => /\(\d+- /.test(n) && !RADIO_LIKE.test(n);
+    const role = d.out.some(ok) ? 'audioOut' : d.in.some(ok) ? 'audioIn' : null;
+    if (!role) throw new Skip('no listed audio device with a Windows "N- " prefix (other than a possible radio interface)');
     const list = role === 'audioOut' ? d.out : d.in;
-    const now = list.find((n) => /\(\d+- /.test(n));
+    const now = list.find(ok);
     const was = now.replace(/\((\d+)- /, (m, n) => `(${Number(n) + 3}- `);
     const { dir, st } = scratchStation('device-renumbered');
     st[role] = was;
@@ -889,9 +926,9 @@ async function run() {
     check(await waitFor(() => /Stopped; PTT released\./.test(logText()), 3000), 'the file has the modem\'s last line, "Stopped; PTT released."');
   });
 
-  await scenario('start-stop', 'Start, then Stop: both by Ctrl+C, PTT released by the modem, nothing left', async () => {
+  await scenario('start-stop', 'Start (itself run with the "ignore Ctrl+C" flag set), then Stop: both by Ctrl+C, PTT released by the modem, nothing left', async () => {
     const { dir, st, rig } = scratchStation('start-stop');
-    const s0 = await checkStarted(dir, st, await runStart(dir));
+    const s0 = await checkStarted(dir, st, await runStart(dir, { ignoreCtrlC: true }));
     const procs = ['modem', 'ortoo'].flatMap((k) => [s0[k].prog, s0[k].wrap, s0[k].con]).filter(Boolean).map((p) => p.ProcessId);
     const r = await runStop(dir);
     check(r.code === 0, `Stop: exit code 0 (${r.code})`);
@@ -900,6 +937,120 @@ async function run() {
     check(last && last.line === 'T 0' && last.at >= r.at, `rigctld's last line a "T 0" after Stop began (${last ? last.line : 'none'})`);
     check(!fs.existsSync(path.join(dir, 'run.json')) && !fs.existsSync(path.join(dir, 'port.txt')), 'run.json and port.txt gone');
     check(procs.length === 6 && await waitFor(() => procs.every((p) => !alive(p)), 5000), 'both consoles gone (conhost, run-*.ps1, program)');
+  });
+
+  // Programs running in the consoles Start reported for this data folder.
+  const programsUnder = (dir, list) => {
+    const cons = [...(startedConsoles.get(dir) || [])];
+    return list.filter((p) => ['vardefm.exe', 'node.exe'].includes(p.Name) && (() => {
+      const w = list.find((x) => x.ProcessId === p.ParentProcessId);
+      return w && cons.includes(w.ParentProcessId);
+    })());
+  };
+
+  await scenario('start-twice', 'two Starts at once (a double click): one modem and one Ortoo; the other Start finds them running', async () => {
+    const { dir, st } = scratchStation('start-twice');
+    const [a, b] = await Promise.all([runStart(dir), runStart(dir)]);
+    const both = `${a.text}\n${b.text}`;
+    const n = (re) => (both.match(re) || []).length;
+    check(a.code === 0 && b.code === 0, `both Starts exit 0 (${a.code}, ${b.code})`);
+    check(n(/^modem pid \d+: started/gm) === 1 && n(/^Ortoo pid \d+: started/gm) === 1,
+      `one modem and one Ortoo started in all (modem ${n(/^modem pid \d+: started/gm)}, Ortoo ${n(/^Ortoo pid \d+: started/gm)})`);
+    await checkStarted(dir, st, startedLine(a.text, 'modem') ? a : b);
+    const list = await procList();
+    const progs = programsUnder(dir, list);
+    const run = readRun(dir) || {};
+    check(progs.length === 2 && progs.every((p) => Object.values(run).some((e) => e.pid === p.ProcessId)),
+      `exactly the two programs run.json names are running (${progs.map((p) => `${p.Name} ${p.ProcessId}`).join(', ')})`);
+  });
+
+  await scenario('refuse-bundle', 'the USB-stick bundle\'s Ortoo running (its own data folder, no port of this station): refused, nothing started, it left alone', async () => {
+    const { dir } = scratchStation('refuse-bundle');
+    const node = linkExe(process.execPath, path.join(workdir, 'OrtooBundle', 'node.exe'));
+    const mark = path.join(dir, 'got-ctrlc.txt');
+    const b = await launchConsole([node, standInJs(dir, mark)], 'node.exe', {});
+    const r = await runStart(dir);
+    check(r.code === 1 && /bundle/i.test(r.text) && new RegExp(`pid ${b.pid}`).test(r.text), `exit 1, the reason names the bundle's Ortoo (pid ${b.pid}) (${r.code})`);
+    check(!/started \(console/.test(r.text) && !fs.existsSync(path.join(dir, 'run.json')), 'nothing started, no run.json');
+    await sleep(300);
+    check(alive(b.pid) && !fs.existsSync(mark), 'the bundle\'s Ortoo still runs, no Ctrl+C reached it');
+  });
+
+  await scenario('start-timeout', 'a console that starts slower than -Timeout: Start ends it; nothing runs that run.json does not name', async () => {
+    const { dir } = scratchStation('start-timeout');
+    const r = await runStart(dir, { timeout: 0 });   // Start gives up on the console at once: the program comes later
+    check(r.code === 0 || r.code === 1, `Start: exit 0 or 1 (${r.code})`);
+    check((startedConsoles.get(dir) || new Set()).size > 0, `Start named the console(s) it opened (${[...(startedConsoles.get(dir) || [])].join(', ')})`);
+    await sleep(8000);   // a late program would be up by now
+    const progs = programsUnder(dir, await procList());
+    const named = Object.values(readRun(dir) || {}).map((e) => e.pid);
+    check(progs.every((p) => named.includes(p.ProcessId)),
+      `every program in Start's consoles is in run.json (running: ${progs.map((p) => `${p.Name} ${p.ProcessId}`).join(', ') || 'none'}; run.json: ${named.join(', ') || 'none'})`);
+  });
+
+  await scenario('bad-station', 'station.json with a txDelay that is not a number: refused at once, naming it; nothing started', async () => {
+    const { dir } = scratchStation('bad-station', { txDelay: 'abc' });
+    const r = await runStart(dir);
+    check(r.code === 1 && /txDelay/.test(r.text) && r.ms < 10000, `exit 1 within 10 s, the reason names txDelay (${r.code}, ${(r.ms / 1000).toFixed(1)} s)`);
+    check(!/started \(console/.test(r.text) && !fs.existsSync(path.join(dir, 'run.json')), 'nothing started, no run.json');
+  });
+
+  await scenario('start-32bit', 'Start from the 32-bit Windows PowerShell (as a 32-bit installer starts it), then Stop from it', async () => {
+    if (!fs.existsSync(PS32)) throw new Skip(`no 32-bit PowerShell at ${PS32}`);
+    const { dir, st, rig } = scratchStation('start-32bit');
+    await checkStarted(dir, st, await runStart(dir, { ps32: true }));
+    const s = await started(dir);
+    const ci = s.run.modem ? await consoleInfo(s.run.modem.pid) : { mode: null };
+    check(ci.mode !== null && !(ci.mode & QUICK_EDIT), `the modem's console: QuickEdit off (0x${(ci.mode || 0).toString(16)})`);
+    const r = await runStop(dir, { ps32: true });
+    check(r.code === 0 && /modem pid \d+ \(run\.json\): Ctrl\+C sent; exited \(code 0\)/.test(r.text), `Stop: exit 0, the modem by Ctrl+C (${r.code})`);
+    const last = rig.cmds().slice(-1)[0];
+    check(last && last.line === 'T 0' && last.at >= r.at, `rigctld's last line a "T 0" after Stop began (${last ? last.line : 'none'})`);
+  });
+
+  await scenario('modem-close', 'the modem\'s window closed with its X: the modem releases PTT itself (T 0) and its last lines reach the log', async () => {
+    const { dir, st, rig } = scratchStation('modem-close');
+    const s = await checkStarted(dir, st, await runStart(dir));
+    const at = Date.now();
+    await selection(s.run.modem.pid, 'close');
+    check(await waitFor(() => !alive(s.run.modem.pid), 8000), `the modem ended (pid ${s.run.modem.pid})`);
+    const last = rig.cmds().slice(-1)[0];
+    check(last && last.line === 'T 0' && last.at >= at, `rigctld's last line a "T 0" after the window was closed (${last ? `${last.line}, ${last.at - at} ms after` : 'none'})`);
+    const logs = path.join(dir, 'logs');
+    const f = (fs.existsSync(logs) ? fs.readdirSync(logs) : []).find((x) => /^modem-\d{8}-\d{6}\.txt$/.test(x));
+    const t = (f && readText(path.join(logs, f))) || '';
+    check(/Stopped; PTT released\./.test(t), `the log has the modem's last line, "Stopped; PTT released." (${f || 'no log'})`);
+  });
+
+  await scenario('renamed-logic', 'Find-OrtooRenamedDevice: exactly one listed name that differs only in "N- "; Read-OrtooStation: the numbers and the mode checked', async () => {
+    const dir = freshDataDir('renamed-logic');
+    const J = (o) => JSON.stringify(o).replace(/'/g, "''");
+    const base = { version: 1, audioIn: 'Mic', audioOut: 'Speakers', ptt: 'vox' };
+    const script = `
+. '${path.join(REPO, 'bin', 'ortoo-common.ps1').replace(/'/g, "''")}'
+$l = @('Speakers (2- USB Audio Device)', 'Mic (2- USB Audio Device)', 'Speakers (Realtek(R) Audio)')
+'a=' + (Find-OrtooRenamedDevice 'Speakers (3- USB Audio Device)' $l)
+'b=' + (Find-OrtooRenamedDevice 'Speakers (USB Audio Device)' $l)
+'c=' + (Find-OrtooRenamedDevice 'Speakers (3- USB Audio Device)' ($l + 'Speakers (4- USB Audio Device)'))
+'d=' + (Find-OrtooRenamedDevice 'Speakers (3- Other Device)' $l)
+'e=' + (Find-OrtooRenamedDevice 'Speakers (2- Realtek(R) Audio)' $l)
+$p = [pscustomobject]@{ DataDir = $env:OT_DIR }
+foreach ($x in @(@('ok', '${J(base)}'), @('ok2', '${J({ ...base, txGain: null, txDelay: 0.3, mode: 'wide', kissPort: 'off' })}'),
+    @('txDelay', '${J({ ...base, txDelay: 'abc' })}'), @('txGain', '${J({ ...base, txGain: 'loud' })}'), @('mode', '${J({ ...base, mode: 'fast' })}'))) {
+  [IO.File]::WriteAllText((Join-Path $env:OT_DIR 'station.json'), $x[1])
+  $x[0] + '=' + (Read-OrtooStation $p).Error
+}
+`;
+    const r = await ps(script, { OT_DIR: dir });
+    const got = Object.fromEntries(r.out.split(/\r?\n/).filter((l) => /^\w+=/.test(l)).map((l) => [l.slice(0, l.indexOf('=')), l.slice(l.indexOf('=') + 1)]));
+    out(`   ${JSON.stringify(got)}${r.err.trim() ? ` stderr: ${r.err.trim().slice(0, 200)}` : ''}`);
+    check(got.a === 'Speakers (2- USB Audio Device)', 'renumbered "3-" -> "2-": the one match');
+    check(got.b === 'Speakers (2- USB Audio Device)', 'the prefix added: the one match');
+    check(got.c === '', 'two listed matches ("2-" and "4-"): none (not guessed)');
+    check(got.d === '', 'another device: none');
+    check(got.e === 'Speakers (Realtek(R) Audio)', 'the prefix dropped: the one match');
+    check(got.ok === '' && got.ok2 === '', `a complete station.json, and one with txGain null / wide / kissPort off: no error ("${got.ok}", "${got.ok2}")`);
+    check(/txDelay/.test(got.txDelay || '') && /txGain/.test(got.txGain || '') && /mode/.test(got.mode || ''), `txDelay "abc", txGain "loud", mode "fast": each refused by name (${got.txDelay}; ${got.txGain}; ${got.mode})`);
   });
 }
 
