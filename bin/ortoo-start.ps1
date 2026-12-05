@@ -4,9 +4,9 @@
 #
 #   powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "<bin>\ortoo-start.ps1"
 #
-# Steps: station.json (Station Setup writes it) must be there and complete. What run.json names
-# and is still running is left as it is (a second Start only opens the browser; with one of the
-# two gone, only that one is started). Before the modem starts: its ports (station.json's cmdPort,
+# Steps: station.json (Station Setup writes it) must be there and complete (if not, it offers to
+# open Ortoo Station Setup). What run.json names and is still running is left as it is (a second
+# Start only opens the browser; with one of the two gone, only that one is started). Before the modem starts: its ports (station.json's cmdPort,
 # cmdPort + 1, kissPort) must be free - a modem Start did not start (the USB-stick bundle's, one
 # run by hand) holding them is a refusal - and "vardefm devices" must list the station's sound
 # devices and PTT port. A sound device whose name changed only in Windows' "N- " prefix (another
@@ -124,7 +124,15 @@ try {
     if (-not $Paths.Vardefm) { Tell "Not started: vardefm.exe was not found ($($Paths.Layout) layout, $($Paths.Root))."; exit 1 }
     $null = New-Item -ItemType Directory -Force -Path $Paths.DataDir
     $read = Read-OrtooStation $Paths
-    if ($read.Error) { Tell "Not started: $($read.Error)"; exit 1 }
+    if ($read.Error) {
+        # Not set up (or station.json unusable as Setup writes it): offer Ortoo Station Setup.
+        if ($read.Error -match 'Station Setup' -and (Ask "Not started: $($read.Error)`r`n`r`nOpen it now?")) {
+            $setup = Join-Path $OrtooBin 'ortoo-setup.ps1'
+            if ($Unattended) { Say "(-Answer: Ortoo Station Setup not opened: $setup)" }
+            else { Start-Process -FilePath (Get-OrtooPowerShell) -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', ('"' + $setup + '"')) -WindowStyle Hidden }
+        } elseif ($read.Error -notmatch 'Station Setup') { Tell "Not started: $($read.Error)" }
+        exit 1
+    }
 
     # One Start at a time per data folder (a second click while the first is busy): the second
     # waits, then finds what the first started in run.json.
