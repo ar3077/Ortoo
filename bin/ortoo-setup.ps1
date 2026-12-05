@@ -204,7 +204,7 @@ try {
     # A test (ptt-test or tone) running: its handle; a timer notices its end.
     $script:test = $null
     $script:result = 1
-    $script:wasVox = $false
+    $script:voxHintShown = $false   # the vox hint: once per dialog (Get-OrtooPttHint)
     $timer = New-Object Windows.Forms.Timer
     $timer.Interval = 250
     function Update-Buttons {
@@ -213,9 +213,8 @@ try {
         $testPtt.Enabled = -not $busy -and [bool]$paths.Vardefm -and $ptt -notmatch '^(vox|none)$'
         $testTone.Enabled = -not $busy -and [bool]$paths.Vardefm
         $stopTest.Enabled = $busy
-        $vox = $ptt -match '^(vox|none)$'
-        if ($vox -and -not $script:wasVox) { Add-Info 'PTT vox: VardeFM keys nothing, so Test PTT is off; use Test tone (the interface keys the radio on the audio).' }
-        $script:wasVox = $vox
+        $hint = Get-OrtooPttHint $ptt $script:voxHintShown
+        if ($hint) { Add-Info $hint; $script:voxHintShown = $true }
         $refresh.Enabled = -not $busy
         $save.Enabled = -not $busy
         $cancel.Enabled = -not $busy

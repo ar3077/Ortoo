@@ -531,6 +531,13 @@ function ConvertFrom-OrtooPttText([string]$Text) {
     if ($t -match '^(\S+)') { $Matches[1] } else { '' }
 }
 
+# Setup's hint for PTT vox / none (Test PTT is off then), or ''. At most once per dialog: Shown =
+# whether it has been given already (the dialog keeps that; switching back to vox adds nothing).
+function Get-OrtooPttHint([string]$Ptt, [bool]$Shown) {
+    if ($Shown -or $Ptt -notmatch '^(vox|none)$') { return '' }
+    'PTT vox: VardeFM keys nothing, so Test PTT is off; use Test tone (the interface keys the radio on the audio).'
+}
+
 # '' if vardefm takes this --ptt value, else the reason. Devices (ConvertFrom-OrtooDeviceList), if
 # given: the reason's examples are this PC's own (its COM ports, its CM108 device), else the forms.
 # Which values are taken does not depend on Devices (a port not plugged in now is still a value).
