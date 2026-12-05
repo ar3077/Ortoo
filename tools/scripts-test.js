@@ -60,9 +60,10 @@
 //                  on) while the programs run.
 // modem-log        the modem's output in <data>\logs\modem-<yyyyMMdd-HHmmss>.txt
 //                  AND in its window; modem-*.txt older than 30 days deleted, others
-//                  kept; the file write never makes the modem wait: with the modem's
-//                  console host frozen (NtSuspendProcess on its conhost.exe), the
-//                  modem still keys PTT for a KISS frame and the file still grows;
+//                  kept; neither output ever makes the modem wait: during a selection
+//                  in its window (Edit > Mark: conhost holds every write to the window
+//                  until it ends) the modem still keys PTT for a KISS frame and the
+//                  file still grows; afterwards the window shows those lines;
 //                  after Stop the file ends with "Stopped; PTT released.".
 // start-stop       Start, then Stop: exit 0, both by Ctrl+C, "T 0" after Stop,
 //                  run.json / port.txt gone, both consoles gone.
@@ -445,30 +446,36 @@ async function consoleInfo(pid) {
 const QUICK_EDIT = 0x40;
 const EXTENDED_FLAGS = 0x80;
 
-// Freezes a process (NtSuspendProcess) for ms; resolves { from, to } (epoch ms). Resumed by the
-// helper itself, even if this test dies meanwhile.
-function freeze(pid, ms) {
-  const script = `
-Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public static class OrtooTestFrz { [DllImport("ntdll.dll")] public static extern int NtSuspendProcess(IntPtr h); [DllImport("ntdll.dll")] public static extern int NtResumeProcess(IntPtr h); }'
-$h = (Get-Process -Id ${Number(pid)}).Handle
-$null = [OrtooTestFrz]::NtSuspendProcess($h)
-[Console]::Out.WriteLine('frozen ' + [DateTimeOffset]::Now.ToUnixTimeMilliseconds()); [Console]::Out.Flush()
-try { Start-Sleep -Milliseconds ${Number(ms)} } finally { $null = [OrtooTestFrz]::NtResumeProcess($h) }
-[Console]::Out.WriteLine('resumed ' + [DateTimeOffset]::Now.ToUnixTimeMilliseconds())
+// A selection in a console window, as an operator makes one (the window menu's Edit > Mark, or a
+// click with QuickEdit on): conhost then holds every write to the window until the selection ends.
+// what: 'mark' starts it (WM_SYSCOMMAND 0xFFF2), 'esc' ends it (Esc). Returns the window title
+// ("Mark <title>" while selecting).
+const SELECTION = `
+Add-Type -TypeDefinition @'
+using System; using System.Text; using System.Runtime.InteropServices;
+public static class OrtooTestMark {
+  [DllImport("kernel32.dll")] static extern bool FreeConsole();
+  [DllImport("kernel32.dll")] static extern bool AttachConsole(uint pid);
+  [DllImport("kernel32.dll")] static extern IntPtr GetConsoleWindow();
+  [DllImport("user32.dll")] static extern bool PostMessageW(IntPtr w, uint m, IntPtr wp, IntPtr lp);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowTextW(IntPtr w, StringBuilder b, int n);
+  public static string Do(uint pid, string what) {
+    FreeConsole();
+    if (!AttachConsole(pid)) return "(attach failed)";
+    IntPtr w = GetConsoleWindow();
+    FreeConsole();
+    if (what == "mark") PostMessageW(w, 0x112, new IntPtr(0xFFF2), IntPtr.Zero);   // WM_SYSCOMMAND, Mark
+    else { PostMessageW(w, 0x100, new IntPtr(0x1B), new IntPtr(0x00010001)); PostMessageW(w, 0x101, new IntPtr(0x1B), new IntPtr(unchecked((int)0xC0010001))); }   // Esc
+    System.Threading.Thread.Sleep(300);
+    StringBuilder b = new StringBuilder(512); GetWindowTextW(w, b, 512); return b.ToString();
+  }
+}
+'@
+[OrtooTestMark]::Do($env:OT_PID, $env:OT_WHAT)
 `;
-  const enc = Buffer.from(script, 'utf16le').toString('base64');
-  const p = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-EncodedCommand', enc], { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
-  let text = '';
-  let onFrozen;
-  const frozen = new Promise((r) => { onFrozen = r; });
-  p.stdout.on('data', (d) => { text += d; const m = /frozen (\d+)/.exec(text); if (m) onFrozen(Number(m[1])); });
-  const done = new Promise((resolve) => p.on('exit', () => {
-    const f = /frozen (\d+)/.exec(text);
-    const r = /resumed (\d+)/.exec(text);
-    onFrozen(null);
-    resolve({ from: f ? Number(f[1]) : null, to: r ? Number(r[1]) : null });
-  }));
-  return { frozen, done };
+async function selection(pid, what) {
+  const r = await ps(SELECTION, { OT_PID: String(pid), OT_WHAT: what });
+  return r.out.trim();
 }
 
 // AX.25 UI frame as a KISS data frame on the wire.
@@ -831,7 +838,7 @@ async function run() {
     }
   });
 
-  await scenario('modem-log', 'the modem\'s output in logs\\modem-<time>.txt and in its window; 30-day rotation; a frozen window never stops the modem or the file', async () => {
+  await scenario('modem-log', 'the modem\'s output in logs\\modem-<time>.txt and in its window; 30-day rotation; a selection in its window never stops the modem or the file', async () => {
     const { dir, rig } = scratchStation('modem-log', { extraArgs: ['--levels'] });
     const logs = path.join(dir, 'logs');
     fs.mkdirSync(logs, { recursive: true });
@@ -853,24 +860,29 @@ async function run() {
     const s = await started(dir);
     const win = s.run.modem ? await consoleInfo(s.run.modem.pid) : { text: '' };
     check(/VardeFM narrow mode/.test(win.text) && /dBFS/.test(win.text), 'the window shows them too');
-    // Freeze the window (its conhost.exe): the modem must keep working, the file keep growing.
-    if (!s.modem.con) { check(false, 'no modem console found'); return; }
-    const FREEZE = 7500;
-    const f = freeze(s.modem.con.ProcessId, FREEZE);
-    const from = await f.frozen;
-    check(from, `the modem's console host (conhost pid ${s.modem.con.ProcessId}) frozen`);
-    const linesAtFreeze = levelLines().length;
-    await sleep(3500);   // a --levels line was due meanwhile (every 2 s): a modem writing to its console would be stuck now
+    // A selection in the modem's window (Edit > Mark): conhost holds every write to the window
+    // until it ends. The modem must keep working (PTT keyed for a KISS frame) and the file keep growing.
+    if (!s.run.modem) { check(false, 'no modem in run.json'); return; }
+    const from = Date.now();
+    const title = await selection(s.run.modem.pid, 'mark');
+    check(/^(Mark|Select)\b/.test(title), `a selection started in the modem's window ("${title}")`);
+    const linesAtMark = levelLines().length;
+    await sleep(3500);   // a --levels line was due meanwhile (every 2 s): a modem writing to its window would be stuck now
     const sentAt = Date.now();
-    check(await sendKiss(KISS, kissUi('scripts-test modem-log')), 'a KISS frame sent to the modem while its window is frozen');
-    const keyed = await waitFor(() => rig.cmds().some((c) => c.line === 'T 1' && c.at >= sentAt), FREEZE - 3500 - 800);
-    const linesInFreeze = levelLines().length - linesAtFreeze;
-    const fr = await f.done;
-    check(keyed && rig.cmds().find((c) => c.line === 'T 1' && c.at >= sentAt).at < fr.to, `the modem keyed PTT (T 1) while its window was frozen${keyed ? '' : ': it did NOT'}`);
-    check(linesInFreeze >= 2, `the file kept growing while the window was frozen (${linesInFreeze} new --levels lines)`);
+    check(await sendKiss(KISS, kissUi('scripts-test modem-log')), 'a KISS frame sent to the modem during the selection');
+    const keyed = await waitFor(() => rig.cmds().some((c) => c.line === 'T 1' && c.at >= sentAt), 3500);
+    await sleep(Math.max(0, from + 7500 - Date.now()));
+    const linesInMark = levelLines().length - linesAtMark;
     const lastInFile = levelLines().slice(-1)[0] || '';
-    const shown = await waitFor(async () => (await consoleInfo(s.run.modem.pid)).text.includes(lastInFile.replace(/^\S+ /, '').trim()), 5000);
-    check(lastInFile && shown, `after the thaw the window shows the lines written meanwhile (${lastInFile ? lastInFile.trim() : 'no line in the file'})`);
+    const endAt = Date.now();
+    const after = await selection(s.run.modem.pid, 'esc');
+    out(`   (selection ${endAt - from} ms; KISS frame at +${sentAt - from} ms; rigctld: ${rig.cmds().filter((c) => c.at >= from).map((c) => `${c.line} at +${c.at - from} ms`).join(', ') || 'nothing'}; title after Esc "${after}")`);
+    check(keyed && rig.cmds().find((c) => c.line === 'T 1' && c.at >= sentAt).at < endAt, `the modem keyed PTT (T 1) during the selection${keyed ? '' : ': it did NOT'}`);
+    check(linesInMark >= 2, `the file kept growing during the selection (${linesInMark} new --levels lines)`);
+    // its start ("4.00s level ... dBFS peak"): unique, and short enough not to wrap in the window
+    const key = (/\d+\.\d\ds level .*?dBFS peak/.exec(lastInFile) || [''])[0];
+    const shown = key && await waitFor(async () => (await consoleInfo(s.run.modem.pid)).text.includes(key), 5000);
+    check(lastInFile && !/^(Mark|Select)\b/.test(after) && shown, `after the selection the window shows the lines written meanwhile (${lastInFile ? lastInFile.trim() : 'no line in the file'})`);
     // Stop: the last lines reach the file.
     const st = await runStop(dir);
     check(st.code === 0, `Stop: exit code 0 (${st.code})`);
