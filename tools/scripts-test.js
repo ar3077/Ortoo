@@ -87,7 +87,8 @@
 // setup-devices    "vardefm devices" outputs as recorded (this PC's triple "VX2257 ..." duplicate,
 //                  "none found", CM108 lines with paths, "cannot list HID devices"): the lists
 //                  (each name once, order kept) and the PTT choices (rts / dtr per serial port,
-//                  plain cm108 or cm108@<path> per device, vox); a choice's text back to its value.
+//                  plain cm108 or cm108@<path> per device, vox); a choice's text back to its value;
+//                  a PTT refusal's examples from the PC's own devices ("e.g. rts:COM1, ...").
 // setup-resolve    a partial device name to the ONE full listed name it matches (vardefm's rule:
 //                  exact, any case, else a unique part); several or none: empty, with the reason.
 // setup-import     the stick bundle's start-modem.ps1 settings ($AudioIn ... $KissPort), names
@@ -1234,7 +1235,24 @@ $o.onePtt = @(Get-OrtooPttChoices $o.one)
 $o.text = @(foreach ($t in @($o.pcPtt[0].Text, $o.twoPtt[0].Text, 'vox  (the interface keys on audio)', '  rigctld:127.0.0.1:4532 ', 'cm108:3@\\\\?\\hid#vid_0d8c&pid_0012#7&1')) { ConvertFrom-OrtooPttText $t })
 $o.pttOk = @(foreach ($p in 'rts:COM5', 'dtr:COM12', '-rts:COM5', 'vox', 'none', 'cm108', 'cm108:3', 'cm108@\\\\?\\hid#x', 'rigctld', 'rigctld:127.0.0.1:4532') { Test-OrtooPtt $p })
 $o.pttBad = @(foreach ($p in '', 'COM5', 'rts:', 'cm108:x', 'push to talk') { Test-OrtooPtt $p })
-`, { OT_PC: DEV_PC, OT_TWO: DEV_TWO_CM108, OT_ONE: DEV_ONE_CM108, OT_ERR: DEV_HID_ERROR });
+$o.whyPc = Test-OrtooPtt 'foo' $o.pc
+$o.whyOne = Test-OrtooPtt 'foo' $o.one
+$o.whyTwo = Test-OrtooPtt 'foo' $o.two
+$o.whyNone = Test-OrtooPtt 'foo'
+$o.pttOkDev = @(foreach ($p in 'rts:COM5', 'vox', 'rigctld:127.0.0.1:4532') { Test-OrtooPtt $p $o.pc })
+$bf = Join-Path $env:TEMP ('ot-bundle-' + $PID + '.ps1')
+[IO.File]::WriteAllText($bf, ($env:OT_BUNDLE -replace "'rts:COMx'", "'foo'"))
+$o.importNote = @((Import-OrtooBundleStation $bf $o.pc).Notes) -join ' | '
+Remove-Item -LiteralPath $bf
+`, { OT_PC: DEV_PC, OT_TWO: DEV_TWO_CM108, OT_ONE: DEV_ONE_CM108, OT_ERR: DEV_HID_ERROR, OT_BUNDLE: BUNDLE_TEMPLATE });
+    // 2b-hand F2: the examples in a PTT refusal come from this PC's devices (COM1 here, not COM5).
+    check(/e\.g\./.test(r.whyPc || '') && /rts:COM1/.test(r.whyPc || '') && /dtr:COM1/.test(r.whyPc || '') && !/COM5/.test(r.whyPc || '') && /vox/.test(r.whyPc || ''),
+      `a PTT refusal on this PC gives its own examples, "e.g." kept: rts:COM1, dtr:COM1, vox; no COM5 (${JSON.stringify(r.whyPc)})`);
+    check(/rts:<COM port>/.test(r.whyOne || '') && /\bcm108\b/.test(r.whyOne || '') && !/COM5/.test(r.whyOne || ''), `no serial port, one CM108: the form "rts:<COM port>" and "cm108"; no COM5 (${JSON.stringify(r.whyOne)})`);
+    check(/cm108@<path>/.test(r.whyTwo || '') && !/hid#/.test(r.whyTwo || '') && !/COM5/.test(r.whyTwo || ''), `two CM108: the form "cm108@<path>", not the long paths (${JSON.stringify(r.whyTwo)})`);
+    check(/e\.g\./.test(r.whyNone || '') && /rts:<COM port>/.test(r.whyNone || '') && !/COM5/.test(r.whyNone || ''), `without the devices: the forms only, "e.g." kept, no COM5 (${JSON.stringify(r.whyNone)})`);
+    check(arr(r.pttOkDev).every((x) => x === ''), `with the devices given, the same values are accepted (rts:COM5 too: unplugged now is not invalid) (${JSON.stringify(r.pttOkDev)})`);
+    check(/PTT from start-modem\.ps1: .*rts:COM1/.test(r.importNote || '') && !/COM5/.test(r.importNote || ''), `the import's PTT note gives this PC's examples (${JSON.stringify(r.importNote)})`);
     const pc = r.pc || {};
     check(JSON.stringify(arr(pc.In)) === JSON.stringify(['Microphone (C922 Pro Stream Webcam)', 'CABLE Output (VB-Audio Virtual Cable)']), `this PC: inputs as listed (${JSON.stringify(pc.In)})`);
     check(JSON.stringify(arr(pc.Out)) === JSON.stringify(['CABLE In 16ch (VB-Audio Virtual Cable)', 'VX2257 (4- NVIDIA High Definition Audio)', 'Realtek Digital Output (2- Realtek(R) Audio)',
