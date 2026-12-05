@@ -21,10 +21,17 @@
 //                bin\ = HEAD's bin\, ASCII; version.txt; THIRD-PARTY-NOTICES.txt filled in;
 //                build.log lists every input and payload file with its SHA256; the repo's git
 //                status unchanged; installer\payload and installer\output git-ignored.
-// build-refused  refused, with nothing in the output: a tag that does not exist, a tag whose
-//                package.json version differs (vara-fm-last), no .iss, no ISCC, a vardefm.exe of
-//                another version, one that names vcruntime140 (not a static CRT), a cached Node
-//                zip that is not the pinned one.
+//                build.log says whether the fork's worktree is at its tag and clean (else a warning).
+// build-refused  refused, with nothing in the output (Setup files of an earlier build there are removed
+//                first): a tag that does not exist, one named in another case (VARA-FM-LAST), a tag
+//                whose package.json version differs (vara-fm-last), no .iss, no ISCC, a vardefm.exe of
+//                another version, one that names vcruntime140 (not a static CRT), a cached Node zip
+//                that is not the pinned one, a commit without installer\THIRD-PARTY-NOTICES.txt (the
+//                template comes from the commit).
+// build-tag      a release build: a scratch clone of HEAD gets the tag v<version> and builds itself:
+//                refused without docs\HOW-TO-START-UP.md; with it Ortoo-<version>-Setup.exe, README.txt,
+//                no /DOrtooTest (the release .iss errors on it). SKIPPED unless the fork's worktree is
+//                at its tag and clean (a release build refuses otherwise).
 
 'use strict';
 
@@ -88,10 +95,10 @@ function listFiles(dir, rel = '') {
 
 // The build, as a person runs it: Windows PowerShell 5.1, -File. PSModulePath is not passed on, so a
 // PowerShell 7 parent's module path can't break 5.1's cmdlets (Get-FileHash, stage 1).
-function runBuild(buildArgs, timeoutMs = 900000) {
+function runBuild(buildArgs, timeoutMs = 900000, script = BUILD_PS1) {
   const env = { ...process.env };
   delete env.PSModulePath;
-  const r = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', BUILD_PS1, ...buildArgs],
+  const r = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', script, ...buildArgs],
     { encoding: 'utf8', env, timeout: timeoutMs, windowsHide: true });
   const text = `${r.stdout || ''}${r.stderr || ''}`;
   return { code: r.status, text };
@@ -99,14 +106,14 @@ function runBuild(buildArgs, timeoutMs = 900000) {
 const say = (text) => { for (const l of text.split(/\r?\n/).filter(Boolean).slice(-12)) out(`     | ${l}`); };
 
 // A minimal .iss (never run): fails to compile unless the build passes the payload and the defines.
-function minimalIss(dir) {
-  const f = path.join(dir, 'minimal.iss');
+function minimalIss(dir, testBuild = true) {
+  const f = path.join(dir, testBuild ? 'minimal.iss' : 'minimal-release.iss');
   fs.writeFileSync(f, [
     "; installer-test's minimal script: only proves that build-installer.ps1 hands ISCC the payload and",
     '; the defines. The real installer\\ortoo.iss is stage 3. Never run.',
     '#ifndef AppVersion', '  #error AppVersion not passed', '#endif',
     '#ifndef PayloadDir', '  #error PayloadDir not passed', '#endif',
-    '#ifndef OrtooTest', '  #error OrtooTest not passed (a -Test build)', '#endif',
+    ...(testBuild ? ['#ifndef OrtooTest', '  #error OrtooTest not passed (a -Test build)', '#endif'] : ['#ifdef OrtooTest', '  #error OrtooTest passed to a release build', '#endif']),
     `#if NodeVersion != "${NODE_VERSION}"`, '  #error NodeVersion', '#endif',
     `#if VardefmVersion != "${VARDEFM_VERSION}"`, '  #error VardefmVersion', '#endif',
     '[Setup]',
@@ -140,7 +147,19 @@ function forkState() {
   const st = gitFork('status', '--porcelain', '--ignored');
   let dist = [];
   try { dist = fs.readdirSync(path.dirname(FORK_VARDEFM)).map((n) => { const s = fs.statSync(path.join(path.dirname(FORK_VARDEFM), n)); return `${n} ${s.size} ${s.mtimeMs}`; }).sort(); } catch { /* none */ }
-  return `${st.stdout}\n${dist.join('\n')}`;
+  // target\ one level deep: a folder's mtime changes when an entry is added to it (cargo writing into
+  // target\debug or target\release, for example). git status shows an ignored target\ only as "!! target/".
+  let tgt = [];
+  const T = path.join(FORK, 'target');
+  try { tgt = fs.readdirSync(T).map((n) => `${n} ${fs.statSync(path.join(T, n)).mtimeMs}`).sort(); tgt.push(`. ${fs.statSync(T).mtimeMs}`); } catch { /* none */ }
+  return `${st.stdout}\n${dist.join('\n')}\n${tgt.join('\n')}`;
+}
+
+// The fork's worktree as a release build wants it: HEAD at the modem's tag, nothing changed.
+function forkAtTag() {
+  const head = gitFork('rev-parse', 'HEAD').stdout.trim();
+  const tag = gitFork('rev-parse', `v${VARDEFM_VERSION}^{commit}`).stdout.trim();
+  return !!head && head === tag && gitFork('status', '--porcelain').stdout.trim() === '';
 }
 
 async function run() {
@@ -232,7 +251,7 @@ async function run() {
     const notices = readText(path.join(pay, 'THIRD-PARTY-NOTICES.txt')) || '';
     check(notices && isAscii(Buffer.from(notices, 'utf8')) && !/\{\{|\}\}/.test(notices) &&
       notices.includes(`Node.js ${NODE_VERSION}`) && notices.includes(`VardeFM ${VARDEFM_VERSION}`) && notices.includes(`tag ${forkTag}`) &&
-      notices.includes(head) && notices.includes('GPL-3.0-or-later') && notices.includes('MIT OR Apache-2.0') && notices.includes('THIRD-PARTY-LICENSES.html'),
+      notices.includes(head) && notices.includes('GPL-3.0-or-later') && notices.includes('MIT OR Apache-2.0') && notices.includes('THIRD-PARTY-LICENSES.html') && notices.includes('Rust standard library'),
     'THIRD-PARTY-NOTICES.txt: filled in, ASCII, the three parts with versions and sources');
 
     // build.log: the inputs, and every payload file with its SHA256
@@ -245,6 +264,10 @@ async function run() {
       /^ISCC version: Inno Setup \d+\.\d+\.\d+$/m.test(log) && /cargo-about 0\.\d+\.\d+/.test(log) && log.includes(gitFork('rev-parse', `${forkTag}^{commit}`).stdout.trim()),
     'build.log: the commit, the Node zip, vardefm.exe, the fork tag\'s commit, the ISCC and cargo-about versions');
 
+    const atTag = forkAtTag();
+    check(atTag ? new RegExp(`^VardeFM fork worktree: at ${forkTag}, clean$`, 'm').test(log) : new RegExp(`^WARNING: the VardeFM fork's worktree is not at ${forkTag} or not clean`, 'm').test(log),
+      `build.log: the fork's worktree ${atTag ? 'at the tag and clean' : 'NOT at the tag: a warning (a release build refuses)'}`);
+
     // nothing written where it must not be
     check(git('status', '--porcelain', '--untracked-files=all').stdout === repoBefore, "the repo's git status unchanged");
     check(forkState() === forkBefore, "the fork's git status and target\\dist unchanged");
@@ -256,6 +279,9 @@ async function run() {
     fs.mkdirSync(wd, { recursive: true });
     const iss = minimalIss(wd);
     const outDir = path.join(wd, 'output');
+    // Setup files from an earlier build: any build run removes them first, so a refusal never sits next to one.
+    fs.mkdirSync(outDir, { recursive: true });
+    for (const n of ['Ortoo-0.0.1-Setup.exe', 'Ortoo-0.0.1-Setup.exe.sha256']) fs.writeFileSync(path.join(outDir, n), 'stale');
     const nothingOut = () => !fs.existsSync(outDir) || fs.readdirSync(outDir).filter((n) => n !== 'build.log').length === 0;
     const refused = (what, buildArgs, re) => {
       const r = runBuild(['-WorkDir', wd, ...buildArgs], 300000);
@@ -263,9 +289,13 @@ async function run() {
       check(r.code !== 0 && re.test(r.text) && nothingOut(), `${what}: refused (${r.code}), saying ${re}; nothing in the output`);
     };
     refused('a tag that does not exist', ['-Tag', 'v9.9.9-nope', '-Iss', iss], /v9\.9\.9-nope.*(not found|does not exist)/i);
+    refused('a tag named in another case (VARA-FM-LAST)', ['-Tag', 'VARA-FM-LAST', '-Iss', iss], /VARA-FM-LAST.*not found/);
     refused('a tag whose package.json version differs', ['-Tag', 'vara-fm-last', '-Iss', iss], /vara-fm-last.*0\.1\.0|0\.1\.0.*vara-fm-last/);
     refused('no .iss', ['-Test', '-Iss', path.join(wd, 'nope.iss')], /nope\.iss/);
-    refused('no ISCC', ['-Test', '-Iss', iss, '-Iscc', path.join(wd, 'nope', 'ISCC.exe')], /ISCC/);
+    refused('no ISCC', ['-Test', '-Iss', iss, '-Iscc', path.join(wd, 'nope', 'ISCC.exe')], /ISCC\.exe not found at .*nope\\ISCC\.exe/);
+    // a commit without installer\THIRD-PARTY-NOTICES.txt: the template comes from the commit, not the worktree
+    const added = git('log', '--diff-filter=A', '--format=%H', '--', 'installer/THIRD-PARTY-NOTICES.txt').stdout.trim().split('\n').pop();
+    refused('a commit without the notices template', ['-Test', '-Commit', `${added}~1`, '-Iss', iss], /THIRD-PARTY-NOTICES\.txt.*(missing|not found)/i);
     // vardefm of another version: node.exe under that name answers "v24..." to --version
     const other = path.join(wd, 'other', 'vardefm.exe');
     fs.mkdirSync(path.dirname(other), { recursive: true });
@@ -283,6 +313,47 @@ async function run() {
     refused('a cached Node zip that is not the pinned one', ['-Test', '-Iss', iss, '-Cache', badCache], /SHA256/);
     check(readText(path.join(badCache, NODE_ZIP)) === 'not a zip', 'the bad cached zip left for a person to look at');
   });
+
+  // A release build needs a tag v<package.json version>: made in a scratch clone of HEAD (never in this repo),
+  // whose own installer\build-installer.ps1 builds it (the script finds its repo as its parent folder).
+  await scenario('build-tag', 'a release build (-Tag) in a scratch clone of HEAD: refused without docs\\HOW-TO-START-UP.md; with it Ortoo-<ver>-Setup.exe, README.txt, no OrtooTest, the fork checked at its tag', async () => {
+    if (!forkAtTag()) throw new Skip(`the fork's worktree is not at v${VARDEFM_VERSION} or not clean (a release build refuses that)`);
+    const wd = path.join(workdir, 'tag');
+    const clone = path.join(wd, 'clone');
+    fs.mkdirSync(wd, { recursive: true });
+    const cl = spawnSync('git', ['clone', '-q', '--no-local', REPO, clone], { encoding: 'utf8' });
+    if (cl.status !== 0) throw new Error(`git clone failed: ${cl.stderr}`);
+    const g = (...a) => spawnSync('git', ['-C', clone, '-c', 'user.name=installer-test', '-c', 'user.email=installer-test@invalid', ...a], { encoding: 'utf8' });
+    const ver = JSON.parse(readText(path.join(clone, 'package.json'))).version;
+    const tag = `v${ver}`;
+    const script = path.join(clone, 'installer', 'build-installer.ps1');
+    const iss = minimalIss(wd, false);
+    const doc = path.join(clone, 'docs', 'HOW-TO-START-UP.md');
+    if (fs.existsSync(doc)) { g('rm', '-q', 'docs/HOW-TO-START-UP.md'); g('commit', '-q', '-m', 'installer-test: no HOW-TO-START-UP'); }
+    g('tag', '-f', tag);
+    const w1 = path.join(wd, 'w1');
+    let r = runBuild(['-Tag', tag, '-WorkDir', w1, '-Iss', iss, '-VardeFMRepo', FORK], 900000, script);
+    say(r.text);
+    const outOf = (w) => { try { return fs.readdirSync(path.join(w, 'output')).sort(); } catch { return []; } };
+    check(r.code !== 0 && /HOW-TO-START-UP\.md is missing/.test(r.text) && JSON.stringify(outOf(w1)) === '["build.log"]', `without docs\\HOW-TO-START-UP.md: refused, only build.log (${r.code}, ${JSON.stringify(outOf(w1))})`);
+
+    fs.mkdirSync(path.dirname(doc), { recursive: true });
+    fs.writeFileSync(doc, '# How to start up\n\ninstaller-test text\n');
+    g('add', 'docs/HOW-TO-START-UP.md');
+    g('commit', '-q', '-m', 'installer-test: HOW-TO-START-UP');
+    g('tag', '-f', tag);
+    const commit = g('rev-parse', 'HEAD').stdout.trim();
+    const w2 = path.join(wd, 'w2');
+    r = runBuild(['-Tag', tag, '-WorkDir', w2, '-Iss', iss, '-VardeFMRepo', FORK], 900000, script);
+    say(r.text);
+    check(r.code === 0, `with it: exit 0 (${r.code})`);
+    check(JSON.stringify(outOf(w2)) === JSON.stringify([`Ortoo-${ver}-Setup.exe`, `Ortoo-${ver}-Setup.exe.sha256`, 'build.log'].sort()), `output: Ortoo-${ver}-Setup.exe (${JSON.stringify(outOf(w2))})`);
+    const pay = path.join(w2, 'payload', 'files');
+    check(noCr(readText(path.join(pay, 'README.txt'))) === '# How to start up\n\ninstaller-test text\n', 'README.txt = docs\\HOW-TO-START-UP.md');
+    check(noCr(readText(path.join(pay, 'version.txt')) || '').startsWith(`Ortoo ${ver} (${commit}), `), `version.txt: Ortoo ${ver} (the tag's commit)`);
+    const log = noCr(readText(path.join(w2, 'output', 'build.log')) || '');
+    check(log.includes(`(tag ${tag})`) && !/OrtooTest/.test(log) && new RegExp(`^VardeFM fork worktree: at v${VARDEFM_VERSION.replace(/\./g, '\\.')}, clean$`, 'm').test(log), 'build.log: the tag, no /DOrtooTest, the fork at its tag and clean');
+  });
 }
 
 async function main() {
@@ -290,7 +361,7 @@ async function main() {
   let fatal = null;
   try {
     if (!fs.existsSync(ISCC)) {
-      for (const n of ['build', 'build-refused']) if (!only || only.includes(n)) results.push({ name: n, title: '', skipped: `no ISCC.exe at ${ISCC} (set ORTOO_ISCC)`, ok: false });
+      for (const n of ['build', 'build-refused', 'build-tag']) if (!only || only.includes(n)) results.push({ name: n, title: '', skipped: `no ISCC.exe at ${ISCC} (set ORTOO_ISCC)`, ok: false });
     } else {
       if (!fs.existsSync(FORK_VARDEFM)) throw new Error(`vardefm.exe not found at ${FORK_VARDEFM}`);
       await run();
