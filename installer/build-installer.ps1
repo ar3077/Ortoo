@@ -7,7 +7,8 @@
 # -Tag      a release: the tag must exist and package.json at the tag must say the same version
 #           ("v" + version). The worktree's state does not matter: the payload is the tag's files.
 # -Test     a test build of a commit (default HEAD), version "<package.json version>-dev+<12-hex hash>",
-#           ISCC gets /DOrtooTest=1 (the .iss makes it "Ortoo Test", stage 3).
+#           ISCC gets /DOrtooTest=1 (the .iss makes it "Ortoo Test"). -TestLabel <a-z0-9> adds ".<label>" to the
+#           version, for two test builds of one commit (installer-test's update).
 # -Vardefm  the modem, default <VardeFMRepo>\target\dist\vardefm.exe; it must say "vardefm <pinned
 #           version>" and be a static-CRT build (it must not name VCRUNTIME140 / api-ms-win-crt).
 # -VardeFMRepo  the VardeFM fork, default ..\vardeFM next to this repo. Only read: its tag
@@ -26,7 +27,7 @@
 # but build.log is written to output\ then).
 
 param(
-    [string]$Tag, [switch]$Test, [string]$Commit = 'HEAD',
+    [string]$Tag, [switch]$Test, [string]$Commit = 'HEAD', [string]$TestLabel,
     [string]$Vardefm, [string]$VardeFMRepo, [string]$Iscc, [string]$Iss, [string]$WorkDir, [string]$Cache
 )
 
@@ -141,7 +142,14 @@ try {
         $version = $pkgVersion
     } else {
         $version = "$pkgVersion-dev+$($commitId.Substring(0, 12))"
+        if ($TestLabel) {
+            if ($TestLabel -cnotmatch '^[a-z0-9]{1,16}$') { Stop-Build "-TestLabel must be 1-16 of a-z, 0-9 ('$TestLabel')." }
+            $version += ".$TestLabel"
+        }
     }
+    if ($TestLabel -and -not $Test) { Stop-Build '-TestLabel is for -Test builds only.' }
+    # Inno's VersionInfoVersion (the exe's file version) must be numbers only.
+    if ($pkgVersion -notmatch '^\d+\.\d+\.\d+$') { Stop-Build "package.json's version $pkgVersion is not X.Y.Z (the Setup.exe's file version needs one)." }
     Log "Ortoo $version, commit $commitId$(if ($Tag) { " (tag $Tag)" } else { ' (test build)' })"
     # The notices template is the commit's, like the files it describes (not the worktree's).
     $r = Invoke-Git $repo @('show', "${commitId}:installer/THIRD-PARTY-NOTICES.txt")
@@ -322,7 +330,7 @@ console.log(before - j.forms.length);
     # 10. ISCC, into output\.building; the Setup.exe moved into output\ only when it is complete.
     $name = "Ortoo-$version-Setup"
     $null = New-Item -ItemType Directory -Force -Path $building
-    $isccArgs = @("/DAppVersion=$version", "/DNodeVersion=$NodeVersion", "/DVardefmVersion=$VardefmVersion", "/DPayloadDir=$((Resolve-Path -LiteralPath $files).Path)")
+    $isccArgs = @("/DAppVersion=$version", "/DAppVersionNumeric=$pkgVersion", "/DNodeVersion=$NodeVersion", "/DVardefmVersion=$VardefmVersion", "/DPayloadDir=$((Resolve-Path -LiteralPath $files).Path)")
     if ($Test) { $isccArgs += '/DOrtooTest=1' }
     $isccArgs += @("/O$building", "/F$name", $Iss)
     Log "ISCC $($isccArgs -join ' ')"

@@ -8,7 +8,7 @@ for the current user only (`%LOCALAPPDATA%\Programs\Ortoo`), with the station's 
 |------|------------|
 | `build-installer.ps1` | the build (below) |
 | `THIRD-PARTY-NOTICES.txt` | the template for the notices file shipped in `{app}`; the build fills in the `{{...}}` values |
-| `ortoo.iss` | the Inno script (release step 2c stage 3: not there yet) |
+| `ortoo.iss` | the Inno script (below); compiled only by the build, which passes its defines |
 | `payload\` | git-ignored. `files\` = what goes into `{app}`; `cache\` = the Node zip, kept between builds |
 | `output\` | git-ignored. `Ortoo-<version>-Setup.exe`, its `.sha256`, `build.log` |
 
@@ -30,10 +30,11 @@ A release, from its tag (`package.json`'s version must equal the tag without the
 
     powershell -NoProfile -ExecutionPolicy Bypass -File installer\build-installer.ps1 -Tag v0.1.0
 
-A test build of a commit (default `HEAD`), version `<version>-dev+<12-hex commit>`, passed to the
-Inno script with `/DOrtooTest=1`:
+A test build of a commit (default `HEAD`), version `<version>-dev+<12-hex commit>[.<label>]`, passed to the
+Inno script with `/DOrtooTest=1` (an `Ortoo Test` install, below; `-TestLabel <a-z0-9>` tells two test
+builds of one commit apart):
 
-    powershell -NoProfile -ExecutionPolicy Bypass -File installer\build-installer.ps1 -Test [-Commit <rev>]
+    powershell -NoProfile -ExecutionPolicy Bypass -File installer\build-installer.ps1 -Test [-Commit <rev>] [-TestLabel <label>]
 
 Other options: `-Iss <file>` (default `installer\ortoo.iss`), `-WorkDir <dir>` (where `payload\` and
 `output\` go; default `installer\`), `-Cache <dir>` (default `installer\payload\cache`).
@@ -77,12 +78,56 @@ Each bump is on purpose, with a release-note line.
 
 ## Tests
 
-`node tools/installer-test.js [workdir] [--only build,build-refused]` (needs ISCC; SKIPPED without it).
-It builds into its own work folder with a minimal `.iss` of its own until `ortoo.iss` exists, and
-shares only the Node cache. It checks that nothing is written into the repo or the fork.
+`node tools/installer-test.js [workdir] [--only name,...]` (needs ISCC; SKIPPED without it). `build`,
+`build-refused` and `build-tag` check the build (into the test's own work folder; only the Node cache
+is shared; nothing written into the repo or the fork). `install`, `run-installed`, `update`,
+`update-refused` and `uninstall` install, run, update and remove TEST builds (below) under the temp
+folder, and check that a real Ortoo is never touched. `run-installed` and the running station in
+`update` need VB-Cable. They open two minimized consoles (the test station).
 
-## The Inno script's steps
+## The installer (`ortoo.iss`)
 
-Release step 2c stage 3 (`ortoo.iss`: PrepareToInstall, the Check functions, InitializeUninstall,
-usPostUninstall) will be described here. The installer's PowerShell steps (check, backup, migrate)
-are in `bin\ortoo-install.ps1`.
+Per user, no folder page: `{app}` = `%LOCALAPPDATA%\Programs\Ortoo`, the data folder
+`%LOCALAPPDATA%\Ortoo`. The build passes `/DAppVersion`, `/DAppVersionNumeric` (X.Y.Z, for the exe's
+file version), `/DNodeVersion`, `/DVardefmVersion`, `/DPayloadDir` and, for a test build,
+`/DOrtooTest=1`; the script refuses to compile without them. The licence page is the payload's
+`LICENSE` (GPL-3.0), the Setup icon the payload's `ortoo.ico`.
+
+Before anything is copied (`PrepareToInstall`; a refusal stops Setup on that page with the reason,
+exit code 7 in a silent install, and the Setup log has a `Refused:` line):
+
+1. An update (`{app}\bin\ortoo-stop.ps1` exists): the OLD install's `ortoo-stop.ps1 -Quiet`.
+   0 = go on; 1 = something had to be ended by force: Stop's report (with the PTT warning if it was
+   the modem) and "Continue with the update?" (default Yes); 2 or anything else = refused, with Stop's
+   report: "Stop it with Ctrl+C in its window".
+2. `ortoo-install.ps1 -Check -Data <data> -Bundle <bundle> [-App {app}]`, run from `{tmp}`: refused
+   while this data folder's Ortoo, any modem, the stick bundle or a program run from `{app}` runs.
+3. An update: `-Backup` (`<data>\backups\app-<old>` and `data-<time>-before-<new>`); a failed backup
+   = refused. A first install with no `<data>\settings.json` and a `C:\OrtooBundle\Ortoo\settings.json`:
+   `-Migrate` (copies the bundle's data; node from `{tmp}`); a failure = refused, nothing installed.
+
+Paths go to PowerShell quoted and never with a trailing backslash. Every PowerShell runs as the real
+64-bit `powershell.exe` (x64 install mode), hidden, its output in the Setup log. Setup's own
+environment has `ORTOO_SETTINGS=<data>\settings.json`, so Stop, and the Station Setup / Start run at
+the end, act on this data folder.
+
+The installer never closes or kills a program: `CloseApplications=no` (Inno's Restart Manager would
+close programs using `{app}`'s exe files; a modem ended that way can leave the radio transmitting).
+
+Then `[InstallDelete]` removes `{app}\app`, `bin`, `modem` and `node` (nothing removed upstream lingers),
+and the payload is copied. Shortcuts (Start menu folder "Ortoo"): Start Ortoo, Stop Ortoo, Ortoo Station
+Setup (each `powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File
+"{app}\bin\..."`, minimized), Ortoo data folder, Ortoo README (when the payload has `README.txt`); the
+desktop "Start Ortoo" (a task, ticked). At the end: "Open Ortoo Station Setup now" when the data folder
+has no `station.json`, else "Start Ortoo now" (ticked on an update only). A silent install runs neither.
+
+The data folder is kept in the uninstall entry (`Inno Setup CodeFile: DataDir`). The uninstaller runs
+the installed `ortoo-stop.ps1 -Quiet` first (2 or worse = the uninstall is cancelled, with the report),
+removes `{app}` and the shortcuts, then asks whether to delete the data folder too (default No; a silent
+uninstall keeps it). Received files are never deleted.
+
+A test build (`/DOrtooTest=1`) is a separate program: its own AppId, "Ortoo Test" in Apps & Features and
+the Start menu, the desktop shortcut "Start Ortoo Test", `{autopf}\Ortoo Test`; its data folder comes
+from `/DATADIR=` (else `%LOCALAPPDATA%\Ortoo Test`) and its bundle from `/BUNDLE=` (else none). Its
+shortcuts still run the installed scripts, which use `%LOCALAPPDATA%\Ortoo` unless ORTOO_SETTINGS is
+set: don't use a test install's shortcuts on a station.

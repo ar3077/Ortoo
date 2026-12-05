@@ -1,0 +1,350 @@
+; ortoo.iss - Ortoo's per-user installer (release step 2c). Built by build-installer.ps1, never by hand:
+; it passes /DAppVersion /DAppVersionNumeric /DNodeVersion /DVardefmVersion /DPayloadDir and, for a test
+; build, /DOrtooTest=1.
+;
+; Installs for the current user only: {app} = %LOCALAPPDATA%\Programs\Ortoo (no folder page), the data
+; folder %LOCALAPPDATA%\Ortoo (never removed by an update; the uninstaller asks, default No).
+; The logic is in bin\ortoo-install.ps1 (tested in scripts-test), run from {tmp} before anything is
+; copied, and in the installed bin\ortoo-stop.ps1:
+;   PrepareToInstall  an update: the OLD install's Stop (-Quiet): 0 go on; 1 something was ended by
+;                     force: Stop's report and "Continue?" (default Yes); 2 or anything else: refused.
+;                     Then ortoo-install.ps1 -Check (this data folder's Ortoo, any modem, the stick
+;                     bundle, a program run from {app}): refused while something runs. Then an update
+;                     makes its backups (-Backup), a first install migrates from the stick bundle
+;                     (-Migrate) when the data folder has no settings.json and the bundle has one.
+;   The installer never closes or kills a program: CloseApplications=no (Inno's Restart Manager would
+;   close a modem, and a modem ended that way can leave the radio transmitting).
+;   InitializeUninstall  the installed Stop (-Quiet) first; exit 2 (or worse) cancels the uninstall.
+;   usPostUninstall      asks whether to delete the data folder too (default No; a silent uninstall
+;                        keeps it).
+; Everything run with an environment where ORTOO_SETTINGS names <data>\settings.json, so Stop and the
+; Setup run at the end act on this data folder.
+;
+; A test build (/DOrtooTest=1): its own AppId, "Ortoo Test" (Apps & Features, Start menu group,
+; {autopf}\Ortoo Test), the desktop shortcut "Start Ortoo Test"; the data folder from /DATADIR= (else
+; %LOCALAPPDATA%\Ortoo Test) and the bundle from /BUNDLE= (else none), so it never touches a real Ortoo.
+
+#ifndef AppVersion
+  #error AppVersion not passed: build with installer\build-installer.ps1
+#endif
+#ifndef AppVersionNumeric
+  #error AppVersionNumeric not passed: build with installer\build-installer.ps1
+#endif
+#ifndef PayloadDir
+  #error PayloadDir not passed: build with installer\build-installer.ps1
+#endif
+#ifndef NodeVersion
+  #error NodeVersion not passed: build with installer\build-installer.ps1
+#endif
+#ifndef VardefmVersion
+  #error VardefmVersion not passed: build with installer\build-installer.ps1
+#endif
+
+#ifdef OrtooTest
+  #define MyAppId "8B79FD9B-CCD9-4BE4-9E1A-453C86CACD01"
+  #define MyAppName "Ortoo Test"
+  #define MyDesktopName "Start Ortoo Test"
+#else
+  ; One GUID, generated once (DECISIONS 2c #6): never change it, or updates become second installs.
+  #define MyAppId "A068DDBA-5DC6-4E60-B0E1-BF25A089BDA4"
+  #define MyAppName "Ortoo"
+  #define MyDesktopName "Start Ortoo"
+#endif
+
+; Every PowerShell shortcut: the real 64-bit Windows PowerShell 5.1 (x64 install mode makes {sys} the real
+; System32), no profile, Bypass (no Mark of the Web on installed files), no window of its own.
+#define PS "{sys}\WindowsPowerShell\v1.0\powershell.exe"
+#define PSArgs "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File"
+
+[Setup]
+AppId={{{#MyAppId}}
+AppName={#MyAppName}
+AppVersion={#AppVersion}
+AppVerName={#MyAppName} {#AppVersion}
+AppPublisher=John N3LO
+AppPublisherURL=https://github.com/ar3077/ortoo
+VersionInfoVersion={#AppVersionNumeric}
+VersionInfoProductVersion={#AppVersionNumeric}
+VersionInfoTextVersion={#AppVersion}
+VersionInfoProductTextVersion={#AppVersion}
+VersionInfoDescription={#MyAppName} Setup
+PrivilegesRequired=lowest
+DefaultDirName={autopf}\{#MyAppName}
+DisableDirPage=yes
+UsePreviousAppDir=yes
+DefaultGroupName={#MyAppName}
+DisableProgramGroupPage=yes
+ArchitecturesAllowed=x64compatible
+ArchitecturesInstallIn64BitMode=x64compatible
+MinVersion=10.0
+CloseApplications=no
+RestartApplications=no
+LicenseFile={#PayloadDir}\LICENSE
+SetupIconFile={#PayloadDir}\ortoo.ico
+UninstallDisplayIcon={app}\ortoo.ico
+UninstallDisplayName={#MyAppName}
+OutputBaseFilename=Ortoo-{#AppVersion}-Setup
+Compression=lzma2/max
+SolidCompression=yes
+WizardStyle=modern
+SetupLogging=yes
+
+[Tasks]
+Name: desktopicon; Description: "Desktop shortcut ""{#MyDesktopName}"""; GroupDescription: "Shortcuts:"
+
+[InstallDelete]
+; Files removed upstream must not linger in {app}.
+Type: filesandordirs; Name: "{app}\app"
+Type: filesandordirs; Name: "{app}\bin"
+Type: filesandordirs; Name: "{app}\modem"
+Type: filesandordirs; Name: "{app}\node"
+
+[Dirs]
+Name: "{code:GetDataDir}"; Flags: uninsneveruninstall
+
+[Files]
+; For [Code] before anything is installed: extracted to {tmp} (listed first, so ExtractTemporaryFile
+; finds these, not the payload's copies).
+Source: "{#PayloadDir}\bin\ortoo-install.ps1"; Flags: dontcopy
+Source: "{#PayloadDir}\bin\ortoo-common.ps1"; Flags: dontcopy
+Source: "{#PayloadDir}\bin\ortoo-json.js"; Flags: dontcopy
+Source: "{#PayloadDir}\node\node.exe"; Flags: dontcopy
+Source: "{#PayloadDir}\*"; DestDir: "{app}"; Flags: recursesubdirs createallsubdirs ignoreversion
+
+[Icons]
+Name: "{group}\Start Ortoo"; Filename: "{#PS}"; Parameters: "{#PSArgs} ""{app}\bin\ortoo-start.ps1"""; WorkingDir: "{app}"; IconFilename: "{app}\ortoo.ico"; Flags: runminimized
+Name: "{group}\Stop Ortoo"; Filename: "{#PS}"; Parameters: "{#PSArgs} ""{app}\bin\ortoo-stop.ps1"""; WorkingDir: "{app}"; IconFilename: "{app}\ortoo.ico"; Flags: runminimized
+Name: "{group}\Ortoo Station Setup"; Filename: "{#PS}"; Parameters: "{#PSArgs} ""{app}\bin\ortoo-setup.ps1"""; WorkingDir: "{app}"; IconFilename: "{app}\ortoo.ico"; Flags: runminimized
+Name: "{group}\Ortoo data folder"; Filename: "{win}\explorer.exe"; Parameters: """{code:GetDataDir}"""
+#if FileExists(PayloadDir + "\README.txt")
+Name: "{group}\Ortoo README"; Filename: "{app}\README.txt"
+#endif
+Name: "{userdesktop}\{#MyDesktopName}"; Filename: "{#PS}"; Parameters: "{#PSArgs} ""{app}\bin\ortoo-start.ps1"""; WorkingDir: "{app}"; IconFilename: "{app}\ortoo.ico"; Flags: runminimized; Tasks: desktopicon
+
+[Run]
+Filename: "{#PS}"; Parameters: "{#PSArgs} ""{app}\bin\ortoo-setup.ps1"""; WorkingDir: "{app}"; Description: "Open Ortoo Station Setup now"; Flags: postinstall nowait skipifsilent runminimized; Check: NoStation
+Filename: "{#PS}"; Parameters: "{#PSArgs} ""{app}\bin\ortoo-start.ps1"""; WorkingDir: "{app}"; Description: "Start Ortoo now"; Flags: postinstall nowait skipifsilent runminimized; Check: HasStation and IsUpdate
+Filename: "{#PS}"; Parameters: "{#PSArgs} ""{app}\bin\ortoo-start.ps1"""; WorkingDir: "{app}"; Description: "Start Ortoo now"; Flags: postinstall nowait skipifsilent runminimized unchecked; Check: HasStation and not IsUpdate
+
+[Code]
+const
+  UninstKey = 'Software\Microsoft\Windows\CurrentVersion\Uninstall\{' + '{#MyAppId}' + '}_is1';
+
+var
+  DataDirValue: String;
+  BundleDirValue: String;
+  IsUpdateInstall: Boolean;
+
+// The installer's children (Stop, ortoo-install.ps1, the Setup / Start run at the end) inherit it.
+function SetEnvironmentVariable(lpName, lpValue: String): Integer;
+  external 'SetEnvironmentVariableW@kernel32.dll stdcall';
+
+// A path for a command line: quoted, never with a trailing backslash (a \" would escape the quote).
+function Q(const S: String): String;
+begin
+  Result := '"' + RemoveBackslash(S) + '"';
+end;
+
+procedure SetDataDir(const Dir: String);
+begin
+  DataDirValue := RemoveBackslash(Dir);
+  SetEnvironmentVariable('ORTOO_SETTINGS', DataDirValue + '\settings.json');
+end;
+
+procedure InitDirs;
+var
+  S: String;
+begin
+  if DataDirValue <> '' then exit;
+#ifdef OrtooTest
+  S := ExpandConstant('{param:DATADIR|}');
+  if S = '' then S := ExpandConstant('{localappdata}\Ortoo Test');
+  SetDataDir(S);
+  S := ExpandConstant('{param:BUNDLE|}');
+  if S = '' then S := ExpandConstant('{tmp}\no-bundle');
+  BundleDirValue := RemoveBackslash(S);
+#else
+  SetDataDir(ExpandConstant('{localappdata}\Ortoo'));
+  BundleDirValue := 'C:\OrtooBundle';
+#endif
+  Log('Data folder: ' + DataDirValue + '; stick bundle: ' + BundleDirValue);
+end;
+
+function GetDataDir(Param: String): String;
+begin
+  InitDirs;
+  Result := DataDirValue;
+end;
+
+function NoStation: Boolean;
+begin
+  Result := not FileExists(GetDataDir('') + '\station.json');
+end;
+
+function HasStation: Boolean;
+begin
+  Result := not NoStation;
+end;
+
+function IsUpdate: Boolean;
+begin
+  Result := IsUpdateInstall;
+end;
+
+// A PowerShell script, hidden, its output captured (and logged line by line); the exit code, or -1.
+function RunPs(const Script, Args: String; var Text: String): Integer;
+var
+  Code, I: Integer;
+  Output: TExecOutput;
+begin
+  Text := '';
+  Log('Running ' + ExtractFileName(Script) + ' ' + Args);
+  if not ExecAndCaptureOutput(ExpandConstant('{#PS}'), '-NoProfile -NonInteractive -ExecutionPolicy Bypass -WindowStyle Hidden -File ' + Q(Script) + ' ' + Args,
+      '', SW_HIDE, ewWaitUntilTerminated, Code, Output) then
+  begin
+    Text := 'PowerShell could not be run: ' + SysErrorMessage(Code);
+    Log(Text);
+    Result := -1;
+    exit;
+  end;
+  for I := 0 to GetArrayLength(Output.StdOut) - 1 do
+  begin
+    Text := Text + Output.StdOut[I] + #13#10;
+    Log('  | ' + Output.StdOut[I]);
+  end;
+  for I := 0 to GetArrayLength(Output.StdErr) - 1 do
+  begin
+    Text := Text + Output.StdErr[I] + #13#10;
+    Log('  | ' + Output.StdErr[I]);
+  end;
+  Log(ExtractFileName(Script) + ' ' + Args + ': exit ' + IntToStr(Code));
+  Result := Code;
+end;
+
+function Refuse(const Why: String): String;
+begin
+  Log('Refused: ' + Why);
+  Result := Why;
+end;
+
+function InitializeSetup: Boolean;
+begin
+  InitDirs;
+  Result := True;
+end;
+
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+var
+  AppDir, StopPs, InstallPs, Args, Text: String;
+  Code: Integer;
+begin
+  Result := '';
+  InitDirs;
+  AppDir := RemoveBackslash(ExpandConstant('{app}'));
+  StopPs := AppDir + '\bin\ortoo-stop.ps1';
+  IsUpdateInstall := FileExists(StopPs);
+  ExtractTemporaryFile('ortoo-install.ps1');
+  ExtractTemporaryFile('ortoo-common.ps1');
+  ExtractTemporaryFile('ortoo-json.js');
+  ExtractTemporaryFile('node.exe');
+  InstallPs := ExpandConstant('{tmp}\ortoo-install.ps1');
+
+  // An update: the installed Stop first (the OLD one: it knows how what it started runs).
+  if IsUpdateInstall then
+  begin
+    Code := RunPs(StopPs, '-Quiet', Text);
+    if Code = 1 then
+    begin
+      if SuppressibleMsgBox('Stop Ortoo had to end something by force:' + #13#10#13#10 + Text + #13#10 + 'Continue with the update?',
+          mbConfirmation, MB_YESNO, IDYES) <> IDYES then
+      begin
+        Result := Refuse('Update cancelled. Nothing was changed.');
+        exit;
+      end;
+    end
+    else if Code <> 0 then
+    begin
+      Result := Refuse('Ortoo could not be stopped:' + #13#10#13#10 + Text + #13#10 + 'Stop it with Ctrl+C in its window, then run Setup again. Nothing was changed.');
+      exit;
+    end;
+  end;
+
+  // Nothing of Ortoo may run: this data folder's Ortoo, any modem, the stick bundle, a program run from {app}.
+  Args := '-Check -Data ' + Q(DataDirValue) + ' -Bundle ' + Q(BundleDirValue);
+  if IsUpdateInstall then Args := Args + ' -App ' + Q(AppDir);
+  Code := RunPs(InstallPs, Args, Text);
+  if Code <> 0 then
+  begin
+    Result := Refuse('Ortoo is still running:' + #13#10#13#10 + Text + #13#10 +
+      'Stop it with Ctrl+C in its window (the USB-stick bundle: in both of its windows), then run Setup again. Nothing was changed.');
+    exit;
+  end;
+
+  if IsUpdateInstall then
+  begin
+    Code := RunPs(InstallPs, '-Backup -App ' + Q(AppDir) + ' -Data ' + Q(DataDirValue) + ' -NewVersion "{#AppVersion}"', Text);
+    if Code <> 0 then
+    begin
+      Result := Refuse('The backup before the update failed, so the update did not go on:' + #13#10#13#10 + Text);
+      exit;
+    end;
+  end
+  else if (not FileExists(DataDirValue + '\settings.json')) and FileExists(BundleDirValue + '\Ortoo\settings.json') then
+  begin
+    // A first install on a station that ran the USB-stick bundle: its data COPIED (the bundle stays as it is).
+    Code := RunPs(InstallPs, '-Migrate -Bundle ' + Q(BundleDirValue) + ' -Data ' + Q(DataDirValue) + ' -Node ' + Q(ExpandConstant('{tmp}\node.exe')), Text);
+    if (Code <> 0) and (Code <> 1) then
+    begin
+      Result := Refuse('Your data could not be copied from the USB-stick bundle, so nothing was installed:' + #13#10#13#10 + Text);
+      exit;
+    end;
+  end;
+end;
+
+procedure RegisterPreviousData(PreviousDataKey: Integer);
+begin
+  SetPreviousData(PreviousDataKey, 'DataDir', DataDirValue);
+end;
+
+// ---- the uninstaller ----
+
+function InitializeUninstall: Boolean;
+var
+  S, StopPs, Text: String;
+  Code: Integer;
+begin
+  Result := True;
+  if not RegQueryStringValue(HKCU, UninstKey, 'Inno Setup CodeFile: DataDir', S) or (S = '') then
+#ifdef OrtooTest
+    S := ExpandConstant('{localappdata}\Ortoo Test');
+#else
+    S := ExpandConstant('{localappdata}\Ortoo');
+#endif
+  SetDataDir(S);
+  Log('Data folder: ' + DataDirValue);
+  StopPs := ExpandConstant('{app}\bin\ortoo-stop.ps1');
+  if FileExists(StopPs) then
+  begin
+    Code := RunPs(StopPs, '-Quiet', Text);
+    if (Code <> 0) and (Code <> 1) then
+    begin
+      Log('Uninstall cancelled: Ortoo could not be stopped.');
+      SuppressibleMsgBox('Ortoo could not be stopped, so it was not uninstalled:' + #13#10#13#10 + Text + #13#10 +
+        'Stop it with Ctrl+C in its window, then uninstall again.', mbError, MB_OK, IDOK);
+      Result := False;
+    end;
+  end;
+end;
+
+procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+begin
+  if (CurUninstallStep = usPostUninstall) and (not UninstallSilent) and DirExists(DataDirValue) then
+  begin
+    if MsgBox('Also delete your Ortoo settings, station setup, Deliveries, relay queue, backups and logs?' + #13#10#13#10 +
+        DataDirValue + #13#10#13#10 + 'Received files are kept either way.', mbConfirmation, MB_YESNO or MB_DEFBUTTON2) = IDYES then
+    begin
+      Log('Deleting the data folder ' + DataDirValue);
+      DelTree(DataDirValue, True, True, True);
+    end;
+  end;
+end;
