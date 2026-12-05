@@ -7,6 +7,11 @@
 //   levels deep). The server creates it at startup: the debug log is written
 //   there from the first line, and the first Settings save creates
 //   settings.json in it.
+// port-file: the server writes <data>\port.txt = "<port> <pid>" once it listens
+//   (the Start script reads it). Its HTTP port is held by the test, so it moves
+//   up one and the file must say so; a stale port.txt from an earlier run is
+//   replaced. A real console Ctrl+C (tools/conpty-run.ps1) removes the file; a
+//   port.txt that names another pid by then (a second server's) is left alone.
 //
 // A missing settings file means the default modem ports (8300 / 8301, KISS
 // 8100): the test holds those ports itself with silent listeners, so a scratch
@@ -59,10 +64,10 @@ function holdPort(port) {
   });
 }
 
-function api(method, p, body) {
+function api(method, p, body, port = HTTP) {
   return new Promise((resolve, reject) => {
     const data = body === undefined ? null : Buffer.from(JSON.stringify(body));
-    const req = http.request({ host: '127.0.0.1', port: HTTP, path: p, method, timeout: 3000,
+    const req = http.request({ host: '127.0.0.1', port, path: p, method, timeout: 3000,
       headers: data ? { 'Content-Type': 'application/json', 'Content-Length': data.length } : {} }, (res) => {
       let txt = '';
       res.setEncoding('utf8');
@@ -75,24 +80,32 @@ function api(method, p, body) {
   });
 }
 
-async function waitUp(ms) {
+async function waitUp(ms, port = HTTP) {
   const end = Date.now() + ms;
   while (Date.now() < end) {
-    try { if ((await api('GET', '/api/state')).status === 200) return true; } catch { /* not yet */ }
+    try { if ((await api('GET', '/api/state', undefined, port)).status === 200) return true; } catch { /* not yet */ }
     await sleep(200);
   }
   return false;
 }
 
-function startServer(settingsPath, name) {
+// ctrlc: the server runs attached to a pseudoconsole (tools/conpty-run.ps1), so
+// proc.ctrlc() sends it a real console Ctrl+C; proc.pid is then the helper's.
+const CONPTY_RUN = path.join(__dirname, 'conpty-run.ps1');
+function startServer(settingsPath, name, { ctrlc = false } = {}) {
   const logFile = path.join(workdir, `${name}.server.out`);
   const fd = fs.openSync(logFile, 'a');
-  const proc = spawn(process.execPath, [SERVER_JS], {
+  const cmd = ctrlc
+    ? ['powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', CONPTY_RUN, process.execPath, SERVER_JS]]
+    : [process.execPath, [SERVER_JS]];
+  const proc = spawn(cmd[0], cmd[1], {
     env: { ...process.env, ORTOO_SETTINGS: settingsPath, PORT: String(HTTP), ORTOO_DOCUMENTS: path.join(workdir, 'Documents') },
-    stdio: ['ignore', fd, fd], windowsHide: true,
+    stdio: [ctrlc ? 'pipe' : 'ignore', fd, fd], windowsHide: true,
   });
   fs.closeSync(fd);
   proc.logFile = logFile;
+  proc.exited = new Promise((resolve) => proc.once('exit', (code) => resolve(code)));
+  if (ctrlc) proc.ctrlc = () => proc.stdin.write('ctrlc\n');
   return proc;
 }
 function stopServer(proc) {
@@ -127,6 +140,43 @@ async function run() {
     } finally {
       await stopServer(proc);
     }
+  });
+
+  await scenario('port-file', 'port.txt in the data folder: "<port> <pid>" of the port actually used; removed by Ctrl+C unless another server\'s by then', async () => {
+    const dir = path.join(workdir, 'portfile');
+    const settingsPath = path.join(dir, 'settings.json');
+    const portFile = path.join(dir, 'port.txt');
+    const debugLog = path.join(dir, 'ortoo-debug.log');
+    fs.rmSync(dir, { recursive: true, force: true });
+    fs.mkdirSync(dir, { recursive: true });
+    const busy = await holdPort(HTTP); // the server must move up to HTTP + 1
+    const pidOf = () => { const m = /server start \(pid (\d+)/.exec(readText(debugLog) || ''); return m ? Number(m[1]) : null; };
+    const parse = (t) => { const m = /^(\d+) (\d+)\r?\n?$/.exec(t || ''); return m ? { port: Number(m[1]), pid: Number(m[2]) } : null; };
+    const other = `${HTTP + 7} 4\r\n`;
+    for (const [round, last] of [['first', false], ['second', true]]) {
+      fs.writeFileSync(portFile, '3999 1\r\n'); // stale, from an earlier run
+      fs.rmSync(debugLog, { force: true });
+      const proc = startServer(settingsPath, `port-file-${round}`, { ctrlc: true });
+      try {
+        const up = await waitUp(15000, HTTP + 1);
+        check(up, `${round} start: the server answers on ${HTTP + 1} (${HTTP} is busy)`);
+        const pid = pidOf();
+        const text = readText(portFile);
+        const pf = parse(text);
+        check(pf && pf.port === HTTP + 1 && pid && pf.pid === pid, `${round} start: port.txt is "${HTTP + 1} ${pid}" (${JSON.stringify(text)})`);
+        // Second round: by the time of the Ctrl+C the file names another server.
+        if (last) fs.writeFileSync(portFile, other);
+        proc.ctrlc();
+        const code = await Promise.race([proc.exited, sleep(8000).then(() => 'timeout')]);
+        check(code === 0, `${round}: Ctrl+C ends the server (exit ${code})`);
+        const after = readText(portFile);
+        if (last) check(after === other, `another server's port.txt is left alone (${JSON.stringify(after)})`);
+        else check(after === null, `Ctrl+C removed port.txt (${after === null ? 'gone' : JSON.stringify(after)})`);
+      } finally {
+        await stopServer(proc);
+      }
+    }
+    busy.close();
   });
 }
 
