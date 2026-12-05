@@ -311,10 +311,35 @@ function Get-OrtooProcessLabel([int]$Id) {
     if ($w.ExecutablePath) { "$($w.Name), pid $Id ($($w.ExecutablePath))" } else { "$($w.Name), pid $Id" }
 }
 
-# "vardefm devices", parsed: In, Out (audio device names as listed), Cm108 (device paths), Serial
-# (port names), Error ($null, or why the list could not be read).
+# "vardefm devices" output parsed: In, Out (audio device names as listed, each once, in the order
+# listed: Windows can list one device several times), Cm108 (device paths), Cm108Info (Path, Label:
+# manufacturer and product), Serial (port names). Section headers start in column 0, items are
+# indented two spaces; "none found" / "cannot list ..." are not items.
+function ConvertFrom-OrtooDeviceList([string]$Text) {
+    $in = New-Object Collections.Generic.List[string]; $o = New-Object Collections.Generic.List[string]
+    $cm = New-Object Collections.Generic.List[object]; $se = New-Object Collections.Generic.List[string]
+    $sec = $null
+    foreach ($line in ($Text -split "`r?`n")) {
+        if ($line -match '^Audio input devices') { $sec = $in }
+        elseif ($line -match '^Audio output devices') { $sec = $o }
+        elseif ($line -match '^CM108') { $sec = $cm }
+        elseif ($line -match '^Serial ports') { $sec = $se }
+        elseif ($line -match '^\S') { $sec = $null }
+        elseif ($null -ne $sec -and $line -match '^  (\S.*?)\s*$' -and $Matches[1] -notmatch '^(none found|cannot list)') {
+            $item = $Matches[1]
+            if ([object]::ReferenceEquals($sec, $cm)) {
+                if ($item -match '^(?:[0-9a-fA-F]{4}:[0-9a-fA-F]{4} )?(.*?)\s+path: (.+)$') { $cm.Add([pscustomobject]@{ Path = $Matches[2]; Label = $Matches[1].Trim() }) }
+            } else { $sec.Add($item) }
+        }
+    }
+    [pscustomobject]@{ In = (Get-OrtooDistinct $in.ToArray()); Out = (Get-OrtooDistinct $o.ToArray()); Cm108 = @($cm | ForEach-Object { $_.Path })
+        Cm108Info = $cm.ToArray(); Serial = (Get-OrtooDistinct $se.ToArray()); Error = $null }
+}
+
+# "vardefm devices", run and parsed (ConvertFrom-OrtooDeviceList); Error: $null, or why the list
+# could not be read (the lists are then empty).
 function Get-OrtooDevices([string]$Vardefm) {
-    $r = [pscustomobject]@{ In = @(); Out = @(); Cm108 = @(); Serial = @(); Error = $null }
+    $r = [pscustomobject]@{ In = @(); Out = @(); Cm108 = @(); Cm108Info = @(); Serial = @(); Error = $null }
     try {
         $si = New-Object Diagnostics.ProcessStartInfo $Vardefm, 'devices'
         $si.UseShellExecute = $false
@@ -330,22 +355,7 @@ function Get-OrtooDevices([string]$Vardefm) {
         if ($p.ExitCode -ne 0) { $r.Error = "`"vardefm devices`" failed (exit code $($p.ExitCode)): $($err.Result.Trim())"; return $r }
         $text = $out.Result
     } catch { $r.Error = "`"vardefm devices`" could not be run: $($_.Exception.Message)"; return $r }
-    $in = New-Object Collections.Generic.List[string]; $o = New-Object Collections.Generic.List[string]
-    $cm = New-Object Collections.Generic.List[string]; $se = New-Object Collections.Generic.List[string]
-    $sec = $null
-    foreach ($line in ($text -split "`r?`n")) {
-        if ($line -match '^Audio input devices') { $sec = $in }
-        elseif ($line -match '^Audio output devices') { $sec = $o }
-        elseif ($line -match '^CM108') { $sec = $cm }
-        elseif ($line -match '^Serial ports') { $sec = $se }
-        elseif ($line -match '^\S') { $sec = $null }
-        elseif ($null -ne $sec -and $line -match '^  (\S.*?)\s*$' -and $Matches[1] -notmatch '^(none found|cannot list)') {
-            $item = $Matches[1]
-            if ([object]::ReferenceEquals($sec, $cm)) { if ($item -match '  path: (.+)$') { $cm.Add($Matches[1]) } } else { $sec.Add($item) }
-        }
-    }
-    $r.In = $in.ToArray(); $r.Out = $o.ToArray(); $r.Cm108 = $cm.ToArray(); $r.Serial = $se.ToArray()
-    $r
+    ConvertFrom-OrtooDeviceList $text
 }
 
 # The one listed device whose name differs from Want only in Windows' "N- " prefix ("Speakers
@@ -470,3 +480,342 @@ function Test-OrtooHttp([int]$Port) {
     } catch { $false }
 }
 
+# ---------------------------------------------------------------- Station Setup --
+# (ortoo-setup.ps1's logic, here so it is tested without the dialog.)
+
+# One argument as Windows programs parse their command line (quotes, backslashes before quotes).
+function ConvertTo-OrtooArgument([string]$s) {
+    if ($s -ne '' -and $s -notmatch '[\s"]') { return $s }
+    $b = New-Object Text.StringBuilder '"'
+    $bs = 0
+    foreach ($ch in $s.ToCharArray()) {
+        if ($ch -eq [char]92) { $bs++; continue }
+        if ($ch -eq [char]34) { [void]$b.Append([char]92, 2 * $bs + 1).Append([char]34); $bs = 0; continue }
+        if ($bs) { [void]$b.Append([char]92, $bs); $bs = 0 }
+        [void]$b.Append($ch)
+    }
+    [void]$b.Append([char]92, 2 * $bs).Append([char]34)
+    $b.ToString()
+}
+
+# Each string once (exactly the same string), in the order first listed.
+function Get-OrtooDistinct([string[]]$List) {
+    $seen = New-Object 'Collections.Generic.HashSet[string]' ([StringComparer]::Ordinal)
+    , @($List | Where-Object { $null -ne $_ -and $seen.Add($_) })
+}
+
+# The PTT choices for these devices (ConvertFrom-OrtooDeviceList): Value (what --ptt gets), Label,
+# Text (what the drop-down shows: the value first, then the label in brackets).
+#   rts:COMn / dtr:COMn per serial port; cm108 for one CM108-type device, cm108@<path> per device
+#   when there are several (labelled with the product); vox.
+function Get-OrtooPttChoices($Devices) {
+    $c = New-Object Collections.Generic.List[object]
+    $add = { param($v, $l) $c.Add([pscustomobject]@{ Value = $v; Label = $l; Text = "$v   ($l)" }) }
+    foreach ($p in @($Devices.Serial)) {
+        & $add "rts:$p" "RTS on ${p}: Digirig and most serial interfaces"
+        & $add "dtr:$p" "DTR on ${p}"
+    }
+    $cm = @($Devices.Cm108Info)
+    if ($cm.Count -eq 1) { & $add 'cm108' "CM108 / AIOC: $($cm[0].Label)" }
+    elseif ($cm.Count -gt 1) { foreach ($d in $cm) { & $add "cm108@$($d.Path)" $d.Label } }
+    & $add 'vox' 'vox: the interface keys the radio when it hears audio'
+    $c.ToArray()
+}
+
+# A PTT drop-down text back to the value: the text up to the first space (a choice's Text, or
+# what the operator typed, e.g. rigctld:127.0.0.1:4532).
+function ConvertFrom-OrtooPttText([string]$Text) {
+    $t = ([string]$Text).Trim()
+    if ($t -match '^(\S+)') { $Matches[1] } else { '' }
+}
+
+# '' if vardefm takes this --ptt value, else the reason.
+function Test-OrtooPtt([string]$Ptt) {
+    if (-not $Ptt) { return 'No PTT chosen.' }
+    if ($Ptt -match '^(none|vox|cm108(:\d+)?(@\S+)?|-?(rts|dtr):\S+|rigctld(:\S+)?|gpio:\d+)$') { return '' }
+    "'$Ptt' is not a PTT setting vardefm takes (rts:COM5, dtr:COM5, cm108, cm108@<path>, vox, rigctld:<host>:<port>)."
+}
+
+# A device name as the station has it (full, or a part, as the stick bundle's start-modem.ps1 told
+# operators to write) resolved to the ONE full listed name it matches, by vardefm's own rule: the
+# exact name in any case, else the one name containing it. Name '' when it matches none or
+# several (Why says which), or when Want is empty (Why $null).
+function Resolve-OrtooDeviceName([string]$Want, [string[]]$List, [string]$What = 'audio device') {
+    $w = ([string]$Want).Trim()
+    $r = [pscustomobject]@{ Name = ''; Why = $null }
+    if (-not $w) { return $r }
+    $names = Get-OrtooDistinct $List
+    $exact = @($names | Where-Object { $_ -ieq $w })
+    if ($exact.Count -ge 1) { $r.Name = $exact[0]; return $r }
+    $wl = $w.ToLowerInvariant()
+    $part = @($names | Where-Object { $_.ToLowerInvariant().Contains($wl) })
+    if ($part.Count -eq 1) { $r.Name = $part[0]; return $r }
+    if ($part.Count -gt 1) { $r.Why = "'$w' matches several ${What}s ($($part -join '; ')): choose one."; return $r }
+    $r.Why = "'$w' is not listed now (is it plugged in?)"
+    $renamed = Find-OrtooRenamedDevice $w $names
+    if ($renamed) { $r.Why += "; Windows lists '$renamed' (another USB port?): choose it, then redo the Audio Level Check in Ortoo." }
+    else { $r.Why += '.' }
+    $r
+}
+
+# The stick bundle's start-modem.ps1 (C:\OrtooBundle): its settings block ($AudioIn, $AudioOut,
+# $Ptt, $TxDelay, $Mode, $CmdPort, $KissPort) as station.json values, the device names resolved
+# against Devices (Resolve-OrtooDeviceName). Unset ('CHANGE_ME', 'rts:COMx') or unusable values
+# are left empty (or at the default) with a note. $null if the file is not there.
+# Returns Values (ordered: audioIn, audioOut, ptt, txDelay, mode, cmdPort, kissPort) and Notes.
+function Import-OrtooBundleStation([string]$File, $Devices) {
+    if (-not $File -or -not (Test-Path -LiteralPath $File -PathType Leaf)) { return $null }
+    $text = [IO.File]::ReadAllText($File)
+    $notes = New-Object Collections.Generic.List[string]
+    $get = {
+        param($n)
+        $rx = '(?m)^[ \t]*\$' + $n + '[ \t]*=[ \t]*(?:''((?:[^'']|'''')*)''|"([^"]*)"|([^\s#;]+))'
+        $m = [regex]::Match($text, $rx, 'IgnoreCase')
+        if (-not $m.Success) { return $null }
+        if ($m.Groups[1].Success) { return $m.Groups[1].Value -replace "''", "'" }
+        if ($m.Groups[2].Success) { return $m.Groups[2].Value }
+        $m.Groups[3].Value
+    }
+    $v = [ordered]@{ audioIn = ''; audioOut = ''; ptt = ''; txDelay = 0.25; mode = 'narrow'; cmdPort = 8300; kissPort = 8100 }
+    foreach ($k in @(@('audioIn', 'AudioIn', 'Audio input', @($Devices.In)), @('audioOut', 'AudioOut', 'Audio output', @($Devices.Out)))) {
+        $raw = [string](& $get $k[1])
+        if (-not $raw.Trim() -or $raw -eq 'CHANGE_ME') { $notes.Add("$($k[2]): `$$($k[1]) is not set in start-modem.ps1."); continue }
+        $res = Resolve-OrtooDeviceName $raw $k[3] $k[2].ToLowerInvariant()
+        $v[$k[0]] = $res.Name
+        if ($res.Why) { $notes.Add("$($k[2]) from start-modem.ps1: $($res.Why)") }
+    }
+    $ptt = ([string](& $get 'Ptt')).Trim()
+    if (-not $ptt -or $ptt -match 'COMx') { $notes.Add('PTT: $Ptt is not set in start-modem.ps1.') }
+    elseif (Test-OrtooPtt $ptt) { $notes.Add("PTT from start-modem.ps1: $(Test-OrtooPtt $ptt)") }
+    else {
+        $v.ptt = $ptt
+        if ($ptt -match '^-?(rts|dtr):(.+)$' -and -not (@($Devices.Serial) | Where-Object { $_ -ieq $Matches[2] })) {
+            $notes.Add("PTT from start-modem.ps1: $($Matches[2]) is not listed now (is the interface plugged in?).")
+        }
+    }
+    $inv = [Globalization.CultureInfo]::InvariantCulture
+    $td = [string](& $get 'TxDelay')
+    $d = 0.0
+    if ($td -and [double]::TryParse($td, [Globalization.NumberStyles]::Float, $inv, [ref]$d) -and $d -ge 0.05 -and $d -le 2) { $v.txDelay = $d }
+    elseif ($td) { $notes.Add("TX delay from start-modem.ps1 ('$td') is not 0.05-2 s: 0.25 used.") }
+    $mode = [string](& $get 'Mode')
+    if ($mode -in 'narrow', 'wide') { $v.mode = $mode.ToLowerInvariant() } elseif ($mode) { $notes.Add("Mode from start-modem.ps1 ('$mode') is not narrow or wide: narrow used.") }
+    foreach ($k in @(@('cmdPort', 'CmdPort'), @('kissPort', 'KissPort'))) {
+        $p = [string](& $get $k[1])
+        $n = 0
+        if ($k[0] -eq 'kissPort' -and $p -eq 'off') { $v.kissPort = 'off' }
+        elseif ([int]::TryParse($p, [ref]$n) -and $n -ge 1 -and $n -le 65534) { $v[$k[0]] = $n }
+        elseif ($p) { $notes.Add("`$$($k[1]) in start-modem.ps1 ('$p') is not a port: $($v[$k[0]]) used.") }
+    }
+    [pscustomobject]@{ Values = $v; Notes = $notes.ToArray() }
+}
+
+# What Station Setup opens with: Source 'station.json' (its audioIn / audioOut / ptt / txDelay; the
+# names resolved), else 'bundle' (Import-OrtooBundleStation), else 'none' (blanks, txDelay 0.25).
+# Callsign from settings.json ('' for none or N0CALL). Notes: what the operator should look at.
+function Get-OrtooSetupValues($Paths, $Devices, [string]$BundleFile = 'C:\OrtooBundle\start-modem.ps1') {
+    $r = [pscustomobject]@{ Source = 'none'; Callsign = (Get-OrtooCallsign $Paths); Values = $null; Notes = @() }
+    $notes = New-Object Collections.Generic.List[string]
+    $blank = [ordered]@{ audioIn = ''; audioOut = ''; ptt = ''; txDelay = 0.25 }
+    $file = Join-Path $Paths.DataDir 'station.json'
+    if (Test-Path -LiteralPath $file -PathType Leaf) {
+        $st = $null
+        try { $st = ([IO.File]::ReadAllText($file).TrimStart([char]0xFEFF)) | ConvertFrom-Json } catch { }
+        if ($st -is [psobject] -and $st -isnot [array]) {
+            $r.Source = 'station.json'
+            $v = [ordered]@{ audioIn = ''; audioOut = ''; ptt = ([string]$st.ptt).Trim(); txDelay = 0.25 }
+            foreach ($k in @(@('audioIn', 'Audio input', @($Devices.In)), @('audioOut', 'Audio output', @($Devices.Out)))) {
+                $res = Resolve-OrtooDeviceName ([string]$st.($k[0])) $k[2] $k[1].ToLowerInvariant()
+                $v[$k[0]] = $res.Name
+                if ($res.Why) { $notes.Add("$($k[1]): $($res.Why)") }
+            }
+            $d = 0.0
+            if ([double]::TryParse([string]$st.txDelay, [Globalization.NumberStyles]::Float, [Globalization.CultureInfo]::InvariantCulture, [ref]$d) -and $d -ge 0.05 -and $d -le 2) { $v.txDelay = $d }
+            $r.Values = $v
+            $r.Notes = $notes.ToArray()
+            return $r
+        }
+        $notes.Add("$file is not valid JSON: fix it or delete it, or Save will refuse to change it.")
+    }
+    $imp = Import-OrtooBundleStation $BundleFile $Devices
+    if ($imp) {
+        $r.Source = 'bundle'
+        $r.Values = $imp.Values
+        $notes.Add("Read from $BundleFile (the USB-stick bundle): check each value, then Save.")
+        foreach ($n in $imp.Notes) { $notes.Add($n) }
+    } else { $r.Values = $blank }
+    $r.Notes = $notes.ToArray()
+    $r
+}
+
+# '' if this is a call sign Ortoo takes (as server.js's CALLSIGN_RE), else the reason.
+function Test-OrtooCallsign([string]$Call) {
+    $c = ([string]$Call).Trim()
+    if (-not $c) { return "Enter this station's call sign." }
+    if ($c -ieq 'N0CALL') { return "N0CALL is only the placeholder: enter this station's call sign." }
+    if ($c -notmatch '^[A-Za-z0-9]{3,7}(-\d{1,2})?$') { return "'$c' is not a call sign Ortoo takes: 3-7 letters and digits, with an optional -SSID such as -7." }
+    ''
+}
+
+# A value as JSON (strings, numbers, true / false, null, arrays, ordered dictionaries).
+function ConvertTo-OrtooJsonValue($Value) {
+    if ($null -eq $Value) { return 'null' }
+    if ($Value -is [bool]) { if ($Value) { return 'true' } else { return 'false' } }
+    if ($Value -is [string]) { return ConvertTo-OrtooJsonString $Value }
+    if ($Value -is [double] -or $Value -is [single] -or $Value -is [decimal]) { return ([double]$Value).ToString('R', [Globalization.CultureInfo]::InvariantCulture) }
+    if ($Value -is [int] -or $Value -is [long] -or $Value -is [int16] -or $Value -is [byte]) { return ([long]$Value).ToString([Globalization.CultureInfo]::InvariantCulture) }
+    if ($Value -is [Collections.IDictionary]) {
+        return '{' + ((@($Value.Keys) | ForEach-Object { (ConvertTo-OrtooJsonString ([string]$_)) + ': ' + (ConvertTo-OrtooJsonValue $Value[$_]) }) -join ', ') + '}'
+    }
+    if ($Value -is [Collections.IEnumerable]) { return '[' + ((@($Value) | ForEach-Object { ConvertTo-OrtooJsonValue $_ }) -join ', ') + ']' }
+    ConvertTo-OrtooJsonString ([string]$Value)
+}
+
+# Sets keys of a JSON file through node (bin\ortoo-json.js): every other key, array and escape stays
+# as it is. New: the object a missing file starts as. Returns '' or the reason it was not written.
+function Set-OrtooJsonFile($Paths, [string]$File, $Set, $New = $null) {
+    if (-not $Paths.Node) { return "node.exe was not found ($($Paths.Layout) layout): $File was not changed." }
+    try {
+        $si = New-Object Diagnostics.ProcessStartInfo $Paths.Node, ((ConvertTo-OrtooArgument (Join-Path $OrtooBin 'ortoo-json.js')) + ' ' + (ConvertTo-OrtooArgument $File))
+        $si.UseShellExecute = $false
+        $si.CreateNoWindow = $true
+        $si.RedirectStandardOutput = $true
+        $si.RedirectStandardError = $true
+        $si.StandardErrorEncoding = New-Object Text.UTF8Encoding $false
+        $si.EnvironmentVariables['ORTOO_JSON_SET'] = ConvertTo-OrtooJsonValue $Set
+        $si.EnvironmentVariables['ORTOO_JSON_NEW'] = if ($null -ne $New) { ConvertTo-OrtooJsonValue $New } else { '{}' }
+        $p = [Diagnostics.Process]::Start($si)
+        $err = $p.StandardError.ReadToEndAsync()
+        $null = $p.StandardOutput.ReadToEndAsync()
+        if (-not $p.WaitForExit(30000)) { try { $p.Kill() } catch { }; return "$File was not written: node did not finish within 30 s." }
+        if ($p.ExitCode -ne 0) { $e = $err.Result.Trim(); return $(if ($e) { $e } else { "$File was not written (node exit code $($p.ExitCode))." }) }
+        ''
+    } catch { "$File was not written: $($_.Exception.Message)" }
+}
+
+# station.json with these values set (Values: an ordered dictionary of station.json keys; Setup's
+# page gives audioIn, audioOut, ptt, txDelay, the import also mode, cmdPort, kissPort). Every other
+# key (hand edits: mode, ports, txGain, extraArgs ...) stays. A new file gets every key, in order.
+# Returns '' or the reason.
+function Save-OrtooStation($Paths, $Values) {
+    $new = [ordered]@{ version = 1; audioIn = ''; audioOut = ''; ptt = ''; txDelay = 0.25; mode = 'narrow'; cmdPort = 8300; kissPort = 8100; txGain = $null; extraArgs = @() }
+    Set-OrtooJsonFile $Paths (Join-Path $Paths.DataDir 'station.json') $Values $new
+}
+
+# The call sign into settings.json (upper case), nothing else changed; a missing file becomes
+# {"callsign": "..."} (Ortoo merges its defaults in). Returns '' or the reason.
+function Set-OrtooCallsign($Paths, [string]$Call) {
+    $why = Test-OrtooCallsign $Call
+    if ($why) { return $why }
+    Set-OrtooJsonFile $Paths $Paths.Settings ([ordered]@{ callsign = $Call.Trim().ToUpperInvariant() })
+}
+
+# Ortoo's settings.json as an object (read only), or $null.
+function Read-OrtooSettings($Paths) {
+    try { ([IO.File]::ReadAllText($Paths.Settings).TrimStart([char]0xFEFF)) | ConvertFrom-Json } catch { $null }
+}
+
+# Where Ortoo would look for the modem (settings.json's varaCmdPort, varaDataPort, kissPort; Ortoo's
+# defaults 8300 / 8301 / 8100 if not set) against where this station's modem listens (station.json's
+# cmdPort, cmdPort + 1, kissPort; kissPort "off" not compared). Returns the differences: Key
+# (settings.json's), Settings (its value), Station (the value that would match).
+function Compare-OrtooPorts($Paths, $Station) {
+    $s = Read-OrtooSettings $Paths
+    $have = { param($k, $d) $n = 0; if ($s -and [int]::TryParse([string]$s.$k, [ref]$n)) { $n } else { $d } }
+    $cmd = [int](Get-OrtooStationValue $Station 'cmdPort')
+    $want = [ordered]@{ varaCmdPort = $cmd; varaDataPort = $cmd + 1 }
+    $kiss = [string](Get-OrtooStationValue $Station 'kissPort')
+    if ($kiss -ne 'off') { $want.kissPort = [int]$kiss }
+    $dflt = @{ varaCmdPort = 8300; varaDataPort = 8301; kissPort = 8100 }
+    $out = New-Object Collections.Generic.List[object]
+    foreach ($k in $want.Keys) {
+        $now = & $have $k $dflt[$k]
+        if ($now -ne $want[$k]) { $out.Add([pscustomobject]@{ Key = $k; Settings = $now; Station = $want[$k] }) }
+    }
+    $out.ToArray()
+}
+
+# settings.json's modem ports set to match station.json (Compare-OrtooPorts). Returns '' or the reason.
+function Set-OrtooSettingsPorts($Paths, $Station) {
+    $set = [ordered]@{}
+    foreach ($d in (Compare-OrtooPorts $Paths $Station)) { $set[$d.Key] = [int]$d.Station }
+    if (-not $set.Count) { return '' }
+    Set-OrtooJsonFile $Paths $Paths.Settings $set
+}
+
+# What keeps Station Setup from opening (DECISIONS 2b #7): this station's Ortoo (run.json, or the
+# Ortoo port.txt names), any modem at all (vardefm.exe: the sound card and COM port are in use), the
+# USB-stick bundle's Ortoo or modem. Each: What, Pid, Label, Stop ($true if Stop Ortoo would stop it).
+function Get-OrtooRunning($Paths) {
+    $out = New-Object Collections.Generic.List[object]
+    $seen = @{}
+    $add = { param($what, $id, $stop) if (-not $seen.ContainsKey([int]$id)) { $seen[[int]$id] = 1; $out.Add([pscustomobject]@{ What = $what; Pid = [int]$id; Label = (Get-OrtooProcessLabel $id); Stop = $stop }) } }
+    $run = Read-OrtooRun $Paths
+    foreach ($role in 'ortoo', 'modem') {
+        $e = Resolve-OrtooRunEntry $(if ($run) { $run.$role } else { $null })
+        if ($e -and $e.State -eq 'running') { & $add $(if ($role -eq 'ortoo') { 'Ortoo' } else { 'The modem' }) $e.Pid $true }
+    }
+    $pf = Read-OrtooPortFile $Paths
+    if ($pf) {
+        $w = Get-CimInstance Win32_Process -Filter "ProcessId=$($pf.Pid)" -ErrorAction SilentlyContinue
+        if ($w -and $w.Name -eq 'node.exe' -and (Test-OrtooListening $pf.Port $pf.Pid)) { & $add 'Ortoo' $pf.Pid $true }
+    }
+    foreach ($b in (Get-OrtooBundleProcesses)) { & $add $(if ($b.Name -eq 'node.exe') { "The USB-stick bundle's Ortoo" } else { "The USB-stick bundle's modem" }) $b.ProcessId $false }
+    foreach ($v in @(Get-CimInstance Win32_Process -Filter "Name='vardefm.exe'" -ErrorAction SilentlyContinue)) {
+        $ours = $Paths.Vardefm -and [string]::Equals([string]$v.ExecutablePath, $Paths.Vardefm, [StringComparison]::OrdinalIgnoreCase)
+        & $add 'A modem (vardefm.exe)' $v.ProcessId $ours
+    }
+    $out.ToArray()
+}
+
+function Start-OrtooHidden([string]$Exe, [string[]]$Arguments) {
+    $si = New-Object Diagnostics.ProcessStartInfo $Exe, (($Arguments | ForEach-Object { ConvertTo-OrtooArgument $_ }) -join ' ')
+    $si.UseShellExecute = $false
+    $si.CreateNoWindow = $true            # a console of its own, without a window: a Ctrl+C reaches it alone
+    $si.RedirectStandardOutput = $true
+    $si.RedirectStandardError = $true
+    $si.StandardOutputEncoding = New-Object Text.UTF8Encoding $false
+    $si.StandardErrorEncoding = New-Object Text.UTF8Encoding $false
+    $p = [Diagnostics.Process]::Start($si)
+    $null = $p.Handle
+    [pscustomobject]@{ Process = $p; Out = $p.StandardOutput.ReadToEndAsync(); Err = $p.StandardError.ReadToEndAsync() }
+}
+
+# What a program started by Start-OrtooHidden wrote (stdout, then stderr), once it has ended.
+function Get-OrtooToneOutput($Run) {
+    $t = @()
+    foreach ($x in $Run.Out, $Run.Err) { try { if ($x.Wait(3000)) { $t += $x.Result.Trim() } } catch { } }
+    (@($t | Where-Object { $_ }) -join "`r`n")
+}
+
+# Test PTT: vardefm ptt-test --ptt <ptt> --seconds <s> (it keys, waits, releases). Code, Output.
+function Invoke-OrtooPttTest([string]$Vardefm, [string]$Ptt, [double]$Seconds = 2) {
+    $r = Start-OrtooHidden $Vardefm @('ptt-test', '--ptt', $Ptt, '--seconds', $Seconds.ToString([Globalization.CultureInfo]::InvariantCulture))
+    if (-not $r.Process.WaitForExit([int](($Seconds + 30) * 1000))) {
+        $null = Stop-OrtooTone $r
+    }
+    [pscustomobject]@{ Code = $r.Process.ExitCode; Output = (Get-OrtooToneOutput $r) }
+}
+
+# Test tone: vardefm tone --audio-out <out> --ptt <ptt> --seconds <s>, in a hidden console of its
+# own (Stop-OrtooTone sends it a Ctrl+C there; it releases PTT and exits). Ctrl+C is turned on
+# first (this process may have inherited "ignore Ctrl+C", and the tone would inherit it).
+# Returns Process, Out, Err (Get-OrtooToneOutput once it has ended).
+function Start-OrtooTone([string]$Vardefm, [string]$AudioOut, [string]$Ptt, [double]$Seconds = 10) {
+    Initialize-OrtooConsole
+    $null = [OrtooConsole]::CtrlCOn()
+    Start-OrtooHidden $Vardefm @('tone', '--audio-out', $AudioOut, '--ptt', $Ptt, '--seconds', $Seconds.ToString([Globalization.CultureInfo]::InvariantCulture))
+}
+
+# Stops a tone (or a PTT test) early: Ctrl+C, then 5 s for it to release PTT and end by itself; only
+# then is it ended by force (with the stuck-PTT warning). Returns '' or what went wrong.
+function Stop-OrtooTone($Run) {
+    $p = $Run.Process
+    if ($p.HasExited) { return '' }
+    $why = Send-OrtooCtrlC $p.Id
+    if ($p.WaitForExit(5000)) { return '' }
+    try { $p.Kill() } catch { }
+    $null = $p.WaitForExit(3000)
+    $sent = if ($why) { "the Ctrl+C could not be sent ($why)" } else { 'it did not stop after Ctrl+C' }
+    "The test was ended by force ($sent). Check the radio is NOT transmitting; a CM108 / AIOC interface: unplug its USB plug to release PTT."
+}

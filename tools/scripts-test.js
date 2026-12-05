@@ -1318,13 +1318,13 @@ $o.brokenText = [IO.File]::ReadAllText((Join-Path $p.DataDir 'station.json'))
 `, { OT_IN: page.audioIn, OT_OUT: page.audioOut, OT_PTT: page.ptt, ORTOO_SETTINGS: path.join(dir, 'settings.json'), ORTOO_NODE: process.execPath });
     check(r.saved === '', `saved (${JSON.stringify(r.saved)})`);
     // The saved file is gone by now (the script went on): check the first save through the fresh run below.
-    check(r.read === '', `Read-OrtooStation accepts the saved file (${JSON.stringify(r.read)})`);
+    check(r.read === null, `Read-OrtooStation accepts the saved file (${JSON.stringify(r.read)})`);
     const fresh = (() => { try { return JSON.parse(r.freshText); } catch { return null; } })();
     check(fresh && JSON.stringify(Object.keys(fresh)) === JSON.stringify(['version', 'audioIn', 'audioOut', 'ptt', 'txDelay', 'mode', 'cmdPort', 'kissPort', 'txGain', 'extraArgs']),
       `a new station.json: every key, in order (${fresh ? Object.keys(fresh).join(', ') : r.freshText})`);
     check(fresh && fresh.version === 1 && fresh.cmdPort === 8302 && fresh.kissPort === 8102 && fresh.txGain === null && Array.isArray(fresh.extraArgs) && fresh.extraArgs.length === 0 && fresh.txDelay === 0.3,
       'its values: the given ones, txGain null, extraArgs []');
-    check(r.freshRead === '', `Read-OrtooStation accepts it (${JSON.stringify(r.freshRead)})`);
+    check(r.freshRead === null, `Read-OrtooStation accepts it (${JSON.stringify(r.freshRead)})`);
     check(r.broken && /station\.json/.test(r.broken) && r.brokenText === '{"audioIn": ', `a station.json that is not JSON: not overwritten, the reason given (${JSON.stringify(r.broken)})`);
     // The round trip itself, on its own file (kept this time).
     fs.writeFileSync(file, `\uFEFF${JSON.stringify(hand, null, 4)}`);

@@ -134,21 +134,6 @@ public static class OrtooModemRun {
 }
 '@
 
-# One argument as Windows programs parse their command line (quotes, backslashes before quotes).
-function ConvertTo-OrtooArgument([string]$s) {
-    if ($s -ne '' -and $s -notmatch '[\s"]') { return $s }
-    $b = New-Object Text.StringBuilder '"'
-    $bs = 0
-    foreach ($ch in $s.ToCharArray()) {
-        if ($ch -eq [char]92) { $bs++; continue }
-        if ($ch -eq [char]34) { [void]$b.Append([char]92, 2 * $bs + 1).Append([char]34); $bs = 0; continue }
-        if ($bs) { [void]$b.Append([char]92, $bs); $bs = 0 }
-        [void]$b.Append($ch)
-    }
-    [void]$b.Append([char]92, 2 * $bs).Append([char]34)
-    $b.ToString()
-}
-
 $code = 0
 $why = $null
 try {
