@@ -66,6 +66,42 @@ function Copy-OrtooItem([string]$Src, [string]$Dest) {
     foreach ($k in $a.Keys) { if (-not $b.ContainsKey($k) -or $b[$k] -ne $a[$k]) { throw "$Src was not copied completely ($Dest$k)." } }
 }
 
+# This process and its parents (the installer, a PowerShell that runs this): never "something
+# running" (Setup.exe run from C:\OrtooBundle has that folder on its command line).
+function Get-OrtooSelfAndParents($All) {
+    $ids = @{}
+    $id = $PID
+    while ($id -and -not $ids.ContainsKey([int]$id)) {
+        $ids[[int]$id] = $true
+        $p = $All | Where-Object { $_.ProcessId -eq $id } | Select-Object -First 1
+        $id = if ($p) { $p.ParentProcessId } else { 0 }
+    }
+    $ids
+}
+
+# What the installer must not run beside, besides Get-OrtooRunning's rule: the stick bundle's programs
+# (its node / vardefm, and a PowerShell or cmd running its start scripts: run from the bundle folder
+# or naming it on the command line), and any program run from the install folder (App). An editor
+# that merely has a bundle file open is not the bundle running. Each: What, Pid, Label.
+function Get-OrtooInstallBusy([string]$BundlePath, [string]$AppPath) {
+    $all = @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue)
+    $skip = Get-OrtooSelfAndParents $all
+    $bl = if ($BundlePath) { $BundlePath.TrimEnd('\').ToLowerInvariant() + '\' } else { $null }
+    $al = if ($AppPath) { $AppPath.TrimEnd('\').ToLowerInvariant() + '\' } else { $null }
+    foreach ($p in $all) {
+        if ($skip.ContainsKey([int]$p.ProcessId)) { continue }
+        $exe = ([string]$p.ExecutablePath).ToLowerInvariant()
+        $cmd = ([string]$p.CommandLine).ToLowerInvariant()
+        $name = ([string]$p.Name).ToLowerInvariant()
+        $inBundle = ($cmd -match '\\ortoobundle\\') -or ($exe -match '\\ortoobundle\\') -or ($bl -and ($exe.StartsWith($bl) -or $cmd.Contains($bl)))
+        if ($inBundle -and $name -in 'node.exe', 'vardefm.exe', 'powershell.exe', 'pwsh.exe', 'cmd.exe') {
+            [pscustomobject]@{ What = "The USB-stick bundle ($name)"; Pid = [int]$p.ProcessId; Label = (Get-OrtooProcessLabel $p.ProcessId) }
+        } elseif ($al -and $exe.StartsWith($al)) {
+            [pscustomobject]@{ What = "A program of this install ($name)"; Pid = [int]$p.ProcessId; Label = (Get-OrtooProcessLabel $p.ProcessId) }
+        }
+    }
+}
+
 try {
     $modes = @($Check, $Backup, $Migrate | Where-Object { $_ })
     if ($modes.Count -ne 1) { Say 'Give one of -Check, -Backup, -Migrate.'; exit 2 }
@@ -81,6 +117,9 @@ try {
     # ------------------------------------------------------------------ -Check --
     if ($Check) {
         $running = @(Get-OrtooRunning $paths)
+        $seen = @{}
+        foreach ($r in $running) { $seen[[int]$r.Pid] = $true }
+        foreach ($b in @(Get-OrtooInstallBusy $Bundle $App)) { if (-not $seen.ContainsKey($b.Pid)) { $seen[$b.Pid] = $true; $running += $b } }
         if ($running.Count) {
             Say 'Ortoo can not be installed while these run (the sound card and PTT port are in use, and files would be in use):'
             foreach ($r in $running) { Say "  - $($r.What): $($r.Label)" }
@@ -128,16 +167,23 @@ try {
         }
         # Everything copied: the final names, then the old ones pruned.
         if ($items.Count) { Rename-Item -LiteralPath (Join-Path $bk "$dataName.partial") -NewName $dataName; Say "Backed up the data files: $(Join-Path $bk $dataName)" }
+        # From here the backup is complete: anything that goes wrong is a warning, never a failed update.
+        $stamp = [DateTime]::Now.ToString('yyyyMMdd-HHmmss', $inv)
+        $appPartial = Join-Path $bk "$appName.partial"
         $appFinal = Join-Path $bk $appName
-        if (Test-Path -LiteralPath $appFinal) { Remove-Item -LiteralPath $appFinal -Recurse -Force }   # the same version again: the newer copy
-        Rename-Item -LiteralPath (Join-Path $bk "$appName.partial") -NewName $appName
+        if (Test-Path -LiteralPath $appFinal) {
+            # The same version again: the old copy moved aside first (removed below), so the new one
+            # takes its name; if it can't be moved (a file in it open), the new one gets a time stamp.
+            try { Rename-Item -LiteralPath $appFinal -NewName "$appName.replaced-$stamp" }
+            catch { Say "Warning: the older $appName could not be moved aside ($($_.Exception.Message))."; $appName = "$appName-$stamp"; $appFinal = Join-Path $bk $appName }
+        }
+        Rename-Item -LiteralPath $appPartial -NewName $appName
         Say "Backed up Ortoo $old`: $appFinal"
-        foreach ($x in @(Get-ChildItem -LiteralPath $bk -Directory -Filter 'app-*' | Where-Object { $_.Name -notlike '*.partial' } | Sort-Object CreationTimeUtc -Descending | Select-Object -Skip 2)) {
-            Remove-Item -LiteralPath $x.FullName -Recurse -Force; Say "Removed the older backup $($x.Name)"
-        }
-        foreach ($x in @(Get-ChildItem -LiteralPath $bk -Directory -Filter 'data-*' | Where-Object { $_.Name -notlike '*.partial' } | Sort-Object Name -Descending | Select-Object -Skip 5)) {
-            Remove-Item -LiteralPath $x.FullName -Recurse -Force; Say "Removed the older backup $($x.Name)"
-        }
+        $gone = { param($x) try { Remove-Item -LiteralPath $x.FullName -Recurse -Force; Say "Removed the older backup $($x.Name)" } catch { Say "Warning: the older backup $($x.FullName) could not be removed ($($_.Exception.Message)); remove it by hand." } }
+        $all = @(Get-ChildItem -LiteralPath $bk -Directory)
+        foreach ($x in @($all | Where-Object { $_.Name -like 'app-*.replaced-*' })) { & $gone $x }
+        foreach ($x in @($all | Where-Object { $_.Name -like 'app-*' -and $_.Name -notlike '*.partial' -and $_.Name -notlike '*.replaced-*' } | Sort-Object CreationTimeUtc -Descending | Select-Object -Skip 2)) { & $gone $x }
+        foreach ($x in @($all | Where-Object { $_.Name -like 'data-*' -and $_.Name -notlike '*.partial' } | Sort-Object Name -Descending | Select-Object -Skip 5)) { & $gone $x }
         exit 0
     }
 
@@ -145,23 +191,26 @@ try {
     if ($Migrate) {
         if (-not $Bundle) { Say '-Migrate needs -Bundle; nothing was done.'; exit 2 }
         $Bundle = [IO.Path]::GetFullPath($Bundle)
+        $src = Join-Path $Bundle 'Ortoo'
+        # Nothing to do (said with exit 1 whatever runs).
+        if (-not (Test-Path -LiteralPath (Join-Path $src 'settings.json') -PathType Leaf)) { Say "Nothing to migrate: $src\settings.json is not there."; exit 1 }
+        if (Test-Path -LiteralPath $paths.Settings) { Say "Not migrated: $($paths.Settings) is there already (this PC has Ortoo data); the bundle's data was left where it is."; exit 1 }
+        # node.exe for the settings.json edit, checked before anything is made.
+        if (-not $paths.Node -or -not (Test-Path -LiteralPath $paths.Node -PathType Leaf)) { Say "-Migrate needs -Node (the install's node.exe, for settings.json) or -App with node\node.exe; nothing was done."; exit 2 }
         # Never while the bundle runs (its files are in use, and both would send the relay queue).
-        $bundleLc = $Bundle.TrimEnd('\').ToLowerInvariant() + '\'
-        $busy = @(Get-OrtooBundleProcesses) + @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object {
-            ([string]$_.ExecutablePath).ToLowerInvariant().StartsWith($bundleLc) -or ([string]$_.CommandLine).ToLowerInvariant().Contains($bundleLc) })
-        $busy = @($busy | Where-Object { $_ } | Sort-Object ProcessId -Unique)
+        $busy = @(@(Get-OrtooBundleProcesses | ForEach-Object { [pscustomobject]@{ Pid = [int]$_.ProcessId; Label = (Get-OrtooProcessLabel $_.ProcessId) } }) + @(Get-OrtooInstallBusy $Bundle $null) |
+            Where-Object { $_ } | Sort-Object Pid -Unique)
         if ($busy.Count) {
             Say 'Not migrated: the USB-stick bundle is running:'
-            foreach ($b in $busy) { Say "  - $(Get-OrtooProcessLabel $b.ProcessId)" }
+            foreach ($b in $busy) { Say "  - $($b.Label)" }
             Say 'Stop it with Ctrl+C in its two windows, then run Setup again.'
             exit 2
         }
-        $src = Join-Path $Bundle 'Ortoo'
-        if (-not (Test-Path -LiteralPath (Join-Path $src 'settings.json') -PathType Leaf)) { Say "Nothing to migrate: $src\settings.json is not there."; exit 1 }
-        if (Test-Path -LiteralPath $paths.Settings) { Say "Not migrated: $($paths.Settings) is there already (this PC has Ortoo data); the bundle's data was left where it is."; exit 1 }
         $items = @()
         foreach ($n in 'settings.json', 'relay-queue.json', 'relay-queue', 'ortoo-debug.log', 'ortoo-debug.log.old', 'forms') { $f = Join-Path $src $n; if (Test-Path -LiteralPath $f) { $items += Get-Item -LiteralPath $f -Force } }
         $items += @(Get-ChildItem -LiteralPath $src -File -Filter 'deliveries-*.json')
+        # A debug log already in the data folder (the installed Ortoo ran once) is kept; the bundle's is not copied.
+        $items = @($items | Where-Object { -not ($_.Name -like 'ortoo-debug.log*' -and (Test-Path -LiteralPath (Join-Path $Data $_.Name))) })
         $clash = @($items | Where-Object { Test-Path -LiteralPath (Join-Path $Data $_.Name) } | ForEach-Object { $_.Name })
         if ($clash.Count) { Say "Not migrated: $Data already has $($clash -join ', '). Move them away, then run Setup again."; exit 2 }
         $stage = "$Data.migrating"
@@ -189,12 +238,29 @@ try {
                 if ($e) { throw "settings.json: downloadDir could not be set ($e)" }
                 $note = "downloadDir set to $was (where the bundle put received files)"
             }
-            # Into place: a new data folder is the staging folder renamed; an existing one gets its items.
+            # Into place: a new data folder is the staging folder renamed (one step); an existing one gets
+            # the items one by one, settings.json LAST (it marks the data folder as migrated), and on a
+            # failure the items already moved go back, so a rerun migrates again.
             if (-not (Test-Path -LiteralPath $Data)) {
                 $null = New-Item -ItemType Directory -Force -Path (Split-Path -Parent $Data)
                 Move-Item -LiteralPath $stage -Destination $Data
             } else {
-                foreach ($c in @(Get-ChildItem -LiteralPath $stage -Force)) { Move-Item -LiteralPath $c.FullName -Destination (Join-Path $Data $c.Name) }
+                $moved = New-Object Collections.Generic.List[string]
+                try {
+                    foreach ($c in @(@(Get-ChildItem -LiteralPath $stage -Force) | Sort-Object { $_.Name -eq 'settings.json' }, Name)) {
+                        if ($env:ORTOO_INSTALL_FAULT -eq "move:$($c.Name)") { throw "test fault: the move of $($c.Name) failed" }   # tests only
+                        Move-Item -LiteralPath $c.FullName -Destination (Join-Path $Data $c.Name)
+                        $moved.Add($c.Name)
+                    }
+                } catch {
+                    $why = $_.Exception.Message
+                    $stuck = @()
+                    foreach ($n in @($moved | Sort-Object -Descending)) {
+                        try { Move-Item -LiteralPath (Join-Path $Data $n) -Destination (Join-Path $stage $n) } catch { $stuck += $n }
+                    }
+                    if ($stuck.Count) { throw "$why; and these could not be moved back out of $Data`: $($stuck -join ', ') (remove them by hand before running Setup again)" }
+                    throw $why
+                }
                 Remove-Item -LiteralPath $stage -Recurse -Force
             }
         } catch {
@@ -223,10 +289,16 @@ try {
         ) | Where-Object { $null -ne $_ }
         $body = ($text -join "`r`n") + "`r`n"
         $where = Join-Path $Bundle 'MIGRATED.txt'
+        # The data is migrated: MIGRATED.txt failing anywhere is a warning, not a failed install.
         try { [IO.File]::WriteAllText($where, $body, (New-Object Text.UTF8Encoding $false)) }
-        catch { $where = Join-Path $Data 'MIGRATED.txt'; [IO.File]::WriteAllText($where, $body, (New-Object Text.UTF8Encoding $false)); Say "($Bundle could not be written: MIGRATED.txt is in $Data.)" }
+        catch {
+            $first = $_.Exception.Message
+            $where = Join-Path $Data 'MIGRATED.txt'
+            try { [IO.File]::WriteAllText($where, $body, (New-Object Text.UTF8Encoding $false)); Say "($Bundle could not be written: MIGRATED.txt is in $Data.)" }
+            catch { $where = $null; Say "Warning: MIGRATED.txt could not be written in $Bundle ($first) nor in $Data ($($_.Exception.Message)); its text is below." }
+        }
         Say $body
-        Say "Written: $where"
+        if ($where) { Say "Written: $where" }
         exit 0
     }
 } catch {
