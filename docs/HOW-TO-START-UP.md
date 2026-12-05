@@ -1,0 +1,265 @@
+ORTOO - HOW TO INSTALL AND START UP
+===================================
+
+Ortoo is chat and file transfer between stations, over FM radio. It uses the
+VardeFM modem. This guide is for the operator at the station PC.
+
+Contents
+  1. Download and check the file
+  2. Install
+  3. Moving from the USB-stick bundle (C:\OrtooBundle)
+  4. Station Setup
+  5. Set the receive level (Audio Level Check)
+  6. Start and stop Ortoo
+  7. Antivirus messages
+  8. Forms
+  9. Update and roll back
+  10. Uninstall
+  11. If something goes wrong
+
+Where things are
+  Program:        %LOCALAPPDATA%\Programs\Ortoo
+  Your data:      %LOCALAPPDATA%\Ortoo  (settings, station, history, forms, backups)
+  Received files: Documents\Ortoo\Received, unless you chose another folder
+  Start menu:     Ortoo (Start Ortoo, Stop Ortoo, Ortoo Station Setup,
+                  Ortoo data folder, Ortoo README)
+
+To open a folder like %LOCALAPPDATA%\Ortoo: press Win+R, paste the path,
+press Enter. Or use the "Ortoo data folder" shortcut.
+
+
+1. DOWNLOAD AND CHECK THE FILE
+------------------------------
+1. Download both files of the release:
+     Ortoo-<version>-Setup.exe
+     Ortoo-<version>-Setup.exe.sha256
+   Save them in the same folder, for example Downloads.
+2. Open that folder. Click the address bar, type powershell, press Enter.
+3. Type this line (use your version number), then press Enter:
+
+     (Get-FileHash .\Ortoo-0.1.0-Setup.exe).Hash -eq (Get-Content .\Ortoo-0.1.0-Setup.exe.sha256).Split(' ')[0]
+
+4. It must print True. If it prints False, do not run the file. Download it
+   again.
+
+
+2. INSTALL
+----------
+You do not need an administrator account. Ortoo installs for your Windows
+user only.
+
+Before you start: stop Ortoo if it runs (Stop Ortoo), and stop the USB-stick
+bundle if it runs (Ctrl+C in its windows). Setup refuses while either runs.
+
+1. Double-click Ortoo-<version>-Setup.exe.
+2. Windows may show "Windows protected your PC". This is normal: the file is
+   not signed. Click "More info", then "Run anyway".
+3. Read the licence (GNU GPL). Choose "I accept", then Next.
+4. Leave "Desktop shortcut "Start Ortoo"" ticked if you want one. Click Next,
+   then Install.
+5. On the last page, leave "Open Ortoo Station Setup now" ticked. Click
+   Finish. Then go on with section 4.
+
+Setup does not ask for a folder. It always installs into
+%LOCALAPPDATA%\Programs\Ortoo.
+
+
+3. MOVING FROM THE USB-STICK BUNDLE (C:\OrtooBundle)
+----------------------------------------------------
+Skip this section if this PC never ran the bundle.
+
+On the FIRST install, Setup looks for C:\OrtooBundle\Ortoo\settings.json. If
+it finds it, Setup COPIES (never moves) these into %LOCALAPPDATA%\Ortoo:
+  - settings.json (your call sign, ports and other settings)
+  - deliveries-*.json (the Deliveries history)
+  - relay-queue.json and the relay-queue folder (items waiting to be relayed)
+  - ortoo-debug.log and ortoo-debug.log.old
+  - the forms folder
+
+Then it writes C:\OrtooBundle\MIGRATED.txt. That file lists what was copied.
+Nothing else in C:\OrtooBundle is changed. The bundle stays as your fallback.
+
+Station Setup then opens with the values from the bundle's start-modem.ps1.
+Check them and click Save (section 4).
+
+NEVER RUN BOTH. Do not start the bundle (start-modem / start-ortoo) while you
+use the installed Ortoo:
+  - The relay queue was copied. Both would send the same queued items.
+  - Both use the same ports, the same sound card and the same PTT.
+
+To go back to the bundle: Stop Ortoo. Do not start it again. Start the bundle
+as before. Items queued after the move are only in %LOCALAPPDATA%\Ortoo.
+
+Bundle in another folder (for example D:\OrtooBundle)? Setup only looks in
+C:\OrtooBundle. Copy by hand BEFORE you install:
+1. Create the folder %LOCALAPPDATA%\Ortoo.
+2. From D:\OrtooBundle\Ortoo, copy the files and folders listed above into it.
+3. Install. Station Setup opens empty: enter the values from
+   D:\OrtooBundle\start-modem.ps1.
+4. Start Ortoo. Check Settings > Chat Setup..., "Save received files to".
+
+
+4. STATION SETUP
+----------------
+Station Setup saves your call sign, sound devices, PTT and TX delay. Open it
+from the Start menu: Ortoo Station Setup. It does not open while Ortoo runs.
+It offers to stop Ortoo first.
+
+Before you start:
+  - Plug in the radio interface. Use the SAME USB port every time. Windows
+    treats another port as a new device, with other sound levels.
+  - Turn off Microphone Boost, AGC and audio "enhancements" for the radio
+    interface. (Win+R, mmsys.cpl, Recording tab, the device, Properties.)
+  - Put the radio on a dummy load, or on a clear frequency.
+
+Steps:
+1. Call sign: your call sign.
+2. Audio input: the radio interface (for example "USB Audio CODEC").
+3. Audio output: the radio interface.
+4. PTT: pick from the list.
+     rts:COMn   RTS on a COM port: Digirig and most serial interfaces
+     dtr:COMn   DTR on a COM port
+     cm108      an AIOC or CM108-type interface
+     vox        the interface keys the radio when it hears audio
+               (Test PTT is off then; use Test tone)
+5. TX delay: leave 0.25 seconds, unless your radio is slow to key up.
+6. Click Test PTT. The radio transmits for 2 seconds. Check that it keyed.
+7. Click Test tone. The radio sends a 1000 Hz tone for 10 seconds. Set the
+   Windows output level and the radio's data/mic gain for about 2.5 kHz
+   deviation. Without a deviation meter: start low. Raise it until the other
+   station's Audio Level Check shows your signal in the target band.
+   Click Stop to end the tone early.
+8. Click Save.
+
+Device not in the list? Plug it in, then click "Refresh devices".
+
+
+5. SET THE RECEIVE LEVEL (AUDIO LEVEL CHECK)
+--------------------------------------------
+Do this after the first setup, and after the radio interface was plugged into
+another USB port.
+
+1. Start Ortoo (section 6).
+2. Ask another station to send a Broadcast every 15 to 20 seconds.
+3. In Ortoo: Settings > Audio Level Check...
+4. The bar shows what the sound card hears now. The ARROW marks the last
+   signal the modem decoded ("Last decoded signal: -8.2 dBFS, 12 s ago").
+5. Set the Windows recording level (Win+R, mmsys.cpl, Recording tab, the
+   radio interface, Properties, Levels). Move it until the ARROW sits in the
+   target band, -10 to -6 dBFS.
+6. Wait for the next burst. Check again.
+
+Tips:
+  - Trust the arrow, not the bar. With open squelch, the hiss is as loud as
+    the data. The bar may not move during a burst. That is normal.
+  - "Clipping" means too loud. Turn the level down.
+  - "silent" means no audio reaches the sound card. Check the recording
+    device in Windows. Check that it is not muted.
+  - Windows slider steps are not dB. Move a few steps at a time.
+
+
+6. START AND STOP ORTOO
+-----------------------
+Start:
+1. Click Start Ortoo (Start menu or desktop).
+2. Two small windows open, minimized: the modem and Ortoo. Leave them open.
+3. Your browser opens Ortoo.
+
+Stop:
+1. Click Stop Ortoo (Start menu).
+2. It stops Ortoo and the modem. The modem releases PTT itself.
+
+ALWAYS use Stop Ortoo. NEVER close the modem window with its X, and never end
+vardefm.exe in Task Manager. If the modem is cut off while it transmits, the
+radio can stay keyed.
+
+Last safety net: turn on your radio's time-out timer (TOT), in the radio's
+menu. It unkeys the radio if PTT ever stays on. Set it longer than your
+longest normal transmission. If it cuts off normal transmissions, raise it.
+
+If the modem window opens and shows red text, the modem stopped with an error.
+Read the text. Then press Enter to close the window.
+
+
+7. ANTIVIRUS MESSAGES
+---------------------
+ESET may show a "Microphone Monitor" message about vardefm.exe. This is
+expected. The modem listens to the radio through the sound card, and Windows
+counts that as a microphone.
+  - Do NOT click "End process". That cuts off the modem, maybe while it
+    transmits.
+  - To stop the message: choose "Do not notify for this application".
+
+Windows SmartScreen on Setup.exe: see section 2, step 2.
+
+
+8. FORMS
+--------
+Put your form files (.html, with their forms.json) in:
+
+  %LOCALAPPDATA%\Ortoo\forms
+
+This folder is kept on updates. A form there wins over a form with the same
+name that came with Ortoo. The move from the bundle (section 3) copies your
+forms there.
+
+
+9. UPDATE AND ROLL BACK
+-----------------------
+Update:
+1. Download and check the new Setup.exe (section 1).
+2. Run it. You do not have to uninstall first.
+3. If Ortoo runs, Setup stops it first, with Stop Ortoo. If Stop had to end
+   something by force, Setup shows what and asks "Continue with the update?".
+4. Setup saves backups in %LOCALAPPDATA%\Ortoo\backups: the old program
+   (app-<version>) and your data (data-<time>-before-<version>). It keeps the
+   last 2 program and the last 5 data backups.
+5. Your settings, station, history and forms are kept.
+
+Roll back: run the OLDER Setup.exe the same way. Keep the Setup.exe of each
+version you install, for this.
+
+
+10. UNINSTALL
+-------------
+1. Windows Settings > Apps > Installed apps > Ortoo > Uninstall.
+2. Answer Yes to "Uninstall Ortoo?". Then Yes to Windows' "Are you sure"
+   question. Ortoo and the modem are stopped first.
+3. At the end it asks whether to delete your data folder
+   (%LOCALAPPDATA%\Ortoo). The default is No: your data is kept. Answer Yes
+   only if you want your settings, history, forms and backups gone.
+
+Received files (Documents\Ortoo\Received) and C:\OrtooBundle are never
+deleted.
+
+
+11. IF SOMETHING GOES WRONG
+---------------------------
+Start says "This station is not set up yet ... Run Ortoo Station Setup first."
+  Click Yes to open Station Setup. Fill it in and click Save (section 4).
+  Then click Start Ortoo again.
+
+No COM port in Station Setup's PTT list.
+  Many interfaces (for example Digirig) use a Silicon Labs CP210x USB chip.
+  Install the "CP210x USB to UART Bridge VCP" driver from silabs.com. Plug
+  the interface in again. Click "Refresh devices".
+
+The modem hears nothing after a restart (no decodes, although the radio
+receives signals).
+  Restart Windows. Then Start Ortoo again and check the Audio Level Check.
+
+Start says "the radio interface is not plugged in, or Windows gave it a new
+name".
+  Plug it into the same USB port as before. Or open Station Setup and choose
+  it again. Then do the Audio Level Check.
+
+Start says a port "is in use", or "the USB-stick bundle's ... is running".
+  Something else uses the radio or the ports. Stop it (Ctrl+C in its window,
+  or Stop Ortoo). Then Start Ortoo again.
+
+Setup says "Refused: Ortoo could not be stopped".
+  Stop Ortoo and the bundle (Ctrl+C in their windows). Run Setup again.
+  Nothing was changed.
+
+Audio Level Check is greyed out.
+  The modem is not running. Stop Ortoo, then Start Ortoo.
