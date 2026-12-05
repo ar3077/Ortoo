@@ -1,0 +1,82 @@
+# installer\ - Ortoo's per-user Windows installer
+
+`build-installer.ps1` builds `Ortoo-<version>-Setup.exe`, an Inno Setup 6 installer that installs
+for the current user only (`%LOCALAPPDATA%\Programs\Ortoo`), with the station's data in
+`%LOCALAPPDATA%\Ortoo`.
+
+| file | what it is |
+|------|------------|
+| `build-installer.ps1` | the build (below) |
+| `THIRD-PARTY-NOTICES.txt` | the template for the notices file shipped in `{app}`; the build fills in the `{{...}}` values |
+| `ortoo.iss` | the Inno script (release step 2c stage 3: not there yet) |
+| `payload\` | git-ignored. `files\` = what goes into `{app}`; `cache\` = the Node zip, kept between builds |
+| `output\` | git-ignored. `Ortoo-<version>-Setup.exe`, its `.sha256`, `build.log` |
+
+## What you need
+
+- Inno Setup 6.3 or later (6.7.3 here). The build looks for `ISCC.exe` in
+  `%LOCALAPPDATA%\Programs\Inno Setup 6`, then Program Files, then PATH; or pass `-Iscc <path>`.
+- The VardeFM fork next to this repo (`..\vardeFM`, or `-VardeFMRepo <dir>`) with its tag
+  `v<modem version>` and a static-CRT `target\dist\vardefm.exe` built from it (or `-Vardefm <exe>`).
+  The build only reads the fork: it exports the tag with `git archive` into `payload\` and runs
+  cargo-about there.
+- Rust's `cargo` with cargo-about (`cargo install cargo-about`; 0.9.3 here), for the crates' licences.
+- Internet access for nodejs.org: the Node zip the first time (then it is cached), and
+  `SHASUMS256.txt` on every build.
+
+## Building
+
+A release, from its tag (`package.json`'s version must equal the tag without the `v`):
+
+    powershell -NoProfile -ExecutionPolicy Bypass -File installer\build-installer.ps1 -Tag v0.1.0
+
+A test build of a commit (default `HEAD`), version `<version>-dev+<12-hex commit>`, passed to the
+Inno script with `/DOrtooTest=1`:
+
+    powershell -NoProfile -ExecutionPolicy Bypass -File installer\build-installer.ps1 -Test [-Commit <rev>]
+
+Other options: `-Iss <file>` (default `installer\ortoo.iss`), `-WorkDir <dir>` (where `payload\` and
+`output\` go; default `installer\`), `-Cache <dir>` (default `installer\payload\cache`).
+
+The payload is always the commit's files (`git archive`), never the worktree's; only the build
+script and the notices template are taken from the worktree.
+
+## What the build checks (it stops, exit 1, with the reason in `build.log`)
+
+1. The tag exists and `package.json` at the tag says the same version.
+2. `.gitignore` ignores `installer/payload/` and `installer/output/`; the `.iss` and `ISCC.exe` exist.
+3. The modem: `vardefm --version` says the pinned version, and the exe names no `VCRUNTIME140` /
+   `api-ms-win-crt` (a static CRT, so no Visual C++ runtime is needed). It is run as its copy in the
+   payload.
+4. Node: the zip's SHA256 equals the hash pinned in the script AND the line in nodejs.org's
+   `SHASUMS256.txt`. A cached zip that does not match is not replaced: delete it and build again.
+   Only `node.exe` and `LICENSE` are taken; `node --version` must say the pinned version.
+5. Ortoo: `bin\` whole and ASCII only; `app\` = the allowlist (`server.js`, `console-writer.js`,
+   `deliveries.js`, `form-loader.js`, `relay-store.js`, `package.json`, `settings.default.json`,
+   `LICENSE`, `public\`, `forms\`); the `LAXNORTHEAST_*` forms and their `forms.json` entries
+   stripped (the stations keep theirs in `<data>\forms`), and none left anywhere.
+   `docs\HOW-TO-START-UP.md` becomes `README.txt`: a release without it is refused, a test build
+   only warns.
+6. The fork at the modem's tag: `LICENSE-MIT`, `LICENSE-APACHE`, and cargo-about's
+   `THIRD-PARTY-LICENSES.html`; then `THIRD-PARTY-NOTICES.txt` (every placeholder filled, ASCII) and
+   `version.txt`: `Ortoo <version> (<commit>), VardeFM <version>, Node <version>, built <UTC>`.
+7. ISCC compiles into `output\.building`; the Setup.exe is moved into `output\` only when it is
+   complete, with its `.sha256` (`<sha256>  <file name>`). ISCC must be Inno Setup 6.3 or later.
+
+`build.log` lists every input (the commit, the fork tag's commit, `vardefm.exe`, the Node zip, the
+ISCC and cargo-about versions) and every payload file with its SHA256.
+
+Pinned in `build-installer.ps1`: Node 24.23.0 (and its zip's SHA256) and VardeFM 0.3.2-ortoo.6.
+Each bump is on purpose, with a release-note line.
+
+## Tests
+
+`node tools/installer-test.js [workdir] [--only build,build-refused]` (needs ISCC; SKIPPED without it).
+It builds into its own work folder with a minimal `.iss` of its own until `ortoo.iss` exists, and
+shares only the Node cache. It checks that nothing is written into the repo or the fork.
+
+## The Inno script's steps
+
+Release step 2c stage 3 (`ortoo.iss`: PrepareToInstall, the Check functions, InitializeUninstall,
+usPostUninstall) will be described here. The installer's PowerShell steps (check, backup, migrate)
+are in `bin\ortoo-install.ps1`.

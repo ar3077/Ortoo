@@ -1,0 +1,19 @@
+Ortoo {{ORTOO_VERSION}} - what is in this install, and under which licences
+==========================================================================
+
+Ortoo
+  License: GNU General Public License, version 3 or later (GPL-3.0-or-later). The full text is in
+  LICENSE, in this folder.
+  Source: https://github.com/ar3077/ortoo, commit {{ORTOO_COMMIT}}.
+  Ortoo's web page (app\public) uses no third-party code.
+
+Node.js {{NODE_VERSION}} (node\node.exe)
+  The official Windows x64 build from https://nodejs.org/dist/v{{NODE_VERSION}}/, unchanged.
+  License: MIT. node\LICENSE holds Node.js's licence and the licences of the libraries built into
+  node.exe.
+
+VardeFM {{VARDEFM_VERSION}} (modem\vardefm.exe)
+  License: MIT OR Apache-2.0, at your choice. Both texts are in modem\LICENSE-MIT and
+  modem\LICENSE-APACHE.
+  The Rust crates built into vardefm.exe, each with its licence: modem\THIRD-PARTY-LICENSES.html.
+  Source: https://github.com/ar3077/vardeFM, tag {{VARDEFM_TAG}} (commit {{VARDEFM_COMMIT}}).

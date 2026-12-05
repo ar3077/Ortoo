@@ -242,7 +242,7 @@ async function run() {
     const unlisted = files.filter((f) => listed.get(`payload/${f}`) !== sha256(path.join(pay, f)));
     check(files.length > 0 && unlisted.length === 0, `build.log: every payload file with its SHA256 (missing or wrong: ${JSON.stringify(unlisted.slice(0, 5))})`);
     check(log.includes(head) && log.includes(`${NODE_ZIP_SHA256}  ${NODE_ZIP}`) && log.includes(`${sha256(FORK_VARDEFM)}  ${FORK_VARDEFM}`) &&
-      /ISCC.*\d+\.\d+\.\d+/i.test(log) && /cargo-about 0\.\d+\.\d+/.test(log) && log.includes(gitFork('rev-parse', `${forkTag}^{commit}`).stdout.trim()),
+      /^ISCC version: Inno Setup \d+\.\d+\.\d+$/m.test(log) && /cargo-about 0\.\d+\.\d+/.test(log) && log.includes(gitFork('rev-parse', `${forkTag}^{commit}`).stdout.trim()),
     'build.log: the commit, the Node zip, vardefm.exe, the fork tag\'s commit, the ISCC and cargo-about versions');
 
     // nothing written where it must not be

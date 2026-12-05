@@ -1,0 +1,304 @@
+# build-installer.ps1 - builds Ortoo's per-user installer, Ortoo-<version>-Setup.exe (release step 2c).
+#
+#   powershell -NoProfile -ExecutionPolicy Bypass -File installer\build-installer.ps1 -Tag v0.1.0
+#   powershell -NoProfile -ExecutionPolicy Bypass -File installer\build-installer.ps1 -Test [-Commit <rev>]
+#     [-Vardefm <exe>] [-VardeFMRepo <dir>] [-Iscc <exe>] [-Iss <file>] [-WorkDir <dir>] [-Cache <dir>]
+#
+# -Tag      a release: the tag must exist and package.json at the tag must say the same version
+#           ("v" + version). The worktree's state does not matter: the payload is the tag's files.
+# -Test     a test build of a commit (default HEAD), version "<package.json version>-dev+<12-hex hash>",
+#           ISCC gets /DOrtooTest=1 (the .iss makes it "Ortoo Test", stage 3).
+# -Vardefm  the modem, default <VardeFMRepo>\target\dist\vardefm.exe; it must say "vardefm <pinned
+#           version>" and be a static-CRT build (it must not name VCRUNTIME140 / api-ms-win-crt).
+# -VardeFMRepo  the VardeFM fork, default ..\vardeFM next to this repo. Only read: its tag
+#           v<pinned version> is exported (git archive) into the work folder, and cargo-about runs there.
+# -Iscc     Inno Setup 6's ISCC.exe, default: the per-user or all-users install, else PATH.
+# -Iss      the Inno script, default installer\ortoo.iss.
+# -WorkDir  where payload\ and output\ go, default installer\ (both git-ignored).
+# -Cache    where the Node zip is kept between builds, default installer\payload\cache (git-ignored).
+#
+# Steps: the commit and version; the modem (version, static CRT); Node (the pinned zip, SHA256 against the
+# pinned hash AND nodejs.org's SHASUMS256.txt; node.exe + LICENSE only); the Ortoo files from git archive
+# (bin\ all, ASCII only; app\ the allowlist; the LAXNORTHEAST forms stripped, refused if one remains);
+# the fork's licences and cargo-about's THIRD-PARTY-LICENSES.html; THIRD-PARTY-NOTICES.txt and
+# version.txt; ISCC. Output: <WorkDir>\output\Ortoo-<version>-Setup.exe, its .sha256 and build.log (every
+# input and payload file with its SHA256). Exit 0 built, 1 refused or failed (build.log says why; nothing
+# but build.log is written to output\ then).
+
+param(
+    [string]$Tag, [switch]$Test, [string]$Commit = 'HEAD',
+    [string]$Vardefm, [string]$VardeFMRepo, [string]$Iscc, [string]$Iss, [string]$WorkDir, [string]$Cache
+)
+
+$ErrorActionPreference = 'Stop'
+
+# Pinned inputs: each bump is on purpose, with a release note line.
+$NodeVersion = '24.23.0'
+$NodeZipSha256 = '7f8cb5585b380e593928948c25f94dedea987f5f5a8d51fbbf3b2a1511cc8772'   # nodejs.org SHASUMS256.txt, 2026-11-30
+$VardefmVersion = '0.3.2-ortoo.6'
+# app\: Ortoo's runtime files (DECISIONS 2c #8). forms\ without the LAXNORTHEAST forms (#16).
+$AppFiles = @('server.js', 'console-writer.js', 'deliveries.js', 'form-loader.js', 'relay-store.js',
+    'package.json', 'settings.default.json', 'LICENSE', 'public', 'forms')
+
+$here = $PSScriptRoot
+$repo = Split-Path -Parent $here
+if (-not $WorkDir) { $WorkDir = $here }
+if (-not $Cache) { $Cache = Join-Path $here 'payload\cache' }
+if (-not $Iss) { $Iss = Join-Path $here 'ortoo.iss' }
+if (-not $VardeFMRepo) { $VardeFMRepo = Join-Path (Split-Path -Parent $repo) 'vardeFM' }
+if (-not $Vardefm) { $Vardefm = Join-Path $VardeFMRepo 'target\dist\vardefm.exe' }
+$payload = Join-Path $WorkDir 'payload'
+$files = Join-Path $payload 'files'
+$outDir = Join-Path $WorkDir 'output'
+$building = Join-Path $outDir '.building'
+
+$log = New-Object 'System.Collections.Generic.List[string]'
+function Log([string]$Line) { $log.Add($Line); [Console]::Out.WriteLine($Line) }
+function Stop-Build([string]$Why) { throw $Why }
+
+function Get-Sha256([string]$File) {
+    $s = [IO.File]::OpenRead($File)
+    try { $h = [Security.Cryptography.SHA256]::Create().ComputeHash($s) } finally { $s.Dispose() }
+    -join ($h | ForEach-Object { $_.ToString('x2') })
+}
+
+# A program's output and exit code; its stderr is output too (never an error record that stops the build).
+function Invoke-Native([string]$Exe, [string[]]$ArgList, [string]$Cwd) {
+    $ErrorActionPreference = 'Continue'
+    if ($Cwd) { Push-Location -LiteralPath $Cwd }
+    try { $o = @(& $Exe @ArgList 2>&1 | ForEach-Object { "$_" }); $code = $LASTEXITCODE }
+    finally { if ($Cwd) { Pop-Location } }
+    [pscustomobject]@{ Code = $code; Out = $o; Text = ($o -join "`n").Trim() }
+}
+# git, never writing to the repo it reads (no index refresh).
+function Invoke-Git([string]$Dir, [string[]]$ArgList) { Invoke-Native 'git' (@('--no-optional-locks', '-C', $Dir) + $ArgList) }
+
+function Remove-Tree([string]$Path) { if (Test-Path -LiteralPath $Path) { Remove-Item -LiteralPath $Path -Recurse -Force } }
+
+function Expand-Tar([string]$Tar, [string]$Dest) {
+    $null = New-Item -ItemType Directory -Force -Path $Dest
+    $r = Invoke-Native (Join-Path $env:SystemRoot 'System32\tar.exe') @('-x', '-f', $Tar, '-C', $Dest)
+    if ($r.Code -ne 0) { Stop-Build "tar could not unpack $Tar ($($r.Text))" }
+    Remove-Item -LiteralPath $Tar -Force
+}
+
+function Test-Ascii([string]$File) { -not (@([IO.File]::ReadAllBytes($File) | Where-Object { $_ -ge 0x80 }).Count) }
+
+$code = 0
+try {
+    Log ("Ortoo installer build, {0:yyyy-MM-ddTHH:mm:ssZ}" -f [DateTime]::UtcNow)
+    Log "Repo: $repo"
+    Log "Work folder: $WorkDir"
+
+    # 1. The commit and the version.
+    if ([bool]$Tag -eq [bool]$Test) { Stop-Build 'Give -Tag <tag> (a release) or -Test [-Commit <rev>] (a test build).' }
+    $rev = if ($Tag) { "refs/tags/$Tag" } else { $Commit }
+    $r = Invoke-Git $repo @('rev-parse', '--verify', '--quiet', "$rev^{commit}")
+    if ($r.Code -ne 0) { Stop-Build $(if ($Tag) { "Tag $Tag not found in $repo." } else { "Commit $Commit not found in $repo." }) }
+    $commitId = $r.Text
+    $r = Invoke-Git $repo @('show', "${commitId}:package.json")
+    $pkgVersion = $null
+    try { $pkgVersion = [string](($r.Out -join "`n") | ConvertFrom-Json).version } catch { }
+    if (-not $pkgVersion) { Stop-Build "package.json at $rev has no version." }
+    if ($Tag) {
+        if ("v$pkgVersion" -ne $Tag) { Stop-Build "package.json at $Tag says version $($pkgVersion): the tag must be v$pkgVersion." }
+        $version = $pkgVersion
+    } else {
+        $version = "$pkgVersion-dev+$($commitId.Substring(0, 12))"
+    }
+    Log "Ortoo $version, commit $commitId$(if ($Tag) { " (tag $Tag)" } else { ' (test build)' })"
+
+    # 2. The tools: git-ignored output folders, the .iss, ISCC, cargo-about.
+    foreach ($p in 'installer/payload/cache/x', 'installer/payload/files/x', 'installer/output/x') {
+        if ((Invoke-Git $repo @('check-ignore', '-q', '--no-index', $p)).Code -ne 0) { Stop-Build ".gitignore must ignore installer/payload/ and installer/output/ ($p is not ignored)." }
+    }
+    if (-not (Test-Path -LiteralPath $Iss -PathType Leaf)) { Stop-Build "No Inno script at $Iss (installer\ortoo.iss is release step 2c stage 3; pass -Iss <file> until then)." }
+    Log "Inno script: $Iss"
+    if ($Iscc) {
+        if (-not (Test-Path -LiteralPath $Iscc -PathType Leaf)) { Stop-Build "ISCC.exe not found at $Iscc." }
+    } else {
+        $Iscc = @((Join-Path $env:LOCALAPPDATA 'Programs\Inno Setup 6\ISCC.exe'),
+            (Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe'),
+            (Join-Path $env:ProgramFiles 'Inno Setup 6\ISCC.exe')) | Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } | Select-Object -First 1
+        if (-not $Iscc) { $c = Get-Command ISCC.exe -ErrorAction SilentlyContinue; if ($c) { $Iscc = $c.Source } }
+        if (-not $Iscc) { Stop-Build 'ISCC.exe (Inno Setup 6) not found: install Inno Setup 6, or pass -Iscc <path>.' }
+    }
+    Log "ISCC: $Iscc (its version comes with the compile: ISCC.exe's file version says 0.0.0.0)"
+
+    # 3. A clean payload (the cache is kept).
+    foreach ($d in $files, (Join-Path $payload 'src'), (Join-Path $payload 'fork'), $building) { Remove-Tree $d }
+    foreach ($f in 'src.tar', 'fork.tar', 'SHASUMS256.txt', 'strip-forms.js') { Remove-Tree (Join-Path $payload $f) }
+    foreach ($d in $files, (Join-Path $files 'modem'), (Join-Path $files 'node'), (Join-Path $files 'app'), $Cache) { $null = New-Item -ItemType Directory -Force -Path $d }
+
+    # 4. The modem: the pinned version, a static CRT. Run as the copy in the payload (nothing runs in the fork).
+    if (-not (Test-Path -LiteralPath $Vardefm -PathType Leaf)) { Stop-Build "vardefm.exe not found at $Vardefm (build it in the fork, or pass -Vardefm <exe>)." }
+    $vexe = Join-Path $files 'modem\vardefm.exe'
+    Copy-Item -LiteralPath $Vardefm -Destination $vexe
+    $r = Invoke-Native $vexe @('--version')
+    if ($r.Text -ne "vardefm $VardefmVersion") { Stop-Build "$Vardefm says '$($r.Text)', not 'vardefm $VardefmVersion' (the pinned modem version)." }
+    $bytes = [Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes($vexe))
+    foreach ($dll in 'vcruntime140', 'api-ms-win-crt') {
+        if ($bytes.IndexOf($dll, [StringComparison]::OrdinalIgnoreCase) -ge 0) { Stop-Build "$Vardefm names $dll`: not a static-CRT build (build the fork with crt-static)." }
+    }
+    $bytes = $null
+    Log "Modem: vardefm $VardefmVersion, static CRT"
+    Log ("{0}  {1}" -f (Get-Sha256 $Vardefm), $Vardefm)
+
+    # 5. Node: the pinned zip (cached), its SHA256 = the pinned one = the one in nodejs.org's SHASUMS256.txt.
+    [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+    $zipName = "node-v$NodeVersion-win-x64.zip"
+    $zip = Join-Path $Cache $zipName
+    $base = "https://nodejs.org/dist/v$NodeVersion"
+    if (Test-Path -LiteralPath $zip) {
+        $h = Get-Sha256 $zip
+        if ($h -ne $NodeZipSha256) { Stop-Build "$zip has SHA256 $h, not the pinned $($NodeZipSha256): delete it (the next build downloads it again)." }
+        Log "Node zip from the cache: $zip"
+    } else {
+        $part = "$zip.partial"
+        Log "Downloading $base/$zipName"
+        try { (New-Object Net.WebClient).DownloadFile("$base/$zipName", $part) } catch { Remove-Tree $part; Stop-Build "Could not download $base/$zipName ($($_.Exception.Message))." }
+        $h = Get-Sha256 $part
+        if ($h -ne $NodeZipSha256) { Remove-Tree $part; Stop-Build "The downloaded $zipName has SHA256 $h, not the pinned $NodeZipSha256." }
+        Move-Item -LiteralPath $part -Destination $zip
+    }
+    $sums = Join-Path $payload 'SHASUMS256.txt'
+    try { (New-Object Net.WebClient).DownloadFile("$base/SHASUMS256.txt", $sums) } catch { Stop-Build "Could not download $base/SHASUMS256.txt ($($_.Exception.Message))." }
+    $line = @([IO.File]::ReadAllLines($sums) | Where-Object { $_ -match "^([0-9a-f]{64})\s+$([regex]::Escape($zipName))$" })
+    Remove-Item -LiteralPath $sums -Force
+    if ($line.Count -ne 1 -or ($line[0] -split '\s+')[0] -ne $NodeZipSha256) { Stop-Build "nodejs.org's SHASUMS256.txt does not list $zipName with the pinned SHA256 $NodeZipSha256 ($($line -join ' | '))." }
+    Log "$NodeZipSha256  $zipName (pinned; the same in $base/SHASUMS256.txt)"
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    $z = [IO.Compression.ZipFile]::OpenRead($zip)
+    try {
+        foreach ($n in 'node.exe', 'LICENSE') {
+            $e = $z.GetEntry("node-v$NodeVersion-win-x64/$n")
+            if (-not $e) { Stop-Build "$zipName has no $n." }
+            [IO.Compression.ZipFileExtensions]::ExtractToFile($e, (Join-Path $files "node\$n"))
+        }
+    } finally { $z.Dispose() }
+    $nodeExe = Join-Path $files 'node\node.exe'
+    $r = Invoke-Native $nodeExe @('--version')
+    if ($r.Text -ne "v$NodeVersion") { Stop-Build "node.exe from $zipName says '$($r.Text)', not v$NodeVersion." }
+
+    # 6. Ortoo's files, from the commit (git archive), never from the worktree.
+    $src = Join-Path $payload 'src'
+    $tar = Join-Path $payload 'src.tar'
+    $r = Invoke-Git $repo @('archive', '--format=tar', '-o', $tar, $commitId)
+    if ($r.Code -ne 0) { Stop-Build "git archive $commitId failed ($($r.Text))." }
+    Expand-Tar $tar $src
+    if (-not (Test-Path -LiteralPath (Join-Path $src 'bin'))) { Stop-Build "$rev has no bin\." }
+    Copy-Item -LiteralPath (Join-Path $src 'bin') -Destination (Join-Path $files 'bin') -Recurse
+    $notAscii = @(Get-ChildItem -LiteralPath (Join-Path $files 'bin') -File -Recurse | Where-Object { -not (Test-Ascii $_.FullName) } | ForEach-Object Name)
+    if ($notAscii.Count) { Stop-Build "bin\ must be ASCII only (Windows PowerShell 5.1 reads a file without a BOM as ANSI): $($notAscii -join ', ')." }
+    foreach ($a in $AppFiles) {
+        $p = Join-Path $src $a
+        if (-not (Test-Path -LiteralPath $p)) { Stop-Build "$a is missing at $rev (app\ allowlist)." }
+        Copy-Item -LiteralPath $p -Destination (Join-Path $files "app\$a") -Recurse
+    }
+    $forms = Join-Path $files 'app\forms'
+    $stripped = @(Get-ChildItem -LiteralPath $forms -File | Where-Object { $_.Name -like 'LAXNORTHEAST*' })
+    foreach ($f in $stripped) { Remove-Item -LiteralPath $f.FullName -Force }
+    $js = Join-Path $payload 'strip-forms.js'
+    [IO.File]::WriteAllText($js, @'
+// forms.json without the entries whose file is a LAXNORTHEAST form; prints how many went.
+const fs = require('fs');
+const f = process.argv[2];
+const j = JSON.parse(fs.readFileSync(f, 'utf8').replace(/^\uFEFF/, ''));
+const before = j.forms.length;
+j.forms = j.forms.filter((e) => !/LAXNORTHEAST/i.test(String(e.file)));
+fs.writeFileSync(f, JSON.stringify(j, null, 2) + '\n');
+console.log(before - j.forms.length);
+'@, (New-Object Text.UTF8Encoding $false))
+    $r = Invoke-Native $nodeExe @($js, (Join-Path $forms 'forms.json'))
+    Remove-Item -LiteralPath $js -Force
+    if ($r.Code -ne 0) { Stop-Build "forms.json could not be stripped ($($r.Text))." }
+    Log "Stripped: $($stripped.Count) LAXNORTHEAST form files, $($r.Text) forms.json entries"
+    Copy-Item -LiteralPath (Join-Path $src 'LICENSE') -Destination (Join-Path $files 'LICENSE')
+    Copy-Item -LiteralPath (Join-Path $src 'assets\icon.ico') -Destination (Join-Path $files 'ortoo.ico')
+    $doc = Join-Path $src 'docs\HOW-TO-START-UP.md'
+    if (Test-Path -LiteralPath $doc) { Copy-Item -LiteralPath $doc -Destination (Join-Path $files 'README.txt') }
+    elseif ($Tag) { Stop-Build "docs\HOW-TO-START-UP.md is missing at $Tag (it becomes README.txt)." }
+    else { Log 'WARNING: no docs\HOW-TO-START-UP.md at this commit: no README.txt (release step 2c stage 4).' }
+    Remove-Tree $src
+    $lax = @(Get-ChildItem -LiteralPath $files -Recurse | Where-Object { $_.Name -match 'LAXNORTHEAST' } | ForEach-Object FullName)
+    if ((Get-Content -Raw -LiteralPath (Join-Path $forms 'forms.json')) -match 'LAXNORTHEAST_') { $lax += 'app\forms\forms.json' }
+    if ($lax.Count) { Stop-Build "LAXNORTHEAST forms must not ship (DECISIONS 2c #16): $($lax -join ', ')." }
+
+    # 7. The fork at the modem's tag: its licences and the crates' (cargo-about), in the work folder only.
+    $forkTag = "v$VardefmVersion"
+    $r = Invoke-Git $VardeFMRepo @('rev-parse', '--verify', '--quiet', "refs/tags/$forkTag^{commit}")
+    if ($r.Code -ne 0) { Stop-Build "Tag $forkTag not found in the VardeFM fork at $VardeFMRepo." }
+    $forkCommit = $r.Text
+    Log "VardeFM fork: $VardeFMRepo, tag $forkTag = $forkCommit"
+    $fork = Join-Path $payload 'fork'
+    $tar = Join-Path $payload 'fork.tar'
+    $r = Invoke-Git $VardeFMRepo @('archive', '--format=tar', '-o', $tar, $forkCommit)
+    if ($r.Code -ne 0) { Stop-Build "git archive $forkTag in the fork failed ($($r.Text))." }
+    Expand-Tar $tar $fork
+    foreach ($n in 'LICENSE-MIT', 'LICENSE-APACHE') { Copy-Item -LiteralPath (Join-Path $fork $n) -Destination (Join-Path $files "modem\$n") }
+    $cargo = Get-Command cargo.exe -ErrorAction SilentlyContinue
+    if (-not $cargo) { $cargo = Get-Item -LiteralPath (Join-Path $env:USERPROFILE '.cargo\bin\cargo.exe') -ErrorAction SilentlyContinue }
+    if (-not $cargo) { Stop-Build 'cargo.exe not found (cargo-about runs through it).' }
+    $cargoExe = if ($cargo.Source) { $cargo.Source } else { $cargo.FullName }
+    $r = Invoke-Native $cargoExe @('about', '--version')
+    if ($r.Code -ne 0 -or $r.Text -notmatch '^cargo-about \d') { Stop-Build "cargo-about not found (cargo install cargo-about): $($r.Text)" }
+    Log $r.Text
+    $env:CARGO_TARGET_DIR = Join-Path $fork 'target'
+    $html = Join-Path $files 'modem\THIRD-PARTY-LICENSES.html'
+    $r = Invoke-Native $cargoExe @('about', 'generate', '-m', 'crates\vardefm-cli\Cargo.toml', 'about.hbs', '-o', $html) $fork
+    if ($r.Code -ne 0 -or -not (Test-Path -LiteralPath $html)) { Stop-Build "cargo about generate failed (exit $($r.Code)): $($r.Text)" }
+    Remove-Tree $fork
+
+    # 8. THIRD-PARTY-NOTICES.txt (the template next to this script) and version.txt.
+    $t = [IO.File]::ReadAllText((Join-Path $here 'THIRD-PARTY-NOTICES.txt'))
+    $t = $t.Replace('{{ORTOO_VERSION}}', $version).Replace('{{ORTOO_COMMIT}}', $commitId).Replace('{{NODE_VERSION}}', $NodeVersion).Replace('{{VARDEFM_VERSION}}', $VardefmVersion).Replace('{{VARDEFM_TAG}}', $forkTag).Replace('{{VARDEFM_COMMIT}}', $forkCommit)
+    if ($t -match '\{\{|\}\}') { Stop-Build "THIRD-PARTY-NOTICES.txt: a placeholder was not filled in ($([regex]::Match($t, '\{\{[^}]*\}\}').Value))." }
+    [IO.File]::WriteAllText((Join-Path $files 'THIRD-PARTY-NOTICES.txt'), $t, (New-Object Text.ASCIIEncoding))
+    if (-not (Test-Ascii (Join-Path $files 'THIRD-PARTY-NOTICES.txt')) -or $t -match '[^\x00-\x7F]') { Stop-Build 'THIRD-PARTY-NOTICES.txt must be ASCII.' }
+    $built = [DateTime]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ssZ', [Globalization.CultureInfo]::InvariantCulture)
+    [IO.File]::WriteAllText((Join-Path $files 'version.txt'), "Ortoo $version ($commitId), VardeFM $VardefmVersion, Node $NodeVersion, built $built`r`n", (New-Object Text.ASCIIEncoding))
+
+    # 9. The payload, every file with its SHA256.
+    $left = @(Get-ChildItem -LiteralPath $payload -Force | Where-Object { $_.FullName -ne $files -and $_.FullName -ne (Resolve-Path -LiteralPath $Cache).Path } | ForEach-Object Name)
+    if ($left.Count) { Stop-Build "Left in the payload folder: $($left -join ', ')." }
+    Log 'Payload:'
+    $root = (Resolve-Path -LiteralPath $files).Path.TrimEnd('\') + '\'
+    foreach ($f in @(Get-ChildItem -LiteralPath $files -File -Recurse | Sort-Object FullName)) {
+        Log ("{0}  payload/{1}" -f (Get-Sha256 $f.FullName), $f.FullName.Substring($root.Length).Replace('\', '/'))
+    }
+
+    # 10. ISCC, into output\.building; the Setup.exe moved into output\ only when it is complete.
+    $name = "Ortoo-$version-Setup"
+    $null = New-Item -ItemType Directory -Force -Path $building
+    $isccArgs = @("/DAppVersion=$version", "/DNodeVersion=$NodeVersion", "/DVardefmVersion=$VardefmVersion", "/DPayloadDir=$((Resolve-Path -LiteralPath $files).Path)")
+    if ($Test) { $isccArgs += '/DOrtooTest=1' }
+    $isccArgs += @("/O$building", "/F$name", $Iss)
+    Log "ISCC $($isccArgs -join ' ')"
+    $r = Invoke-Native $Iscc $isccArgs
+    foreach ($l in $r.Out) { if ($l.Trim()) { Log "  | $l" } }
+    $exe = Join-Path $building "$name.exe"
+    if ($r.Code -ne 0 -or -not (Test-Path -LiteralPath $exe)) { Stop-Build "ISCC failed (exit $($r.Code))." }
+    # 6.3 or later: x64compatible and ExecAndCaptureOutput (the .iss needs both).
+    $m = [regex]::Match(($r.Out -join "`n"), 'Compiler engine version: Inno Setup (\d+\.\d+\.\d+)')
+    if (-not $m.Success) { Stop-Build 'ISCC did not say its version ("Compiler engine version: Inno Setup X.Y.Z").' }
+    if ([version]$m.Groups[1].Value -lt [version]'6.3.0') { Stop-Build "ISCC is Inno Setup $($m.Groups[1].Value): 6.3 or later is needed." }
+    Log "ISCC version: Inno Setup $($m.Groups[1].Value)"
+    $final = Join-Path $outDir "$name.exe"
+    Remove-Tree $final
+    Move-Item -LiteralPath $exe -Destination $final
+    Remove-Tree $building
+    $h = Get-Sha256 $final
+    [IO.File]::WriteAllText("$final.sha256", "$h  $name.exe`n", (New-Object Text.ASCIIEncoding))
+    Log "Built: $final"
+    Log "$h  $name.exe"
+} catch {
+    Log "BUILD STOPPED: $($_.Exception.Message)"
+    try { Remove-Tree $building } catch { }
+    $code = 1
+}
+
+try {
+    $null = New-Item -ItemType Directory -Force -Path $outDir
+    [IO.File]::WriteAllLines((Join-Path $outDir 'build.log'), $log, (New-Object Text.UTF8Encoding $false))
+} catch { [Console]::Out.WriteLine("build.log could not be written: $($_.Exception.Message)"); $code = 1 }
+exit $code
