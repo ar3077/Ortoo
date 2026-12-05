@@ -125,12 +125,13 @@ try {
     $null = New-Item -ItemType Directory -Force -Path $Paths.DataDir
     $read = Read-OrtooStation $Paths
     if ($read.Error) {
-        # Not set up (or station.json unusable as Setup writes it): offer Ortoo Station Setup.
-        if ($read.Error -match 'Station Setup' -and (Ask "Not started: $($read.Error)`r`n`r`nOpen it now?")) {
+        # Not set up (station.json missing, or without audioIn / audioOut / ptt): offer Ortoo Station
+        # Setup. A station.json that can't be read is not offered it: Setup won't overwrite it.
+        if ($read.NeedsSetup -and (Ask "Not started: $($read.Error)`r`n`r`nOpen it now?")) {
             $setup = Join-Path $OrtooBin 'ortoo-setup.ps1'
             if ($Unattended) { Say "(-Answer: Ortoo Station Setup not opened: $setup)" }
             else { Start-Process -FilePath (Get-OrtooPowerShell) -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', ('"' + $setup + '"')) -WindowStyle Hidden }
-        } elseif ($read.Error -notmatch 'Station Setup') { Tell "Not started: $($read.Error)" }
+        } elseif (-not $read.NeedsSetup) { Tell "Not started: $($read.Error)" }
         exit 1
     }
 

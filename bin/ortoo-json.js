@@ -8,11 +8,13 @@
 //
 // Reads the file (a BOM is skipped), sets the keys (a key already there keeps its place, a new one
 // goes last), writes it as Ortoo writes settings.json (JSON, 2 spaces, a newline; UTF-8, no BOM)
-// through <file>.tmp and a rename. A file that is not a JSON object is left as it is: exit 1, the
+// through <file>.tmp and a rename; the file's folder is created if it is not there yet (the data
+// folder before Ortoo's first run). A file that is not a JSON object is left as it is: exit 1, the
 // reason on stderr. Exit 0 when written.
 'use strict';
 
 const fs = require('fs');
+const path = require('path');
 
 const BOM = String.fromCharCode(0xfeff);
 const file = process.argv[2];
@@ -36,6 +38,7 @@ try {
   }
   if (!obj || typeof obj !== 'object' || Array.isArray(obj)) throw new Error(`${file} does not hold a JSON object: fix it or delete it, then save again`);
   Object.assign(obj, set);
+  fs.mkdirSync(path.dirname(file), { recursive: true });   // the data folder before Ortoo's first run
   const tmp = `${file}.tmp`;
   fs.writeFileSync(tmp, `${JSON.stringify(obj, null, 2)}\n`);
   fs.renameSync(tmp, file);

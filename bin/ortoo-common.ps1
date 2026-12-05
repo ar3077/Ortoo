@@ -168,20 +168,22 @@ function Send-OrtooCtrlC([int]$Id) {
 # Returns File, Text (as read), Station (parsed) and Error (the reason it can't be used, or $null).
 function Read-OrtooStation($Paths) {
     $f = Join-Path $Paths.DataDir 'station.json'
-    $r = [pscustomobject]@{ File = $f; Text = $null; Station = $null; Error = $null }
+    $r = [pscustomobject]@{ File = $f; Text = $null; Station = $null; Error = $null; NeedsSetup = $false }
     if (-not (Test-Path -LiteralPath $f -PathType Leaf)) {
         $r.Error = "This station is not set up yet ($f is missing). Run Ortoo Station Setup first."
+        $r.NeedsSetup = $true
         return $r
     }
     try {
         $r.Text = [IO.File]::ReadAllText($f)
         $r.Station = ($r.Text -replace '^\uFEFF', '') | ConvertFrom-Json
     } catch {
-        $r.Error = "$f could not be read ($($_.Exception.Message)). Run Ortoo Station Setup to write it again."
+        $r.Error = "$f could not be read ($($_.Exception.Message)): fix it or delete it, then run Ortoo Station Setup."
         return $r
     }
     $missing = @('audioIn', 'audioOut', 'ptt' | Where-Object { -not ([string]$r.Station.$_).Trim() })
-    if ($missing) { $r.Error = "$f has no $($missing -join ', '). Run Ortoo Station Setup first."; return $r }
+    if ($r.Station -isnot [Management.Automation.PSCustomObject]) { $r.Error = "$f does not hold a JSON object: fix it or delete it, then run Ortoo Station Setup."; return $r }
+    if ($missing) { $r.Error = "$f has no $($missing -join ', '). Run Ortoo Station Setup first."; $r.NeedsSetup = $true; return $r }
     foreach ($k in 'cmdPort', 'kissPort') {
         $v = $r.Station.$k
         if ($null -eq $v -or ($k -eq 'kissPort' -and [string]$v -eq 'off')) { continue }
@@ -596,8 +598,8 @@ function Import-OrtooBundleStation([string]$File, $Devices) {
     $inv = [Globalization.CultureInfo]::InvariantCulture
     $td = [string](& $get 'TxDelay')
     $d = 0.0
-    if ($td -and [double]::TryParse($td, [Globalization.NumberStyles]::Float, $inv, [ref]$d) -and $d -ge 0.05 -and $d -le 2) { $v.txDelay = $d }
-    elseif ($td) { $notes.Add("TX delay from start-modem.ps1 ('$td') is not 0.05-2 s: 0.25 used.") }
+    if ($td -and [double]::TryParse($td, [Globalization.NumberStyles]::Float, $inv, [ref]$d) -and $d -ge 0 -and $d -le 5) { $v.txDelay = $d }
+    elseif ($td) { $notes.Add("TX delay from start-modem.ps1 ('$td') is not 0-5 s: 0.25 used.") }
     $mode = [string](& $get 'Mode')
     if ($mode -in 'narrow', 'wide') { $v.mode = $mode.ToLowerInvariant() } elseif ($mode) { $notes.Add("Mode from start-modem.ps1 ('$mode') is not narrow or wide: narrow used.") }
     foreach ($k in @(@('cmdPort', 'CmdPort'), @('kissPort', 'KissPort'))) {
@@ -621,7 +623,7 @@ function Get-OrtooSetupValues($Paths, $Devices, [string]$BundleFile = 'C:\OrtooB
     if (Test-Path -LiteralPath $file -PathType Leaf) {
         $st = $null
         try { $st = ([IO.File]::ReadAllText($file).TrimStart([char]0xFEFF)) | ConvertFrom-Json } catch { }
-        if ($st -is [psobject] -and $st -isnot [array]) {
+        if ($st -is [Management.Automation.PSCustomObject]) {
             $r.Source = 'station.json'
             $v = [ordered]@{ audioIn = ''; audioOut = ''; ptt = ([string]$st.ptt).Trim(); txDelay = 0.25 }
             foreach ($k in @(@('audioIn', 'Audio input', @($Devices.In)), @('audioOut', 'Audio output', @($Devices.Out)))) {
@@ -630,12 +632,12 @@ function Get-OrtooSetupValues($Paths, $Devices, [string]$BundleFile = 'C:\OrtooB
                 if ($res.Why) { $notes.Add("$($k[1]): $($res.Why)") }
             }
             $d = 0.0
-            if ([double]::TryParse([string]$st.txDelay, [Globalization.NumberStyles]::Float, [Globalization.CultureInfo]::InvariantCulture, [ref]$d) -and $d -ge 0.05 -and $d -le 2) { $v.txDelay = $d }
+            if ([double]::TryParse([string]$st.txDelay, [Globalization.NumberStyles]::Float, [Globalization.CultureInfo]::InvariantCulture, [ref]$d) -and $d -ge 0 -and $d -le 5) { $v.txDelay = $d }   # as Start takes it
             $r.Values = $v
             $r.Notes = $notes.ToArray()
             return $r
         }
-        $notes.Add("$file is not valid JSON: fix it or delete it, or Save will refuse to change it.")
+        $notes.Add("$file is not a JSON object: fix it or delete it, or Save will refuse to change it.")
     }
     $imp = Import-OrtooBundleStation $BundleFile $Devices
     if ($imp) {
@@ -653,7 +655,7 @@ function Test-OrtooCallsign([string]$Call) {
     $c = ([string]$Call).Trim()
     if (-not $c) { return "Enter this station's call sign." }
     if ($c -ieq 'N0CALL') { return "N0CALL is only the placeholder: enter this station's call sign." }
-    if ($c -notmatch '^[A-Za-z0-9]{3,7}(-\d{1,2})?$') { return "'$c' is not a call sign Ortoo takes: 3-7 letters and digits, with an optional -SSID such as -7." }
+    if ($c -cnotmatch '^[A-Za-z0-9]{3,7}(-[0-9]{1,2})?$') { return "'$c' is not a call sign Ortoo takes: 3-7 letters and digits, with an optional -SSID such as -7." }
     ''
 }
 
@@ -717,15 +719,18 @@ function Read-OrtooSettings($Paths) {
 
 # Where Ortoo would look for the modem (settings.json's varaCmdPort, varaDataPort, kissPort; Ortoo's
 # defaults 8300 / 8301 / 8100 if not set) against where this station's modem listens (station.json's
-# cmdPort, cmdPort + 1, kissPort; kissPort "off" not compared). Returns the differences: Key
+# cmdPort, cmdPort + 1, kissPort; kissPort "off", a port that is not a number, and a modem on another
+# PC (settings.json's varaHost / kissHost not this PC) not compared). Returns the differences: Key
 # (settings.json's), Settings (its value), Station (the value that would match).
 function Compare-OrtooPorts($Paths, $Station) {
     $s = Read-OrtooSettings $Paths
     $have = { param($k, $d) $n = 0; if ($s -and [int]::TryParse([string]$s.$k, [ref]$n)) { $n } else { $d } }
-    $cmd = [int](Get-OrtooStationValue $Station 'cmdPort')
-    $want = [ordered]@{ varaCmdPort = $cmd; varaDataPort = $cmd + 1 }
-    $kiss = [string](Get-OrtooStationValue $Station 'kissPort')
-    if ($kiss -ne 'off') { $want.kissPort = [int]$kiss }
+    # A modem on another PC (varaHost / kissHost not this one) is not this station.json's modem.
+    $local = { param($k) $h = if ($s) { ([string]$s.$k).Trim() } else { '' }; $h -eq '' -or $h -in '127.0.0.1', 'localhost', '::1', '[::1]' }
+    $want = [ordered]@{}
+    $n = 0
+    if ((& $local 'varaHost') -and [int]::TryParse([string](Get-OrtooStationValue $Station 'cmdPort'), [ref]$n)) { $want.varaCmdPort = $n; $want.varaDataPort = $n + 1 }
+    if ((& $local 'kissHost') -and [int]::TryParse([string](Get-OrtooStationValue $Station 'kissPort'), [ref]$n)) { $want.kissPort = $n }   # "off" (or not a number): not compared
     $dflt = @{ varaCmdPort = 8300; varaDataPort = 8301; kissPort = 8100 }
     $out = New-Object Collections.Generic.List[object]
     foreach ($k in $want.Keys) {
@@ -761,14 +766,23 @@ function Get-OrtooRunning($Paths) {
         if ($w -and $w.Name -eq 'node.exe' -and (Test-OrtooListening $pf.Port $pf.Pid)) { & $add 'Ortoo' $pf.Pid $true }
     }
     foreach ($b in (Get-OrtooBundleProcesses)) { & $add $(if ($b.Name -eq 'node.exe') { "The USB-stick bundle's Ortoo" } else { "The USB-stick bundle's modem" }) $b.ProcessId $false }
+    $st = Read-OrtooStation $Paths
+    $cmd = 0
+    if ($st.Station -and -not $st.Error) { $cmd = [int](Get-OrtooStationValue $st.Station 'cmdPort') }
     foreach ($v in @(Get-CimInstance Win32_Process -Filter "Name='vardefm.exe'" -ErrorAction SilentlyContinue)) {
-        $ours = $Paths.Vardefm -and [string]::Equals([string]$v.ExecutablePath, $Paths.Vardefm, [StringComparison]::OrdinalIgnoreCase)
+        # Stop stops a modem it did not start only if it is this install's vardefm on station.json's cmdPort.
+        $ours = $Paths.Vardefm -and [string]::Equals([string]$v.ExecutablePath, $Paths.Vardefm, [StringComparison]::OrdinalIgnoreCase) -and $cmd -and (Test-OrtooListening $cmd $v.ProcessId)
         & $add 'A modem (vardefm.exe)' $v.ProcessId $ours
     }
     $out.ToArray()
 }
 
+# A program in a hidden console of its own (Stop-OrtooTone's Ctrl+C reaches it there alone), its output
+# collected. Ctrl+C is turned on first: this process may have inherited "ignore Ctrl+C" (Setup run by
+# an installer), and the program would inherit it and never stop by itself.
 function Start-OrtooHidden([string]$Exe, [string[]]$Arguments) {
+    Initialize-OrtooConsole
+    $null = [OrtooConsole]::CtrlCOn()
     $si = New-Object Diagnostics.ProcessStartInfo $Exe, (($Arguments | ForEach-Object { ConvertTo-OrtooArgument $_ }) -join ' ')
     $si.UseShellExecute = $false
     $si.CreateNoWindow = $true            # a console of its own, without a window: a Ctrl+C reaches it alone
@@ -798,12 +812,9 @@ function Invoke-OrtooPttTest([string]$Vardefm, [string]$Ptt, [double]$Seconds = 
 }
 
 # Test tone: vardefm tone --audio-out <out> --ptt <ptt> --seconds <s>, in a hidden console of its
-# own (Stop-OrtooTone sends it a Ctrl+C there; it releases PTT and exits). Ctrl+C is turned on
-# first (this process may have inherited "ignore Ctrl+C", and the tone would inherit it).
+# own (Stop-OrtooTone sends it a Ctrl+C there; it releases PTT and exits).
 # Returns Process, Out, Err (Get-OrtooToneOutput once it has ended).
 function Start-OrtooTone([string]$Vardefm, [string]$AudioOut, [string]$Ptt, [double]$Seconds = 10) {
-    Initialize-OrtooConsole
-    $null = [OrtooConsole]::CtrlCOn()
     Start-OrtooHidden $Vardefm @('tone', '--audio-out', $AudioOut, '--ptt', $Ptt, '--seconds', $Seconds.ToString([Globalization.CultureInfo]::InvariantCulture))
 }
 

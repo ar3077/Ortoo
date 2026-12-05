@@ -55,9 +55,19 @@ try {
         $why = "Ortoo Station Setup can't open while these run:`r`n$(& $lines $running)`r`n`r`nThe sound card and PTT port are in use, and Ortoo would overwrite settings.json with its own copy."
         if (@($running | Where-Object { $_.Stop }).Count) {
             if ((Show-Box "$why`r`n`r`nStop Ortoo now?" 'YesNo' 'Question') -ne 'Yes') { exit 2 }
-            $stopOut = & (Get-OrtooPowerShell) -NoProfile -NonInteractive -ExecutionPolicy Bypass -File (Join-Path $OrtooBin 'ortoo-stop.ps1') -Quiet 2>&1
-            $stopCode = $LASTEXITCODE
-            $report = ($stopOut | ForEach-Object { [string]$_ }) -join "`r`n"
+            # Its own streams read here: with ErrorActionPreference Stop, a line on stderr through 2>&1
+            # would end this script instead of being shown.
+            $si = New-Object Diagnostics.ProcessStartInfo (Get-OrtooPowerShell), ('-NoProfile -NonInteractive -ExecutionPolicy Bypass -File ' + (ConvertTo-OrtooArgument (Join-Path $OrtooBin 'ortoo-stop.ps1')) + ' -Quiet')
+            $si.UseShellExecute = $false
+            $si.CreateNoWindow = $true
+            $si.RedirectStandardOutput = $true
+            $si.RedirectStandardError = $true
+            $sp = [Diagnostics.Process]::Start($si)
+            $so = $sp.StandardOutput.ReadToEndAsync()
+            $se = $sp.StandardError.ReadToEndAsync()
+            $sp.WaitForExit()
+            $stopCode = $sp.ExitCode
+            $report = (($so.Result.Trim(), $se.Result.Trim()) | Where-Object { $_ }) -join "`r`n"
             if ($stopCode -eq 2) { $null = Show-Box "Stop Ortoo could not stop everything:`r`n$report`r`n`r`nStation Setup stays closed."; exit 2 }
             $running = @(Get-OrtooRunning $paths)
             if ($running.Count) {
@@ -120,9 +130,9 @@ try {
     $delay = New-Object Windows.Forms.NumericUpDown
     $delay.DecimalPlaces = 2
     $delay.Increment = [decimal]0.05
-    $delay.Minimum = [decimal]0.05
-    $delay.Maximum = [decimal]2
-    $delay.Value = [decimal]([math]::Min(2.0, [math]::Max(0.05, [double]$init.Values.txDelay)))
+    $delay.Minimum = [decimal]0
+    $delay.Maximum = [decimal]5          # as Start takes it (a slow radio may need more than 2 s)
+    $delay.Value = [decimal]([math]::Min(5.0, [math]::Max(0.0, [double]$init.Values.txDelay)))
     Add-Row 'TX delay (seconds)' $delay 80
 
     function Set-Items($Box, [string[]]$Items) {
@@ -194,6 +204,7 @@ try {
     # A test (ptt-test or tone) running: its handle; a timer notices its end.
     $script:test = $null
     $script:result = 1
+    $script:wasVox = $false
     $timer = New-Object Windows.Forms.Timer
     $timer.Interval = 250
     function Update-Buttons {
@@ -202,6 +213,9 @@ try {
         $testPtt.Enabled = -not $busy -and [bool]$paths.Vardefm -and $ptt -notmatch '^(vox|none)$'
         $testTone.Enabled = -not $busy -and [bool]$paths.Vardefm
         $stopTest.Enabled = $busy
+        $vox = $ptt -match '^(vox|none)$'
+        if ($vox -and -not $script:wasVox) { Add-Info 'PTT vox: VardeFM keys nothing, so Test PTT is off; use Test tone (the interface keys the radio on the audio).' }
+        $script:wasVox = $vox
         $refresh.Enabled = -not $busy
         $save.Enabled = -not $busy
         $cancel.Enabled = -not $busy
@@ -216,10 +230,7 @@ try {
             Update-Buttons
         }
     })
-    $pttBox.Add_TextChanged({
-        Update-Buttons
-        if ((ConvertFrom-OrtooPttText $pttBox.Text) -match '^(vox|none)$') { $testPtt.Text = 'Test PTT (vox: use Test tone)'; $testPtt.Width = 190 } else { $testPtt.Text = 'Test PTT'; $testPtt.Width = 100 }
-    })
+    $pttBox.Add_TextChanged({ Update-Buttons })
     $testPtt.Add_Click({
         $ptt = ConvertFrom-OrtooPttText $pttBox.Text
         $bad = Test-OrtooPtt $ptt
@@ -259,11 +270,14 @@ try {
     })
     $form.Add_FormClosing({
         param($s, $e)
-        if ($script:test) { $e.Cancel = $true; Add-Info 'A test is running: Stop it first.' }
+        # Windows signing out / shutting down, or Task Manager: let it close (vardefm releases PTT on
+        # those events itself); the operator closing it waits for the test.
+        if ($script:test -and $e.CloseReason -notin 'WindowsShutDown', 'TaskManagerClosing') { $e.Cancel = $true; Add-Info 'A test is running: Stop it first.' }
     })
     $cancel.Add_Click({ $script:result = 1; $form.Close() })
 
-    $save.Add_Click({
+    $save.Add_Click({ try { Save-Station } catch { $null = Show-Box "Save failed: $($_.Exception.Message)" } })
+    function Save-Station {
         $d = $script:dev
         # The call sign.
         $bad = Test-OrtooCallsign $call.Text
@@ -301,7 +315,7 @@ try {
         $after = Read-OrtooStation $paths
         $done = New-Object Collections.Generic.List[string]
         $done.Add("Saved: $stationFile and the call sign $($call.Text.Trim().ToUpperInvariant()) in $($paths.Settings).")
-        if ($after.Station) {
+        if ($after.Station -and -not $after.Error) {
             $diff = @(Compare-OrtooPorts $paths $after.Station)
             if ($diff.Count) {
                 $list = ($diff | ForEach-Object { "  $($_.Key): $($_.Settings) in settings.json, the modem's is $($_.Station)" }) -join "`r`n"
@@ -317,7 +331,7 @@ try {
         $null = Show-Box ($done -join "`r`n`r`n") 'OK' 'Information'
         $script:result = 0
         $form.Close()
-    })
+    }
 
     Update-Buttons
     $form.Add_Shown({ $form.Activate(); $call.Focus() })
