@@ -77,6 +77,33 @@
 // renamed-logic    Find-OrtooRenamedDevice and Read-OrtooStation's checks, directly.
 // Audio: only VB-Cable (or ORTOO_TEST_AUDIO_IN / _OUT) is ever opened for the modem, and
 // device-renumbered never picks a possible radio interface (USB Audio, CODEC, AIOC, ...).
+//
+// Station Setup (ortoo-setup.ps1; its dialog is checked by hand): ortoo-common.ps1's functions
+// called directly, and Setup's -Check.
+// setup-devices    "vardefm devices" outputs as recorded (this PC's triple "VX2257 ..." duplicate,
+//                  "none found", CM108 lines with paths, "cannot list HID devices"): the lists
+//                  (each name once, order kept) and the PTT choices (rts / dtr per serial port,
+//                  plain cm108 or cm108@<path> per device, vox); a choice's text back to its value.
+// setup-resolve    a partial device name to the ONE full listed name it matches (vardefm's rule:
+//                  exact, any case, else a unique part); several or none: empty, with the reason.
+// setup-import     the stick bundle's start-modem.ps1 settings ($AudioIn ... $KissPort), names
+//                  resolved, CHANGE_ME / rts:COMx empty; what Setup opens with: station.json, else
+//                  the import, else blanks; the call sign from settings.json (N0CALL = empty).
+// setup-station    station.json saved through node: the page's four values set, every other key
+//                  kept (one-element extraArgs, "off", unicode); a new file complete; no BOM; a
+//                  file that is not JSON is not overwritten.
+// setup-settings   the call sign saved into settings.json through node: only "callsign" changes
+//                  (one-element and empty arrays, null, unicode, a BOM file); bad calls refused
+//                  with the file untouched; a missing file becomes {"callsign": ...}.
+// setup-ports      station.json's ports against settings.json's (varaCmdPort, varaDataPort =
+//                  cmdPort + 1, kissPort); set to match through node.
+// setup-check      ortoo-setup.ps1 -Check: exit 0 with nothing running; exit 2 naming a vardefm.exe
+//                  (any), this station's Ortoo (port.txt) or the stick bundle's Ortoo; nothing
+//                  stopped. ortoo-setup.ps1 parses.
+// setup-tests      Test PTT (ptt-test 2 s: T 1, T 0 about 2 s later; vox refused by vardefm) and
+//                  Test tone (VB-Cable, 10 s, stopped after 2.5 s by Ctrl+C from a caller with the
+//                  "ignore Ctrl+C" flag set: exit 0, T 0 last) with the fake rigctld.
+// start-nosetup    Start with no station.json: exit 1, it offers to open Station Setup.
 
 'use strict';
 
@@ -557,6 +584,101 @@ const runJson = (o, m) => JSON.stringify({
   ...(o ? { ortoo: { pid: o.pid, started: o.started, exe: o.exe } } : {}),
   ...(m ? { modem: { pid: m.pid, started: m.started, exe: m.exe } } : {}),
 }, null, 2);
+
+// ---------------------------------------------------------- Station Setup --
+
+const COMMON_PS1 = path.join(REPO, 'bin', 'ortoo-common.ps1');
+const psq = (s) => `'${String(s).replace(/'/g, "''")}'`;
+const arr = (x) => (x == null ? [] : [].concat(x));
+
+// Runs ortoo-common.ps1's functions: the body fills $o; returns $o (from JSON, non-ASCII escaped so
+// the console's code page can't change it).
+async function common(body, env = {}) {
+  const r = await ps(`$ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'
+. ${psq(COMMON_PS1)}
+$o = [ordered]@{}
+${body}
+$j = $o | ConvertTo-Json -Depth 6 -Compress
+'JSON=' + [regex]::Replace($j, '[^\\x00-\\x7F]', { param($m) '\\u{0:x4}' -f [int][char]$m.Value })`, env);
+  const line = r.out.split(/\r?\n/).find((l) => l.startsWith('JSON='));
+  let o = null;
+  try { o = JSON.parse(line.slice(5)); } catch { /* below */ }
+  if (!o) out(`   PowerShell: ${(r.err || r.out).trim().slice(0, 600)}`);
+  return o || {};
+}
+
+// "vardefm devices" as recorded: this PC (VX2257 listed three times), two CM108 devices and no
+// serial port, one CM108, and a HID error.
+const DEV_PC = `Audio input devices (--audio-in, any unique part of the name):
+  Microphone (C922 Pro Stream Webcam)
+  CABLE Output (VB-Audio Virtual Cable)
+Audio output devices (--audio-out):
+  CABLE In 16ch (VB-Audio Virtual Cable)
+  VX2257 (4- NVIDIA High Definition Audio)
+  Realtek Digital Output (2- Realtek(R) Audio)
+  VX2257 (4- NVIDIA High Definition Audio)
+  CABLE Input (VB-Audio Virtual Cable)
+  VX2257 (4- NVIDIA High Definition Audio)
+  Speakers (2- Realtek(R) Audio)
+CM108/CM119-type PTT devices (--ptt cm108[:<gpio>][@<path>]):
+  none found
+Serial ports (--ptt rts:<port> or dtr:<port>):
+  COM1
+`;
+const DEV_TWO_CM108 = `Audio input devices (--audio-in, any unique part of the name):
+  Microphone (2- USB Audio Device)
+Audio output devices (--audio-out):
+  Speakers (2- USB Audio Device)
+  Speakers (3- AIOC Audio)
+CM108/CM119-type PTT devices (--ptt cm108[:<gpio>][@<path>]):
+  0d8c:0012 C-Media Electronics Inc. USB PnP Sound Device CM108 Audio Controller  path: \\\\?\\hid#vid_0d8c&pid_0012&mi_03#7&1a2b3c&0&0000#{4d1e55b2-f16f-11cf-88cb-001111000030}
+  1209:7388 AIOC All-In-One-Cable  path: \\\\?\\hid#vid_1209&pid_7388&mi_04#8&2b3c4d&0&0000#{4d1e55b2-f16f-11cf-88cb-001111000030}
+Serial ports (--ptt rts:<port> or dtr:<port>):
+  none found
+`;
+const DEV_ONE_CM108 = `Audio input devices (--audio-in, any unique part of the name):
+  Microphone (USB PnP Sound Device)
+Audio output devices (--audio-out):
+  Speakers (USB PnP Sound Device)
+CM108/CM119-type PTT devices (--ptt cm108[:<gpio>][@<path>]):
+  0d8c:013c C-Media Electronics Inc. USB PnP Sound Device  path: \\\\?\\hid#vid_0d8c&pid_013c&mi_03#9&3c4d5e&0&0000#{4d1e55b2-f16f-11cf-88cb-001111000030}
+Serial ports (--ptt rts:<port> or dtr:<port>):
+  none found
+`;
+const DEV_HID_ERROR = `Audio input devices (--audio-in, any unique part of the name):
+Audio output devices (--audio-out):
+CM108/CM119-type PTT devices (--ptt cm108[:<gpio>][@<path>]):
+  cannot list HID devices: Access is denied. (os error 5)
+Serial ports (--ptt rts:<port> or dtr:<port>):
+  COM3
+`;
+
+// The stick bundle's start-modem.ps1 as shipped (its settings block; CHANGE_ME / rts:COMx unset).
+const BUNDLE_TEMPLATE = `# start-modem.ps1 - runs the VardeFM modem on the radio for Ortoo.
+# Edit the settings below once (see README.txt), then start it with
+# start-modem.cmd (double-click), right-click > Run with PowerShell, or from a
+# prompt:  powershell -ExecutionPolicy Bypass -File .\\start-modem.ps1
+# Stop it with Ctrl+C (PTT is released on exit).
+
+# ---------------------------------------------------------------- settings --
+$AudioIn  = 'CHANGE_ME'    # input sound card: any unique part of its name from "vardefm devices", e.g. 'USB Audio'
+$AudioOut = 'CHANGE_ME'    # output sound card (usually the same interface as $AudioIn)
+$Ptt      = 'rts:COMx'     # PTT method: rts:COM5 / dtr:COM5 (Digirig etc.), cm108 (AIOC, CM108 interfaces), vox
+$TxDelay  = '0.25'         # seconds of leader before each burst (radio key-up time plus margin)
+$Mode     = 'narrow'       # narrow = mic/speaker audio; wide only with the 9600 data port on BOTH stations
+$CmdPort  = 8300           # command port for Ortoo (data port is this + 1 = 8301); Ortoo's default
+$KissPort = 8100           # KISS port for CQ / unconnected broadcasts; Ortoo's default
+# ---------------------------------------------------------------------------
+
+$ErrorActionPreference = 'Stop'                    # stop on any script error
+$exe = Join-Path $PSScriptRoot 'vardefm.exe'        # the modem sits next to this script
+$modemArgs = @(
+  'modem'
+  '--mode', $Mode             # narrow or wide
+  '--audio-in', $AudioIn      # receive audio from the radio
+)
+`;
 
 async function run() {
   await scenario('stop', 'Stop: Ctrl+C to Ortoo, then to the real modem (PTT released by vardefm), nothing killed', async () => {
@@ -1052,6 +1174,331 @@ foreach ($x in @(@('ok', '${J(base)}'), @('ok2', '${J({ ...base, txGain: null, t
     check(got.ok === '' && got.ok2 === '', `a complete station.json, and one with txGain null / wide / kissPort off: no error ("${got.ok}", "${got.ok2}")`);
     check(/txDelay/.test(got.txDelay || '') && /txGain/.test(got.txGain || '') && /mode/.test(got.mode || ''), `txDelay "abc", txGain "loud", mode "fast": each refused by name (${got.txDelay}; ${got.txGain}; ${got.mode})`);
   });
+  // ------------------------------------------------------------ Station Setup --
+
+  await scenario('setup-devices', '"vardefm devices" parsed: this PC\'s triple duplicate once, order kept; CM108 lines with paths; "none found" / "cannot list" are not items; the PTT choices', async () => {
+    const r = await common(`
+$o.pc = ConvertFrom-OrtooDeviceList $env:OT_PC
+$o.two = ConvertFrom-OrtooDeviceList $env:OT_TWO
+$o.one = ConvertFrom-OrtooDeviceList $env:OT_ONE
+$o.err = ConvertFrom-OrtooDeviceList $env:OT_ERR
+$o.pcPtt = @(Get-OrtooPttChoices $o.pc)
+$o.twoPtt = @(Get-OrtooPttChoices $o.two)
+$o.onePtt = @(Get-OrtooPttChoices $o.one)
+$o.text = @(foreach ($t in @($o.pcPtt[0].Text, $o.twoPtt[0].Text, 'vox  (the interface keys on audio)', '  rigctld:127.0.0.1:4532 ', 'cm108:3@\\\\?\\hid#vid_0d8c&pid_0012#7&1')) { ConvertFrom-OrtooPttText $t })
+$o.pttOk = @(foreach ($p in 'rts:COM5', 'dtr:COM12', '-rts:COM5', 'vox', 'none', 'cm108', 'cm108:3', 'cm108@\\\\?\\hid#x', 'rigctld', 'rigctld:127.0.0.1:4532') { Test-OrtooPtt $p })
+$o.pttBad = @(foreach ($p in '', 'COM5', 'rts:', 'cm108:x', 'push to talk') { Test-OrtooPtt $p })
+`, { OT_PC: DEV_PC, OT_TWO: DEV_TWO_CM108, OT_ONE: DEV_ONE_CM108, OT_ERR: DEV_HID_ERROR });
+    const pc = r.pc || {};
+    check(JSON.stringify(arr(pc.In)) === JSON.stringify(['Microphone (C922 Pro Stream Webcam)', 'CABLE Output (VB-Audio Virtual Cable)']), `this PC: inputs as listed (${JSON.stringify(pc.In)})`);
+    check(JSON.stringify(arr(pc.Out)) === JSON.stringify(['CABLE In 16ch (VB-Audio Virtual Cable)', 'VX2257 (4- NVIDIA High Definition Audio)', 'Realtek Digital Output (2- Realtek(R) Audio)',
+      'CABLE Input (VB-Audio Virtual Cable)', 'Speakers (2- Realtek(R) Audio)']), `this PC: outputs once each, order kept ("VX2257" listed 3 times) (${JSON.stringify(pc.Out)})`);
+    check(arr(pc.Cm108).length === 0 && JSON.stringify(arr(pc.Serial)) === '["COM1"]', `this PC: no CM108 ("none found" is not one), serial COM1 (${JSON.stringify(pc.Cm108)}, ${JSON.stringify(pc.Serial)})`);
+    const two = r.two || {};
+    check(JSON.stringify(arr(two.Cm108)) === JSON.stringify(['\\\\?\\hid#vid_0d8c&pid_0012&mi_03#7&1a2b3c&0&0000#{4d1e55b2-f16f-11cf-88cb-001111000030}', '\\\\?\\hid#vid_1209&pid_7388&mi_04#8&2b3c4d&0&0000#{4d1e55b2-f16f-11cf-88cb-001111000030}']),
+      `two CM108 devices: their paths (${JSON.stringify(two.Cm108)})`);
+    check(arr(two.Serial).length === 0 && arr(two.In).length === 1, `serial "none found": none; one input (${JSON.stringify(two.Serial)}, ${JSON.stringify(two.In)})`);
+    check(arr((r.err || {}).Cm108).length === 0 && JSON.stringify(arr((r.err || {}).Serial)) === '["COM3"]', '"cannot list HID devices: ..." is not a device; the serial port after it is read');
+    const vals = (l) => arr(l).map((c) => c.Value);
+    check(JSON.stringify(vals(r.pcPtt)) === '["rts:COM1","dtr:COM1","vox"]', `this PC's PTT choices: rts / dtr per serial port, vox (${JSON.stringify(vals(r.pcPtt))})`);
+    check(JSON.stringify(vals(r.onePtt)) === '["cm108","vox"]', `one CM108: plain "cm108" (${JSON.stringify(vals(r.onePtt))})`);
+    const tw = arr(r.twoPtt);
+    check(tw.length === 3 && tw[0].Value === `cm108@${arr(two.Cm108)[0]}` && tw[1].Value === `cm108@${arr(two.Cm108)[1]}` && /CM108 Audio Controller/.test(tw[0].Label) && /AIOC/.test(tw[1].Label) && tw[2].Value === 'vox',
+      `two CM108: "cm108@<path>" each, labelled with the product (${JSON.stringify(tw.map((c) => c.Text))})`);
+    check(/vox/.test((arr(r.pcPtt)[2] || {}).Label || '') && /audio/.test((arr(r.pcPtt)[2] || {}).Label || ''), 'vox labelled "the interface keys on audio"');
+    check(JSON.stringify(arr(r.text)) === JSON.stringify(['rts:COM1', tw[0] && tw[0].Value, 'vox', 'rigctld:127.0.0.1:4532', 'cm108:3@\\\\?\\hid#vid_0d8c&pid_0012#7&1']), `a choice's text back to its value (${JSON.stringify(r.text)})`);
+    check(arr(r.pttOk).every((x) => x === ''), `good PTT values accepted (${JSON.stringify(r.pttOk)})`);
+    check(arr(r.pttBad).length === 5 && arr(r.pttBad).every((x) => x), `bad PTT values refused with a reason (${JSON.stringify(r.pttBad)})`);
+  });
+
+  await scenario('setup-resolve', 'a partial device name resolved to the ONE full listed name it matches (vardefm\'s rule: exact, else a unique part); ambiguous or none: empty, with the reason', async () => {
+    const r = await common(`
+$d = ConvertFrom-OrtooDeviceList $env:OT_PC
+$o.r = @(
+  (Resolve-OrtooDeviceName 'microphone (c922 pro stream webcam)' $d.In),
+  (Resolve-OrtooDeviceName 'C922' $d.In),
+  (Resolve-OrtooDeviceName 'VX2257' $d.Out),
+  (Resolve-OrtooDeviceName 'CABLE In' $d.Out),
+  (Resolve-OrtooDeviceName 'USB Audio' $d.In),
+  (Resolve-OrtooDeviceName '' $d.In),
+  (Resolve-OrtooDeviceName 'Speakers (3- Realtek(R) Audio)' $d.Out),
+  (Resolve-OrtooDeviceName 'CABLE' @('CABLE Output (VB-Audio Virtual Cable)', 'Microphone (2- USB Audio Device)')))
+`, { OT_PC: DEV_PC });
+    const g = arr(r.r);
+    out(`   ${JSON.stringify(g)}`);
+    const is = (i, name, why) => g[i] && g[i].Name === name && (why ? why.test(g[i].Why || '') : !g[i].Why);
+    check(is(0, 'Microphone (C922 Pro Stream Webcam)'), 'the full name in another case: the listed name');
+    check(is(1, 'Microphone (C922 Pro Stream Webcam)'), '"C922": the one listed name containing it');
+    check(is(2, 'VX2257 (4- NVIDIA High Definition Audio)'), '"VX2257" (listed 3 times, one name): that name');
+    check(is(3, '', /CABLE In 16ch[\s\S]*CABLE Input|CABLE Input[\s\S]*CABLE In 16ch/), '"CABLE In": two names match: empty, the reason names both');
+    check(is(4, '', /USB Audio/), '"USB Audio": no listed match: empty, the reason names it');
+    check(is(5, ''), 'empty: empty, no reason');
+    check(is(6, '', /Speakers \(2- Realtek\(R\) Audio\)/), 'a full name now listed with another "N- ": empty (not chosen for the operator), the reason names the new name');
+    check(is(7, 'CABLE Output (VB-Audio Virtual Cable)'), 'a unique part in a short list: that name');
+  });
+
+  await scenario('setup-import', 'the import from the stick bundle\'s start-modem.ps1: its settings, partial names resolved; CHANGE_ME / COMx left empty; and what Setup opens with (station.json first)', async () => {
+    const dir = freshDataDir('setup-import');
+    const bundle = path.join(dir, 'OrtooBundle', 'start-modem.ps1');
+    fs.mkdirSync(path.dirname(bundle), { recursive: true });
+    const template = BUNDLE_TEMPLATE;
+    const set = (t, name, v) => t.replace(new RegExp(`^(\\$${name}\\s*=\\s*)\\S+`, 'm'), (m, a) => `${a}${v}`);
+    let edited = set(template, 'AudioIn', "'C922'");
+    edited = set(edited, 'AudioOut', "'CABLE'");
+    edited = set(edited, 'Ptt', "'rts:COM1'");
+    edited = set(edited, 'TxDelay', "'0.3'");
+    edited = set(edited, 'Mode', "'narrow'");
+    edited = set(edited, 'CmdPort', '8302');
+    edited = set(edited, 'KissPort', '8102');
+    fs.writeFileSync(bundle, edited);
+    const blank = path.join(dir, 'blank-start-modem.ps1');
+    fs.writeFileSync(blank, template);
+    const r = await common(`
+$d = ConvertFrom-OrtooDeviceList $env:OT_PC
+$o.edited = Import-OrtooBundleStation $env:OT_BUNDLE $d
+$o.blank = Import-OrtooBundleStation $env:OT_BLANK $d
+$o.none = $null -eq (Import-OrtooBundleStation (Join-Path $env:OT_DIR 'none.ps1') $d)
+$p = Get-OrtooPaths
+$o.fromBundle = Get-OrtooSetupValues $p $d $env:OT_BUNDLE
+[IO.File]::WriteAllText($p.Settings, '{"callsign": "n3lo-7", "httpPort": 3541}')
+[IO.File]::WriteAllText((Join-Path $p.DataDir 'station.json'), '{"version": 1, "audioIn": "c922", "audioOut": "CABLE Input (VB-Audio Virtual Cable)", "ptt": "dtr:COM1", "txDelay": 0.4}')
+$o.fromStation = Get-OrtooSetupValues $p $d $env:OT_BUNDLE
+[IO.File]::WriteAllText($p.Settings, '{"callsign": "N0CALL"}')
+Remove-Item (Join-Path $p.DataDir 'station.json')
+$o.nothing = Get-OrtooSetupValues $p $d (Join-Path $env:OT_DIR 'none.ps1')
+`, { OT_PC: DEV_PC, OT_BUNDLE: bundle, OT_BLANK: blank, OT_DIR: dir, ORTOO_SETTINGS: path.join(dir, 'settings.json'), ORTOO_NODE: process.execPath });
+    const e = (r.edited || {}).Values || {};
+    out(`   edited: ${JSON.stringify(r.edited)}`);
+    check(e.audioIn === 'Microphone (C922 Pro Stream Webcam)', `$AudioIn 'C922' -> the full listed name (${e.audioIn})`);
+    check(e.audioOut === '' && arr(r.edited && r.edited.Notes).some((n) => /CABLE/.test(n) && /several|more than one/i.test(n)), `$AudioOut 'CABLE' (two outputs match): empty, the reason in Notes (${JSON.stringify(r.edited && r.edited.Notes)})`);
+    check(e.ptt === 'rts:COM1' && Number(e.txDelay) === 0.3 && e.mode === 'narrow' && Number(e.cmdPort) === 8302 && Number(e.kissPort) === 8102, 'ptt, txDelay, mode, cmdPort, kissPort read');
+    const b = (r.blank || {}).Values || {};
+    out(`   blank: ${JSON.stringify(r.blank)}`);
+    check(b.audioIn === '' && b.audioOut === '' && b.ptt === '' && arr(r.blank && r.blank.Notes).length >= 1, 'the unedited template (CHANGE_ME, rts:COMx): audio and PTT empty, said in Notes');
+    check(r.none === true, 'no start-modem.ps1: nothing imported ($null)');
+    const fb = r.fromBundle || {};
+    check(fb.Source === 'bundle' && (fb.Values || {}).audioIn === 'Microphone (C922 Pro Stream Webcam)' && fb.Callsign === '', `no station.json: Setup opens with the bundle's values, call sign empty (no settings.json) (${fb.Source}, "${fb.Callsign}")`);
+    const fs2 = r.fromStation || {};
+    out(`   fromStation: ${JSON.stringify(fs2)}`);
+    check(fs2.Source === 'station.json' && (fs2.Values || {}).audioIn === 'Microphone (C922 Pro Stream Webcam)' && (fs2.Values || {}).ptt === 'dtr:COM1' && Number((fs2.Values || {}).txDelay) === 0.4,
+      'station.json there: Setup opens with ITS values (a partial name in it resolved too), not the bundle\'s');
+    check(fs2.Callsign === 'N3LO-7', `call sign from settings.json, upper case (${fs2.Callsign})`);
+    const nt = r.nothing || {};
+    check(nt.Source === 'none' && nt.Callsign === '' && (nt.Values || {}).audioIn === '' && Number((nt.Values || {}).txDelay) === 0.25, `neither: blanks, txDelay 0.25, N0CALL shown empty (${nt.Source}, "${nt.Callsign}")`);
+  });
+
+  await scenario('setup-station', 'station.json saved by Setup (through node): the page\'s four values set, every hand-edited key kept; a new file complete; unicode names; no BOM', async () => {
+    const dir = freshDataDir('setup-station');
+    const file = path.join(dir, 'station.json');
+    const hand = {
+      version: 1, audioIn: 'old in', audioOut: 'old out', ptt: 'vox', txDelay: 0.25, mode: 'wide', cmdPort: 8302, kissPort: 'off',
+      txGain: 0.8, extraArgs: ['--digi', 'N3LO-7'], note: 'käsin lisätty – ääni', extra: { list: [1], empty: [] },
+    };
+    fs.writeFileSync(file, `\uFEFF${JSON.stringify(hand, null, 4)}`);
+    const page = { audioIn: 'Mikrofoni (USB-äänilaite)', audioOut: 'Kaiuttimet (2- USB-äänilaite) "x" \\', ptt: 'cm108@\\\\?\\hid#vid_0d8c', txDelay: 0.35 };
+    const r = await common(`
+$p = Get-OrtooPaths
+$v = [ordered]@{ audioIn = $env:OT_IN; audioOut = $env:OT_OUT; ptt = $env:OT_PTT; txDelay = 0.35 }
+$o.saved = Save-OrtooStation $p $v
+$o.read = (Read-OrtooStation $p).Error
+Remove-Item (Join-Path $p.DataDir 'station.json')
+$o.fresh = Save-OrtooStation $p ([ordered]@{ audioIn = 'a'; audioOut = 'b'; ptt = 'rts:COM1'; txDelay = 0.3; mode = 'narrow'; cmdPort = 8302; kissPort = 8102 })
+$o.freshText = [IO.File]::ReadAllText((Join-Path $p.DataDir 'station.json'))
+$o.freshRead = (Read-OrtooStation $p).Error
+[IO.File]::WriteAllText((Join-Path $p.DataDir 'station.json'), '{"audioIn": ')
+$o.broken = Save-OrtooStation $p $v
+$o.brokenText = [IO.File]::ReadAllText((Join-Path $p.DataDir 'station.json'))
+`, { OT_IN: page.audioIn, OT_OUT: page.audioOut, OT_PTT: page.ptt, ORTOO_SETTINGS: path.join(dir, 'settings.json'), ORTOO_NODE: process.execPath });
+    check(r.saved === '', `saved (${JSON.stringify(r.saved)})`);
+    // The saved file is gone by now (the script went on): check the first save through the fresh run below.
+    check(r.read === '', `Read-OrtooStation accepts the saved file (${JSON.stringify(r.read)})`);
+    const fresh = (() => { try { return JSON.parse(r.freshText); } catch { return null; } })();
+    check(fresh && JSON.stringify(Object.keys(fresh)) === JSON.stringify(['version', 'audioIn', 'audioOut', 'ptt', 'txDelay', 'mode', 'cmdPort', 'kissPort', 'txGain', 'extraArgs']),
+      `a new station.json: every key, in order (${fresh ? Object.keys(fresh).join(', ') : r.freshText})`);
+    check(fresh && fresh.version === 1 && fresh.cmdPort === 8302 && fresh.kissPort === 8102 && fresh.txGain === null && Array.isArray(fresh.extraArgs) && fresh.extraArgs.length === 0 && fresh.txDelay === 0.3,
+      'its values: the given ones, txGain null, extraArgs []');
+    check(r.freshRead === '', `Read-OrtooStation accepts it (${JSON.stringify(r.freshRead)})`);
+    check(r.broken && /station\.json/.test(r.broken) && r.brokenText === '{"audioIn": ', `a station.json that is not JSON: not overwritten, the reason given (${JSON.stringify(r.broken)})`);
+    // The round trip itself, on its own file (kept this time).
+    fs.writeFileSync(file, `\uFEFF${JSON.stringify(hand, null, 4)}`);
+    const r2 = await common(`
+$o.saved = Save-OrtooStation (Get-OrtooPaths) ([ordered]@{ audioIn = $env:OT_IN; audioOut = $env:OT_OUT; ptt = $env:OT_PTT; txDelay = 0.35 })
+`, { OT_IN: page.audioIn, OT_OUT: page.audioOut, OT_PTT: page.ptt, ORTOO_SETTINGS: path.join(dir, 'settings.json'), ORTOO_NODE: process.execPath });
+    const bytes = fs.readFileSync(file);
+    let got = null;
+    try { got = JSON.parse(bytes.toString('utf8')); } catch { /* below */ }
+    check(r2.saved === '' && got, `saved again (${JSON.stringify(r2.saved)})`);
+    check(bytes[0] !== 0xEF && bytes.toString('utf8').endsWith('\n'), 'UTF-8 without a BOM, ending in a newline');
+    check(got && JSON.stringify(got) === JSON.stringify({ ...hand, ...page }), `the four set (unicode, quotes and backslashes intact), every other key as it was, order kept (${JSON.stringify(got)})`);
+  });
+
+  await scenario('setup-settings', 'the call sign saved into settings.json through node: only "callsign" changes (one-element and empty arrays, unicode kept; a BOM file read); a bad call refused, the file untouched', async () => {
+    const dir = freshDataDir('setup-settings');
+    const file = path.join(dir, 'settings.json');
+    const s = {
+      callsign: 'N0CALL', httpPort: 3541, recentPaths: [{ target: 'K1ABC', vias: ['W1AW-7'] }], recentSendTo: [], broadcastVias: [], ortooPeers: ['N3LO'],
+      downloadDir: 'C:\\Users\\Jösse\\Vastaanotetut – ääni', fontSize: 16, deliveriesWidthPct: null, nested: { a: [[]], b: {} }, quote: 'say "hi"\\',
+    };
+    const original = `\uFEFF${JSON.stringify(s, null, 2)}\r\n`;
+    fs.writeFileSync(file, original);
+    const env = { ORTOO_SETTINGS: file, ORTOO_NODE: process.execPath };
+    const r = await common(`
+$p = Get-OrtooPaths
+$o.bad = @(foreach ($c in 'N0CALL', 'n0call', 'K1', 'K1ABC/P', 'K1ABCDEFG', '', 'K1ABC-123') { Set-OrtooCallsign $p $c })
+$o.checks = @(foreach ($c in 'k1abc', ' N3LO-7 ', 'AB1CD-15') { Test-OrtooCallsign $c })
+`, env);
+    check(arr(r.bad).length === 7 && arr(r.bad).every((x) => x), `N0CALL, K1, K1ABC/P, too long, empty, -123: each refused with a reason (${JSON.stringify(r.bad)})`);
+    check(fs.readFileSync(file, 'utf8') === original, 'after the refusals the file is byte for byte as it was');
+    check(arr(r.checks).length === 3 && arr(r.checks).every((x) => x === ''), `k1abc, " N3LO-7 ", AB1CD-15 accepted (${JSON.stringify(r.checks)})`);
+    const r2 = await common('$o.set = Set-OrtooCallsign (Get-OrtooPaths) \' k1abc-7 \'', env);
+    const bytes = fs.readFileSync(file);
+    let got = null;
+    try { got = JSON.parse(bytes.toString('utf8')); } catch { /* below */ }
+    check(r2.set === '' && got && got.callsign === 'K1ABC-7', `saved, upper case, trimmed (${JSON.stringify(r2.set)}, ${got && got.callsign})`);
+    check(got && JSON.stringify(got) === JSON.stringify({ ...s, callsign: 'K1ABC-7' }), `every other key as it was (one-element arrays, [], {}, null, unicode, quotes) (${JSON.stringify(got)})`);
+    check(bytes[0] !== 0xEF && bytes.toString('utf8') === `${JSON.stringify({ ...s, callsign: 'K1ABC-7' }, null, 2)}\n`, 'written as Ortoo writes it (JSON, 2 spaces, a newline; no BOM)');
+    fs.rmSync(file);
+    const r3 = await common('$o.set = Set-OrtooCallsign (Get-OrtooPaths) \'K1ABC\'', env);
+    check(r3.set === '' && readText(file) === '{\n  "callsign": "K1ABC"\n}\n', `no settings.json: {"callsign": "K1ABC"} (the defaults merge in) (${JSON.stringify(readText(file))})`);
+    fs.writeFileSync(file, '{"callsign": "K1ABC",');
+    const r4 = await common('$o.set = Set-OrtooCallsign (Get-OrtooPaths) \'N3LO\'', env);
+    check(r4.set && /settings\.json/.test(r4.set) && readText(file) === '{"callsign": "K1ABC",', `a settings.json that is not JSON: not overwritten, the reason given (${JSON.stringify(r4.set)})`);
+    check(!fs.readdirSync(dir).some((f) => /\.tmp$/.test(f)), 'no .tmp file left');
+  });
+
+  await scenario('setup-ports', 'station.json\'s cmdPort / kissPort against settings.json\'s varaCmdPort / varaDataPort / kissPort: the differences named; set to match through node, all else kept', async () => {
+    const dir = freshDataDir('setup-ports');
+    const file = path.join(dir, 'settings.json');
+    const s = { callsign: 'N3LO', varaCmdPort: 8300, varaDataPort: 8301, kissPort: 8100, recentPaths: [{ target: 'K1ABC', vias: [] }] };
+    fs.writeFileSync(file, JSON.stringify(s, null, 2));
+    const env = { ORTOO_SETTINGS: file, ORTOO_NODE: process.execPath };
+    const r = await common(`
+$p = Get-OrtooPaths
+$o.diff = @(Compare-OrtooPorts $p ([pscustomobject]@{ cmdPort = 8302; kissPort = 8102 }))
+$o.same = @(Compare-OrtooPorts $p ([pscustomobject]@{ cmdPort = 8300; kissPort = 8100 }))
+$o.dflt = @(Compare-OrtooPorts $p ([pscustomobject]@{ }))
+$o.off = @(Compare-OrtooPorts $p ([pscustomobject]@{ cmdPort = 8300; kissPort = 'off' }))
+$o.set = Set-OrtooSettingsPorts $p ([pscustomobject]@{ cmdPort = 8302; kissPort = 8102 })
+$o.after = @(Compare-OrtooPorts $p ([pscustomobject]@{ cmdPort = 8302; kissPort = 8102 }))
+Remove-Item $p.Settings
+$o.missing = @(Compare-OrtooPorts $p ([pscustomobject]@{ cmdPort = 8300; kissPort = 8100 }))
+$o.missing2 = @(Compare-OrtooPorts $p ([pscustomobject]@{ cmdPort = 8302 }))
+`, env);
+    const keys = (l) => arr(l).map((d) => `${d.Key}:${d.Settings}->${d.Station}`).join(' ');
+    out(`   diff ${keys(r.diff)} | same ${keys(r.same)} | dflt ${keys(r.dflt)} | off ${keys(r.off)} | after ${keys(r.after)} | missing ${keys(r.missing)} | missing2 ${keys(r.missing2)}`);
+    check(keys(r.diff) === 'varaCmdPort:8300->8302 varaDataPort:8301->8303 kissPort:8100->8102', 'cmdPort 8302 / kissPort 8102 against 8300 / 8301 / 8100: all three named, with both values');
+    check(Array.isArray(r.same) && Array.isArray(r.dflt) && Array.isArray(r.off) && keys(r.same) === '' && keys(r.dflt) === '' && keys(r.off) === '', 'the same ports, station.json\'s defaults, kissPort "off": no difference');
+    check(r.set === '' && keys(r.after) === '', `set to match: then no difference (${JSON.stringify(r.set)})`);
+    check(keys(r.missing) === '' && keys(r.missing2) === 'varaCmdPort:8300->8302 varaDataPort:8301->8303', 'no settings.json: Ortoo\'s defaults (8300 / 8301 / 8100) compared');
+    // The file after the set (it was removed afterwards in the script: set it again on a copy).
+    fs.writeFileSync(file, JSON.stringify(s, null, 2));
+    await common('$o.set = Set-OrtooSettingsPorts (Get-OrtooPaths) ([pscustomobject]@{ cmdPort = 8302; kissPort = 8102 })', env);
+    let got = null;
+    try { got = JSON.parse(readText(file)); } catch { /* below */ }
+    check(got && JSON.stringify(got) === JSON.stringify({ ...s, varaCmdPort: 8302, varaDataPort: 8303, kissPort: 8102 }), `settings.json: only the three ports changed (${JSON.stringify(got)})`);
+  });
+
+  await scenario('setup-check', 'ortoo-setup.ps1 -Check (no dialog): exit 0 with nothing running; exit 2 naming it while a modem (any vardefm.exe), this station\'s Ortoo or the stick bundle runs; nothing stopped', async () => {
+    const dir = freshDataDir('setup-check');
+    writeSettings(dir);
+    const setupPs1 = path.join(REPO, 'bin', 'ortoo-setup.ps1');
+    const parsed = await ps(`$e = $null; $null = [Management.Automation.Language.Parser]::ParseFile(${psq(setupPs1)}, [ref]$null, [ref]$e); if (-not (Test-Path ${psq(setupPs1)})) { 'missing' } else { @($e).Count }`);
+    check(parsed.out.trim() === '0', `ortoo-setup.ps1 parses without errors (${parsed.out.trim()})`);
+    const runCheck = () => new Promise((resolve) => {
+      const p = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', setupPs1, '-Check'], {
+        env: { ...process.env, ORTOO_SETTINGS: path.join(dir, 'settings.json'), ORTOO_VARDEFM: VARDEFM, ORTOO_NODE: process.execPath }, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true,
+      });
+      let text = '';
+      p.stdout.on('data', (d) => { text += d; });
+      p.stderr.on('data', (d) => { text += d; });
+      p.on('exit', (code) => { out(`   -Check: exit ${code}`); text.trim().split(/\r?\n/).filter(Boolean).forEach((l) => out(`     | ${l}`)); resolve({ code, text }); });
+    });
+    const others = (await procList()).filter((p) => /^vardefm\.exe$/i.test(p.Name) || (/^node\.exe$/i.test(p.Name) && /\\OrtooBundle\\/i.test(`${p.ExecutablePath} ${p.CommandLine}`)));
+    if (others.length) out(`   (a modem or the bundle already runs on this PC: ${others.map((p) => `${p.Name} ${p.ProcessId}`).join(', ')}; the "nothing running" check is skipped)`);
+    else {
+      const r0 = await runCheck();
+      check(r0.code === 0, `nothing running: exit 0 (${r0.code})`);
+    }
+    // A modem: any vardefm.exe at all (it holds the sound card / COM port). A stand-in named vardefm.exe.
+    const mark = path.join(dir, 'got-ctrlc.txt');
+    const fake = linkExe(process.execPath, path.join(dir, 'modem', 'vardefm.exe'));
+    const m = await launchConsole([fake, standInJs(dir, mark)], 'vardefm.exe', {});
+    const r1 = await runCheck();
+    check(r1.code === 2 && new RegExp(`pid ${m.pid}`).test(r1.text), `a vardefm.exe running (pid ${m.pid}, not this station's): exit 2, named (${r1.code})`);
+    check(alive(m.pid) && !fs.existsSync(mark), 'it still runs, no Ctrl+C reached it');
+    for (const p of [m.pid, m.wrapper, m.conhost]) { try { process.kill(p); } catch { /* gone */ } }
+    await waitFor(() => !alive(m.pid), 5000);
+    // This station's Ortoo (port.txt names it).
+    const o = await launchConsole([process.execPath, SERVER_JS], 'node.exe', { ORTOO_SETTINGS: path.join(dir, 'settings.json') });
+    await waitFor(() => readText(path.join(dir, 'port.txt')), 15000);
+    const r2 = await runCheck();
+    check(r2.code === 2 && new RegExp(`pid ${o.pid}`).test(r2.text), `this station's Ortoo running (pid ${o.pid}, port.txt): exit 2, named (${r2.code})`);
+    check(alive(o.pid), 'it still runs');
+    for (const p of [o.pid, o.wrapper, o.conhost]) { try { process.kill(p); } catch { /* gone */ } }
+    await waitFor(() => !alive(o.pid), 5000);
+    try { fs.rmSync(path.join(dir, 'port.txt')); } catch { /* gone */ }
+    // The stick bundle's Ortoo.
+    const node = linkExe(process.execPath, path.join(workdir, 'OrtooBundle', 'node.exe'));
+    const b = await launchConsole([node, standInJs(dir, mark)], 'node.exe', {});
+    const r3 = await runCheck();
+    check(r3.code === 2 && /bundle/i.test(r3.text) && new RegExp(`pid ${b.pid}`).test(r3.text), `the stick bundle's Ortoo running (pid ${b.pid}): exit 2, named as the bundle's (${r3.code})`);
+    check(alive(b.pid) && !fs.existsSync(mark), 'it still runs, no Ctrl+C reached it');
+  });
+
+  await scenario('setup-tests', 'Test PTT (vardefm ptt-test, 2 s) and Test tone (vardefm tone, stopped early by Ctrl+C even from a caller that ignores Ctrl+C) on VB-Cable + the fake rigctld; vox refused by ptt-test', async () => {
+    const { audioOut } = testDevices();
+    const dir = freshDataDir('setup-tests');
+    const rig = fakeRigctld(RIG);
+    const ptt = `rigctld:127.0.0.1:${RIG}`;
+    const r = await common(`
+$t0 = Get-Date
+$o.ptt = Invoke-OrtooPttTest $env:OT_VARDEFM $env:OT_PTT 2
+$o.pttMs = [int]((Get-Date) - $t0).TotalMilliseconds
+$o.vox = Invoke-OrtooPttTest $env:OT_VARDEFM 'vox' 2
+`, { OT_VARDEFM: VARDEFM, OT_PTT: ptt });
+    out(`   ptt: ${JSON.stringify(r.ptt)} in ${r.pttMs} ms; vox: ${JSON.stringify(r.vox)}`);
+    const cmds = rig.cmds();
+    const t1 = cmds.find((l) => l.line === 'T 1');
+    const tOff = [...cmds].reverse().find((l) => l.line === 'T 0');
+    check(r.ptt && r.ptt.Code === 0 && /Released/.test(r.ptt.Output || ''), `ptt-test: exit 0, its output kept ("Released.") (${r.ptt && r.ptt.Code})`);
+    check(t1 && tOff && tOff.at - t1.at >= 1800 && tOff.at - t1.at < 4000, `the fake rigctld: T 1, then T 0 about 2 s later (${t1 && tOff ? tOff.at - t1.at : '-'} ms)`);
+    check(r.vox && r.vox.Code !== 0 && /tone/i.test(r.vox.Output || ''), `ptt-test with vox: refused by vardefm, its reason kept (it says to use the tone) (${r.vox && r.vox.Code})`);
+    // The tone, from a caller that has the "ignore Ctrl+C" flag set (as from an installer).
+    rig.lines.length = 0;
+    const r2 = await common(`
+Add-Type -Name H -Namespace OrtooTestIgn2 -MemberDefinition '[DllImport("kernel32.dll")] public static extern bool SetConsoleCtrlHandler(System.IntPtr h, bool add);'
+$null = [OrtooTestIgn2.H]::SetConsoleCtrlHandler([IntPtr]::Zero, $true)
+$tone = Start-OrtooTone $env:OT_VARDEFM $env:OT_OUT $env:OT_PTT 10
+$o.pid = $tone.Process.Id
+Start-Sleep -Milliseconds 2500
+$o.runningAfter2s = -not $tone.Process.HasExited
+$t0 = Get-Date
+$o.stop = Stop-OrtooTone $tone
+$o.stopMs = [int]((Get-Date) - $t0).TotalMilliseconds
+$o.code = $tone.Process.ExitCode
+$o.output = Get-OrtooToneOutput $tone
+`, { OT_VARDEFM: VARDEFM, OT_PTT: ptt, OT_OUT: audioOut });
+    out(`   tone: ${JSON.stringify(r2)}`);
+    const c2 = rig.cmds();
+    const on = c2.find((l) => l.line === 'T 1');
+    const off = [...c2].reverse().find((l) => l.line === 'T 0');
+    check(r2.runningAfter2s === true, 'the tone still runs after 2.5 s (10 s asked)');
+    check(r2.stop === '' && r2.stopMs < 5000 && r2.code === 0, `Stop: Ctrl+C, the tone ended by itself within 5 s, exit 0 (${JSON.stringify(r2.stop)}, ${r2.stopMs} ms, exit ${r2.code})`);
+    check(on && off && off.at > on.at && off.at - on.at < 6000 && c2[c2.length - 1].line === 'T 0', `PTT keyed, then released by vardefm (rigctld's last line T 0, ${on && off ? off.at - on.at : '-'} ms after T 1)`);
+    check(!alive(r2.pid), 'no tone left running');
+  });
+
+  await scenario('start-nosetup', 'Start with no station.json: not started, and it offers to open Ortoo Station Setup (-Answer no: not opened)', async () => {
+    const dir = freshDataDir('start-nosetup');
+    writeSettings(dir);
+    const before = (await procList()).filter((p) => /ortoo-setup\.ps1/i.test(p.CommandLine || '')).map((p) => p.ProcessId);
+    const r = await runStart(dir);
+    check(r.code === 1 && /Station Setup/.test(r.text) && /open it now\?/i.test(r.text) && /\(answer: no\)/.test(r.text), `exit 1, asks to open Ortoo Station Setup, answered no (${r.code})`);
+    const after = (await procList()).filter((p) => /ortoo-setup\.ps1/i.test(p.CommandLine || '') && !before.includes(p.ProcessId));
+    check(after.length === 0, 'no Setup opened');
+    check(!/started \(console/.test(r.text) && !fs.existsSync(path.join(dir, 'run.json')), 'nothing started');
+  });
+
 }
 
 // Interrupted (Ctrl+C on the test): end what it started (consoles, the modem) before going.
