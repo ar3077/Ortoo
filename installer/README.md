@@ -100,14 +100,16 @@ exit code 7 in a silent install, and the Setup log has a `Refused:` line):
    0 = go on; 1 = something had to be ended by force: Stop's report (with the PTT warning if it was
    the modem) and "Continue with the update?" (default Yes); 2 or anything else = refused, with Stop's
    report: "Stop it with Ctrl+C in its window".
-2. `ortoo-install.ps1 -Check -Data <data> -Bundle <bundle> [-App {app}]`, run from `{tmp}`: refused
-   while this data folder's Ortoo, any modem, the stick bundle or a program run from `{app}` runs.
+2. `ortoo-install.ps1 -Check -Data <data> -Bundle <bundle> [-App {app}]` (`-App` whenever `{app}` exists, a
+   broken install too), run from `{tmp}`: refused while this data folder's Ortoo, any modem, the stick
+   bundle or a program run from `{app}` runs.
 3. An update: `-Backup` (`<data>\backups\app-<old>` and `data-<time>-before-<new>`); a failed backup
    = refused. A first install with no `<data>\settings.json` and a `C:\OrtooBundle\Ortoo\settings.json`:
    `-Migrate` (copies the bundle's data; node from `{tmp}`); a failure = refused, nothing installed.
 
 Paths go to PowerShell quoted and never with a trailing backslash. Every PowerShell runs as the real
-64-bit `powershell.exe` (x64 install mode), hidden, its output in the Setup log. Setup's own
+64-bit `powershell.exe` (x64 install mode), hidden, its output in the Setup log (Stop and
+`ortoo-install.ps1` write UTF-8 when their output is redirected, so a non-ASCII path reads right). Setup's own
 environment has `ORTOO_SETTINGS=<data>\settings.json`, so Stop, and the Station Setup / Start run at
 the end, act on this data folder.
 
@@ -121,13 +123,17 @@ Setup (each `powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidd
 desktop "Start Ortoo" (a task, ticked). At the end: "Open Ortoo Station Setup now" when the data folder
 has no `station.json`, else "Start Ortoo now" (ticked on an update only). A silent install runs neither.
 
-The data folder is kept in the uninstall entry (`Inno Setup CodeFile: DataDir`). The uninstaller runs
-the installed `ortoo-stop.ps1 -Quiet` first (2 or worse = the uninstall is cancelled, with the report),
-removes `{app}` and the shortcuts, then asks whether to delete the data folder too (default No; a silent
-uninstall keeps it). Received files are never deleted.
+The data folder is kept in the uninstall entry (`Inno Setup CodeFile: DataDir`). The uninstaller first
+asks "Uninstall Ortoo? Ortoo and its modem are stopped first ..." (not when silent; Inno's own
+confirmation follows, so nothing is stopped for an uninstall that is cancelled at the first question),
+then runs the installed `ortoo-stop.ps1 -Quiet` (2 or worse = the uninstall is cancelled, with the
+report), removes `{app}` and the shortcuts, and asks whether to delete the data folder too (default No; a
+silent uninstall keeps it). It is deleted only if it looks like one: `settings.json`, `station.json` or
+`backups\` in it, and not a drive root, the profile, AppData or Documents. Received files are not in it
+(unless settings.json's `downloadDir` was set inside it by hand).
 
 A test build (`/DOrtooTest=1`) is a separate program: its own AppId, "Ortoo Test" in Apps & Features and
 the Start menu, the desktop shortcut "Start Ortoo Test", `{autopf}\Ortoo Test`; its data folder comes
 from `/DATADIR=` (else `%LOCALAPPDATA%\Ortoo Test`) and its bundle from `/BUNDLE=` (else none). Its
-shortcuts still run the installed scripts, which use `%LOCALAPPDATA%\Ortoo` unless ORTOO_SETTINGS is
-set: don't use a test install's shortcuts on a station.
+shortcuts run `-Command "$env:ORTOO_SETTINGS='<data>\settings.json'; & '{app}\bin\...'"`, so they act
+on its own data folder too (a release's use `-File`: the scripts' default is `%LOCALAPPDATA%\Ortoo`).

@@ -20,6 +20,16 @@
 
 $OrtooBin = $PSScriptRoot
 
+# Output read by a program (the installer, a test) goes out as UTF-8: Windows PowerShell writes redirected
+# output in the OEM code page, which garbles a non-ASCII path (a user profile such as C:\Users\M<u-umlaut>ller).
+# Only [Console]::Out is replaced; the console's own code page is left alone.
+function Set-OrtooUtf8Output {
+    if (-not [Console]::IsOutputRedirected) { return }
+    $w = New-Object IO.StreamWriter([Console]::OpenStandardOutput(), (New-Object Text.UTF8Encoding $false))
+    $w.AutoFlush = $true
+    [Console]::SetOut($w)
+}
+
 function Get-OrtooPaths {
     $root = Split-Path -Parent $OrtooBin
     $p = [ordered]@{ Root = $root; Layout = $null; Server = $null; Node = $null; Vardefm = $null; DataDir = $null; Settings = $null }

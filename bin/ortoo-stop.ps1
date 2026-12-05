@@ -22,6 +22,7 @@ param([switch]$Quiet)
 
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'ortoo-common.ps1')
+Set-OrtooUtf8Output
 
 $report = New-Object 'System.Collections.Generic.List[string]'
 function Say([string]$Line) { $report.Add($Line); [Console]::Out.WriteLine($Line) }   # not the pipeline: functions here return codes

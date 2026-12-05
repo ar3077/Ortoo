@@ -52,9 +52,8 @@
 #endif
 
 ; Every PowerShell shortcut: the real 64-bit Windows PowerShell 5.1 (x64 install mode makes {sys} the real
-; System32), no profile, Bypass (no Mark of the Web on installed files), no window of its own.
+; System32), no profile, Bypass (no Mark of the Web on installed files), no window of its own (PsArgs).
 #define PS "{sys}\WindowsPowerShell\v1.0\powershell.exe"
-#define PSArgs "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File"
 
 [Setup]
 AppId={{{#MyAppId}}
@@ -112,19 +111,19 @@ Source: "{#PayloadDir}\node\node.exe"; Flags: dontcopy
 Source: "{#PayloadDir}\*"; DestDir: "{app}"; Flags: recursesubdirs createallsubdirs ignoreversion
 
 [Icons]
-Name: "{group}\Start Ortoo"; Filename: "{#PS}"; Parameters: "{#PSArgs} ""{app}\bin\ortoo-start.ps1"""; WorkingDir: "{app}"; IconFilename: "{app}\ortoo.ico"; Flags: runminimized
-Name: "{group}\Stop Ortoo"; Filename: "{#PS}"; Parameters: "{#PSArgs} ""{app}\bin\ortoo-stop.ps1"""; WorkingDir: "{app}"; IconFilename: "{app}\ortoo.ico"; Flags: runminimized
-Name: "{group}\Ortoo Station Setup"; Filename: "{#PS}"; Parameters: "{#PSArgs} ""{app}\bin\ortoo-setup.ps1"""; WorkingDir: "{app}"; IconFilename: "{app}\ortoo.ico"; Flags: runminimized
+Name: "{group}\Start Ortoo"; Filename: "{#PS}"; Parameters: "{code:PsArgs|ortoo-start.ps1}"; WorkingDir: "{app}"; IconFilename: "{app}\ortoo.ico"; Flags: runminimized
+Name: "{group}\Stop Ortoo"; Filename: "{#PS}"; Parameters: "{code:PsArgs|ortoo-stop.ps1}"; WorkingDir: "{app}"; IconFilename: "{app}\ortoo.ico"; Flags: runminimized
+Name: "{group}\Ortoo Station Setup"; Filename: "{#PS}"; Parameters: "{code:PsArgs|ortoo-setup.ps1}"; WorkingDir: "{app}"; IconFilename: "{app}\ortoo.ico"; Flags: runminimized
 Name: "{group}\Ortoo data folder"; Filename: "{win}\explorer.exe"; Parameters: """{code:GetDataDir}"""
 #if FileExists(PayloadDir + "\README.txt")
 Name: "{group}\Ortoo README"; Filename: "{app}\README.txt"
 #endif
-Name: "{userdesktop}\{#MyDesktopName}"; Filename: "{#PS}"; Parameters: "{#PSArgs} ""{app}\bin\ortoo-start.ps1"""; WorkingDir: "{app}"; IconFilename: "{app}\ortoo.ico"; Flags: runminimized; Tasks: desktopicon
+Name: "{userdesktop}\{#MyDesktopName}"; Filename: "{#PS}"; Parameters: "{code:PsArgs|ortoo-start.ps1}"; WorkingDir: "{app}"; IconFilename: "{app}\ortoo.ico"; Flags: runminimized; Tasks: desktopicon
 
 [Run]
-Filename: "{#PS}"; Parameters: "{#PSArgs} ""{app}\bin\ortoo-setup.ps1"""; WorkingDir: "{app}"; Description: "Open Ortoo Station Setup now"; Flags: postinstall nowait skipifsilent runminimized; Check: NoStation
-Filename: "{#PS}"; Parameters: "{#PSArgs} ""{app}\bin\ortoo-start.ps1"""; WorkingDir: "{app}"; Description: "Start Ortoo now"; Flags: postinstall nowait skipifsilent runminimized; Check: HasStation and IsUpdate
-Filename: "{#PS}"; Parameters: "{#PSArgs} ""{app}\bin\ortoo-start.ps1"""; WorkingDir: "{app}"; Description: "Start Ortoo now"; Flags: postinstall nowait skipifsilent runminimized unchecked; Check: HasStation and not IsUpdate
+Filename: "{#PS}"; Parameters: "{code:PsArgs|ortoo-setup.ps1}"; WorkingDir: "{app}"; Description: "Open Ortoo Station Setup now"; Flags: postinstall nowait skipifsilent runminimized; Check: NoStation
+Filename: "{#PS}"; Parameters: "{code:PsArgs|ortoo-start.ps1}"; WorkingDir: "{app}"; Description: "Start Ortoo now"; Flags: postinstall nowait skipifsilent runminimized; Check: HasStation and IsUpdate
+Filename: "{#PS}"; Parameters: "{code:PsArgs|ortoo-start.ps1}"; WorkingDir: "{app}"; Description: "Start Ortoo now"; Flags: postinstall nowait skipifsilent runminimized unchecked; Check: HasStation and not IsUpdate
 
 [Code]
 const
@@ -184,6 +183,28 @@ end;
 function HasStation: Boolean;
 begin
   Result := not NoStation;
+end;
+
+// A string for PowerShell, in single quotes.
+function PsQ(const S: String): String;
+var
+  T: String;
+begin
+  T := S;
+  StringChangeEx(T, '''', '''''', True);
+  Result := '''' + T + '''';
+end;
+
+// A shortcut's (and a finish-page entry's) arguments for a script in {app}\bin. A test build's set
+// ORTOO_SETTINGS to its own data folder: the installed scripts use %LOCALAPPDATA%\Ortoo otherwise.
+function PsArgs(Script: String): String;
+begin
+#ifdef OrtooTest
+  Result := '-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -Command "$env:ORTOO_SETTINGS=' + PsQ(GetDataDir('') + '\settings.json') +
+    '; & ' + PsQ(ExpandConstant('{app}\bin\') + Script) + '"';
+#else
+  Result := '-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "' + ExpandConstant('{app}\bin\') + Script + '"';
+#endif
 end;
 
 function IsUpdate: Boolean;
@@ -271,7 +292,8 @@ begin
 
   // Nothing of Ortoo may run: this data folder's Ortoo, any modem, the stick bundle, a program run from {app}.
   Args := '-Check -Data ' + Q(DataDirValue) + ' -Bundle ' + Q(BundleDirValue);
-  if IsUpdateInstall then Args := Args + ' -App ' + Q(AppDir);
+  // -App whenever {app} exists: a broken install (no bin\) can still have a program running from it.
+  if DirExists(AppDir) then Args := Args + ' -App ' + Q(AppDir);
   Code := RunPs(InstallPs, Args, Text);
   if Code <> 0 then
   begin
@@ -314,6 +336,15 @@ var
   Code: Integer;
 begin
   Result := True;
+  // Inno asks its own question only after this: ask first, so nothing is stopped for an uninstall the
+  // user then cancels.
+  if not UninstallSilent then
+    if MsgBox('Uninstall {#MyAppName}?' + #13#10#13#10 + 'Ortoo and its modem are stopped first if they run, each with Ctrl+C (as Stop Ortoo does).',
+        mbConfirmation, MB_YESNO) <> IDYES then
+    begin
+      Result := False;
+      exit;
+    end;
   if not RegQueryStringValue(HKCU, UninstKey, 'Inno Setup CodeFile: DataDir', S) or (S = '') then
 #ifdef OrtooTest
     S := ExpandConstant('{localappdata}\Ortoo Test');
@@ -336,6 +367,20 @@ begin
   end;
 end;
 
+// The data folder may be deleted only if it is one: Ortoo's files in it, not a drive root or a profile folder.
+function DataDirDeletable(const Dir: String): Boolean;
+var
+  D: String;
+begin
+  D := Lowercase(RemoveBackslash(Dir));
+  Result := (Length(D) > 3) and (Pos('\', Copy(D, 4, Length(D))) > 0) and
+    (D <> Lowercase(RemoveBackslash(ExpandConstant('{localappdata}')))) and
+    (D <> Lowercase(RemoveBackslash(ExpandConstant('{userappdata}')))) and
+    (D <> Lowercase(RemoveBackslash(ExpandConstant('{%USERPROFILE}')))) and
+    (D <> Lowercase(RemoveBackslash(ExpandConstant('{userdocs}')))) and
+    (FileExists(Dir + '\settings.json') or FileExists(Dir + '\station.json') or DirExists(Dir + '\backups'));
+end;
+
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 begin
   if (CurUninstallStep = usPostUninstall) and (not UninstallSilent) and DirExists(DataDirValue) then
@@ -343,8 +388,16 @@ begin
     if MsgBox('Also delete your Ortoo settings, station setup, Deliveries, relay queue, backups and logs?' + #13#10#13#10 +
         DataDirValue + #13#10#13#10 + 'Received files are kept either way.', mbConfirmation, MB_YESNO or MB_DEFBUTTON2) = IDYES then
     begin
-      Log('Deleting the data folder ' + DataDirValue);
-      DelTree(DataDirValue, True, True, True);
+      if DataDirDeletable(DataDirValue) then
+      begin
+        Log('Deleting the data folder ' + DataDirValue);
+        DelTree(DataDirValue, True, True, True);
+      end
+      else
+      begin
+        Log('Not deleted (it does not look like an Ortoo data folder): ' + DataDirValue);
+        MsgBox('Not deleted: ' + DataDirValue + ' does not look like an Ortoo data folder. Delete it by hand if you are sure.', mbInformation, MB_OK);
+      end;
     end;
   end;
 end;

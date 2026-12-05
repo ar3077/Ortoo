@@ -34,6 +34,7 @@ param([switch]$Check, [switch]$Backup, [switch]$Migrate, [string]$Data, [string]
 
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'ortoo-common.ps1')
+Set-OrtooUtf8Output
 
 function Say([string]$Line) { [Console]::Out.WriteLine($Line) }
 $inv = [Globalization.CultureInfo]::InvariantCulture
