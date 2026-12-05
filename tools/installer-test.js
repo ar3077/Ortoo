@@ -712,9 +712,12 @@ const underTemp = (p) => path.resolve(p).toLowerCase().startsWith(path.resolve(o
 const INST_ROOT = path.join(workdir, 'inst-Müller');
 const IN_APP = () => path.join(INST_ROOT, 'app');
 
-// End every process whose exe is under a folder (the test station of a test install).
+// End every process whose exe is under a folder (the test station of a test install), and every
+// powershell.exe running a script from it: a modem window whose modem ended with an error waits for
+// Enter (run-modem.ps1), and its exe is System32's.
 function killUnder(dir) {
-  const t = runPs1Text(`@(Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -and $_.ExecutablePath.StartsWith('${dir.replace(/'/g, "''")}\\', [StringComparison]::OrdinalIgnoreCase) } | ForEach-Object ProcessId) -join ','`);
+  const d = dir.replace(/'/g, "''");
+  const t = runPs1Text(`@(Get-CimInstance Win32_Process | Where-Object { ($_.ExecutablePath -and $_.ExecutablePath.StartsWith('${d}\\', [StringComparison]::OrdinalIgnoreCase)) -or ($_.Name -eq 'powershell.exe' -and $_.CommandLine -and $_.CommandLine.IndexOf('${d}\\', [StringComparison]::OrdinalIgnoreCase) -ge 0) } | ForEach-Object ProcessId) -join ','`);
   for (const pid of t.trim().split(',').filter(Boolean).map(Number)) { try { process.kill(pid); } catch { /* gone */ } }
 }
 
