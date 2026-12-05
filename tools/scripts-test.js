@@ -89,6 +89,7 @@
 //                  (each name once, order kept) and the PTT choices (rts / dtr per serial port,
 //                  plain cm108 or cm108@<path> per device, vox); a choice's text back to its value;
 //                  a PTT refusal's examples from the PC's own devices ("e.g. rts:COM1, ...").
+// setup-vox-hint   Get-OrtooPttHint: the vox hint at most once per dialog (vox -> rts -> vox ...).
 // setup-resolve    a partial device name to the ONE full listed name it matches (vardefm's rule:
 //                  exact, any case, else a unique part); several or none: empty, with the reason.
 // setup-import     the stick bundle's start-modem.ps1 settings ($AudioIn ... $KissPort), names
@@ -1275,7 +1276,30 @@ Remove-Item -LiteralPath $bf
     check(arr(r.pttBad).length === 5 && arr(r.pttBad).every((x) => x), `bad PTT values refused with a reason (${JSON.stringify(r.pttBad)})`);
   });
 
-  await scenario('setup-resolve', 'a partial device name resolved to the ONE full listed name it matches (vardefm\'s rule: exact, else a unique part); ambiguous or none: empty, with the reason', async () => {
+  await scenario('setup-vox-hint', 'the vox hint ("Test PTT is off; use Test tone") at most once per dialog, however often PTT goes back to vox (2b-hand F3)', async () => {
+    const r = await common(`
+function Get-Hints([string[]]$Seq) {
+  $shown = $false
+  foreach ($p in $Seq) { $h = Get-OrtooPttHint $p $shown; if ($h) { $shown = $true }; [string]$h }
+}
+$o.a = @(Get-Hints @('vox', 'rts:COM1', 'vox', 'rts:COM1', 'vox', 'none', 'vox'))
+$o.b = @(Get-Hints @('', 'rts:COM1', 'rts:COM', 'vox', 'rts:COM1', 'vox'))
+$o.c = @(Get-Hints @('none', 'vox'))
+$o.d = @(Get-Hints @('rts:COM1', 'cm108', 'rigctld:127.0.0.1:4532', ''))
+$o.after = [string](Get-OrtooPttHint 'vox' $true)
+`);
+    const idx = (l) => arr(l).map((h, i) => (h ? i : -1)).filter((i) => i >= 0);
+    check(JSON.stringify(idx(r.a)) === '[0]' && /Test PTT is off/.test(arr(r.a)[0] || '') && /Test tone/.test(arr(r.a)[0] || ''),
+      `opened with vox, then rts / vox twice more and none: the hint once, at the start (${JSON.stringify(r.a)})`);
+    check(JSON.stringify(idx(r.b)) === '[3]', `typed rts:COM1, then vox chosen: the hint once, at the first vox (${JSON.stringify(idx(r.b))})`);
+    check(JSON.stringify(idx(r.c)) === '[0]', `none counts as vox: once (${JSON.stringify(idx(r.c))})`);
+    check(idx(r.d).length === 0, `never vox / none: no hint (${JSON.stringify(r.d)})`);
+    check(r.after === '', `already shown: no hint (${JSON.stringify(r.after)})`);
+    const setup = readText(path.join(REPO, 'bin', 'ortoo-setup.ps1')) || '';
+    check(/Get-OrtooPttHint/.test(setup) && /voxHintShown/.test(setup) && !/wasVox/.test(setup), 'ortoo-setup.ps1 uses Get-OrtooPttHint with $script:voxHintShown (wasVox gone)');
+  });
+
+  await scenario('setup-resolve','a partial device name resolved to the ONE full listed name it matches (vardefm\'s rule: exact, else a unique part); ambiguous or none: empty, with the reason', async () => {
     const r = await common(`
 $d = ConvertFrom-OrtooDeviceList $env:OT_PC
 $o.r = @(
