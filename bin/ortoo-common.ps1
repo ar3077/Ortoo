@@ -247,13 +247,178 @@ public static class OrtooConsole {
       uint mode;
       if (!GetConsoleMode(h, out mode)) return -1;
       uint want = (mode & ~ENABLE_QUICK_EDIT_MODE) | ENABLE_EXTENDED_FLAGS;
-      return SetConsoleMode(h, want) ? want : -1;
+      return SetConsoleMode(h, want) ? (long)want : -1L;
     } finally { CloseHandle(h); }
   }
   public static void Restore() { IntPtr w = GetConsoleWindow(); if (w != IntPtr.Zero) ShowWindow(w, 9); }   // SW_RESTORE
+  [DllImport("kernel32.dll")] static extern bool SetConsoleCtrlHandler(IntPtr h, bool add);
+  // Clears the "ignore Ctrl+C" flag a process inherits from its parent (a script or installer may
+  // have it set): the consoles Start opens inherit it in turn, and Ctrl+C would never reach them.
+  public static bool CtrlCOn() { return SetConsoleCtrlHandler(IntPtr.Zero, false); }
 }
 '@
 function Initialize-OrtooConsole {
     if (-not ('OrtooConsole' -as [type])) { Add-Type -TypeDefinition $OrtooConsoleSource }
+}
+
+# "<port> <pid>" from the data folder's port.txt (written by Ortoo), or $null.
+function Read-OrtooPortFile($Paths) {
+    $f = Join-Path $Paths.DataDir 'port.txt'
+    try { $line = [IO.File]::ReadAllText($f) } catch { return $null }
+    if ($line -notmatch '^(\d+) (\d+)\s*$') { return $null }
+    [pscustomobject]@{ Port = [int]$Matches[1]; Pid = [int]$Matches[2]; File = $f }
+}
+
+function Test-OrtooListening([int]$Port, [int]$Id) {
+    [bool](Get-NetTCPConnection -State Listen -LocalPort $Port -ErrorAction SilentlyContinue | Where-Object { $_.OwningProcess -eq $Id })
+}
+
+# The pids listening on a TCP port.
+function Get-OrtooPortOwners([int]$Port) {
+    @(Get-NetTCPConnection -State Listen -LocalPort $Port -ErrorAction SilentlyContinue | Select-Object -ExpandProperty OwningProcess -Unique)
+}
+
+# "vardefm.exe, pid 1234 (C:\...\vardefm.exe)" for messages.
+function Get-OrtooProcessLabel([int]$Id) {
+    $w = Get-CimInstance Win32_Process -Filter "ProcessId=$Id" -ErrorAction SilentlyContinue
+    if (-not $w) { return "pid $Id" }
+    if ($w.ExecutablePath) { "$($w.Name), pid $Id ($($w.ExecutablePath))" } else { "$($w.Name), pid $Id" }
+}
+
+# "vardefm devices", parsed: In, Out (audio device names as listed), Cm108 (device paths), Serial
+# (port names), Error ($null, or why the list could not be read).
+function Get-OrtooDevices([string]$Vardefm) {
+    $r = [pscustomobject]@{ In = @(); Out = @(); Cm108 = @(); Serial = @(); Error = $null }
+    try {
+        $si = New-Object Diagnostics.ProcessStartInfo $Vardefm, 'devices'
+        $si.UseShellExecute = $false
+        $si.CreateNoWindow = $true
+        $si.RedirectStandardOutput = $true
+        $si.RedirectStandardError = $true
+        $si.StandardOutputEncoding = [Text.Encoding]::UTF8
+        $si.StandardErrorEncoding = [Text.Encoding]::UTF8
+        $p = [Diagnostics.Process]::Start($si)
+        $out = $p.StandardOutput.ReadToEndAsync()
+        $err = $p.StandardError.ReadToEndAsync()
+        if (-not $p.WaitForExit(30000)) { try { $p.Kill() } catch { }; $r.Error = '"vardefm devices" did not finish within 30 s.'; return $r }
+        if ($p.ExitCode -ne 0) { $r.Error = "`"vardefm devices`" failed (exit code $($p.ExitCode)): $($err.Result.Trim())"; return $r }
+        $text = $out.Result
+    } catch { $r.Error = "`"vardefm devices`" could not be run: $($_.Exception.Message)"; return $r }
+    $in = New-Object Collections.Generic.List[string]; $o = New-Object Collections.Generic.List[string]
+    $cm = New-Object Collections.Generic.List[string]; $se = New-Object Collections.Generic.List[string]
+    $sec = $null
+    foreach ($line in ($text -split "`r?`n")) {
+        if ($line -match '^Audio input devices') { $sec = $in }
+        elseif ($line -match '^Audio output devices') { $sec = $o }
+        elseif ($line -match '^CM108') { $sec = $cm }
+        elseif ($line -match '^Serial ports') { $sec = $se }
+        elseif ($line -match '^\S') { $sec = $null }
+        elseif ($null -ne $sec -and $line -match '^  (\S.*?)\s*$' -and $Matches[1] -notmatch '^(none found|cannot list)') {
+            $item = $Matches[1]
+            if ([object]::ReferenceEquals($sec, $cm)) { if ($item -match '  path: (.+)$') { $cm.Add($Matches[1]) } } else { $sec.Add($item) }
+        }
+    }
+    $r.In = $in.ToArray(); $r.Out = $o.ToArray(); $r.Cm108 = $cm.ToArray(); $r.Serial = $se.ToArray()
+    $r
+}
+
+# The one listed device whose name differs from Want only in Windows' "N- " prefix ("Speakers
+# (2- USB Audio Device)" -> "Speakers (3- USB Audio Device)", or the prefix added / dropped), or
+# $null if there is none or more than one (DECISIONS 2b #4).
+function Find-OrtooRenamedDevice([string]$Want, [string[]]$List) {
+    $norm = { param($n) ([string]$n -replace '(^|\()\d+- ', '$1').ToLowerInvariant() }
+    $w = & $norm $Want
+    $c = @($List | Where-Object { $_ -ine $Want -and (& $norm $_) -eq $w } | Sort-Object -Unique)
+    if ($c.Count -eq 1) { $c[0] } else { $null }
+}
+
+# A JSON string literal.
+function ConvertTo-OrtooJsonString([string]$Value) {
+    $sb = New-Object Text.StringBuilder '"'
+    foreach ($ch in $Value.ToCharArray()) {
+        if ($ch -eq '"') { [void]$sb.Append('\"') }
+        elseif ($ch -eq '\') { [void]$sb.Append('\\') }
+        elseif ([int]$ch -lt 32) { [void]$sb.AppendFormat('\u{0:x4}', [int]$ch) }
+        else { [void]$sb.Append($ch) }
+    }
+    [void]$sb.Append('"')
+    $sb.ToString()
+}
+
+# Writes text to a file in the data folder: UTF-8 (a BOM only if asked), a temp file then a rename.
+function Write-OrtooFile([string]$File, [string]$Text, [bool]$Bom = $false) {
+    $tmp = "$File.tmp"
+    [IO.File]::WriteAllText($tmp, $Text, (New-Object Text.UTF8Encoding $Bom))
+    Move-Item -LiteralPath $tmp -Destination $File -Force
+}
+
+# Sets one string value of station.json in its text (Read-OrtooStation's result), so every other
+# byte (hand edits, order, spacing) stays as it is.
+function Set-OrtooStationString($Read, [string]$Key, [string]$Value) {
+    $rx = '("' + [regex]::Escape($Key) + '"\s*:\s*)"(?:[^"\\]|\\.)*"'
+    $m = [regex]::Matches($Read.Text, $rx)
+    if ($m.Count -ne 1) { throw "$($Read.File): `"$Key`" was not found once." }
+    $text = $Read.Text.Substring(0, $m[0].Index) + $m[0].Groups[1].Value + (ConvertTo-OrtooJsonString $Value) + $Read.Text.Substring($m[0].Index + $m[0].Length)
+    $bytes = [IO.File]::ReadAllBytes($Read.File)
+    $bom = $bytes.Length -ge 3 -and $bytes[0] -eq 0xEF -and $bytes[1] -eq 0xBB -and $bytes[2] -eq 0xBF
+    Write-OrtooFile $Read.File ($text -replace '^\uFEFF', '') $bom
+}
+
+# run.json for these processes (role -> Process; $null roles left out).
+function Write-OrtooRun($Paths, $Procs) {
+    $o = [ordered]@{}
+    foreach ($role in 'ortoo', 'modem') {
+        if (-not $Procs[$role]) { continue }
+        $s = Get-OrtooProcessStamp $Procs[$role].Id
+        if ($s) { $o[$role] = [ordered]@{ pid = $s.pid; started = $s.started; exe = $s.exe } }
+    }
+    Write-OrtooFile (Get-OrtooRunPath $Paths) ($o | ConvertTo-Json -Depth 3)
+}
+
+# conhost.exe; a 32-bit PowerShell (as a 32-bit installer starts it) sees System32 as SysWOW64,
+# which has none: Sysnative is the real System32 there.
+function Get-OrtooConhost {
+    if ([Environment]::Is64BitOperatingSystem -and -not [Environment]::Is64BitProcess) { Join-Path $env:SystemRoot 'Sysnative\conhost.exe' }
+    else { Join-Path $env:SystemRoot 'System32\conhost.exe' }
+}
+
+# Opens a console as the shortcuts' consoles are opened: conhost.exe (never Windows Terminal),
+# minimized, running PowerShell with bin\<Script>; waits until the program (Want: its exe name)
+# runs under it. Returns Conhost, Wrapper, Pid, Process, Error.
+function Start-OrtooConsole([string]$Script, [string]$Want, [int]$Seconds = 20) {
+    $r = [pscustomobject]@{ Conhost = $null; Wrapper = $null; Pid = $null; Process = $null; Error = $null }
+    $cmd = 'powershell.exe -NoProfile -ExecutionPolicy Bypass -File "' + (Join-Path $OrtooBin $Script) + '"'
+    $c = Start-Process -FilePath (Get-OrtooConhost) -ArgumentList $cmd -WindowStyle Minimized -PassThru
+    $r.Conhost = $c.Id
+    $end = (Get-Date).AddSeconds($Seconds)
+    while ((Get-Date) -lt $end) {
+        $wrap = Get-CimInstance Win32_Process -Filter "ParentProcessId=$($c.Id) AND Name='powershell.exe'" -ErrorAction SilentlyContinue | Select-Object -First 1
+        if ($wrap) {
+            $r.Wrapper = $wrap.ProcessId
+            $prog = Get-CimInstance Win32_Process -Filter "ParentProcessId=$($wrap.ProcessId) AND Name='$Want'" -ErrorAction SilentlyContinue | Select-Object -First 1
+            if ($prog) {
+                $r.Pid = [int]$prog.ProcessId
+                $r.Process = Get-Process -Id $r.Pid -ErrorAction SilentlyContinue
+                if ($r.Process) { $null = $r.Process.Handle; return $r }
+            }
+            if (-not (Get-Process -Id $wrap.ProcessId -ErrorAction SilentlyContinue)) { $r.Error = 'its window closed at once'; return $r }
+        } elseif ($c.HasExited) { $r.Error = 'its window closed at once'; return $r }
+        Start-Sleep -Milliseconds 100
+    }
+    $r.Error = "$Want did not start within $Seconds s"
+    $r
+}
+
+# Ortoo answers GET /api/state on this port (no proxy).
+function Test-OrtooHttp([int]$Port) {
+    try {
+        $q = [Net.HttpWebRequest]::Create("http://127.0.0.1:$Port/api/state")
+        $q.Proxy = $null
+        $q.Timeout = 3000
+        $resp = $q.GetResponse()
+        $ok = [int]$resp.StatusCode -eq 200
+        $resp.Close()
+        $ok
+    } catch { $false }
 }
 

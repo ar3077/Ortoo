@@ -35,18 +35,6 @@ function Show-Report([int]$Code) {
     } catch { }
 }
 
-# "<port> <pid>" from port.txt, or $null.
-function Read-PortFile($Paths) {
-    $f = Join-Path $Paths.DataDir 'port.txt'
-    try { $line = [IO.File]::ReadAllText($f) } catch { return $null }
-    if ($line -notmatch '^(\d+) (\d+)\s*$') { return $null }
-    [pscustomobject]@{ Port = [int]$Matches[1]; Pid = [int]$Matches[2]; File = $f }
-}
-
-function Test-Listening([int]$Port, [int]$Id) {
-    [bool](Get-NetTCPConnection -State Listen -LocalPort $Port -ErrorAction SilentlyContinue | Where-Object { $_.OwningProcess -eq $Id })
-}
-
 # Ctrl+C, 5 s, then by force. Returns 0 / 1 / 2 as the exit code.
 function Stop-OrtooProcess([string]$Role, $Proc, [string]$Found) {
     $id = $Proc.Id
@@ -74,12 +62,12 @@ function Stop-OrtooProcess([string]$Role, $Proc, [string]$Found) {
 
 # Without run.json: Ortoo by port.txt, if that pid listens on that port and runs this layout's server.js.
 function Find-OrtooByPortFile($Paths) {
-    $pf = Read-PortFile $Paths
+    $pf = Read-OrtooPortFile $Paths
     if (-not $pf) { return $null }
     $w = Get-CimInstance Win32_Process -Filter "ProcessId=$($pf.Pid)" -ErrorAction SilentlyContinue
     if (-not $w -or $w.Name -ne 'node.exe' -or -not $w.CommandLine -or
         $w.CommandLine.IndexOf($Paths.Server, [StringComparison]::OrdinalIgnoreCase) -lt 0) { return $null }
-    if (-not (Test-Listening $pf.Port $pf.Pid)) { return $null }
+    if (-not (Test-OrtooListening $pf.Port $pf.Pid)) { return $null }
     Get-Process -Id $pf.Pid -ErrorAction SilentlyContinue
 }
 
@@ -91,7 +79,7 @@ function Find-ModemByStation($Paths) {
     try { $st = ([IO.File]::ReadAllText($f) -replace '^\uFEFF', '') | ConvertFrom-Json } catch { return $null }
     $port = 0
     if (-not $st -or -not [int]::TryParse([string]$st.cmdPort, [ref]$port) -or $port -le 0) { return $null }
-    $owners = @(Get-NetTCPConnection -State Listen -LocalPort $port -ErrorAction SilentlyContinue | Select-Object -ExpandProperty OwningProcess -Unique)
+    $owners = Get-OrtooPortOwners $port
     foreach ($id in $owners) {
         $exe = Get-OrtooExePath $id
         if ($exe -and [string]::Equals($exe, $Paths.Vardefm, [StringComparison]::OrdinalIgnoreCase)) {
@@ -132,7 +120,7 @@ try {
 
     if ($code -lt 2) { Remove-OrtooRun $paths }
     # A port.txt left by an Ortoo that was ended by force (Ortoo removes its own on Ctrl+C).
-    $pf = Read-PortFile $paths
+    $pf = Read-OrtooPortFile $paths
     if ($pf -and -not (Get-Process -Id $pf.Pid -ErrorAction SilentlyContinue)) {
         try { Remove-Item -LiteralPath $pf.File -Force } catch { }
     }

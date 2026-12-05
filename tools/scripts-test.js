@@ -870,7 +870,7 @@ async function run() {
     check(linesInFreeze >= 2, `the file kept growing while the window was frozen (${linesInFreeze} new --levels lines)`);
     const lastInFile = levelLines().slice(-1)[0] || '';
     const shown = await waitFor(async () => (await consoleInfo(s.run.modem.pid)).text.includes(lastInFile.replace(/^\S+ /, '').trim()), 5000);
-    check(shown, 'after the thaw the window shows the lines written meanwhile');
+    check(lastInFile && shown, `after the thaw the window shows the lines written meanwhile (${lastInFile ? lastInFile.trim() : 'no line in the file'})`);
     // Stop: the last lines reach the file.
     const st = await runStop(dir);
     check(st.code === 0, `Stop: exit code 0 (${st.code})`);

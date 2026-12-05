@@ -15,3 +15,7 @@ Ortoo-backup-*/
 installer/output/
 installer/payload/
 port.txt
+# Start / Stop (bin\): a dev checkout's data folder is the repo folder
+run.json
+station.json
+/logs/
