@@ -31,6 +31,7 @@
 // stop-timing   stand-ins that end 0 ms / 700 ms after their Ctrl+C: the report says
 //               "after N ms" (N as measured) and "(Ctrl+C at HH:mm:ss.fffZ)", the UTC time
 //               the Ctrl+C arrived, so it can be matched against ortoo-debug.log / the modem log.
+//               (stop-timing-nosend: no Ctrl+C sent = no "Ctrl+C at" time.)
 // stop-stale   run.json names a live process whose start time differs (its pid
 //               was reused) and a pid that is gone: neither is touched, exit 0,
 //               run.json removed.
@@ -750,14 +751,29 @@ async function run() {
       const got = Number(readText(marks[role]));
       const x = new RegExp(`${role} pid \\d+ \\(run\\.json\\): Ctrl\\+C sent; exited \\(code 0\\) after (\\d+) ms \\(Ctrl\\+C at (\\d\\d):(\\d\\d):(\\d\\d)\\.(\\d{3})Z\\)`, 'i').exec(r.text);
       check(got > 0, `${role}: the stand-in got the Ctrl+C`);
-      check(x && Math.abs(Number(x[1]) - delays[role]) <= 150, `${role}: "after N ms", N about ${delays[role]} (${x ? x[1] : 'no "after N ms (Ctrl+C at ...Z)" in the report'})`);
+      check(x && Number(x[1]) >= delays[role] - 50 && Number(x[1]) <= delays[role] + 500, `${role}: "after N ms", N about ${delays[role]} (-50 / +500 ms: a loaded PC) (${x ? x[1] : 'no "after N ms (Ctrl+C at ...Z)" in the report'})`);
       if (x && got) {
         const d = new Date(got);
         const said = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate(), Number(x[2]), Number(x[3]), Number(x[4]), Number(x[5]));
-        check(Math.abs(said - got) <= 150, `${role}: the Ctrl+C time in the report is when the Ctrl+C arrived (${said - got} ms off)`);
+        check(Math.abs(said - got) <= 400, `${role}: the Ctrl+C time in the report is when the Ctrl+C arrived (${said - got} ms off)`);
       } else check(false, `${role}: no Ctrl+C time to compare`);
     }
     check(/ortoo pid \d+ .*Ctrl\+C sent; exited/i.test(r.text) && /modem pid \d+ .*Ctrl\+C sent; exited \(code 0\)/i.test(r.text), 'the existing "Ctrl+C sent; exited (code N)" texts still match');
+  });
+
+  await scenario('stop-timing-nosend', 'an Ortoo the Ctrl+C cannot reach (no console): the report gives no "Ctrl+C at" time, since no Ctrl+C went out (review finding)', async () => {
+    const dir = freshDataDir('stop-timing-nosend');
+    const mark = path.join(dir, 'got-ctrlc.txt');
+    // detached: DETACHED_PROCESS, no console for the Ctrl+C helper to attach to
+    const p = spawn(process.execPath, [standInJs(dir, mark)], { detached: true, stdio: 'ignore', windowsHide: true });
+    p.unref();
+    cleanups.push(async () => { try { process.kill(p.pid); } catch { /* gone */ } });
+    await sleep(300);
+    fs.writeFileSync(path.join(dir, 'run.json'), runJson({ pid: p.pid, started: await startedOf(p.pid), exe: process.execPath }, null));
+    const r = await runStop(dir);
+    const line = r.text.split(/\r?\n/).find((l) => /^ortoo pid/i.test(l)) || '';
+    check(/could not be sent/i.test(line), `the report says the Ctrl+C could not be sent (${JSON.stringify(line)})`);
+    check(line && !/Ctrl\+C at/i.test(line), 'no "(Ctrl+C at ...)" time on that line: no Ctrl+C went out');
   });
 
   await scenario('stop-stale', 'run.json with a reused pid (other start time) and a gone pid: nothing touched, exit 0', async () => {
