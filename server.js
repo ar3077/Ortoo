@@ -908,7 +908,8 @@ function onCmdData(chunk) {
 }
 
 // Tests only (tools/logio-test.js, tools/snr-test.js, ORTOO_TEST_HOOKS=1): modem lines that crash,
-// leave a rejected promise, hold the main thread, emit a signal or run the S/N tick now.
+// leave a rejected promise, hold the main thread, emit a signal, or run the S/N tick or
+// the SN line's data wait (onSessionSn) now.
 const TEST_HOOKS = process.env.ORTOO_TEST_HOOKS === '1';
 function testHook(line) {
   const [w, arg] = line.split(/\s+/);
@@ -922,6 +923,11 @@ function testHook(line) {
   }
   if (w === 'ORTOO-TEST-SIGNAL') { process.emit(arg, arg); return true; }
   if (w === 'ORTOO-TEST-SNR-TICK') { snrTick(); return true; } // the 1 s S/N tick, at a set moment
+  if (w === 'ORTOO-TEST-SNR-SNWAIT') { // the SN line's wait runs out now, as if before BUFFER 0's
+    const s = snrSess;
+    if (s && s.snWait) { clearTimeout(s.snWait); s.snWaitFire(); }
+    return true;
+  }
   return false;
 }
 
@@ -2669,12 +2675,13 @@ function onSessionSn(arg) {
   // order with this line, and a file starting in it holds the write (snrBusy).
   if (!s.snWait && (s.helloTimer || snrReplyPending() || (s.helloSent && s.reportDue))) {
     s.snWaitAt = now;
-    s.snWait = setTimeout(() => {
+    s.snWaitFire = () => { // (also ORTOO-TEST-SNR-SNWAIT)
       s.snWait = null;
       if (snrSess !== s) return;
       if (s.helloTimer) snrHelloNow('first SN line', now);
       else snrFlush({ rel: { by: 'SN line', at: now } });
-    }, BUFFER_DATA_WAIT_MS);
+    };
+    s.snWait = setTimeout(s.snWaitFire, BUFFER_DATA_WAIT_MS);
   }
   return undefined;
 }

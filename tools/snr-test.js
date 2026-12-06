@@ -792,8 +792,10 @@ scenario('reply-slot', 'a remembered Ortoo calls us (fake VardeFM): our hello + 
     check(w.length === 1 && tagsOf(w[0].text).join(' ') === 'ACK SNR', `ACK and the held reply in one write (${JSON.stringify(w.map((x) => x.text))})`);
 
     // 10) As 9, but the 1 s S/N tick lands inside the BUFFER_DATA_WAIT_MS wait after
-    // BUFFER 0 (ORTOO-TEST-SNR-TICK, a test hook, in the same command chunk: no race).
-    // The tick must not send the reply ahead of the file's start: it rides in the ACK.
+    // BUFFER 0 (ORTOO-TEST-SNR-TICK, a test hook, sent in the same write as BUFFER 0: on
+    // loopback one read, so the tick runs before the data port's file start is read; the
+    // debug line "tick: nothing during the wait" shows it did). The tick must not send the
+    // reply ahead of the file's start: it rides in the ACK.
     await sleep(3200);
     fake.line('BUFFER 120');
     await sleep(100);
@@ -808,6 +810,7 @@ scenario('reply-slot', 'a remembered Ortoo calls us (fake VardeFM): our hello + 
     await sleep(600);
     const log10 = debugLog(FAKE).slice(dl10);
     check(/CMD < ORTOO-TEST-SNR-TICK/.test(log10), 'the test tick ran (hook line in the debug log)');
+    check(/S\/N: tick: nothing during the wait after BUFFER 0/.test(log10), 'the tick ran inside the wait after BUFFER 0 (its debug line)');
     check(!ours(t).length, `tick inside the wait after BUFFER 0, then a file's start: nothing until the ACK (${JSON.stringify(ours(t).map((x) => x.text))})`);
     fake.dataSock.write(file2.subarray(6));
     await sleep(1000);
@@ -816,6 +819,33 @@ scenario('reply-slot', 'a remembered Ortoo calls us (fake VardeFM): our hello + 
     const log10b = debugLog(FAKE).slice(dl10);
     check(!/held write \(reply\) released by tick/.test(log10b) && /held write \(reply\) released by our ACK/.test(log10b),
       `tick in the wait: debug log says released by our ACK, not by tick (${(log10b.match(/held write \(reply\) released by [^\n]*/g) || ['none']).join('; ')})`);
+    await hangUp();
+
+    // 11) Our hello went alone; its report waits for an SN line (5d). Our data in the
+    // modem; then, in one write: the SN line, BUFFER 0, and ORTOO-TEST-SNR-SNWAIT (the SN
+    // line's data wait runs out now, as if it ran out inside BUFFER 0's); a file's start
+    // right behind it. The SN line's flush must leave it to BUFFER 0's: the report rides
+    // in the file's ACK write.
+    await incoming(null);
+    fake.dataSock.write(`9 \x01ORTOO 1\r9 \x01SNR 12.5`);
+    await sleep(HELLO_SN_WAIT_MS + 300);
+    fake.line('BUFFER 120');
+    await sleep(100);
+    const t11 = Date.now();
+    const dl11 = debugLog(FAKE).length;
+    fake.line('SN 13.0\rBUFFER 0\rORTOO-TEST-SNR-SNWAIT');
+    await new Promise((res) => setImmediate(res));
+    fake.dataSock.write(f5.subarray(0, 6));
+    await sleep(600);
+    check(/CMD < ORTOO-TEST-SNR-SNWAIT/.test(debugLog(FAKE).slice(dl11)), 'the SN line\'s wait ran out by the hook (its line in the debug log)');
+    check(!ours(t11).length, `SN line's wait out inside BUFFER 0's, then a file's start: no report until the ACK (${JSON.stringify(ours(t11).map((x) => x.text))})`);
+    fake.dataSock.write(f5.subarray(6));
+    await sleep(1000);
+    w = ours(t11);
+    check(w.length === 1 && tagsOf(w[0].text).join(' ') === 'ACK SNR', `SN line's wait in BUFFER 0's: ACK and report in one write (${JSON.stringify(w.map((x) => x.text))})`);
+    const log11 = debugLog(FAKE).slice(dl11);
+    check(!/held write \((?:report|reply)\) released by SN line/.test(log11) && /held write \((?:report|reply)\) released by our ACK/.test(log11),
+      `SN line's wait in BUFFER 0's: released by our ACK (${(log11.match(/held write \([a-z +]+\) released by [^\n]*/g) || ['none']).join('; ')})`);
     await hangUp();
 
     // 8) A caller not remembered yet: its hello and the start of a file in one
