@@ -847,6 +847,15 @@ function Start-OrtooTone([string]$Vardefm, [string]$AudioOut, [string]$Ptt, [dou
     Start-OrtooHidden $Vardefm @('tone', '--audio-out', $AudioOut, '--ptt', $Ptt, '--seconds', $Seconds.ToString([Globalization.CultureInfo]::InvariantCulture))
 }
 
+# Station Setup's Test tone lengths in seconds; the first is the default. 10 s checks that the radio
+# keys and passes audio; 30 / 60 s leave time to set the level on an SDR (HOW-TO-START-UP).
+function Get-OrtooToneLengths { @(10, 30, 60) }
+
+# The "this transmits" question before a Test tone, naming its length.
+function Get-OrtooToneQuestion([string]$AudioOut, [string]$Ptt, [int]$Seconds) {
+    "Test tone transmits a 1000 Hz tone on '$AudioOut' for $Seconds seconds (PTT: $Ptt). Stop ends it early.`r`n`r`nIs the radio on a dummy load or a clear frequency?"
+}
+
 # Stops a tone (or a PTT test) early: Ctrl+C, then 5 s for it to release PTT and end by itself; only
 # then is it ended by force (with the stuck-PTT warning). Returns '' or what went wrong.
 function Stop-OrtooTone($Run) {

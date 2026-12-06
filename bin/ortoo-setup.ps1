@@ -13,9 +13,10 @@
 # they came from the bundle; every other key kept) and the call sign into settings.json, both
 # through node (bin\ortoo-json.js). If settings.json's modem ports differ from station.json's, it
 # says so and offers to set them to match.
-# Test PTT runs "vardefm ptt-test" (2 s), Test tone "vardefm tone" (10 s), each after a "this
-# transmits" question; Stop sends the test a Ctrl+C (it releases PTT itself). While a test runs,
-# Save and Cancel wait.
+# Test PTT runs "vardefm ptt-test" (2 s), Test tone "vardefm tone" (the "Test tone length" row: 10,
+# 30 or 60 s, 10 by default), each after a "this transmits" question that names the length; Stop
+# sends the test a Ctrl+C (it releases PTT itself). While a test runs, Save, Cancel and the length
+# wait.
 #
 #   -Check   no dialog: exit 2 with the reason if something running keeps Setup closed, else 0.
 # Exit code: 0 saved (or -Check: nothing running), 1 cancelled, 2 refused or failed.
@@ -95,7 +96,7 @@ try {
     $form.MaximizeBox = $false
     $form.MinimizeBox = $false
     $form.StartPosition = 'CenterScreen'
-    $form.ClientSize = New-Object Drawing.Size 600, 470
+    $form.ClientSize = New-Object Drawing.Size 600, 502
     $form.ShowInTaskbar = $true
 
     $y = 14
@@ -134,6 +135,13 @@ try {
     $delay.Maximum = [decimal]5          # as Start takes it (a slow radio may need more than 2 s)
     $delay.Value = [decimal]([math]::Min(5.0, [math]::Max(0.0, [double]$init.Values.txDelay)))
     Add-Row 'TX delay (seconds)' $delay 80
+
+    # Test tone's length (Get-OrtooToneLengths; the first, 10 s, by default).
+    $toneLen = New-Object Windows.Forms.ComboBox
+    $toneLen.DropDownStyle = 'DropDownList'
+    foreach ($s in Get-OrtooToneLengths) { [void]$toneLen.Items.Add("$s s") }
+    $toneLen.SelectedIndex = 0
+    Add-Row 'Test tone length' $toneLen 80
 
     function Set-Items($Box, [string[]]$Items) {
         $keep = $Box.Text
@@ -186,12 +194,12 @@ try {
     $save = New-Object Windows.Forms.Button
     $save.Text = 'Save'
     $save.Size = New-Object Drawing.Size 90, 30
-    $save.Location = New-Object Drawing.Point 400, 428
+    $save.Location = New-Object Drawing.Point 400, 460
     $form.Controls.Add($save)
     $cancel = New-Object Windows.Forms.Button
     $cancel.Text = 'Cancel'
     $cancel.Size = New-Object Drawing.Size 90, 30
-    $cancel.Location = New-Object Drawing.Point 496, 428
+    $cancel.Location = New-Object Drawing.Point 496, 460
     $form.Controls.Add($cancel)
     $form.AcceptButton = $save
     $form.CancelButton = $cancel
@@ -212,6 +220,7 @@ try {
         $ptt = ConvertFrom-OrtooPttText $pttBox.Text
         $testPtt.Enabled = -not $busy -and [bool]$paths.Vardefm -and $ptt -notmatch '^(vox|none)$'
         $testTone.Enabled = -not $busy -and [bool]$paths.Vardefm
+        $toneLen.Enabled = -not $busy
         $stopTest.Enabled = $busy
         $hint = Get-OrtooPttHint $ptt $script:voxHintShown
         if ($hint) { Add-Info $hint; $script:voxHintShown = $true }
@@ -246,9 +255,10 @@ try {
         if (-not $out) { $null = Show-Box 'Choose the audio output first.'; return }
         $bad = Test-OrtooPtt $ptt $script:dev
         if ($bad) { $null = Show-Box $bad; return }
-        if ((Show-Box "Test tone transmits a 1000 Hz tone on '$out' for 10 seconds (PTT: $ptt). Stop ends it early.`r`n`r`nIs the radio on a dummy load or a clear frequency?" 'OKCancel' 'Question') -ne 'OK') { return }
-        Add-Info "--- Test tone: vardefm tone --audio-out `"$out`" --ptt $ptt --seconds 10"
-        try { $script:test = Start-OrtooTone $paths.Vardefm $out $ptt 10 } catch { Add-Info "Could not start: $($_.Exception.Message)"; return }
+        $sec = @(Get-OrtooToneLengths)[$toneLen.SelectedIndex]
+        if ((Show-Box (Get-OrtooToneQuestion $out $ptt $sec) 'OKCancel' 'Question') -ne 'OK') { return }
+        Add-Info "--- Test tone: vardefm tone --audio-out `"$out`" --ptt $ptt --seconds $sec"
+        try { $script:test = Start-OrtooTone $paths.Vardefm $out $ptt $sec } catch { Add-Info "Could not start: $($_.Exception.Message)"; return }
         Update-Buttons
         $timer.Start()
     })
