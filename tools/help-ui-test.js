@@ -12,9 +12,10 @@
 //   copies     <w>\<name>\ortoo\ (a copy, no .git) for the docs and .git cases below
 //
 // Layout: the call (#mycall) and then the Help menu (div.menu with #m-help) last in .menubar; Help stays
-// at the right end with the call hidden too. CSS that does it: .menubar .mycall { margin-left: 0;
-// flex: 1 1 auto; text-align: right } and .menubar > .menu.help { margin-left: auto } (an auto margin on
-// both would split the free space and put the call mid-bar). The menu bar and the dropdowns use the
+// at the right end with the call hidden too. The call keeps its own width (its "Your call sign" tooltip
+// only over the call, not the empty bar), and the Help wrapper is not a flex column (it must not share the
+// Help dialog's .help class). CSS that does it: .mycall { margin-left: auto } and Help's wrapper
+// { margin-left: auto }, with 0 for Help's when the call shows (.mycall:not([hidden]) + ...). The menu bar and the dropdowns use the
 // chrome colours, which no scheme changes: the scheme loop guards against that changing.
 // The guide items follow /api/about (greyed when the file is missing): the checks wait for it.
 // Copy calls navigator.clipboard.writeText at click time (the test records it; your clipboard is never
@@ -369,6 +370,13 @@ let edge;
       const [top0, bottom0] = lay.rows[0];
       check(lay.rows.every(([t, b]) => t < bottom0 && b > top0), `900 px: one row (${lay.rows.map(([t, b]) => `${Math.round(t)}-${Math.round(b)}`).join(' ')})`);
       check(lay.drop[0] >= 0 && lay.drop[1] <= lay.width && lay.scrollW <= lay.width, `900 px: dropdown ${Math.round(lay.drop[0])}-${Math.round(lay.drop[1])}, page ${lay.scrollW} px`);
+      const own = await evalIn(`(() => {
+        const c = document.getElementById('mycall'); const w = document.getElementById('m-help').parentElement;
+        const r = document.createRange(); r.selectNodeContents(c);
+        return { call: c.getBoundingClientRect().width, text: r.getBoundingClientRect().width, wrapDir: getComputedStyle(w).flexDirection, wrapHelp: w.classList.contains('help') };
+      })()`);
+      check(own.call <= own.text + 24, `the call keeps its own width (${Math.round(own.call)} px for ${Math.round(own.text)} px of text): its tooltip only over the call`);
+      check(own.wrapDir !== 'column' && !own.wrapHelp, `Help's wrapper: flex-direction ${own.wrapDir}, not the dialog's .help class (${own.wrapHelp})`);
       await evalIn('closeMenus(), true');
       await send('Emulation.setDeviceMetricsOverride', { width: 1100, height: 760, deviceScaleFactor: 1, mobile: false });
     });
@@ -410,6 +418,16 @@ let edge;
       check(!(await evalIn('window.__execCommand')).includes('copy'), 'no document.execCommand(\'copy\') (the real clipboard)');
       check(await becomes(() => evalIn("document.getElementById('about-copy').textContent.trim() === 'Copied'"), 1000), 'the button says "Copied"');
       check(await becomes(() => evalIn("document.getElementById('about-copy').textContent.trim() === 'Copy'"), 4000), '... and "Copy" again');
+      await closeAbout();
+      // The clipboard refused (a policy, no focus): the table is selected for Ctrl+C, and the button says so.
+      await evalIn("navigator.clipboard.writeText = async () => { throw new Error('NotAllowedError'); }, true");
+      const rows2 = await about();
+      await click('#about-copy');
+      check(await becomes(() => evalIn("/Copy failed/.test(document.getElementById('about-copy').textContent) && /Ctrl\\+C/.test(document.getElementById('about-copy').textContent + document.getElementById('about-copy').title)"), 1000),
+        `refused: "${await evalIn("document.getElementById('about-copy').textContent")}" (title "${await evalIn("document.getElementById('about-copy').title")}")`);
+      const sel = await evalIn('String(window.getSelection())');
+      check(Object.values(rows2).every((v) => sel.includes(v)), `refused: the table selected for Ctrl+C (${JSON.stringify(sel.slice(0, 80))}...)`);
+      check(!(await evalIn('window.__execCommand')).includes('copy'), 'refused: still no document.execCommand(\'copy\')');
       await closeAbout();
     });
 
@@ -504,6 +522,19 @@ let edge;
         check(rows.Ortoo === `${PKG.version} (commit ${hash.slice(0, 12)}, dev)`, `${name}: Ortoo "${rows.Ortoo}"`);
         await closeAbout();
       }
+      // A HEAD naming a file outside .git (".." with either separator): never read, "commit unknown".
+      const h4 = '4444444444dd4444444444444444444444444444';
+      for (const [name, ref] of [['dotdot-backslash', '..\\..\\outside-ref'], ['dotdot-slash', '../../outside-ref'], ['absolute', path.join(workdir, 'git-out', 'outside-ref')]]) {
+        const top = path.join(workdir, `git-${name}`);
+        const app = copyApp(path.join(top, 'ortoo'));
+        writeFile(path.join(top, 'outside-ref'), `${h4}\n`);
+        writeFile(path.join(workdir, 'git-out', 'outside-ref'), `${h4}\n`);
+        writeFile(path.join(app, '.git', 'HEAD'), `ref: ${ref}\n`);
+        await startOrtoo(app, `git-${name}`);
+        const rows = await about().catch(() => ({}));
+        check(rows.Ortoo === `${PKG.version} (commit unknown)`, `HEAD "ref: ${ref}": Ortoo "${rows.Ortoo}"`);
+        await closeAbout();
+      }
     });
 
     await scenario('topics', 'Help topics...: the Help dialog, its wording current', async () => {
@@ -521,6 +552,8 @@ let edge;
       check(/radio interface \(Digirig, SignaLink, AIOC\)/.test(t), 'Audio Level Check: "the radio interface (Digirig, SignaLink, AIOC)"');
       check(!/Plug the Digirig/.test(t), 'no "Plug the Digirig"');
       check(dts.includes('Deliveries'), `a Deliveries entry (${dts.join(', ')})`);
+      const dlDd = await evalIn("(() => { const d = [...document.querySelectorAll('#dlg-help dt')].find((x) => x.textContent.trim() === 'Deliveries'); return d ? d.nextElementSibling.textContent.replace(/\\s+/g, ' ') : ''; })()");
+      check(/in the queue/.test(dlDd) && /stopped/.test(dlDd) && /Retry now/.test(dlDd), `Deliveries: Retry now for a file in the queue or stopped ("${dlDd.slice(0, 160)}")`);
       check(/Quick Start/.test(t) && /Full Guide/.test(t), 'names the Quick Start and the Full Guide');
       for (const d of ['Settings', 'Audio Level Check', 'Connect', 'Heard', 'CQ', 'Broadcast', 'Files', 'Clear', 'Send File']) check(dts.includes(d), `still has "${d}"`);
       await evalIn("document.getElementById('dlg-help').close(), true");
