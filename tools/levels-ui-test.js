@@ -15,7 +15,7 @@
 //                at several levels, the target band marked, the readout, the
 //                clipping warning (raw >= -1, held about 3 s); a peak at or
 //                below -100 dBFS reads "silent" (with a tooltip); the squelch
-//                hint first; Help's Digirig USB-port sentence
+//                hint first; Help's USB-port sentence (radio interface)
 //   arrow        the replayed RXPEAK: arrow at its peak, "Last decoded signal:
 //                -8.2 dBFS, N s ago", the age counting up; a new burst: age 0;
 //                "silent" never touches the arrow or its text (still in dBFS)
@@ -138,7 +138,7 @@ const levelsCmds = (call, i0) => mockLog.slice(i0).map((x) => new RegExp(`  ${ca
 const TOOLTIP = 'needs VardeFM 0.3.2-ortoo.2 or later';
 const SILENT_TIP = "No audio from the sound card (below -100 dBFS). Check the recording device in Windows and that it isn't muted.";
 const SQUELCH_HINT = "On a radio with open squelch the bar may not move during a burst; that's normal. Trust the arrow.";
-const DIGIRIG_HELP = 'Plug the Digirig (USB sound card) into the same USB port every time: Windows treats a different port as a new device, with its own default recording level. After any re-plug, open the Audio Level Check again.';
+const DIGIRIG_HELP = 'Plug the radio interface (Digirig, SignaLink, AIOC) into the same USB port every time: Windows treats a different port as a new device, with its own default recording level. After any re-plug, open the Audio Level Check again.';
 
 (async () => {
   out(`workdir ${workdir}`);
@@ -201,7 +201,7 @@ const DIGIRIG_HELP = 'Plug the Digirig (USB sound card) into the same USB port e
       const help = (src.match(/<dt>Audio Level Check<\/dt><dd>([\s\S]*?)<\/dd>/) || [])[1];
       check(help !== undefined && !/VARA/.test(help), `Help's Audio Level Check entry: no VARA hint${help === undefined ? ' (entry not found)' : ''}`);
       const helpText = (help || '').replace(/<[^>]*>/g, '').replace(/&#39;|&rsquo;/g, "'").replace(/\s+/g, ' ');
-      check(helpText.includes(DIGIRIG_HELP), "Help's Audio Level Check entry: the Digirig USB-port sentence");
+      check(helpText.includes(DIGIRIG_HELP), "Help's Audio Level Check entry: the USB-port sentence (radio interface)");
       const hints = await evalIn("[...document.querySelectorAll('#dlg-levels .lv-hints li')].map((li) => li.textContent.replace(/\\s+/g, ' ').trim())");
       check(hints[0] === SQUELCH_HINT && hints.length === 2, `hints: ${JSON.stringify(hints)}`);
       const target = await evalIn("(() => { const t = document.getElementById('lv-target'); return t ? { from: Number(t.dataset.from), to: Number(t.dataset.to), bottom: t.style.bottom, height: t.style.height } : null; })()");
