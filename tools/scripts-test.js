@@ -24,7 +24,8 @@
 //               says "modem start retried once" with the first start's output; one that always fails
 //               is reported not up, both starts' output quoted. Nothing left running.
 // stop          the real modem (C:\apps\vardeFM\target\dist\vardefm.exe, or
-//               ORTOO_VARDEFM) keyed through --ptt rigctld to a fake rigctld
+//               ORTOO_VARDEFM), started through bin\run-modem.ps1 on the VB-Cable devices
+//               (startModem: SKIPPED without VB-Cable), keyed through --ptt rigctld to a fake rigctld
 //               that logs every line, and Ortoo connected to it. Stop -Quiet:
 //               Ortoo first ("shutdown (SIGINT)" in its debug log, gone before the
 //               modem's Ctrl+C), then the modem (exit code 0, and a "T 0" after
@@ -154,7 +155,7 @@ const os = require('os');
 const net = require('net');
 const path = require('path');
 const http = require('http');
-const { spawn } = require('child_process');
+const { spawn, spawnSync } = require('child_process');
 
 const REPO = path.join(__dirname, '..');
 const SERVER_JS = path.join(REPO, 'server.js');
@@ -235,6 +236,8 @@ for ($i = 0; $i -lt 150; $i++) {
   }
   Start-Sleep -Milliseconds 100
 }
+$w = @(Get-CimInstance Win32_Process -Filter "ParentProcessId=$($c.Id)" | Where-Object { $_.Name -eq 'powershell.exe' } | Select-Object -First 1)
+[pscustomobject]@{ conhost = $c.Id; wrapper = $(if ($w) { $w[0].ProcessId } else { $null }); pid = $null } | ConvertTo-Json -Compress
 Write-Error "no $env:OT_WANT under conhost $($c.Id)"
 `;
 async function launchConsole(programArgs, want, env) {
@@ -243,6 +246,7 @@ async function launchConsole(programArgs, want, env) {
   const r = await ps(LAUNCH, { ...env, OT_CMD: cmd, OT_WANT: want });
   let info = null;
   try { info = JSON.parse(r.out.trim()); } catch { /* below */ }
+  if (info && !info.pid) { for (const p of [info.wrapper, info.conhost]) { try { if (p) process.kill(p); } catch { /* gone */ } } info = null; }
   if (!info) throw new Error(`console for ${want} not started: ${(r.err || r.out).trim().slice(0, 300)}`);
   cleanups.push(async () => { for (const p of [info.pid, info.wrapper, info.conhost]) { try { process.kill(p); } catch { /* gone */ } } });
   return info;
@@ -365,14 +369,54 @@ function writeSettings(dir) {
   }, null, 2));
 }
 
-// The modem and Ortoo, each in its own console, as Start opens them.
+const RUN_MODEM_PS1 = path.join(REPO, 'bin', 'run-modem.ps1');
+const modemLogsOf = (dir) => { try { return fs.readdirSync(path.join(dir, 'logs')).filter((f) => /^modem-\d{8}-\d{6}\.txt$/.test(f)).sort(); } catch { return []; } };
+
+// The modem in its own console as Start runs it: bin\run-modem.ps1 with the data folder's station.json
+// (written here: station, else the VB-Cable devices through stationFor) and ORTOO_VARDEFM = modemExe, so
+// its output is kept in <data>\logs\modem-*.txt. Up = isUp() within upMs. A start that does not come up
+// is ended and tried once more, 2 s later; the first start's output (its log's last lines) is returned for
+// the run to show. Returns { modem (launchConsole's info), up, retried, outputs: ['start n: ...' per
+// failed start] }.
+async function startModem(dir, { modemExe = VARDEFM, want = path.basename(modemExe), station = null, isUp, upMs = 15000 } = {}) {
+  fs.writeFileSync(path.join(dir, 'station.json'), JSON.stringify(station || stationFor(), null, 2));
+  const env = { ORTOO_SETTINGS: path.join(dir, 'settings.json'), ORTOO_VARDEFM: modemExe };
+  const outputs = [];
+  for (let n = 1; n <= 2; n++) {
+    const before = new Set(modemLogsOf(dir));
+    let modem = null;
+    let why = '';
+    try { modem = await launchConsole([RUN_MODEM_PS1], want, env); } catch (err) { why = err.message; }
+    const up = !!modem && await waitFor(isUp, upMs);
+    if (up) return { modem, up: true, retried: n > 1, outputs };
+    const log = modemLogsOf(dir).filter((f) => !before.has(f)).pop();
+    const lines = log ? (readText(path.join(dir, 'logs', log)) || '').split(/\r?\n/).filter((l) => l.trim() && !/--- Ortoo modem log/.test(l)) : [];
+    outputs.push(`start ${n}: ${lines.slice(-20).join(' / ') || why || '(no output)'}`);
+    // The whole console: run-modem.ps1 and whatever it started (a stand-in .cmd's own child too).
+    if (modem) {
+      spawnSync('taskkill', ['/PID', String(modem.wrapper), '/T', '/F'], { stdio: 'ignore', windowsHide: true });
+      try { process.kill(modem.conhost); } catch { /* gone */ }
+    }
+    if (n === 1) await sleep(2000);
+  }
+  return { modem: null, up: false, retried: true, outputs };
+}
+// What the run says about a start that needed its retry; the check's text for one that never came up.
+const modemStartNote = (m) => `modem start retried once (first output: ${m.outputs[0] || '-'})`;
+const modemUpText = (m) => (m.up ? `modem up: listening on ${CMD}, PTT connected to the fake rigctld (pid ${m.modem.pid})`
+  : `modem not up after 2 starts: ${m.outputs.join(' | ')}`);
+
+// The modem and Ortoo, each in its own console, as Start opens them (the modem through run-modem.ps1,
+// on the VB-Cable devices).
 async function startStation(dir, { modemExe = VARDEFM } = {}) {
   const rig = fakeRigctld(RIG);
   writeSettings(dir);
   const env = { ORTOO_SETTINGS: path.join(dir, 'settings.json') };
-  const modem = await launchConsole([modemExe, 'modem', '--ptt', `rigctld:127.0.0.1:${RIG}`, '--port', CMD, '--kiss-port', KISS, '--txdelay', '0.25'], 'vardefm.exe', env);
-  const modemUp = await waitFor(async () => !(await portFree(CMD)) && rig.lines.length > 0, 15000);
-  check(modemUp, `modem up: listening on ${CMD}, PTT connected to the fake rigctld (pid ${modem.pid})`);
+  const m = await startModem(dir, { modemExe, isUp: async () => !(await portFree(CMD)) && rig.lines.length > 0 });
+  if (m.up && m.retried) out(`   ${modemStartNote(m)}`);
+  check(m.up, modemUpText(m));
+  if (!m.up) throw new Error('the test modem did not start (above)');
+  const modem = m.modem;
   const ortoo = await launchConsole([process.execPath, SERVER_JS], 'node.exe', env);
   const st = await waitFor(async () => { const s = await getJson(HTTP, '/api/state'); return s && s.state && s.state.modem ? s : null; }, 20000);
   check(st && st.state.modem.name === 'VardeFM', `Ortoo up on ${HTTP} and linked to the modem (${st ? st.state.modem.name : 'no answer / no modem'})`);
@@ -743,7 +787,7 @@ if (n <= ${failFirst === Infinity ? 'Infinity' : Number(failFirst)}) {
   console.log('stand-in modem: start ' + n + ': audio input could not be opened (simulated)');
   setTimeout(() => process.exit(1), 3000);
 } else {
-  require('net').createServer(() => {}).listen(${CMD}, '127.0.0.1', () => console.log('stand-in modem: start ' + n + ': listening on ${CMD}'));
+  require('net').createServer(() => {}).listen(${CMD}, '127.0.0.1', () => { fs.writeFileSync(${JSON.stringify(path.join(dir, 'stand-in-pid.txt'))}, String(process.pid)); console.log('stand-in modem: start ' + n + ': listening on ${CMD}'); });
 }
 `);
   const cmd = path.join(dir, 'stand-in-modem.cmd');
@@ -764,8 +808,9 @@ async function run() {
     const note = modemStartNote(m);
     check(/^modem start retried once \(first output: .*audio input could not be opened/.test(note), `the run says so: ${note}`);
     check(fs.readdirSync(path.join(dir, 'logs')).filter((f) => /^modem-\d{8}-\d{6}\.txt$/.test(f)).length === 2, 'run-modem.ps1 wrote a modem log for each start (<data>\\logs\\modem-*.txt)');
+    try { process.kill(Number(readText(path.join(dir, 'stand-in-pid.txt')))); } catch { /* gone */ } // the .cmd's node child
     while (cleanups.length) { try { await cleanups.pop()(); } catch { /* best effort */ } }
-    await waitFor(async () => portFree(CMD), 5000); // the first stand-in's port, free again
+    check(await waitFor(async () => portFree(CMD), 5000), `the stand-in that came up is ended (${CMD} free again)`);
     // Always fails.
     dir = freshDataDir('modem-retry-never');
     writeSettings(dir);
