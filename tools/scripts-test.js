@@ -42,6 +42,11 @@
 //               was reused) and a pid that is gone: neither is touched, exit 0,
 //               run.json removed.
 // stop-nothing  an empty data folder: exit 0, "not running".
+// (stop, stop-hung, stop-nothing, stop-noconsole also: Stop's one-line "SUMMARY: ..." (orange 3),
+//               <data>\stop.log (a dated block: the summary and the detail lines; its last 200
+//               lines kept) and, through -ShowText, the box: the summary alone on exit 0; on 1 / 2
+//               the summary, the detail lines and "Details: <data>\stop.log".)
+// stop-summary  Get-OrtooStopSummary / Get-OrtooStopBoxText directly: each case's one line.
 // stop-fallback no run.json: Ortoo found by port.txt (its pid, running this
 //               checkout's server.js), the modem by station.json's cmdPort (the
 //               vardefm.exe listening there); both stopped by Ctrl+C, exit 0.
@@ -258,13 +263,33 @@ async function startedOf(pid) {
   return r.out.trim();
 }
 
+// <data>\stop.log after a Stop: its last block is "=== <date time> exit <code> ===", the SUMMARY
+// line, then the detail lines (each of want matched in that block).
+function checkStopLog(dir, r, want) {
+  const t = readText(path.join(dir, 'stop.log')) || '';
+  const blocks = t.split(/^(?==== )/m);
+  const b = blocks[blocks.length - 1] || '';
+  const head = new RegExp(`^=== \\d{4}-\\d\\d-\\d\\d \\d\\d:\\d\\d:\\d\\d exit ${r.code} ===\\r?\\n`).test(b);
+  check(head && b.includes(`SUMMARY: ${r.summary}`) && r.summary && want.every((x) => x.test(b)),
+    `stop.log: a dated block with "exit ${r.code}", the summary and the detail lines (${JSON.stringify(b.slice(0, 300))})`);
+}
+// The box after a Stop that did not exit 0: the summary, a blank line, the detail lines (detail
+// matched), a blank line, "Details: <data>\stop.log".
+function checkStopBox(dir, r, detail) {
+  const b = r.box;
+  check(r.code !== 0 && b[0] === r.summary && b[1] === '' && b.slice(2, -2).some((l) => detail.test(l)) && b[b.length - 2] === '' &&
+    b[b.length - 1] === `Details: ${path.join(dir, 'stop.log')}`, `the box (exit ${r.code}): the summary, the details, "Details: ...\\stop.log" (${JSON.stringify(b)})`);
+}
+
 // ps32: the 32-bit Windows PowerShell (what a 32-bit program such as the Inno Setup installer
 // starts as "powershell.exe"); ps1: another copy of ortoo-stop.ps1 (a scratch installed layout).
 const PS32 = path.join(process.env.SystemRoot || 'C:\\Windows', 'SysWOW64', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
-function runStop(dataDir, { ps32 = false, ps1 = STOP_PS1 } = {}) {
+// showText: -ShowText, the box's text printed as "BOX: " lines (r.box: those lines, prefix removed).
+// r.summary: the text of the "SUMMARY: " line ('' without one).
+function runStop(dataDir, { ps32 = false, ps1 = STOP_PS1, showText = false } = {}) {
   return new Promise((resolve) => {
     const at = Date.now();
-    const p = spawn(ps32 ? PS32 : 'powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', ps1, '-Quiet'], {
+    const p = spawn(ps32 ? PS32 : 'powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', ps1, '-Quiet', ...(showText ? ['-ShowText'] : [])], {
       env: { ...process.env, ORTOO_SETTINGS: path.join(dataDir, 'settings.json') }, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true,
     });
     let text = '';
@@ -274,7 +299,9 @@ function runStop(dataDir, { ps32 = false, ps1 = STOP_PS1 } = {}) {
       fs.writeFileSync(path.join(dataDir, 'stop-output.txt'), text);
       out(`   stop: exit ${code} in ${((Date.now() - at) / 1000).toFixed(1)} s`);
       text.trim().split(/\r?\n/).filter(Boolean).forEach((l) => out(`     | ${l}`));
-      resolve({ code, text, at, ms: Date.now() - at });
+      const lines = text.split(/\r?\n/);
+      const sum = lines.find((l) => l.startsWith('SUMMARY: '));
+      resolve({ code, text, at, ms: Date.now() - at, summary: sum ? sum.slice(9) : '', box: lines.filter((l) => l.startsWith('BOX:')).map((l) => l.replace(/^BOX: ?/, '')) });
     });
   });
 }
@@ -827,9 +854,12 @@ async function run() {
     const { rig, modem, ortoo } = await startStation(dir);
     fs.writeFileSync(path.join(dir, 'run.json'), runJson(ortoo, modem));
     const gone = watchExits([ortoo.pid, modem.pid, ortoo.wrapper, modem.wrapper, ortoo.conhost, modem.conhost]);
-    const r = await runStop(dir);
+    const r = await runStop(dir, { showText: true });
     check(r.code === 0, `exit code 0 (${r.code})`);
     check(!/kill/i.test(r.text), 'nothing killed (no "kill" in the report)');
+    check(r.summary === 'Ortoo stopped. The modem stopped and released PTT.', `SUMMARY: "Ortoo stopped. The modem stopped and released PTT." (${JSON.stringify(r.summary)})`);
+    check(JSON.stringify(r.box) === JSON.stringify([r.summary]), `the box (exit 0): the summary alone (${JSON.stringify(r.box)})`);
+    checkStopLog(dir, r, [/ortoo pid \d+ .*Ctrl\+C sent; exited/i, /modem pid \d+ .*Ctrl\+C sent; exited \(code 0\)/i]);
     const log = readText(path.join(dir, 'ortoo-debug.log')) || '';
     check(/shutdown \(SIGINT\)/.test(log), 'Ortoo\'s debug log: "shutdown (SIGINT)"');
     check(/ortoo pid \d+ .*Ctrl\+C sent; exited/i.test(r.text), 'the report: Ortoo got the Ctrl+C and exited');
@@ -849,9 +879,13 @@ async function run() {
     const standIn = await launchConsole([process.execPath, standInJs(dir, mark)], 'node.exe', {});
     fs.writeFileSync(path.join(dir, 'run.json'), runJson(null, standIn));
     const gone = watchExits([standIn.pid]);
-    const r = await runStop(dir);
+    const r = await runStop(dir, { showText: true });
     const got = Number(readText(mark));
     check(got > 0, 'the stand-in got the Ctrl+C (and ignored it)');
+    check(/^The modem had to be ended by force\. Check the radio is NOT transmitting\. .*unplug/.test(r.summary) && !/released PTT/.test(r.summary),
+      `SUMMARY: the modem ended by force, check the radio, unplug a CM108 / AIOC; no "released PTT" (${JSON.stringify(r.summary)})`);
+    checkStopBox(dir, r, /modem pid \d+ .*killed/i);
+    checkStopLog(dir, r, [/modem pid \d+ .*killed/i, /WARNING: the modem did not stop by itself/]);
     const after = gone[standIn.pid] && got ? gone[standIn.pid] - got : null;
     check(after !== null && after >= 4900 && after < 6500, `killed ${after === null ? '(not at all)' : `${(after / 1000).toFixed(1)} s`} after its Ctrl+C (5 s wanted)`);
     check(r.code === 1, `exit code 1 (${r.code})`);
@@ -919,9 +953,17 @@ async function run() {
 
   await scenario('stop-nothing', 'an empty data folder: exit 0, "not running"', async () => {
     const dir = freshDataDir('stop-nothing');
-    const r = await runStop(dir);
+    // A stop.log of 300 lines: Stop keeps the last 200.
+    fs.writeFileSync(path.join(dir, 'stop.log'), Array.from({ length: 300 }, (_, i) => `old line ${i + 1}`).join('\r\n') + '\r\n');
+    const r = await runStop(dir, { showText: true });
     check(r.code === 0, `exit code 0 (${r.code})`);
     check(/not running/i.test(r.text), 'the report says Ortoo is not running');
+    check(r.summary === 'Ortoo was not running.', `SUMMARY: "Ortoo was not running." (${JSON.stringify(r.summary)})`);
+    check(JSON.stringify(r.box) === JSON.stringify(['Ortoo was not running.']), `the box: that line alone (${JSON.stringify(r.box)})`);
+    checkStopLog(dir, r, []);
+    const sl = (readText(path.join(dir, 'stop.log')) || '').split(/\r?\n/).filter((l) => l !== '');
+    check(sl.length === 200 && sl.includes('old line 300') && !sl.includes('old line 100') && sl.slice(-3).includes('SUMMARY: Ortoo was not running.'),
+      `stop.log kept to its last 200 lines, this run's block at the end (${sl.length} lines, first ${JSON.stringify(sl[0])}, last ${JSON.stringify(sl[sl.length - 1])})`);
   });
 
   await scenario('stop-fallback', 'no run.json: Ortoo found by port.txt, the modem by station.json\'s cmdPort; both stopped by Ctrl+C', async () => {
@@ -990,9 +1032,13 @@ async function run() {
     cleanups.push(async () => { try { process.kill(p.pid); } catch { /* gone */ } });
     await sleep(300);
     fs.writeFileSync(path.join(dir, 'run.json'), runJson(null, { pid: p.pid, started: await startedOf(p.pid), exe: process.execPath }));
-    const r = await runStop(dir);
+    const r = await runStop(dir, { showText: true });
     await sleep(300);
     check(alive(p.pid), 'still running (not ended by force)');
+    check(/^Ortoo could not be stopped: .*Press Ctrl\+C in the modem window/.test(r.summary) && !/released PTT/.test(r.summary),
+      `SUMMARY: could not be stopped, press Ctrl+C in the modem window (${JSON.stringify(r.summary)})`);
+    checkStopBox(dir, r, /could not be sent/i);
+    checkStopLog(dir, r, [/could not be sent/i]);
     check(r.code === 2, `exit code 2 (${r.code})`);
     check(/could not be sent/i.test(r.text) && /Ctrl\+C in (its|the modem) window/i.test(r.text), 'the report: Ctrl+C could not be sent, press Ctrl+C in its window');
     check(fs.existsSync(path.join(dir, 'run.json')), 'run.json kept (the modem still runs)');
@@ -1359,6 +1405,46 @@ foreach ($x in @(@('ok', '${J(base)}'), @('ok2', '${J({ ...base, txGain: null, t
     check(got.ok === '' && got.ok2 === '', `a complete station.json, and one with txGain null / wide / kissPort off: no error ("${got.ok}", "${got.ok2}")`);
     check(/txDelay/.test(got.txDelay || '') && /txGain/.test(got.txGain || '') && /mode/.test(got.mode || ''), `txDelay "abc", txGain "loud", mode "fast": each refused by name (${got.txDelay}; ${got.txGain}; ${got.mode})`);
   });
+  await scenario('stop-summary', 'Get-OrtooStopSummary: one plain line per case ("released PTT" only after the modem\'s own exit); Get-OrtooStopBoxText: the summary alone on exit 0, else the details and the stop.log path', async () => {
+    const r = await common(`
+$o.both = Get-OrtooStopSummary -Ortoo ctrlc -Modem ctrlc
+$o.ortoo = Get-OrtooStopSummary -Ortoo ctrlc -Modem none
+$o.modem = Get-OrtooStopSummary -Ortoo none -Modem ctrlc
+$o.nothing = Get-OrtooStopSummary -Ortoo none -Modem none
+$o.modemForced = Get-OrtooStopSummary -Ortoo ctrlc -Modem killed
+$o.ortooForced = Get-OrtooStopSummary -Ortoo killed -Modem ctrlc
+$o.ortooForcedOnly = Get-OrtooStopSummary -Ortoo killed -Modem none
+$o.unreachable = Get-OrtooStopSummary -Ortoo ctrlc -Modem unreachable
+$o.stuck = Get-OrtooStopSummary -Ortoo failed -Modem none
+$o.leftover = Get-OrtooStopSummary -Ortoo ctrlc -Modem ctrlc -Leftover
+$o.failed = Get-OrtooStopSummary -Ortoo none -Modem none -Failed 'Access is denied.'
+$o.bundle = Get-OrtooStopSummary -Ortoo ctrlc -Modem ctrlc -Bundle
+$o.bundleNothing = Get-OrtooStopSummary -Ortoo none -Modem none -Bundle
+$o.box0 = Get-OrtooStopBoxText -Summary 'S.' -Code 0 -Details @('a', 'b') -LogPath 'C:\\d\\stop.log'
+$o.box1 = Get-OrtooStopBoxText -Summary 'S.' -Code 1 -Details @('a', 'b') -LogPath 'C:\\d\\stop.log'
+$o.box2 = Get-OrtooStopBoxText -Summary 'S.' -Code 2 -Details @('a') -LogPath ''
+`);
+    const all = ['both', 'ortoo', 'modem', 'nothing', 'modemForced', 'ortooForced', 'ortooForcedOnly', 'unreachable', 'stuck', 'leftover', 'failed', 'bundle', 'bundleNothing'];
+    check(all.every((k) => typeof r[k] === 'string' && r[k] && !/[\r\n]/.test(r[k]) && /^[\x20-\x7e]+$/.test(r[k])), `each a single plain ASCII line (${JSON.stringify(all.map((k) => r[k]))})`);
+    check(r.both === 'Ortoo stopped. The modem stopped and released PTT.', `both by Ctrl+C (${JSON.stringify(r.both)})`);
+    check(r.ortoo === 'Ortoo stopped.', `only Ortoo running (${JSON.stringify(r.ortoo)})`);
+    check(/^Ortoo was not running\. The modem stopped and released PTT\.$/.test(r.modem || ''), `only the modem running (${JSON.stringify(r.modem)})`);
+    check(r.nothing === 'Ortoo was not running.', `nothing running (${JSON.stringify(r.nothing)})`);
+    check(/^Ortoo stopped, but the modem had to be ended by force\. Check the radio is NOT transmitting\. CM108 \/ AIOC interface: unplug its USB plug to release PTT\.$/.test(r.modemForced || ''),
+      `the modem forced: check the radio, unplug (${JSON.stringify(r.modemForced)})`);
+    check(/^Ortoo had to be ended by force\b.*\. The modem stopped and released PTT\.$/.test(r.ortooForced || '') && /^Ortoo had to be ended by force\b[^]*\.$/.test(r.ortooForcedOnly || '') && !/PTT|radio/.test(r.ortooForcedOnly || ''),
+      `Ortoo forced: said; the modem's own release still said; no PTT text without the modem (${JSON.stringify([r.ortooForced, r.ortooForcedOnly])})`);
+    check(/^Ortoo could not be stopped: .*\. Press Ctrl\+C in the modem window\b/.test(r.unreachable || '') && !/released PTT/.test(r.unreachable || ''), `the modem unreachable (${JSON.stringify(r.unreachable)})`);
+    check(/^Ortoo could not be stopped: .*\. Press Ctrl\+C in its window\./.test(r.stuck || ''), `Ortoo still running after the force (${JSON.stringify(r.stuck)})`);
+    check(/^Ortoo could not be stopped: .*still running.*Press Ctrl\+C in its window\./.test(r.leftover || ''), `one of this install still running (${JSON.stringify(r.leftover)})`);
+    check(/^Ortoo could not be stopped: Stop failed \(Access is denied\.\)\./.test(r.failed || ''), `Stop itself failed (${JSON.stringify(r.failed)})`);
+    check((r.bundle || '').startsWith(`${r.both} `) && /USB-stick bundle's Ortoo .*not stopped/.test(r.bundle || '') && /USB-stick bundle/.test(r.bundleNothing || ''),
+      `the bundle: a note after the headline (${JSON.stringify([r.bundle, r.bundleNothing])})`);
+    check(r.box0 === 'S.', `the box, exit 0: the summary alone (${JSON.stringify(r.box0)})`);
+    check(r.box1 === 'S.\r\n\r\na\r\nb\r\n\r\nDetails: C:\\d\\stop.log', `the box, exit 1: summary, blank, details, blank, "Details: <log>" (${JSON.stringify(r.box1)})`);
+    check(r.box2 === 'S.\r\n\r\na', `the box without a log path: no "Details:" line (${JSON.stringify(r.box2)})`);
+  });
+
   // ------------------------------------------------------------ Station Setup --
 
   await scenario('setup-devices', '"vardefm devices" parsed: this PC\'s triple duplicate once, order kept; CM108 lines with paths; "none found" / "cannot list" are not items; the PTT choices', async () => {

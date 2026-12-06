@@ -690,6 +690,7 @@ async function run() {
     check(r.code === 0, `Setup exit 0: the update went on (${r.code})`);
     check(/ortoo-stop\.ps1 -Quiet: exit 1/.test(setupLog) && /killed|ended by force/i.test(setupLog) && /PTT/.test(setupLog), 'Setup log: Stop exit 1, the "modem" ended by force, with the PTT warning');
     check(Number(readText(s.mark)) > 0 && !alive(s.pid), 'the "modem" got the Ctrl+C, ignored it, and was ended by force');
+    check(/^SUMMARY: .*modem had to be ended by force/m.test(readText(path.join(IN.data, 'stop.log')) || ''), 'the installed Stop wrote its summary to <data>\\stop.log (the box points there)');
     check(fs.readdirSync(path.join(IN.data, 'backups')).length > bkBefore || /backup/i.test(setupLog), 'the update made its backups');
     check(regValues(TEST_KEY).DisplayVersion === IN.b.version && fs.existsSync(path.join(IN.app, 'bin', 'ortoo-stop.ps1')), 'build b installed');
   });
@@ -1074,6 +1075,14 @@ async function issText() {
     check(starts.length === 1 && /\{code:PsArgs\|ortoo-start\.ps1\}/.test(s) && /\bpostinstall\b/.test(s) && /\bskipifsilent\b/.test(s) && /\bnowait\b/.test(s) &&
       !/\bunchecked\b/.test(s) && /Check: HasStation\s*$/.test(s),
       `[Run]: one "Start Ortoo now", ticked, Check: HasStation only (${starts.length} entries: ${starts.map((l) => (l.match(/Flags: [^;]*; Check: .*$/) || [l])[0]).join(' | ') || 'none'})`);
+    // orange 3: Stop's boxes show its SUMMARY line and "Details: <data>\stop.log", not its whole output.
+    const fn = (/^function StopText\(const Text: String\): String;[\s\S]*?^end;$/m.exec(iss) || [''])[0];
+    check(/'SUMMARY: '/.test(fn) && /'Details: ' \+ DataDirValue \+ '\\stop\.log'/.test(fn) && /Result := Text/.test(fn),
+      `StopText: the SUMMARY line + "Details: " + DataDirValue + "\\stop.log"; the whole output from a Stop without one (an older install's) (${fn ? 'found' : 'no function StopText'})`);
+    const uses = iss.split('\n').filter((l) => /StopText\(Text\)/.test(l));
+    check(uses.length === 3 && !/\+ Text \+/.test(iss), `the update's "Continue?" box, its refusal and the uninstall's boxes use StopText(Text), no box shows Text itself (${uses.length} uses)`);
+    check(/'Stop Ortoo had to end something by force/.test(iss) && /Refuse\('Ortoo could not be stopped:/.test(iss) && /Log\('Stop Ortoo had to end something by force; the uninstall goes on\.'\)/.test(iss),
+      'the texts the Setup / uninstall logs are checked for are kept');
   });
 }
 
