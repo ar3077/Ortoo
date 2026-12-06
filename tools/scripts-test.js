@@ -114,6 +114,8 @@
 //                  default); Get-OrtooToneQuestion names the chosen length; ortoo-setup.ps1 has the
 //                  drop-down (default 10) and uses the chosen length for the question, the log line
 //                  and Start-OrtooTone (no fixed 10).
+// setup-questions  ortoo-setup.ps1's Test PTT and Test tone questions ("Is the radio on a dummy load or a
+//                  clear frequency?") are Yes/No boxes, Yes to go on; no OK/Cancel box is left.
 // setup-tone-60    a 60 s Test tone (VB-Cable + the fake rigctld): vardefm runs with --seconds 60,
 //                  Stop ends it early by Ctrl+C (within 5 s, exit 0, T 0 last).
 // start-nosetup   Start with no station.json: exit 1, it offers to open Station Setup.
@@ -1637,6 +1639,15 @@ $o.q60 = Get-OrtooToneQuestion 'USB Audio' 'rts:COM5' 60
     check(!/for 10 seconds/.test(setup) && !/Start-OrtooTone [^\r\n]* 10\b/.test(setup), 'ortoo-setup.ps1: no fixed 10 s left for the tone');
     check(/\$sec = @\(Get-OrtooToneLengths\)\[\$toneLen\.SelectedIndex\]/.test(setup), 'ortoo-setup.ps1: the length in seconds is the chosen item of Get-OrtooToneLengths, not its index');
     check(/\$toneLen\.Enabled = -not \$busy/.test(setup), 'ortoo-setup.ps1: the length is greyed out while a test runs');
+  });
+
+  await scenario('setup-questions', 'Station Setup\'s Test PTT and Test tone questions are Yes/No (Yes goes on); no OK/Cancel box left', async () => {
+    const setup = (readText(path.join(REPO, 'bin', 'ortoo-setup.ps1')) || '').replace(/\r/g, '');
+    const ptt = setup.split('\n').find((l) => /Show-Box "Test PTT keys the transmitter/.test(l)) || '';
+    const tone = setup.split('\n').find((l) => /Show-Box \(Get-OrtooToneQuestion /.test(l)) || '';
+    check(/'YesNo' 'Question'\) -ne 'Yes'\) \{ return \}/.test(ptt), `Test PTT: a Yes/No question, Yes keys (${ptt.trim() || 'not found'})`);
+    check(/'YesNo' 'Question'\) -ne 'Yes'\) \{ return \}/.test(tone), `Test tone: a Yes/No question, Yes starts it (${tone.trim() || 'not found'})`);
+    check(!/OKCancel/.test(setup), 'no OKCancel box left in ortoo-setup.ps1');
   });
 
   await scenario('setup-tone-60', 'a 60 s Test tone on VB-Cable + the fake rigctld: vardefm runs with --seconds 60; Stop ends it early by Ctrl+C (within 5 s, exit 0, T 0 last)', async () => {

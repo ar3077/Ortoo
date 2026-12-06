@@ -37,7 +37,9 @@
 //                at its tag and clean (a release build refuses otherwise).
 //
 // iss-text       the .iss's texts the silent installs never show (runs without ISCC too): the uninstaller's
-//                delete-the-data-folder question says received files and chat logs are kept either way.
+//                delete-the-data-folder question says received files and chat logs are kept either way; the
+//                finish page has one "Start Ortoo now", ticked whenever the data folder has a station.json
+//                (an update, or a first install that found one: a migration, data kept by an uninstall).
 //
 // The installer itself (release step 2c stage 3), test builds only: AppId {8B79FD9B-...}, "Ortoo Test"
 // in Apps & Features, the Start menu group "Ortoo Test", the desktop shortcut "Start Ortoo Test";
@@ -1057,12 +1059,18 @@ async function startInstalled() {
 
 // The .iss's texts a silent install never shows (the boxes, the finish page): read from the file.
 async function issText() {
-  await scenario('iss-text', 'the .iss texts a silent install never shows: the uninstaller\'s data-folder question', async () => {
+  await scenario('iss-text', 'the .iss texts a silent install never shows: the uninstaller\'s data-folder question; the finish page\'s "Start Ortoo now"', async () => {
     const iss = noCr(readText(ISS) || '');
     check(iss.length > 1000, `${ISS} read`);
     const q = (/MsgBox\('Also delete your Ortoo settings[\s\S]*?MB_DEFBUTTON2\)/.exec(iss) || [''])[0];
     check(/'Received files and chat logs are kept either way\.'/.test(q),
       `the delete-the-data-folder question: "Received files and chat logs are kept either way." (${(q.match(/'Received[^']*'/) || ['none'])[0]})`);
+    const runSection = (iss.split(/^\[Run\]\s*$/m)[1] || '').split(/^\[/m)[0];
+    const starts = runSection.split('\n').filter((l) => /^Filename:/.test(l) && /Description: "Start Ortoo now"/.test(l));
+    const s = starts[0] || '';
+    check(starts.length === 1 && /\{code:PsArgs\|ortoo-start\.ps1\}/.test(s) && /\bpostinstall\b/.test(s) && /\bskipifsilent\b/.test(s) && /\bnowait\b/.test(s) &&
+      !/\bunchecked\b/.test(s) && /Check: HasStation\s*$/.test(s),
+      `[Run]: one "Start Ortoo now", ticked, Check: HasStation only (${starts.length} entries: ${starts.map((l) => (l.match(/Flags: [^;]*; Check: .*$/) || [l])[0]).join(' | ') || 'none'})`);
   });
 }
 

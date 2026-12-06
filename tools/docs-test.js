@@ -8,6 +8,8 @@
 //             guide; Windows PowerShell 5.1 reads bin\ without a BOM as ANSI). docs\vardefm-analysis.md
 //             is exempt (not shipped).
 // uninstall   the Full Guide's Uninstall section: received files and chat logs are kept either way.
+// test-yes    Station Setup's Test PTT and Test tone ask a Yes/No question: both guides say "then Yes",
+//             never "then OK".
 
 'use strict';
 
@@ -64,6 +66,15 @@ scenario('uninstall', 'the Full Guide, 10. Uninstall: received files and chat lo
   check(s.length > 200, 'section 10 found');
   check(/Received files and chat logs\b[^.]*\bnever deleted\b/.test(s), `received files and chat logs are never deleted (${(s.match(/Received files[^.]*\./) || ['none'])[0]})`);
   check(/Documents\\Ortoo\\Received/.test(s), 'where they are: Documents\\Ortoo\\Received');
+});
+
+scenario('test-yes', 'Test PTT and Test tone: "then Yes" in both guides (the questions are Yes/No), no "then OK"', () => {
+  const g = flat(readText(GUIDE));
+  const q = flat(readText(QS));
+  check(/Click Test PTT, then Yes\./.test(q), `Quick Start: "Click Test PTT, then Yes." (${(q.match(/Click Test PTT[^.]*\./) || ['none'])[0]})`);
+  check(/Click Test PTT, then Yes\./.test(g), `Full Guide: "Click Test PTT, then Yes." (${(g.match(/Click Test PTT[^.]*\./) || ['none'])[0]})`);
+  check(/Click Test tone, then Yes\./.test(g), `Full Guide, Station Setup: "Click Test tone, then Yes." (${(g.match(/Click Test tone[^.]*\./) || ['none'])[0]})`);
+  check(!/then OK\b/.test(g) && !/then OK\b/.test(q), 'no "then OK" left in either guide');
 });
 
 console.log('');
