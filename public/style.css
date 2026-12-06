@@ -63,12 +63,12 @@ button, input { font: inherit; color: inherit; }
 .menubar #m-connect.link-force { color: var(--tx); }
 .menubar #m-connect.link-force:hover:not(:disabled),
 .menubar #m-connect.link-force:focus-visible { background: var(--chrome); }
-/* Own call, then Help at the right end; line-height 1 keeps the bar's height. The call takes the free
-   space (flex-grow, text right-aligned), so Help's auto margin is 0 while the call shows and pushes Help
-   to the right end when it is hidden: Help stays put either way. (An auto margin on both would split
-   the free space and put the call mid-bar.) */
-.menubar .mycall { margin-left: 0; flex: 1 1 auto; text-align: right; align-self: center; padding: 0 8px; font: 700 17px/1 var(--mono); color: var(--text); white-space: nowrap; }
-.menubar > .menu.help { margin-left: auto; }
+/* Own call, then Help at the right end; line-height 1 keeps the bar's height. The call's auto margin
+   takes the free space while it shows (Help right after it); hidden, Help's own auto margin does: Help
+   stays put either way, and the call keeps its own width (its tooltip only over the call). */
+.menubar .mycall { margin-left: auto; align-self: center; padding: 0 8px; font: 700 17px/1 var(--mono); color: var(--text); white-space: nowrap; }
+.menubar > .menu.help-end { margin-left: auto; }
+.menubar > .mycall:not([hidden]) + .menu.help-end { margin-left: 0; }
 
 /* ------------------------------------------------------ message screen -- */
 

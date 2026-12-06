@@ -32,8 +32,8 @@
     <button role="menuitem" id="m-deliveries" aria-pressed="false" title="Show or hide the list of files sent and received">Deliveries</button>
     <!-- Own call, so two stations' pages can't be mistaken for each other (app.js renderState) -->
     <span class="mycall" id="mycall" title="Your call sign" hidden></span>
-    <!-- Help, at the right end with or without the call (style.css .menu.help) -->
-    <div class="menu help">
+    <!-- Help, at the right end with or without the call (style.css .menu.help-end) -->
+    <div class="menu help-end">
       <button role="menuitem" id="m-help" aria-haspopup="menu" aria-expanded="false">Help</button>
       <div class="dropdown right" id="help-menu" role="menu" aria-label="Help" hidden>
         <button role="menuitem" id="mi-about"><span class="check"></span><span class="label">About Ortoo...</span></button>
@@ -311,7 +311,7 @@
         <dt>Broadcast</dt><dd>Each line you type is sent as its own packet (empty lines are ignored). With no link: sent to ALL as unconnected packets through the modem's KISS port (up to 77 bytes each; a longer line is split between words; no delivery confirmation). While connected: sent to that station over the data link. Broadcasts from other stations show as <em>Broadcast from &lt;call&gt;</em>.</dd>
         <dt>Files</dt><dd>Each file being sent or received has a Stop button, in Deliveries and by the progress bar. Stopping a file ends the link, since the modem can't drop one file. A file of yours stopped this way is marked Cancelled; <em>Retry now</em> sends it again.</dd>
         <dt>Clear</dt><dd>Clear the message display.</dd>
-        <dt>Deliveries</dt><dd>Shows or hides the list of files sent and received today, newest first, with each one's progress and state. Click a file's name to view it; <em>Open folder</em> shows where it is. A file waiting to be relayed has <em>Retry now</em> and <em>Cancel</em>.</dd>
+        <dt>Deliveries</dt><dd>Shows or hides the list of files sent and received today, newest first, with each one's progress and state. Click a file's name to view it; <em>Open folder</em> shows where it is. A file waiting in the queue, or one that was stopped, has <em>Retry now</em> (and <em>Cancel</em> where it can be taken out).</dd>
         <dt>Send File</dt><dd>Send a file (up to 1 MB). Received files are saved to the folder set in Settings. Enter <em>To</em> (or pick a station you called before from <em>Recent</em>) and up to two relays (<em>Via 1</em>, <em>Via 2</em>): <span data-app-name>Ortoo</span> calls the first station itself, hands the file over and hangs up; each relay stores it and passes it on when the channel is clear, and a receipt comes back the same way. Deliveries shows its progress. <em>Disconnect after my file is delivered</em> (in Settings → <em>Chat Setup</em>): <span id="help-afterfile"></span></dd>
       </dl>
       <p>Type in the bar at the bottom and press <kbd>Enter</kbd> to send while connected.</p>

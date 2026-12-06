@@ -762,7 +762,7 @@ $('mi-topics').addEventListener('click', () => { closeMenus(); ui.dlgHelp.showMo
 $('mi-report').addEventListener('click', () => { closeMenus(); if (aboutInfo && aboutInfo.reportUrl) openTab(aboutInfo.reportUrl); });
 
 // The items that depend on this copy of Ortoo.
-function applyAboutInfo() {
+function applyAboutInfo(failed = '') {
   const a = aboutInfo;
   const name = (a && a.name) || appName;
   for (const [id, has, missing] of [['mi-quickstart', a ? a.quickStart : true, `The Quick Start is not in this copy of ${name}.`],
@@ -771,6 +771,8 @@ function applyAboutInfo() {
     $(id).title = has ? 'Opens in a new tab' : missing;
   }
   $('mi-report').disabled = !(a && a.reportUrl);
+  $('mi-report').title = a && a.reportUrl ? "Opens GitHub Issues (needs internet). Paste About Ortoo's text (Copy) into the report."
+    : failed ? `Could not read the report address (${failed}): reload the page.` : 'Waiting for the report address...';
 }
 async function loadAbout() {
   const r = await fetch('/api/about');
@@ -805,24 +807,35 @@ async function openAbout() {
       return tr;
     }));
   } catch (err) {
+    applyAboutInfo(err.message);
     $('about-error').textContent = `Could not read the details: ${err.message}`;
     $('about-error').hidden = false;
   }
 }
-// Copy: "label: value" lines, for a problem report.
+// Copy: "label: value" lines, for a problem report. If the browser refuses the clipboard (a policy, the
+// page not focused), the table is selected instead, for Ctrl+C. (No execCommand('copy') fallback: it is
+// deprecated, and the test keeps the real clipboard out of reach.)
 let copiedTimer = null;
 $('about-copy').addEventListener('click', async () => {
   const text = [...$('about-rows').querySelectorAll('tr')].map((tr) => `${tr.cells[0].textContent}: ${tr.cells[1].textContent}`).join('\r\n');
   if (!text) return;
   const btn = $('about-copy');
+  clearTimeout(copiedTimer);
   try {
     await navigator.clipboard.writeText(text);
     btn.textContent = 'Copied';
+    btn.title = '';
+    copiedTimer = setTimeout(() => { btn.textContent = 'Copy'; }, 2000);
   } catch {
-    btn.textContent = 'Copy failed';
+    const range = document.createRange();
+    range.selectNodeContents($('about-rows'));
+    const sel = window.getSelection();
+    sel.removeAllRanges();
+    sel.addRange(range);
+    btn.textContent = 'Copy failed: press Ctrl+C';
+    btn.title = 'The browser did not allow the copy. The text is selected: press Ctrl+C.';
+    copiedTimer = setTimeout(() => { btn.textContent = 'Copy'; btn.title = ''; }, 6000);
   }
-  clearTimeout(copiedTimer);
-  copiedTimer = setTimeout(() => { btn.textContent = 'Copy'; }, 2000);
 });
 
 // A click anywhere else, or leaving the window, closes the menu.
@@ -885,7 +898,7 @@ function connectEvents() {
     renderState();
     ui.screen.scrollTop = ui.screen.scrollHeight;
     loadHeard(); // (re)sync after a reconnect: 'heard' events may have been missed
-    loadAbout().catch(() => {}); // this server's copy of Ortoo (another may have started)
+    loadAbout().catch((err) => applyAboutInfo(err.message)); // this server's copy of Ortoo (another may have started)
   });
   es.addEventListener('state', (e) => {
     const was = state.session;

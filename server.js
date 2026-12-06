@@ -653,7 +653,7 @@ function scheduleReconnect(ms = RETRY_MS) {
 function teardownVara() {
   clearStop('modem connection closed'); // no late ABORT into the next connection
   snSeenOnConn = false; // the next connection must show its SN lines again (peerQuiet)
-  if (drain) finishDrain('modem link closed'); // no waiting: the data socket is going away
+  if (drain) finishDrain('modem connection closed'); // no waiting: the data socket is going away
   if (endCall() && relayJob && relayJob.phase === 'calling') relayFail('the modem connection was lost');
   endSnrSession(snrSess && snrSess.peer, { later: true }); // link lost: after the problem line
   unprotoSnReset('off');
@@ -669,7 +669,7 @@ function teardownVara() {
   split = null;
   endRejoin();
   dataBuf = Buffer.alloc(0);
-  abortTransfers('modem link closed');
+  abortTransfers('modem connection closed');
 }
 
 // Open one TCP socket with a connect timeout. Calls back once: (err) or (null).
@@ -5160,7 +5160,8 @@ function gitCommit(dir) {
     const head = fs.readFileSync(path.join(gitDir, 'HEAD'), 'utf8').trim();
     if (COMMIT_RE.test(head)) return head;
     const ref = /^ref:\s*(\S+)$/.exec(head);
-    if (!ref || /(^|\/)\.\.(\/|$)/.test(ref[1])) return null;
+    // Only a branch-like name under refs/: never ".." (either separator), a drive or a backslash.
+    if (!ref || !/^refs\/[A-Za-z0-9._\/@+-]+$/.test(ref[1]) || /(^|\/)\.\.(\/|$)/.test(ref[1])) return null;
     for (const base of [gitDir, common]) {
       try { const h = fs.readFileSync(path.join(base, ref[1]), 'utf8').trim(); if (COMMIT_RE.test(h)) return h; } catch { /* packed */ }
     }
