@@ -110,7 +110,13 @@
 // setup-tests      Test PTT (ptt-test 2 s: T 1, T 0 about 2 s later; vox refused by vardefm) and
 //                  Test tone (VB-Cable, 10 s, stopped after 2.5 s by Ctrl+C from a caller with the
 //                  "ignore Ctrl+C" flag set: exit 0, T 0 last) with the fake rigctld.
-// start-nosetup    Start with no station.json: exit 1, it offers to open Station Setup.
+// setup-tone-length Test tone's length choice: Get-OrtooToneLengths 10 / 30 / 60 (10 first, the
+//                  default); Get-OrtooToneQuestion names the chosen length; ortoo-setup.ps1 has the
+//                  drop-down (default 10) and uses the chosen length for the question, the log line
+//                  and Start-OrtooTone (no fixed 10).
+// setup-tone-60    a 60 s Test tone (VB-Cable + the fake rigctld): vardefm runs with --seconds 60,
+//                  Stop ends it early by Ctrl+C (within 5 s, exit 0, T 0 last).
+// start-nosetup   Start with no station.json: exit 1, it offers to open Station Setup.
 // setup-review     review findings: a data folder not there yet (first install) is created; a
 //                  hand-set txDelay (0-5 s) kept; a station.json that is not an object not taken;
 //                  bad station.json ports and a modem on another PC (varaHost) in the ports check;
@@ -1606,6 +1612,53 @@ $o.output = Get-OrtooToneOutput $tone
     check(r2.stop === '' && r2.stopMs < 5000 && r2.code === 0, `Stop: Ctrl+C, the tone ended by itself within 5 s, exit 0 (${JSON.stringify(r2.stop)}, ${r2.stopMs} ms, exit ${r2.code})`);
     check(on && off && off.at > on.at && off.at - on.at < 6000 && c2[c2.length - 1].line === 'T 0', `PTT keyed, then released by vardefm (rigctld's last line T 0, ${on && off ? off.at - on.at : '-'} ms after T 1)`);
     check(!alive(r2.pid), 'no tone left running');
+  });
+
+  await scenario('setup-tone-length', 'Test tone\'s length: 10 / 30 / 60 s (default 10); the "this transmits" question names the chosen length; ortoo-setup.ps1 uses the choice for the question, the log line and the tone', async () => {
+    const r = await common(`
+$o.lens = @(Get-OrtooToneLengths)
+$o.q10 = Get-OrtooToneQuestion 'USB Audio' 'rts:COM5' 10
+$o.q30 = Get-OrtooToneQuestion 'USB Audio' 'rts:COM5' 30
+$o.q60 = Get-OrtooToneQuestion 'USB Audio' 'rts:COM5' 60
+`);
+    check(JSON.stringify(arr(r.lens)) === '[10,30,60]', `the lengths: 10, 30, 60 s, 10 first (${JSON.stringify(r.lens)})`);
+    for (const [k, s] of [['q10', 10], ['q30', 30], ['q60', 60]]) {
+      const q = r[k] || '';
+      const others = [10, 30, 60].filter((x) => x !== s);
+      check(new RegExp(`for ${s} seconds`).test(q) && others.every((x) => !new RegExp(`\\b${x} seconds`).test(q)) &&
+        /1000 Hz/.test(q) && /'USB Audio'/.test(q) && /rts:COM5/.test(q) && /Stop ends it early/.test(q) && /dummy load or a clear frequency/.test(q),
+        `the question for ${s} s names ${s} seconds only, the output, the PTT, Stop, the dummy load (${JSON.stringify(q)})`);
+    }
+    const setup = readText(path.join(REPO, 'bin', 'ortoo-setup.ps1')) || '';
+    check(/Get-OrtooToneLengths/.test(setup) && /DropDownStyle\s*=\s*'DropDownList'/.test(setup) && /\$toneLen\.SelectedIndex\s*=\s*0/.test(setup),
+      'ortoo-setup.ps1: a drop-down list ($toneLen) of Get-OrtooToneLengths, the first (10 s) selected');
+    check(/Get-OrtooToneQuestion \$out \$ptt \$sec\b/.test(setup) && /Start-OrtooTone \$paths\.Vardefm \$out \$ptt \$sec\b/.test(setup) && /--seconds \$sec\b/.test(setup),
+      'ortoo-setup.ps1: the chosen length ($sec) in the question, Start-OrtooTone and the log line');
+    check(!/for 10 seconds/.test(setup) && !/Start-OrtooTone [^\r\n]* 10\b/.test(setup), 'ortoo-setup.ps1: no fixed 10 s left for the tone');
+  });
+
+  await scenario('setup-tone-60', 'a 60 s Test tone on VB-Cable + the fake rigctld: vardefm runs with --seconds 60; Stop ends it early by Ctrl+C (within 5 s, exit 0, T 0 last)', async () => {
+    const { audioOut } = testDevices();
+    freshDataDir('setup-tone-60');
+    const rig = fakeRigctld(RIG);
+    const ptt = `rigctld:127.0.0.1:${RIG}`;
+    const r = await common(`
+$tone = Start-OrtooTone $env:OT_VARDEFM $env:OT_OUT $env:OT_PTT 60
+$o.pid = $tone.Process.Id
+Start-Sleep -Milliseconds 2500
+$o.cmd = [string](Get-CimInstance Win32_Process -Filter "ProcessId=$($tone.Process.Id)").CommandLine
+$o.running = -not $tone.Process.HasExited
+$t0 = Get-Date
+$o.stop = Stop-OrtooTone $tone
+$o.stopMs = [int]((Get-Date) - $t0).TotalMilliseconds
+$o.code = $tone.Process.ExitCode
+`, { OT_VARDEFM: VARDEFM, OT_PTT: ptt, OT_OUT: audioOut });
+    out(`   tone: ${JSON.stringify(r)}`);
+    const c = rig.cmds();
+    check(/\btone\b/.test(r.cmd || '') && /--seconds 60\b/.test(r.cmd || '') && r.running === true, `vardefm tone --seconds 60, still running after 2.5 s (${r.cmd})`);
+    check(r.stop === '' && r.stopMs < 5000 && r.code === 0, `Stop: Ctrl+C, ended by itself within 5 s, exit 0 (${JSON.stringify(r.stop)}, ${r.stopMs} ms, exit ${r.code})`);
+    check(c.some((l) => l.line === 'T 1') && c.length && c[c.length - 1].line === 'T 0', 'PTT keyed, then released by vardefm (T 0 last)');
+    check(!alive(r.pid), 'no tone left running');
   });
 
   await scenario('start-nosetup', 'Start with no station.json: not started, and it offers to open Ortoo Station Setup (-Answer no: not opened)', async () => {
