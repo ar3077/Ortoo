@@ -30,7 +30,9 @@
 //                template comes from the commit).
 // build-tag      a release build: a scratch clone of HEAD gets the tag v<version> and builds itself:
 //                refused without docs\HOW-TO-START-UP.md, without docs\QUICK-START.md, and with either
-//                not ASCII; with both Ortoo-<version>-Setup.exe, README.txt, QUICK-START.txt,
+//                not ASCII (5 release builds: each refused one still runs the steps before the docs,
+//                nodejs.org's SHASUMS256.txt included, so it needs internet and takes minutes);
+//                with both Ortoo-<version>-Setup.exe, README.txt, QUICK-START.txt,
 //                no /DOrtooTest (the release .iss errors on it). SKIPPED unless the fork's worktree is
 //                at its tag and clean (a release build refuses otherwise).
 //
@@ -514,6 +516,7 @@ async function run() {
       .concat(hasGuide ? ['Ortoo Full Guide.lnk'] : [], hasQs ? ['Ortoo Quick Start.lnk'] : []).sort();
     check(JSON.stringify(Object.keys(sc).sort()) === JSON.stringify(wantNames), `Start menu "${TEST_GROUP}": ${JSON.stringify(Object.keys(sc).sort())} (no "Ortoo README")`);
     check(hasQs, 'the payload has QUICK-START.txt (docs\\QUICK-START.md at HEAD)');
+    check(hasGuide, 'the payload has README.txt (docs\\HOW-TO-START-UP.md at HEAD)');
     const docLink = (s, file) => !!s && path.resolve(s.Target).toLowerCase() === path.join(IN.app, file).toLowerCase() && !s.Args;
     if (hasGuide) check(docLink(sc['Ortoo Full Guide.lnk'], 'README.txt'), `"Ortoo Full Guide" -> {app}\\README.txt (${sc['Ortoo Full Guide.lnk'] ? sc['Ortoo Full Guide.lnk'].Target : 'none'})`);
     if (hasQs) check(docLink(sc['Ortoo Quick Start.lnk'], 'QUICK-START.txt'), `"Ortoo Quick Start" -> {app}\\QUICK-START.txt (${sc['Ortoo Quick Start.lnk'] ? sc['Ortoo Quick Start.lnk'].Target : 'none'})`);

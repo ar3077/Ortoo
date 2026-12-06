@@ -11,8 +11,18 @@
 //              README.txt and QUICK-START.txt (marker text), as {app} of the installer
 //   copies     <w>\<name>\ortoo\ (a copy, no .git) for the docs and .git cases below
 //
+// Layout: the call (#mycall) and then the Help menu (div.menu with #m-help) last in .menubar; Help stays
+// at the right end with the call hidden too. CSS that does it: .menubar .mycall { margin-left: 0;
+// flex: 1 1 auto; text-align: right } and .menubar > .menu.help { margin-left: auto } (an auto margin on
+// both would split the free space and put the call mid-bar). The menu bar and the dropdowns use the
+// chrome colours, which no scheme changes: the scheme loop guards against that changing.
+// The guide items follow /api/about (greyed when the file is missing): the checks wait for it.
+// Copy calls navigator.clipboard.writeText at click time (the test records it; your clipboard is never
+// used); document.execCommand('copy') is recorded too and must not be used.
+//
 // About Ortoo... shows a table (th = label, td = value), Copy puts "<label>: <value>"
 // lines on the clipboard:
+// It empties its values when it opens and fills them from a fresh /api/about.
 //   Ortoo           <version> (commit <12 hex>[, dev])   "commit unknown" with no commit
 //   Modem           the modem's VERSION reply ("VardeFM 0.3.2-ortoo.9") | "not connected"
 //                   | "not connected (installed: VardeFM <v>)" (installed: from version.txt)
@@ -63,7 +73,7 @@ const args = process.argv.slice(2);
 const onlyAt = args.indexOf('--only');
 const only = onlyAt >= 0 ? String(args[onlyAt + 1] || '').split(',').filter(Boolean) : null;
 const positional = args.filter((a, i) => !(onlyAt >= 0 && (i === onlyAt || i === onlyAt + 1)));
-const workdir = positional[0] || fs.mkdtempSync(path.join(os.tmpdir(), 'ortoo-help-ui-test-'));
+const workdir = path.resolve(positional[0] || fs.mkdtempSync(path.join(os.tmpdir(), 'ortoo-help-ui-test-')));
 fs.mkdirSync(workdir, { recursive: true });
 const sleep = (ms) => new Promise((r) => { setTimeout(r, ms); });
 const t0 = Date.now();
@@ -156,6 +166,8 @@ async function startOrtoo(serverDir, name, { callsign = 'N3LO' } = {}) {
     window.open = (...a) => { window.__opened.push(a); return null; };
     window.__copied = [];
     if (navigator.clipboard) navigator.clipboard.writeText = async (t) => { window.__copied.push(t); };
+    window.__execCommand = [];
+    document.execCommand = (...a) => { window.__execCommand.push(a[0]); return false; };
     return true;
   })()`);
   return dataDir;
@@ -303,6 +315,7 @@ let edge;
 
       // The new-tab items.
       const opened = async (sel) => {
+        await becomes(() => evalIn(`(() => { const b = document.querySelector(${JSON.stringify(sel)}); return !!b && !b.disabled; })()`), 3000);
         await evalIn('window.__opened = [], true');
         await click('#m-help');
         await click(sel);
@@ -375,8 +388,9 @@ let edge;
       f.version = 'VardeFM 0.3.2-ortoo.9';
       try {
         await waitFor(async () => { const s = (await (await fetch(`http://127.0.0.1:${HTTP}/api/state`)).json()).state; return s.vara === 'online' && s.modem; }, 20000, 'the fake modem linked');
-        const r2 = await about();
-        check(r2.Modem === 'VardeFM 0.3.2-ortoo.9', `linked: Modem "${r2.Modem}"`);
+        let r2 = {};
+        const live = await becomes(async () => { await closeAbout(); r2 = await about(); return r2.Modem === 'VardeFM 0.3.2-ortoo.9'; }, 5000);
+        check(live, `linked: Modem "${r2.Modem}"`);
         await closeAbout();
       } finally {
         f.stop();
@@ -391,6 +405,7 @@ let edge;
       const got = await waitFor(() => evalIn('window.__copied.length ? window.__copied[0] : null'), 2000, 'the copy').catch(() => null);
       check(got !== null && got.replace(/\r\n/g, '\n').trim() === want, `copied:\n${got}\n(wanted)\n${want}`);
       check(Object.keys(rows).length === 6, `${Object.keys(rows).length} rows copied`);
+      check(!(await evalIn('window.__execCommand')).includes('copy'), 'no document.execCommand(\'copy\') (the real clipboard)');
       check(await becomes(() => evalIn("document.getElementById('about-copy').textContent.trim() === 'Copied'"), 1000), 'the button says "Copied"');
       check(await becomes(() => evalIn("document.getElementById('about-copy').textContent.trim() === 'Copy'"), 4000), '... and "Copy" again');
       await closeAbout();
@@ -408,6 +423,7 @@ let edge;
         Windows: WINDOWS,
       }, 'installed');
       await closeAbout();
+      await becomes(async () => (await guideItems()).every((i) => i && !i.disabled), 3000);
       const items = await guideItems();
       check(items.every((i) => i && !i.disabled), `both guide items enabled (${JSON.stringify(items)})`);
       for (const [route, file] of [['/help/quick-start', 'QUICK-START.txt'], ['/help/guide', 'README.txt']]) {
@@ -450,6 +466,7 @@ let edge;
           writeFile(path.join(top, 'QUICK-START.txt'), 'DECOY QUICK-START.txt next to app\\\r\n');
         }
         await startOrtoo(app, `no-docs-${name}`);
+        await becomes(async () => (await guideItems()).every((i) => i && i.disabled), 3000);
         const items = await guideItems();
         check(!!items[0] && items[0].disabled && items[0].title === NO_QS, `${name}: Quick Start ${JSON.stringify(items[0])}`);
         check(!!items[1] && items[1].disabled && items[1].title === NO_GUIDE, `${name}: Full Guide ${JSON.stringify(items[1])}`);
