@@ -102,6 +102,15 @@
 //                  plain cm108 or cm108@<path> per device, vox); a choice's text back to its value;
 //                  a PTT refusal's examples from the PC's own devices ("e.g. rts:COM1, ...").
 // setup-vox-hint   Get-OrtooPttHint: the vox hint at most once per dialog (vox -> rts -> vox ...).
+// setup-port-names (orange 6) Windows' own COM port names: Win32_PnPEntity lines as recorded (a
+//                  fixture: "<Name (COMn)>|<PNPDeviceID>") to COMn -> name, Bluetooth (the name, or
+//                  BTHENUM); the PTT choices labelled with them ("Digirig and others" beside a CP210x
+//                  only, RTS; a Bluetooth port "- not a radio interface", listed last; no name: the bare
+//                  "RTS on COMn"); the values unchanged; Get-OrtooSerialNames' fallback (a query that
+//                  throws or hangs past its timeout: no names, at once); this PC's query runs; the
+//                  ports' text for Start ("COM5 (<name>), COM7" / "none").
+// ptt-port-missing station.json's PTT port is not plugged in: Start refuses, naming it, and lists the
+//                  COM ports there are now, with their Windows names.
 // setup-resolve    a partial device name to the ONE full listed name it matches (vardefm's rule:
 //                  exact, any case, else a unique part); several or none: empty, with the reason.
 // setup-import     the stick bundle's start-modem.ps1 settings ($AudioIn ... $KissPort), names
@@ -774,6 +783,19 @@ Serial ports (--ptt rts:<port> or dtr:<port>):
   COM3
 `;
 
+// Win32_PnPEntity's "Name|PNPDeviceID" for COM ports, as Get-OrtooSerialNames' query prints them
+// (from the 2e Orange PC and this one; one line without a COM port, one Prolific with "(COM10)" in
+// the middle of its name is not a match for COM1).
+const SERIAL_NAMES = [
+  'Silicon Labs CP210x USB to UART Bridge (COM5)|USB\\VID_10C4&PID_EA60\\0001',
+  'Standard Serial over Bluetooth link (COM9)|BTHENUM\\{00001101-0000-1000-8000-00805F9B34FB}_LOCALMFG&0002\\7&2A1B&0&000000000000_00000000',
+  'Serial Port Link (COM8)|BTHENUM\\{00001101-0000-1000-8000-00805F9B34FB}_VID&0001005D_PID&223B\\8&1',
+  'USB Serial Device (COM12)|USB\\VID_2341&PID_0043\\75735',
+  'Communications Port (COM1)|ACPI\\PNP0501\\0',
+  'Prolific USB-to-Serial Comm Port (COM10)|USB\\VID_067B&PID_2303\\5&1',
+  'Intel(R) Wireless Bluetooth(R)|USB\\VID_8087&PID_0026\\5&2',
+].join('\n');
+
 // The stick bundle's start-modem.ps1 as shipped (its settings block; CHANGE_ME / rts:COMx unset).
 const BUNDLE_TEMPLATE = `# start-modem.ps1 - runs the VardeFM modem on the radio for Ortoo.
 # Edit the settings below once (see README.txt), then start it with
@@ -1179,6 +1201,20 @@ async function run() {
     check(!/started \(console/.test(r.text) && !fs.existsSync(path.join(dir, 'run.json')), 'nothing started, no run.json');
   });
 
+  await scenario('ptt-port-missing', 'station.json\'s PTT port is not plugged in: refused, naming it, with the COM ports there are now and their Windows names', async () => {
+    const { dir } = scratchStation('ptt-port-missing', { ptt: 'rts:COM77' });
+    const r = await runStart(dir);
+    check(r.code === 1, `exit code 1 (${r.code})`);
+    check(/PTT port COM77/.test(r.text) && /not plugged in/i.test(r.text), 'the message names the port: not plugged in');
+    const line = (r.text.split(/\r?\n/).find((l) => /^COM ports now: /.test(l)) || '');
+    const ports = thisPcDevices().serial;
+    const pc = await common('$n = Get-OrtooSerialNames; $o.names = @(foreach ($k in $n.Keys) { [pscustomobject]@{ Port = $k; Name = $n[$k].Name } })');
+    const named = arr(pc.names).filter((n) => ports.includes(n.Port));
+    check(line && (ports.length ? ports.every((p) => line.includes(p)) : /: none$/.test(line)) && named.every((n) => line.includes(`${n.Port} (${n.Name}`)),
+      `"COM ports now: ..." lists this PC's ports (${JSON.stringify(ports)}) with their names (${JSON.stringify(line)})`);
+    check(!/started \(console/.test(r.text) && !fs.existsSync(path.join(dir, 'run.json')), 'nothing started, no run.json');
+  });
+
   await scenario('device-renumbered', 'only Windows\' "N- " prefix changed: -Answer no refuses and keeps station.json; -Answer yes saves the new name (all else kept) and starts', async () => {
     const d = thisPcDevices();
     // A device with Windows' "N- " prefix that is not a possible radio interface (the modem opens it; nothing is sent).
@@ -1497,6 +1533,54 @@ Remove-Item -LiteralPath $bf
     check(JSON.stringify(arr(r.text)) === JSON.stringify(['rts:COM1', tw[0] && tw[0].Value, 'vox', 'rigctld:127.0.0.1:4532', 'cm108:3@\\\\?\\hid#vid_0d8c&pid_0012#7&1']), `a choice's text back to its value (${JSON.stringify(r.text)})`);
     check(arr(r.pttOk).every((x) => x === ''), `good PTT values accepted (${JSON.stringify(r.pttOk)})`);
     check(arr(r.pttBad).length === 5 && arr(r.pttBad).every((x) => x), `bad PTT values refused with a reason (${JSON.stringify(r.pttBad)})`);
+  });
+
+  await scenario('setup-port-names', 'Station Setup\'s PTT list names each COM port as Windows does: CP210x "Digirig and others", Bluetooth last "not a radio interface", no name = the bare label; a failed or hung query = no names, at once', async () => {
+    const r = await common(`
+$names = ConvertFrom-OrtooSerialNames ($env:OT_NAMES -split "\`n")
+$o.names = @(foreach ($k in ($names.Keys | Sort-Object)) { [pscustomobject]@{ Port = $k; Name = $names[$k].Name; Bluetooth = $names[$k].Bluetooth } })
+$dev = [pscustomobject]@{ In = @(); Out = @(); Cm108 = @(); Cm108Info = @(); Serial = @('COM9', 'COM5', 'COM12', 'COM7', 'COM8'); Error = $null }
+$o.choices = @(Get-OrtooPttChoices $dev $names)
+$o.bare = @(Get-OrtooPttChoices $dev)
+$o.text = Get-OrtooSerialPortsText @('COM5', 'COM9', 'COM7') $names
+$o.none = Get-OrtooSerialPortsText @() $names
+$w = [Diagnostics.Stopwatch]::StartNew()
+$o.thrown = @((Get-OrtooSerialNames -Query { throw 'WMI is broken' }).Keys).Count
+$o.thrownMs = $w.ElapsedMilliseconds
+$w.Restart()
+$o.hung = @((Get-OrtooSerialNames -Query { Start-Sleep -Seconds 20; 'X (COM5)|USB' } -TimeoutMs 500).Keys).Count
+$o.hungMs = $w.ElapsedMilliseconds
+$o.given = (Get-OrtooSerialNames -Query { 'Silicon Labs CP210x USB to UART Bridge (COM5)|USB\\VID_10C4' })['COM5'].Name
+$w.Restart()
+$pc = Get-OrtooSerialNames
+$o.pcMs = $w.ElapsedMilliseconds
+$o.pc = @(foreach ($k in $pc.Keys) { "$k=$($pc[$k].Name)" })
+`, { OT_NAMES: SERIAL_NAMES });
+    const names = arr(r.names);
+    const by = Object.fromEntries(names.map((n) => [n.Port, n]));
+    check(JSON.stringify(names.map((n) => n.Port)) === JSON.stringify(['COM1', 'COM10', 'COM12', 'COM5', 'COM8', 'COM9']), `the fixture's COM ports, the line without one skipped (${JSON.stringify(names.map((n) => n.Port))})`);
+    check(by.COM5 && by.COM5.Name === 'Silicon Labs CP210x USB to UART Bridge' && by.COM5.Bluetooth === false, `COM5: its name without " (COM5)", not Bluetooth (${JSON.stringify(by.COM5)})`);
+    check(by.COM9 && by.COM9.Bluetooth === true && by.COM8 && by.COM8.Bluetooth === true && by.COM12 && by.COM12.Bluetooth === false,
+      `Bluetooth: by its name (COM9) or by BTHENUM (COM8, "Serial Port Link"); a USB serial device is not (${JSON.stringify([by.COM9, by.COM8, by.COM12])})`);
+    const ch = arr(r.choices);
+    const lab = Object.fromEntries(ch.map((c) => [c.Value, c.Label]));
+    check(JSON.stringify(ch.map((c) => c.Value)) === JSON.stringify(['rts:COM5', 'dtr:COM5', 'rts:COM12', 'dtr:COM12', 'rts:COM7', 'dtr:COM7', 'vox', 'rts:COM9', 'dtr:COM9', 'rts:COM8', 'dtr:COM8']),
+      `the values as before, the Bluetooth ports last, after vox (${JSON.stringify(ch.map((c) => c.Value))})`);
+    check(lab['rts:COM5'] === 'RTS on COM5: Silicon Labs CP210x USB to UART Bridge (Digirig and others)' && lab['dtr:COM5'] === 'DTR on COM5: Silicon Labs CP210x USB to UART Bridge',
+      `a CP210x: its name, "(Digirig and others)" on RTS (${JSON.stringify([lab['rts:COM5'], lab['dtr:COM5']])})`);
+    check(lab['rts:COM12'] === 'RTS on COM12: USB Serial Device' && !/Digirig/.test(lab['rts:COM12'] || ''), `another chip: its name only (${JSON.stringify(lab['rts:COM12'])})`);
+    check(lab['rts:COM7'] === 'RTS on COM7' && lab['dtr:COM7'] === 'DTR on COM7', `no name: the bare label (${JSON.stringify([lab['rts:COM7'], lab['dtr:COM7']])})`);
+    check(lab['rts:COM9'] === 'RTS on COM9: Standard Serial over Bluetooth link - not a radio interface' && /^DTR on COM8: Serial Port Link - not a radio interface$/.test(lab['dtr:COM8'] || ''),
+      `Bluetooth: "- not a radio interface" (${JSON.stringify([lab['rts:COM9'], lab['dtr:COM8']])})`);
+    check(ch.every((c) => c.Text === `${c.Value}   (${c.Label})`), 'each choice\'s text: the value, then the label in brackets (ConvertFrom-OrtooPttText reads the value back)');
+    check(arr(r.bare).every((c) => !/Digirig|:\s/.test(c.Label) || c.Value === 'vox') && JSON.stringify(arr(r.bare).map((c) => c.Value)) === JSON.stringify(['rts:COM9', 'dtr:COM9', 'rts:COM5', 'dtr:COM5', 'rts:COM12', 'dtr:COM12', 'rts:COM7', 'dtr:COM7', 'rts:COM8', 'dtr:COM8', 'vox']),
+      `without names: the bare labels, the order as listed (${JSON.stringify(arr(r.bare).map((c) => c.Label))})`);
+    check(r.text === 'COM5 (Silicon Labs CP210x USB to UART Bridge), COM9 (Standard Serial over Bluetooth link - not a radio interface), COM7' && r.none === 'none',
+      `the ports for Start's message (${JSON.stringify([r.text, r.none])})`);
+    check(r.thrown === 0 && r.thrownMs < 3000, `a query that throws: no names (${r.thrown}, ${r.thrownMs} ms)`);
+    check(r.hung === 0 && r.hungMs >= 400 && r.hungMs < 2500, `a query that hangs: no names after its timeout (500 ms: ${r.hungMs} ms)`);
+    check(r.given === 'Silicon Labs CP210x USB to UART Bridge', `a query's lines parsed (${JSON.stringify(r.given)})`);
+    check(typeof r.pcMs === 'number' && r.pcMs < 3500, `this PC's query (Win32_PnPEntity) within its 3 s (${r.pcMs} ms: ${JSON.stringify(arr(r.pc))})`);
   });
 
   await scenario('setup-vox-hint', 'the vox hint ("Test PTT is off; use Test tone") at most once per dialog, however often PTT goes back to vox (2b-hand F3)', async () => {

@@ -22,6 +22,10 @@
 //             appear (it did not in 2e). The Full Guide's sections 1 and 2, the Quick Start's install.
 // finish      the Full Guide's install steps say what the last page offers after a reinstall that kept
 //             the data folder ("Start Ortoo now", not Station Setup).
+// ptt-names   (orange 6) Station Setup's PTT list shows each COM port's Windows name: the Quick
+//             Start's PTT step and the Full Guide's PTT list name the Digirig's "Silicon Labs CP210x USB
+//             to UART Bridge" and say what "not a radio interface" (Bluetooth) means; no bare
+//             "rts:COMn (Digirig)" left.
 // width       no line of either guide is over 80 columns, but a command line (indented 5 or more).
 
 'use strict';
@@ -134,6 +138,16 @@ scenario('finish', 'the Full Guide\'s install steps: a reinstall with the data k
   const install = flat(section(readText(GUIDE), 2));
   check(/data folder kept[^.]*Start Ortoo now|Start Ortoo now[^.]*data folder kept/.test(install),
     `2. Install: after a reinstall that kept the data folder, the last page offers "Start Ortoo now" (${(install.match(/[^.(]*Start Ortoo now[^.]*\./) || ['none'])[0].trim()})`);
+});
+
+scenario('ptt-names', 'the guides\' PTT steps: the COM port\'s Windows name (Digirig: CP210x); "not a radio interface" = Bluetooth', () => {
+  const qs = flat(readText(QS));
+  const ptt = (qs.match(/- PTT:(.*?)- Click Test PTT/) || ['', ''])[1];
+  check(/Silicon Labs CP210x USB to UART Bridge/.test(ptt) && /Digirig/.test(ptt) && !/rts:COMn \(Digirig\)/.test(qs), `Quick Start, PTT: the Digirig's port by its CP210x name (${JSON.stringify(ptt.trim())})`);
+  const setup = flat(section(readText(GUIDE), 4));
+  check(/Silicon Labs CP210x USB to UART Bridge/.test(setup) && /not a radio interface[^.]*Bluetooth|Bluetooth[^.]*not a radio interface/.test(setup) && /Windows name/.test(setup),
+    `Full Guide, 4. Station Setup: the ports' Windows names, the CP210x, "not a radio interface" = Bluetooth (${(setup.match(/[^.]*not a radio interface[^.]*\./) || ['none'])[0].trim()})`);
+  check(!/Digirig and most serial interfaces/.test(readText(GUIDE)), 'Full Guide: no "Digirig and most serial interfaces" (the list no longer says it)');
 });
 
 scenario('width', 'no line of either guide over 80 columns (command lines, indented 5 or more, excepted)', () => {
