@@ -14,7 +14,8 @@
 ;                     (-Migrate) when the data folder has no settings.json and the bundle has one.
 ;   The installer never closes or kills a program: CloseApplications=no (Inno's Restart Manager would
 ;   close a modem, and a modem ended that way can leave the radio transmitting).
-;   InitializeUninstall  the installed Stop (-Quiet) first; exit 2 (or worse) cancels the uninstall.
+;   InitializeUninstall  the installed Stop (-Quiet) first; exit 2 (or worse) cancels the uninstall; exit 1
+;                        (something ended by force) is shown, with Stop's report, and the uninstall goes on.
 ;   usPostUninstall      asks whether to delete the data folder too (default No; a silent uninstall
 ;                        keeps it).
 ; Everything run with an environment where ORTOO_SETTINGS names <data>\settings.json, so Stop and the
@@ -315,7 +316,9 @@ begin
   begin
     // A first install on a station that ran the USB-stick bundle: its data COPIED (the bundle stays as it is).
     Code := RunPs(InstallPs, '-Migrate -Bundle ' + Q(BundleDirValue) + ' -Data ' + Q(DataDirValue) + ' -Node ' + Q(ExpandConstant('{tmp}\node.exe')), Text);
-    if (Code <> 0) and (Code <> 1) then
+    // Any exit but 0 (1 = "nothing to migrate" too): both conditions were checked just above, so a 1 here is a
+    // script that failed before its own checks (PowerShell exits 1 on a load or parse error).
+    if Code <> 0 then
     begin
       Result := Refuse('Your data could not be copied from the USB-stick bundle, so nothing was installed:' + #13#10#13#10 + Text);
       exit;
@@ -357,7 +360,13 @@ begin
   if FileExists(StopPs) then
   begin
     Code := RunPs(StopPs, '-Quiet', Text);
-    if (Code <> 0) and (Code <> 1) then
+    if Code = 1 then
+    begin
+      // Something was ended by force (for the modem: PTT may still be keyed): say so, then go on.
+      Log('Stop Ortoo had to end something by force; the uninstall goes on.');
+      SuppressibleMsgBox('Stop Ortoo had to end something by force:' + #13#10#13#10 + Text + #13#10 + 'The uninstall goes on.', mbError, MB_OK, IDOK);
+    end
+    else if Code <> 0 then
     begin
       Log('Uninstall cancelled: Ortoo could not be stopped.');
       SuppressibleMsgBox('Ortoo could not be stopped, so it was not uninstalled:' + #13#10#13#10 + Text + #13#10 +

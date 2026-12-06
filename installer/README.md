@@ -105,7 +105,7 @@ exit code 7 in a silent install, and the Setup log has a `Refused:` line):
    bundle or a program run from `{app}` runs.
 3. An update: `-Backup` (`<data>\backups\app-<old>` and `data-<time>-before-<new>`); a failed backup
    = refused. A first install with no `<data>\settings.json` and a `C:\OrtooBundle\Ortoo\settings.json`:
-   `-Migrate` (copies the bundle's data; node from `{tmp}`); a failure = refused, nothing installed.
+   `-Migrate` (copies the bundle's data; node from `{tmp}`); any exit but 0 = refused, nothing installed (1 too: the .iss has checked both conditions, so a 1 means the script failed before its own checks).
 
 Paths go to PowerShell quoted and never with a trailing backslash. Every PowerShell runs as the real
 64-bit `powershell.exe` (x64 install mode), hidden, its output in the Setup log (Stop and
@@ -126,7 +126,7 @@ has no `station.json`, else "Start Ortoo now" (ticked on an update only). A sile
 The data folder is kept in the uninstall entry (`Inno Setup CodeFile: DataDir`). The uninstaller first
 asks "Uninstall Ortoo? Ortoo and its modem are stopped first ..." (not when silent; Inno's own
 confirmation follows, so nothing is stopped for an uninstall that is cancelled at the first question),
-then runs the installed `ortoo-stop.ps1 -Quiet` (2 or worse = the uninstall is cancelled, with the
+then runs the installed `ortoo-stop.ps1 -Quiet` (1 = something was ended by force: shown with Stop's report, PTT warning included, and the uninstall goes on; 2 or worse = the uninstall is cancelled, with the
 report), removes `{app}` and the shortcuts, and asks whether to delete the data folder too (default No; a
 silent uninstall keeps it). It is deleted only if it looks like one: `settings.json`, `station.json` or
 `backups\` in it, and not a drive root, the profile, AppData or Documents. Received files are not in it
