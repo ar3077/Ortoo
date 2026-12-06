@@ -75,6 +75,11 @@ Setup stops the installed Ortoo itself: section 9.)
 Setup does not ask for a folder. It always installs into
 %LOCALAPPDATA%\Programs\Ortoo.
 
+Power: the modem needs the PC at full speed. Plug in the charger, then set
+the Power mode to Best performance (Windows 11: Settings > System > Power &
+battery > Power mode). Section 11, "buffer underrun or overrun now and
+then", says why.
+
 
 3. MOVING FROM THE USB-STICK BUNDLE (C:\OrtooBundle)
 ----------------------------------------------------
@@ -299,8 +304,14 @@ error: buffer underrun or overrun". Nothing decodes. Calls get "No answer".
   Then Start Ortoo again.
 
 "buffer underrun or overrun" now and then in the modem window.
-  Windows may be saving power. Run the PC on mains power, not battery. Set
-  the Windows power plan to High performance (Win+R, powercfg.cpl).
+  Windows is saving power. Plug in the charger (not battery). Then set the
+  power mode to Best performance:
+    Windows 11: Settings > System > Power & battery > Power mode.
+    Windows 10: click the battery icon in the taskbar and move the slider
+    to Best performance.
+  On a test PC (a Surface), Recommended gave about 6 underruns a minute,
+  Best performance less than 1 a minute.
+  (A PC that offers power plans: Win+R, powercfg.cpl, High performance.)
 
 Start says "the radio interface is not plugged in, or Windows gave it a new
 name".

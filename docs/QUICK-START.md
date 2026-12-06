@@ -13,6 +13,8 @@ windows). Setup refuses while it runs.
    - Choose "I accept the agreement", then Next, Next, Install.
    - Leave "Read the Quick Start" and "Open Ortoo Station Setup now"
      ticked. Click Finish.
+   - Plug in the charger. Settings > System > Power & battery > Power
+     mode: Best performance. (Saving power makes the modem miss audio.)
 
 2. STATION SETUP (opens by itself)
    - Call sign: yours.
