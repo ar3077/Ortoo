@@ -18,6 +18,11 @@
 // writes run.json as Start will: {"ortoo"|"modem": {pid, started, exe}}, started
 // = the process's StartTime in UTC, round-trip format ("o").
 //
+// modem-retry   the test station's modem start (startModem: bin\run-modem.ps1, as Start runs it, with
+//               the VB-Cable devices; its output kept in <data>\logs\modem-*.txt): a stand-in modem
+//               (a .cmd running node) whose first start fails comes up on the second, and the run
+//               says "modem start retried once" with the first start's output; one that always fails
+//               is reported not up, both starts' output quoted. Nothing left running.
 // stop          the real modem (C:\apps\vardeFM\target\dist\vardefm.exe, or
 //               ORTOO_VARDEFM) keyed through --ptt rigctld to a fake rigctld
 //               that logs every line, and Ortoo connected to it. Stop -Quiet:
@@ -724,7 +729,54 @@ $modemArgs = @(
 )
 `;
 
+// A stand-in modem for run-modem.ps1 (ORTOO_VARDEFM): a .cmd that runs node. It counts its starts in
+// <dir>\stand-in-starts.txt. A start that fails prints why, waits 3 s (long enough to be seen running)
+// and exits 1; one that works listens on the modem's command port until it is ended. failFirst: how many
+// starts fail (Infinity: all).
+function standInModem(dir, failFirst) {
+  const js = path.join(dir, 'stand-in-modem.js');
+  const count = path.join(dir, 'stand-in-starts.txt');
+  fs.writeFileSync(js, `const fs = require('fs');
+const n = (Number(fs.existsSync(${JSON.stringify(count)}) ? fs.readFileSync(${JSON.stringify(count)}, 'utf8') : 0) || 0) + 1;
+fs.writeFileSync(${JSON.stringify(count)}, String(n));
+if (n <= ${failFirst === Infinity ? 'Infinity' : Number(failFirst)}) {
+  console.log('stand-in modem: start ' + n + ': audio input could not be opened (simulated)');
+  setTimeout(() => process.exit(1), 3000);
+} else {
+  require('net').createServer(() => {}).listen(${CMD}, '127.0.0.1', () => console.log('stand-in modem: start ' + n + ': listening on ${CMD}'));
+}
+`);
+  const cmd = path.join(dir, 'stand-in-modem.cmd');
+  fs.writeFileSync(cmd, `@"${process.execPath}" "${js}" %*\r\n`);
+  return cmd;
+}
+
 async function run() {
+  await scenario('modem-retry', 'the test station\'s modem start: run-modem.ps1, its output kept; a failed first start retried once, visibly; two failures reported with both outputs', async () => {
+    const station = { version: 1, audioIn: 'stand-in input', audioOut: 'stand-in output', ptt: `rigctld:127.0.0.1:${RIG}`, txDelay: 0.25, mode: 'narrow', cmdPort: CMD, kissPort: KISS, extraArgs: [] };
+    const isUp = async () => !(await portFree(CMD));
+    // Fails once, then works.
+    let dir = freshDataDir('modem-retry-once');
+    writeSettings(dir);
+    let m = await startModem(dir, { modemExe: standInModem(dir, 1), want: 'cmd.exe', station, isUp, upMs: 8000 });
+    check(m.up && m.retried, `fails once: up on the second start (up ${m.up}, retried ${m.retried})`);
+    check(m.outputs.length === 1 && /start 1: audio input could not be opened \(simulated\)/.test(m.outputs[0]), `the first start's output kept (${JSON.stringify(m.outputs)})`);
+    const note = modemStartNote(m);
+    check(/^modem start retried once \(first output: .*audio input could not be opened/.test(note), `the run says so: ${note}`);
+    check(fs.readdirSync(path.join(dir, 'logs')).filter((f) => /^modem-\d{8}-\d{6}\.txt$/.test(f)).length === 2, 'run-modem.ps1 wrote a modem log for each start (<data>\\logs\\modem-*.txt)');
+    while (cleanups.length) { try { await cleanups.pop()(); } catch { /* best effort */ } }
+    await waitFor(async () => portFree(CMD), 5000); // the first stand-in's port, free again
+    // Always fails.
+    dir = freshDataDir('modem-retry-never');
+    writeSettings(dir);
+    m = await startModem(dir, { modemExe: standInModem(dir, Infinity), want: 'cmd.exe', station, isUp, upMs: 8000 });
+    check(!m.up && m.retried && m.outputs.length === 2 && m.outputs.every((o, i) => new RegExp(`start ${i + 1}: audio input could not be opened`).test(o)),
+      `fails twice: not up, both starts' output (${JSON.stringify(m.outputs)})`);
+    const text = modemUpText(m);
+    check(/not up after 2 starts/.test(text) && /start 1:/.test(text) && /start 2:/.test(text), `the failed check quotes both outputs: ${text}`);
+    check(Number(readText(path.join(dir, 'stand-in-starts.txt'))) === 2, 'started exactly twice');
+  });
+
   await scenario('stop', 'Stop: Ctrl+C to Ortoo, then to the real modem (PTT released by vardefm), nothing killed', async () => {
     const dir = freshDataDir('stop');
     const { rig, modem, ortoo } = await startStation(dir);
