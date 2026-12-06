@@ -4,6 +4,12 @@ ORTOO - HOW TO INSTALL AND START UP
 Ortoo is chat and file transfer between stations, over FM radio. It uses the
 VardeFM modem. This guide is for the operator at the station PC.
 
+You need
+  - Windows 10 or 11, 64-bit.
+  - A radio interface (for example Digirig, SignaLink, AIOC), or a radio with
+    built-in USB audio.
+  - An FM radio with a data or mic input.
+
 Contents
   1. Download and check the file
   2. Install
@@ -16,6 +22,7 @@ Contents
   9. Update and roll back
   10. Uninstall
   11. If something goes wrong
+  12. Not in this version
 
 Where things are
   Program:        %LOCALAPPDATA%\Programs\Ortoo
@@ -114,8 +121,10 @@ Before you start:
 
 Steps:
 1. Call sign: your call sign.
-2. Audio input: the radio interface (for example "USB Audio CODEC").
-3. Audio output: the radio interface.
+2. Audio input: the radio interface. Its name, for example:
+     "USB Audio Device" or "USB PnP Sound Device"   (Digirig)
+     "USB Audio CODEC"   (SignaLink, or a radio's built-in USB audio)
+3. Audio output: the radio interface (the same name).
 4. PTT: pick from the list.
      rts:COMn   RTS on a COM port: Digirig and most serial interfaces
      dtr:COMn   DTR on a COM port
@@ -137,13 +146,12 @@ Set the transmit level
   Levels) and the radio's data or mic gain.
 
   Method A (no equipment needed):
-  1. Start Ortoo. Work with another station: you send to them, or they link
-     to you.
+  1. Start Ortoo. Agree with another station: you send a Broadcast every
+     15-20 s, and they read your S/N.
   2. The OTHER station opens Heard in Ortoo. Your S/N is in the "I hear
-     them" column, on your call sign's line. (On your side, "They hear me"
-     shows the same number, when their Ortoo has reported it.)
-  3. Raise your transmit level one step. Send again. They read your S/N
-     again.
+     them" column, on your call sign's line.
+  3. Raise your transmit level one step. Wait for your next Broadcast. They
+     read your S/N again.
   4. Repeat. The S/N rises, then stops rising.
   5. Set the level at the START of that flat part. Going higher only
      over-deviates: the S/N drops and decodes fail.
@@ -153,7 +161,8 @@ Set the transmit level
   2. In Station Setup, set "Test tone length" to 60 s. The tone is exactly
      1000 Hz.
   3. Watch your signal on the SDR's spectrum, with a narrow FFT (a fine
-     frequency resolution). You see the carrier as a line.
+     frequency resolution). Zoom in until you see separate lines 1 kHz
+     apart around the carrier.
   4. Click Test tone. Raise the level slowly. Stop at the point where the
      carrier line FIRST disappears. That is about 2.4 kHz deviation.
   5. The tone ends after 60 s. Need more time? Click Test tone again.
@@ -193,14 +202,15 @@ Start:
 Stop:
 1. Click Stop Ortoo (Start menu).
 2. It stops Ortoo and the modem. The modem releases PTT itself.
+3. The browser tab stays open. Close it.
 
 ALWAYS use Stop Ortoo. NEVER close the modem window with its X, and never end
 vardefm.exe in Task Manager. If the modem is cut off while it transmits, the
 radio can stay keyed.
 
 Last safety net: turn on your radio's time-out timer (TOT), in the radio's
-menu. It unkeys the radio if PTT ever stays on. Set it longer than your
-longest normal transmission. If it cuts off normal transmissions, raise it.
+menu. It unkeys the radio if PTT ever stays on. Set it to about 3 minutes:
+longer than the 60 s Test tone.
 
 If the modem window opens and shows red text, the modem stopped with an error.
 Read the text. Then press Enter to close the window.
@@ -211,8 +221,8 @@ Read the text. Then press Enter to close the window.
 ESET may show a "Microphone Monitor" message about vardefm.exe. This is
 expected. The modem listens to the radio through the sound card, and Windows
 counts that as a microphone.
-  - Do NOT click "End process". That cuts off the modem, maybe while it
-    transmits.
+  - Do NOT click "End process accessing the microphone". That cuts off the
+    modem, maybe while it transmits.
   - To stop the message: choose "Do not notify for this application".
 
 Windows SmartScreen on Setup.exe: see section 2, step 2.
@@ -269,9 +279,14 @@ No COM port in Station Setup's PTT list.
   Install the "CP210x USB to UART Bridge VCP" driver from silabs.com. Plug
   the interface in again. Click "Refresh devices".
 
-The modem hears nothing after a restart (no decodes, although the radio
-receives signals).
-  Restart Windows. Then Start Ortoo again and check the Audio Level Check.
+After the modem was restarted, its window fills nonstop with "audio input
+error: buffer underrun or overrun". Nothing decodes. Calls get "No answer".
+  Restart Windows. (Unplugging and replugging the interface may not help.)
+  Then Start Ortoo again.
+
+"buffer underrun or overrun" now and then in the modem window.
+  Windows may be saving power. Run the PC on mains power, not battery. Set
+  the Windows power plan to High performance (Win+R, powercfg.cpl).
 
 Start says "the radio interface is not plugged in, or Windows gave it a new
 name".
@@ -282,9 +297,25 @@ Start says a port "is in use", or "the USB-stick bundle's ... is running".
   Something else uses the radio or the ports. Stop it (Ctrl+C in its window,
   or Stop Ortoo). Then Start Ortoo again.
 
+Start says port 8300 "is in use", or Ortoo can't reach the modem.
+  Another radio program uses the port or the radio. Close VARA Chat, VarAC
+  and Winlink Express. Keep them from starting with Windows: Task Manager,
+  the Startup apps tab (Windows 10: Startup), select each one, Disable.
+  Then Start Ortoo again.
+
+The Windows playback level makes no difference to your transmit level.
+  Some USB sound cards ignore it. Ask for help: the TX gain is not in
+  Station Setup in this version.
+
 Setup says "Refused: Ortoo could not be stopped".
   Stop Ortoo and the bundle (Ctrl+C in their windows). Run Setup again.
   Nothing was changed.
 
 Audio Level Check is greyed out.
   The modem is not running. Stop Ortoo, then Start Ortoo.
+
+
+12. NOT IN THIS VERSION
+-----------------------
+  - Running the station's modem as a digipeater (VardeFM --digi). Start
+    Ortoo does not offer it.
