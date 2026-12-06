@@ -39,6 +39,9 @@
 // is compared before and after every scenario and never touched. The test install is removed at the
 // end, also after a failure or Ctrl+C, and one left by an earlier run is removed first (its uninstaller
 // only if it is under the temp folder). The modem runs only on VB-Cable with the fake rigctld.
+// install-refused test build a, a first install whose -Migrate fails before its own checks (the test-only fault
+//                ORTOO_INSTALL_FAULT=load: exit 1, as a load or parse error gives): Setup exit 7, "Refused: Your data
+//                could not be copied ...", nothing installed or migrated, the bundle unchanged.
 // install        test build a (-TestLabel a): the files = the payload; the shortcuts (powershell.exe
 //                -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden, minimized, setting ORTOO_SETTINGS to the test's data folder,
 //                ortoo.ico; the data folder through explorer.exe); the HKCU uninstall entry, with the data
@@ -53,8 +56,18 @@
 // update-refused a "modem" in run.json the Ctrl+C can't reach (no console): the installed Stop exits 2,
 //                Setup exits 7 with "Refused: Ortoo could not be stopped" and Stop's report; {app}
 //                unchanged, no backup, the modem left running.
-// uninstall      unins000.exe /VERYSILENT: {app}, shortcuts, entry gone; the data folder (backups too),
-//                Received and the bundle kept; Stop ran first.
+// update-check-refused  the fake bundle's node.exe runs (Stop only reports a bundle: exit 0): -Check exit 2,
+//                Setup exit 7 ("Ortoo is still running"), {app} unchanged, no backup, it is left running.
+// update-forced  a "modem" in run.json in a console of its own that ignores Ctrl+C: Stop ends it by force after
+//                5 s (exit 1), Setup goes on ("Continue?" defaults to Yes when silent), the PTT warning logged.
+// uninstall-refused  Stop exit 2 (a "modem" the Ctrl+C can't reach): the uninstall is cancelled; {app}, the
+//                entry and the group kept, the "modem" left running.
+// uninstall      unins000.exe /VERYSILENT while the test station runs (VB-Cable; else idle): Stop first, both
+//                by Ctrl+C, T 0 last; {app}, shortcuts, entry gone; the data folder (backups too), Received and
+//                the bundle kept.
+// uninstall-forced  build b installed again, then uninstalled with a "modem" that ignores Ctrl+C: Stop exit 1,
+//                the uninstall goes on, "Stop Ortoo had to end something by force" and the PTT warning logged
+//                (a box when not silent).
 
 'use strict';
 
@@ -395,14 +408,19 @@ async function run() {
   };
   const setupArgs = (log) => ['/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', `/DIR=${IN.app}`, `/DATADIR=${IN.data}`, `/BUNDLE=${IN.bundle}`, `/LOG=${log}`];
 
-  await scenario('install', 'the test build installs into <tmp>\\app: the payload, the shortcuts ("Ortoo Test" group, desktop), the HKCU uninstall entry with the data folder, the migration from the fake bundle; nothing of a real Ortoo touched', async () => {
+  // Test build a (made once) and the fake stick bundle (its settings on this test's scratch ports).
+  const buildA = () => {
     if (!underTemp(IN.root)) throw new Skip(`the installer scenarios need a workdir under ${os.tmpdir()} (the cleanup only uninstalls from there)`);
     fs.mkdirSync(IN.root, { recursive: true });
-    IN.a = buildSetup('a');
-    check(IN.a && fs.existsSync(IN.a.setup), `test build a: ${IN.a ? path.basename(IN.a.setup) : 'failed'}`);
-    if (!IN.a) return;
-    // the fake stick bundle (its settings on this test's scratch ports)
+    if (!IN.a) {
+      IN.a = buildSetup('a');
+      check(IN.a && fs.existsSync(IN.a.setup), `test build a: ${IN.a ? path.basename(IN.a.setup) : 'failed'}`);
+    }
+    return IN.a;
+  };
+  const makeBundle = () => {
     const bo = path.join(IN.bundle, 'Ortoo');
+    if (fs.existsSync(path.join(bo, 'settings.json'))) return bo;
     fs.mkdirSync(path.join(bo, 'forms'), { recursive: true });
     fs.mkdirSync(IN.received, { recursive: true });
     fs.writeFileSync(path.join(bo, 'settings.json'), JSON.stringify({ callsign: 'N0INS', varaHost: '127.0.0.1', varaCmdPort: CMD, varaDataPort: CMD + 1,
@@ -411,6 +429,36 @@ async function run() {
     fs.writeFileSync(path.join(bo, 'relay-queue.json'), '[]');
     fs.writeFileSync(path.join(bo, 'forms', 'forms.json'), '{"forms": []}');
     fs.writeFileSync(path.join(IN.received, 'kept.txt'), 'received earlier');
+    return bo;
+  };
+
+  await scenario('install-refused', 'a first install whose migration step fails before ortoo-install.ps1 gets to its own checks (exit 1, as a load or parse error gives): Setup refuses (exit 7); nothing installed, nothing migrated, the bundle unchanged', async () => {
+    if (!buildA()) return;
+    makeBundle();
+    const bundleBefore = treeHashes(IN.bundle);
+    const log = path.join(IN.root, 'setup-install-refused.log');
+    // test-only fault (bin\ortoo-install.ps1): -Migrate throws before its try, as a failed dot-source would
+    const r = await runSetup(IN.a.setup, setupArgs(log), { ORTOO_INSTALL_FAULT: 'load' });
+    const setupLog = readText(log) || '';
+    check(r.code === 7, `Setup exit 7, refused before installing (${r.code})`);
+    check(/ortoo-install\.ps1 -Migrate\b[^\r\n]*: exit 1/.test(setupLog), 'Setup log: -Migrate exit 1 (the fault: it failed before its own checks)');
+    check(/^.*Refused: Your data could not be copied from the USB-stick bundle/m.test(setupLog), 'Setup log: refused, "Your data could not be copied from the USB-stick bundle"');
+    check(!fs.existsSync(path.join(IN.app, 'unins000.exe')) && Object.keys(regValues(TEST_KEY)).length === 0, 'nothing installed: no {app}\\unins000.exe, no uninstall entry');
+    check(!fs.existsSync(path.join(IN.data, 'settings.json')), 'nothing migrated (no settings.json in the data folder)');
+    check(JSON.stringify(treeHashes(IN.bundle)) === JSON.stringify(bundleBefore), 'the bundle unchanged (no MIGRATED.txt)');
+    check(sameReal(), 'nothing of a real Ortoo touched');
+    // if it did install (the bug), undo it so that install starts from nothing
+    if (fs.existsSync(path.join(IN.app, 'unins000.exe')) || fs.existsSync(path.join(IN.data, 'settings.json'))) {
+      await cleanupTestInstall();
+      fs.rmSync(IN.app, { recursive: true, force: true });
+      fs.rmSync(IN.data, { recursive: true, force: true });
+      fs.rmSync(path.join(IN.bundle, 'MIGRATED.txt'), { force: true });
+    }
+  });
+
+  await scenario('install', 'the test build installs into <tmp>\\app: the payload, the shortcuts ("Ortoo Test" group, desktop), the HKCU uninstall entry with the data folder, the migration from the fake bundle; nothing of a real Ortoo touched', async () => {
+    if (!buildA()) return;
+    const bo = makeBundle();
     const bundleBefore = treeHashes(IN.bundle);
 
     const log = path.join(IN.root, 'setup-install.log');
@@ -552,21 +600,109 @@ async function run() {
     fs.rmSync(path.join(IN.data, 'run.json'), { force: true });
   });
 
-  await scenario('uninstall', 'unins000.exe /VERYSILENT: {app}, the shortcuts and the HKCU entry gone; the data folder (with backups), Received and the fake bundle kept', async () => {
+  await scenario('update-check-refused', 'the stick bundle\'s Ortoo runs (Stop only reports the bundle, exit 0): ortoo-install.ps1 -Check exits 2 and Setup refuses (exit 7, "Ortoo is still running"); {app} unchanged, no backup, the bundle\'s program left running', async () => {
+    if (!IN.installed || !IN.b) throw new Skip('nothing installed, or no build b (install / update did not run)');
+    // a node.exe of the fake bundle (hard link, as scripts-test's stop-bundle): Stop does not stop it, -Check counts it
+    const bnode = path.join(IN.bundle, 'node.exe');
+    try { fs.linkSync(process.execPath, bnode); } catch { fs.copyFileSync(process.execPath, bnode); }
+    const p = spawn(bnode, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore', windowsHide: true });
+    cleanups.push(async () => { try { p.kill(); } catch { /* gone */ } });
+    await sleep(800);
+    const appBefore = treeHashes(IN.app);
+    const bkBefore = fs.readdirSync(path.join(IN.data, 'backups')).sort();
+    const log = path.join(IN.root, 'setup-check-refused.log');
+    const r = await runSetup(IN.b.setup, setupArgs(log));
+    const setupLog = readText(log) || '';
+    check(r.code === 7, `Setup exit 7, refused before installing (${r.code})`);
+    check(/ortoo-stop\.ps1 -Quiet: exit 0/.test(setupLog) && /ortoo-install\.ps1 -Check\b[^\r\n]*: exit 2/.test(setupLog) && /^.*Refused: Ortoo is still running/m.test(setupLog), 'Setup log: Stop exit 0, then -Check exit 2, refused with "Ortoo is still running"');
+    check(JSON.stringify(treeHashes(IN.app)) === JSON.stringify(appBefore), '{app} unchanged');
+    check(JSON.stringify(fs.readdirSync(path.join(IN.data, 'backups')).sort()) === JSON.stringify(bkBefore), 'no backup made');
+    check(alive(p.pid), 'the bundle\'s program left running');
+    try { p.kill(); } catch { /* gone */ }
+    await sleep(800);
+    fs.rmSync(bnode, { force: true });
+  });
+
+  await scenario('update-forced', 'the installed Stop exits 1 (a "modem" in run.json that ignores its Ctrl+C is ended by force after 5 s): Setup goes on with the update (the "Continue?" question, default Yes when silent), Stop\'s PTT warning in the Setup log', async () => {
+    if (!IN.installed || !IN.b) throw new Skip('nothing installed, or no build b (install / update did not run)');
+    const s = launchIgnoringConsole('forced-update');
+    writeRunJsonModem(s.pid, s.exe, s.started);
+    const bkBefore = fs.readdirSync(path.join(IN.data, 'backups')).length;
+    const log = path.join(IN.root, 'setup-forced.log');
+    const r = await runSetup(IN.b.setup, setupArgs(log));
+    const setupLog = readText(log) || '';
+    check(r.code === 0, `Setup exit 0: the update went on (${r.code})`);
+    check(/ortoo-stop\.ps1 -Quiet: exit 1/.test(setupLog) && /killed|ended by force/i.test(setupLog) && /PTT/.test(setupLog), 'Setup log: Stop exit 1, the "modem" ended by force, with the PTT warning');
+    check(Number(readText(s.mark)) > 0 && !alive(s.pid), 'the "modem" got the Ctrl+C, ignored it, and was ended by force');
+    check(fs.readdirSync(path.join(IN.data, 'backups')).length > bkBefore || /backup/i.test(setupLog), 'the update made its backups');
+    check(regValues(TEST_KEY).DisplayVersion === IN.b.version && fs.existsSync(path.join(IN.app, 'bin', 'ortoo-stop.ps1')), 'build b installed');
+  });
+
+  await scenario('uninstall-refused', 'the installed Stop exits 2 (a "modem" in run.json the Ctrl+C cannot reach): the uninstall is cancelled; {app}, the entry and the shortcuts kept, the "modem" left running', async () => {
     if (!IN.installed) throw new Skip('nothing installed');
-    const dataBefore = treeHashes(IN.data);
+    const s = launchUnreachable('uninstall-refused');
+    await sleep(500);
+    writeRunJsonModem(s.pid, process.execPath);
+    const log = path.join(IN.root, 'uninstall-refused.log');
+    const seen = await uninstallExpectCancel(IN.app, log, /Uninstall cancelled/);
+    const ulog = readText(log) || '';
+    check(seen, 'uninstall log: "Uninstall cancelled: Ortoo could not be stopped."');
+    check(/could not be sent/.test(ulog), 'uninstall log: Stop\'s report');
+    check(fs.existsSync(path.join(IN.app, 'unins000.exe')) && fs.existsSync(path.join(IN.app, 'bin', 'ortoo-stop.ps1')), '{app} kept');
+    check(regValues(TEST_KEY).DisplayName === 'Ortoo Test' && fs.existsSync(path.join(START_MENU, TEST_GROUP)), 'the uninstall entry and the Start menu group kept');
+    check(alive(s.pid) && !fs.existsSync(s.mark), 'the "modem" left running');
+    try { process.kill(s.pid); } catch { /* gone */ }
+    fs.rmSync(path.join(IN.data, 'run.json'), { force: true });
+  });
+
+  await scenario('uninstall', 'unins000.exe /VERYSILENT while the test station runs: Stop first (both by Ctrl+C, T 0 last); {app}, the shortcuts and the HKCU entry gone; the data folder (with backups), Received and the fake bundle kept', async () => {
+    if (!IN.installed) throw new Skip('nothing installed');
+    let st = null;
+    try { st = await startInstalled(); } catch (err) { if (!(err instanceof Skip)) throw err; out(`   (no station: ${err.message})`); }
+    if (st) check(st.started, `the test station runs (${st.why || 'ok'})`);
+    // what the running station writes (logs, run.json, port.txt, settings.json's lastModem) is left out
+    const steady = (h) => Object.fromEntries(Object.entries(h).filter(([k]) => !/^(logs\/|ortoo-debug\.log|run\.json$|port\.txt$|settings\.json$)/.test(k)));
+    const dataBefore = steady(treeHashes(IN.data));
     const bundleBefore = treeHashes(IN.bundle);
     const recBefore = treeHashes(IN.received);
     const log = path.join(IN.root, 'uninstall.log');
+    const t = Date.now();
     const done = await uninstallTest(IN.app, log);
     check(done, 'the uninstaller finished');
+    if (st) {
+      const ulog = readText(log) || '';
+      check(!alive(st.ortooPid) && !alive(st.modemPid), 'the station is stopped');
+      check(/ortoo pid \d+ .*Ctrl\+C sent; exited/.test(ulog) && /modem pid \d+ .*Ctrl\+C sent; exited/.test(ulog) && !/killed|ended by force/i.test(ulog), 'uninstall log: Stop stopped both by Ctrl+C, nothing killed');
+      const cmds = st.rig.cmds();
+      check(cmds.length > 0 && cmds[cmds.length - 1].line === 'T 0' && cmds[cmds.length - 1].at >= t, 'the modem released PTT itself: T 0 last, after the uninstall began');
+      st.rig.close();
+    }
     const left = treeHashes(IN.app);
     check(Object.keys(left).length === 0, `{app} empty or gone (${JSON.stringify(Object.keys(left).slice(0, 5))})`);
     check(!fs.existsSync(path.join(START_MENU, TEST_GROUP)) && !fs.existsSync(path.join(DESKTOP, `${TEST_DESKTOP}.lnk`)), 'the Start menu group and the desktop shortcut gone');
     check(Object.keys(regValues(TEST_KEY)).length === 0, 'the HKCU uninstall entry gone');
-    check(JSON.stringify(treeHashes(IN.data)) === JSON.stringify(dataBefore), 'the data folder kept as it was (a silent uninstall never deletes it)');
+    check(JSON.stringify(steady(treeHashes(IN.data))) === JSON.stringify(dataBefore) && fs.existsSync(path.join(IN.data, 'settings.json')), 'the data folder kept as it was (a silent uninstall never deletes it)');
     check(JSON.stringify(treeHashes(IN.bundle)) === JSON.stringify(bundleBefore) && JSON.stringify(treeHashes(IN.received)) === JSON.stringify(recBefore), 'the fake bundle and Received untouched');
-    check(/Ortoo is not running/.test(readText(log) || ''), 'uninstall log: Stop ran first (for this data folder)');
+    check(/ortoo-stop\.ps1 -Quiet: exit 0/.test(readText(log) || ''), 'uninstall log: Stop ran first (for this data folder), exit 0');
+    IN.installed = false;
+    check(sameReal(), 'nothing of a real Ortoo touched');
+  });
+
+  await scenario('uninstall-forced', 'build b installed again, then uninstalled while a "modem" in run.json ignores its Ctrl+C: Stop ends it by force (exit 1), the uninstall goes on, and Stop\'s report with the PTT warning is shown (logged as "Stop Ortoo had to end something by force")', async () => {
+    if (!IN.b) throw new Skip('no build b (update did not run)');
+    const log0 = path.join(IN.root, 'setup-reinstall.log');
+    const r0 = await runSetup(IN.b.setup, setupArgs(log0));
+    IN.installed = fs.existsSync(path.join(IN.app, 'unins000.exe'));
+    check(r0.code === 0 && IN.installed, `build b installed again (${r0.code})`);
+    if (!IN.installed) return;
+    const s = launchIgnoringConsole('forced-uninstall');
+    writeRunJsonModem(s.pid, s.exe, s.started);
+    const log = path.join(IN.root, 'uninstall-forced.log');
+    const done = await uninstallTest(IN.app, log);
+    const ulog = readText(log) || '';
+    check(done && Object.keys(regValues(TEST_KEY)).length === 0, 'the uninstall went on: the entry gone');
+    check(/ortoo-stop\.ps1 -Quiet: exit 1/.test(ulog) && Number(readText(s.mark)) > 0 && !alive(s.pid), 'Stop exit 1: the "modem" got the Ctrl+C, ignored it, and was ended by force');
+    check(/^.*Stop Ortoo had to end something by force/m.test(ulog) && /PTT/.test(ulog), 'uninstall log: "Stop Ortoo had to end something by force", with Stop\'s PTT warning (shown in a box when not silent)');
     IN.installed = false;
     check(sameReal(), 'nothing of a real Ortoo touched');
   });
@@ -674,8 +810,8 @@ function buildSetup(label) {
   return { setup: path.join(outDir, exe), version: /^Ortoo-(.*)-Setup\.exe$/.exec(exe)[1], payload: path.join(wd, 'payload', 'files') };
 }
 
-async function runSetup(exe, argv) {
-  const r = await runAsync(exe, argv, process.env, 600000);
+async function runSetup(exe, argv, extraEnv = {}) {
+  const r = await runAsync(exe, argv, { ...process.env, ...extraEnv }, 600000);
   out(`   ${path.basename(exe)} ${argv.filter((a) => /^\/(VERY|DIR|DATA|BUNDLE)/.test(a)).join(' ')}: exit ${r.code}`);
   return { code: r.code };
 }
@@ -731,6 +867,72 @@ function holdOpen(file) {
     p.stdout.on('data', () => resolve({ pid: p.pid, kill: () => { try { p.kill(); } catch { /* gone */ } } }));
     p.on('exit', () => resolve({ pid: p.pid, kill: () => {} }));
   });
+}
+
+// A stand-in "modem" that ignores Ctrl+C (notes when one arrives in mark), in a console of its own as
+// Start opens one (conhost.exe, minimized, PowerShell running the program; as scripts-test's
+// launchConsole), so Stop can send it a Ctrl+C. Returns { conhost, wrapper, pid, exe, started }.
+function launchIgnoringConsole(name) {
+  const mark = path.join(INST_ROOT, `${name}-ctrlc.txt`);
+  const js = path.join(INST_ROOT, `${name}.js`);
+  fs.writeFileSync(js, `process.on('SIGINT', () => require('fs').writeFileSync(${JSON.stringify(mark)}, String(Date.now())));\nsetInterval(() => {}, 1000);\n`);
+  const q = (s) => `'${String(s).replace(/'/g, "''")}'`;
+  const env = { ...process.env, OT_CMD: `powershell.exe -NoProfile -ExecutionPolicy Bypass -Command "& ${q(process.execPath)} ${q(js)}"`, OT_WANT: 'node.exe' };
+  delete env.PSModulePath;
+  const script = `
+$ErrorActionPreference = 'Stop'
+[Console]::OutputEncoding = New-Object Text.UTF8Encoding $false
+Add-Type -Name H -Namespace OrtooInstTest -MemberDefinition '[DllImport("kernel32.dll")] public static extern bool SetConsoleCtrlHandler(System.IntPtr h, bool add);'
+[OrtooInstTest.H]::SetConsoleCtrlHandler([IntPtr]::Zero, $false) | Out-Null
+$c = Start-Process conhost.exe -ArgumentList $env:OT_CMD -WindowStyle Minimized -PassThru
+for ($i = 0; $i -lt 150; $i++) {
+  $all = @(Get-CimInstance Win32_Process -Property ProcessId, ParentProcessId, Name)
+  $wrap = $all | Where-Object { $_.ParentProcessId -eq $c.Id -and $_.Name -eq 'powershell.exe' } | Select-Object -First 1
+  if ($wrap) {
+    $prog = $all | Where-Object { $_.ParentProcessId -eq $wrap.ProcessId -and $_.Name -eq $env:OT_WANT } | Select-Object -First 1
+    if ($prog) {
+      $gp = Get-Process -Id $prog.ProcessId
+      [pscustomobject]@{ conhost = $c.Id; wrapper = $wrap.ProcessId; pid = $prog.ProcessId; exe = $gp.Path; started = $gp.StartTime.ToUniversalTime().ToString('o') } | ConvertTo-Json -Compress
+      exit 0
+    }
+  }
+  Start-Sleep -Milliseconds 100
+}
+Write-Error "no $env:OT_WANT under conhost $($c.Id)"
+`;
+  const r = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', Buffer.from(script, 'utf16le').toString('base64')],
+    { encoding: 'utf8', env, windowsHide: true, timeout: 60000 });
+  let info = null;
+  try { info = JSON.parse(String(r.stdout).trim()); } catch { /* below */ }
+  if (!info) throw new Error(`stand-in console not started: ${String(r.stderr || r.stdout).trim().slice(0, 300)}`);
+  cleanups.push(async () => { for (const p of [info.pid, info.wrapper, info.conhost]) { try { process.kill(p); } catch { /* gone */ } } });
+  return { ...info, mark };
+}
+
+// A stand-in "modem" the Ctrl+C can't reach (no console: node's detached = DETACHED_PROCESS), as
+// scripts-test's stop-noconsole: Stop exits 2. Returns { pid, mark }.
+function launchUnreachable(name) {
+  const mark = path.join(INST_ROOT, `${name}-ctrlc.txt`);
+  const js = path.join(INST_ROOT, `${name}.js`);
+  fs.writeFileSync(js, `process.on('SIGINT', () => require('fs').writeFileSync(${JSON.stringify(mark)}, String(Date.now())));\nsetInterval(() => {}, 1000);\n`);
+  const p = spawn(process.execPath, [js], { detached: true, stdio: 'ignore', windowsHide: true });
+  p.unref();
+  cleanups.push(async () => { try { process.kill(p.pid); } catch { /* gone */ } });
+  return { pid: p.pid, mark };
+}
+function writeRunJsonModem(pid, exe, started) {
+  const st = started || runPs1Text(`(Get-Process -Id ${pid}).StartTime.ToUniversalTime().ToString('o')`).trim();
+  fs.writeFileSync(path.join(INST_ROOT, 'data', 'run.json'), JSON.stringify({ modem: { pid, started: st, exe } }));
+}
+
+// The uninstaller when it is expected to cancel (the entry stays): run it, then wait for its log line.
+async function uninstallExpectCancel(app, log, line) {
+  spawnSync(path.join(app, 'unins000.exe'), ['/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', `/LOG=${log}`], { windowsHide: true, timeout: 120000 });
+  for (let i = 0; i < 120; i++) {
+    if (line.test(readText(log) || '')) { await sleep(2000); return true; }
+    await sleep(500);
+  }
+  return false;
 }
 
 // Fake rigctld: logs each line, answers RPRT 0.
@@ -806,7 +1008,7 @@ async function main() {
   let fatal = null;
   try {
     if (!fs.existsSync(ISCC)) {
-      for (const n of ['build', 'build-refused', 'build-tag', 'install', 'run-installed', 'update', 'update-refused', 'uninstall']) if (!only || only.includes(n)) results.push({ name: n, title: '', skipped: `no ISCC.exe at ${ISCC} (set ORTOO_ISCC)`, ok: false });
+      for (const n of ['build', 'build-refused', 'build-tag', 'install-refused', 'install', 'run-installed', 'update', 'update-refused', 'update-check-refused', 'update-forced', 'uninstall-refused', 'uninstall', 'uninstall-forced']) if (!only || only.includes(n)) results.push({ name: n, title: '', skipped: `no ISCC.exe at ${ISCC} (set ORTOO_ISCC)`, ok: false });
     } else {
       if (!fs.existsSync(FORK_VARDEFM)) throw new Error(`vardefm.exe not found at ${FORK_VARDEFM}`);
       REAL_BEFORE = realState();

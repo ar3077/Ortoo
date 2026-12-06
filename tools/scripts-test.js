@@ -1635,6 +1635,8 @@ $o.q60 = Get-OrtooToneQuestion 'USB Audio' 'rts:COM5' 60
     check(/Get-OrtooToneQuestion \$out \$ptt \$sec\b/.test(setup) && /Start-OrtooTone \$paths\.Vardefm \$out \$ptt \$sec\b/.test(setup) && /--seconds \$sec\b/.test(setup),
       'ortoo-setup.ps1: the chosen length ($sec) in the question, Start-OrtooTone and the log line');
     check(!/for 10 seconds/.test(setup) && !/Start-OrtooTone [^\r\n]* 10\b/.test(setup), 'ortoo-setup.ps1: no fixed 10 s left for the tone');
+    check(/\$sec = @\(Get-OrtooToneLengths\)\[\$toneLen\.SelectedIndex\]/.test(setup), 'ortoo-setup.ps1: the length in seconds is the chosen item of Get-OrtooToneLengths, not its index');
+    check(/\$toneLen\.Enabled = -not \$busy/.test(setup), 'ortoo-setup.ps1: the length is greyed out while a test runs');
   });
 
   await scenario('setup-tone-60', 'a 60 s Test tone on VB-Cable + the fake rigctld: vardefm runs with --seconds 60; Stop ends it early by Ctrl+C (within 5 s, exit 0, T 0 last)', async () => {
