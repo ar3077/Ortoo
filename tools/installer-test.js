@@ -719,7 +719,7 @@ async function run() {
     try { st = await startInstalled(); } catch (err) { if (!(err instanceof Skip)) throw err; out(`   (no station: ${err.message})`); }
     if (st) check(st.started, `the test station runs (${st.why || 'ok'})`);
     // what the running station writes (logs, run.json, port.txt, settings.json's lastModem) is left out
-    const steady = (h) => Object.fromEntries(Object.entries(h).filter(([k]) => !/^(logs\/|ortoo-debug\.log|run\.json$|port\.txt$|settings\.json$)/.test(k)));
+    const steady = (h) => Object.fromEntries(Object.entries(h).filter(([k]) => !/^(logs\/|ortoo-debug\.log|run\.json$|port\.txt$|settings\.json$|stop\.log$)/.test(k))); // stop.log: the uninstaller's Stop appends to it (orange 3)
     const dataBefore = steady(treeHashes(IN.data));
     const bundleBefore = treeHashes(IN.bundle);
     const recBefore = treeHashes(IN.received);
@@ -772,7 +772,7 @@ async function run() {
 // line "Details: <...>\stop.log" after a blank line that follows Stop's summary (not one of RunPs's
 // "  | " output lines).
 function stopBoxLogged(log) {
-  const lines = log.split(/\r?\n/).map((l) => l.replace(/^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d\.\d+\s+/, ''));
+  const lines = log.split(/\r?\n/).map((l) => l.replace(/^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d\.\d+\s+/, '').trim()); // a box's later lines: indented, no time
   return lines.some((l, i) => /^Details: .*\\stop\.log$/.test(l) && i >= 2 && lines[i - 1] === '' &&
     /modem had to be ended by force/.test(lines[i - 2]) && !/^\s*\|/.test(lines[i - 2]));
 }
