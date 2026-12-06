@@ -10,6 +10,10 @@
 // uninstall   the Full Guide's Uninstall section: received files and chat logs are kept either way.
 // test-yes    Station Setup's Test PTT and Test tone ask a Yes/No question: both guides say "then Yes",
 //             never "then OK".
+// power       Windows' power mode "Best performance" (2e: about 6 modem underruns a minute on
+//             Recommended, under 1 on Best performance): the Quick Start's install step, the Full
+//             Guide's install section, and its "buffer underrun or overrun now and then" entry (Power
+//             mode on Windows 11 and 10, the numbers; no longer only the High performance power plan).
 
 'use strict';
 
@@ -75,6 +79,24 @@ scenario('test-yes', 'Test PTT and Test tone: "then Yes" in both guides (the que
   check(/Click Test PTT, then Yes\./.test(g), `Full Guide: "Click Test PTT, then Yes." (${(g.match(/Click Test PTT[^.]*\./) || ['none'])[0]})`);
   check(/Click Test tone, then Yes\./.test(g), `Full Guide, Station Setup: "Click Test tone, then Yes." (${(g.match(/Click Test tone[^.]*\./) || ['none'])[0]})`);
   check(!/then OK\b/.test(g) && !/then OK\b/.test(q), 'no "then OK" left in either guide');
+});
+
+scenario('power', 'Power mode "Best performance": the Quick Start, the Full Guide\'s install section and its underrun entry (with the numbers)', () => {
+  const g = readText(GUIDE);
+  const q = flat(readText(QS));
+  const qInstall = flat((/^1\. INSTALL\n([\s\S]*?)^2\. /m.exec(readText(QS)) || ['', ''])[1]);
+  check(/Best performance/.test(qInstall) && /Settings > System > Power & battery/.test(qInstall) && /charger/.test(qInstall),
+    `Quick Start, 1. INSTALL: charger, Settings > System > Power & battery, Best performance (${(qInstall.match(/[^.]*Best performance[^.]*\./) || ['none'])[0].trim()})`);
+  check(/Best performance/.test(q), 'Quick Start says "Best performance"');
+  const install = flat(section(g, 2));
+  check(/Best performance/.test(install) && /Power mode/.test(install), `Full Guide, 2. Install: Power mode, Best performance (${(install.match(/[^.]*Best performance[^.]*\./) || ['none'])[0].trim()})`);
+  const trouble = section(g, 11);
+  const entry = flat((/^"buffer underrun or overrun" now and then[^\n]*\n([\s\S]*?)(?=\n\S|\n*(?![\s\S]))/m.exec(trouble) || ['', ''])[1]);
+  check(entry.length > 50, `section 11's "buffer underrun or overrun now and then" entry found (${entry.length} chars)`);
+  check(/Settings > System > Power & battery > Power mode/.test(entry) && /Best performance/.test(entry), 'the entry: Windows 11, Settings > System > Power & battery > Power mode, Best performance');
+  check(/Windows 10\b[^.]*battery icon[^.]*Best performance/.test(entry), 'the entry: Windows 10, the battery icon\'s slider to Best performance');
+  check(/about 6 underruns a minute/.test(entry) && /less than 1 a minute/.test(entry), `the entry: the numbers measured (about 6 a minute on Recommended, less than 1 on Best performance)`);
+  check(!/Set the Windows power plan to High performance/.test(flat(g)), 'no longer only "Set the Windows power plan to High performance"');
 });
 
 console.log('');
