@@ -280,10 +280,18 @@ console.log(before - j.forms.length);
     Log "Stripped: $($stripped.Count) LAXNORTHEAST form files, $($r.Text) forms.json entries"
     Copy-Item -LiteralPath (Join-Path $src 'LICENSE') -Destination (Join-Path $files 'LICENSE')
     Copy-Item -LiteralPath (Join-Path $src 'assets\icon.ico') -Destination (Join-Path $files 'ortoo.ico')
-    $doc = Join-Path $src 'docs\HOW-TO-START-UP.md'
-    if (Test-Path -LiteralPath $doc) { Copy-Item -LiteralPath $doc -Destination (Join-Path $files 'README.txt') }
-    elseif ($Tag) { Stop-Build "docs\HOW-TO-START-UP.md is missing at $Tag (it becomes README.txt)." }
-    else { Log 'WARNING: no docs\HOW-TO-START-UP.md at this commit: no README.txt (release step 2c stage 4).' }
+    # The guides: docs\HOW-TO-START-UP.md becomes README.txt (the Full Guide), docs\QUICK-START.md
+    # QUICK-START.txt. A release refuses without either, a test build warns. Each must be ASCII: they are
+    # read in Notepad and served by Ortoo as they are.
+    foreach ($g in @(@('HOW-TO-START-UP.md', 'README.txt'), @('QUICK-START.md', 'QUICK-START.txt'))) {
+        $doc = Join-Path $src "docs\$($g[0])"
+        if (Test-Path -LiteralPath $doc) {
+            if (-not (Test-Ascii $doc)) { Stop-Build "docs\$($g[0]) must be ASCII (it becomes $($g[1]))." }
+            Copy-Item -LiteralPath $doc -Destination (Join-Path $files $g[1])
+        }
+        elseif ($Tag) { Stop-Build "docs\$($g[0]) is missing at $Tag (it becomes $($g[1]))." }
+        else { Log "WARNING: no docs\$($g[0]) at this commit: no $($g[1])." }
+    }
     Remove-Tree $src
     $lax = @(Get-ChildItem -LiteralPath $files -Recurse | Where-Object { $_.Name -match 'LAXNORTHEAST' } | ForEach-Object FullName)
     if ((Get-Content -Raw -LiteralPath (Join-Path $forms 'forms.json')) -match 'LAXNORTHEAST_') { $lax += 'app\forms\forms.json' }

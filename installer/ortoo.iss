@@ -20,6 +20,9 @@
 ;                        keeps it).
 ; Everything run with an environment where ORTOO_SETTINGS names <data>\settings.json, so Stop and the
 ; Setup run at the end act on this data folder.
+; The guides (when the payload has them): "Ortoo Quick Start" (QUICK-START.txt) and "Ortoo Full Guide"
+; (README.txt; "Ortoo README" before, removed by an update); a first install's finish page offers
+; "Read the Quick Start" (ticked). Windows sorts the Start menu folder by name: no order can be set.
 ;
 ; A test build (/DOrtooTest=1): its own AppId, "Ortoo Test" (Apps & Features, Start menu group,
 ; {autopf}\Ortoo Test), the desktop shortcut "Start Ortoo Test"; the data folder from /DATADIR= (else
@@ -98,6 +101,8 @@ Type: filesandordirs; Name: "{app}\app"
 Type: filesandordirs; Name: "{app}\bin"
 Type: filesandordirs; Name: "{app}\modem"
 Type: filesandordirs; Name: "{app}\node"
+; The Full Guide's shortcut had another name before: Inno never removes an icon it no longer lists.
+Type: files; Name: "{group}\Ortoo README.lnk"
 
 [Dirs]
 Name: "{code:GetDataDir}"; Flags: uninsneveruninstall
@@ -116,12 +121,18 @@ Name: "{group}\Start Ortoo"; Filename: "{#PS}"; Parameters: "{code:PsArgs|ortoo-
 Name: "{group}\Stop Ortoo"; Filename: "{#PS}"; Parameters: "{code:PsArgs|ortoo-stop.ps1}"; WorkingDir: "{app}"; IconFilename: "{app}\ortoo.ico"; Flags: runminimized
 Name: "{group}\Ortoo Station Setup"; Filename: "{#PS}"; Parameters: "{code:PsArgs|ortoo-setup.ps1}"; WorkingDir: "{app}"; IconFilename: "{app}\ortoo.ico"; Flags: runminimized
 Name: "{group}\Ortoo data folder"; Filename: "{win}\explorer.exe"; Parameters: """{code:GetDataDir}"""
+#if FileExists(PayloadDir + "\QUICK-START.txt")
+Name: "{group}\Ortoo Quick Start"; Filename: "{app}\QUICK-START.txt"
+#endif
 #if FileExists(PayloadDir + "\README.txt")
-Name: "{group}\Ortoo README"; Filename: "{app}\README.txt"
+Name: "{group}\Ortoo Full Guide"; Filename: "{app}\README.txt"
 #endif
 Name: "{userdesktop}\{#MyDesktopName}"; Filename: "{#PS}"; Parameters: "{code:PsArgs|ortoo-start.ps1}"; WorkingDir: "{app}"; IconFilename: "{app}\ortoo.ico"; Flags: runminimized; Tasks: desktopicon
 
 [Run]
+#if FileExists(PayloadDir + "\QUICK-START.txt")
+Filename: "{app}\QUICK-START.txt"; Description: "Read the Quick Start"; Flags: postinstall shellexec nowait skipifsilent; Check: NoStation
+#endif
 Filename: "{#PS}"; Parameters: "{code:PsArgs|ortoo-setup.ps1}"; WorkingDir: "{app}"; Description: "Open Ortoo Station Setup now"; Flags: postinstall nowait skipifsilent runminimized; Check: NoStation
 Filename: "{#PS}"; Parameters: "{code:PsArgs|ortoo-start.ps1}"; WorkingDir: "{app}"; Description: "Start Ortoo now"; Flags: postinstall nowait skipifsilent runminimized; Check: HasStation and IsUpdate
 Filename: "{#PS}"; Parameters: "{code:PsArgs|ortoo-start.ps1}"; WorkingDir: "{app}"; Description: "Start Ortoo now"; Flags: postinstall nowait skipifsilent runminimized unchecked; Check: HasStation and not IsUpdate

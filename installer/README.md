@@ -62,8 +62,9 @@ an older Setup.exe next to its log.
    `deliveries.js`, `form-loader.js`, `relay-store.js`, `package.json`, `settings.default.json`,
    `LICENSE`, `public\`, `forms\`); the `LAXNORTHEAST_*` forms and their `forms.json` entries
    stripped (the stations keep theirs in `<data>\forms`), and none left anywhere.
-   `docs\HOW-TO-START-UP.md` becomes `README.txt`: a release without it is refused, a test build
-   only warns.
+   `docs\HOW-TO-START-UP.md` becomes `README.txt` (the Full Guide) and `docs\QUICK-START.md`
+   `QUICK-START.txt`: a release without either is refused, a test build only warns; both must be
+   ASCII (refused otherwise).
 6. The fork at the modem's tag: `LICENSE-MIT`, `LICENSE-APACHE`, and cargo-about's
    `THIRD-PARTY-LICENSES.html`; then `THIRD-PARTY-NOTICES.txt` (every placeholder filled, ASCII) and
    `version.txt`: `Ortoo <version> (<commit>), VardeFM <version>, Node <version>, built <UTC>`.
@@ -119,9 +120,11 @@ close programs using `{app}`'s exe files; a modem ended that way can leave the r
 Then `[InstallDelete]` removes `{app}\app`, `bin`, `modem` and `node` (nothing removed upstream lingers),
 and the payload is copied. Shortcuts (Start menu folder "Ortoo"): Start Ortoo, Stop Ortoo, Ortoo Station
 Setup (each `powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File
-"{app}\bin\..."`, minimized), Ortoo data folder, Ortoo README (when the payload has `README.txt`); the
-desktop "Start Ortoo" (a task, ticked). At the end: "Open Ortoo Station Setup now" when the data folder
-has no `station.json`, else "Start Ortoo now" (ticked on an update only). A silent install runs neither.
+"{app}\bin\..."`, minimized), Ortoo data folder, Ortoo Quick Start and Ortoo Full Guide (when the
+payload has `QUICK-START.txt` / `README.txt`; an update removes the old "Ortoo README"); the desktop "Start
+Ortoo" (a task, ticked). Windows sorts the Start menu folder by name, so the Quick Start cannot be put
+first. At the end: "Read the Quick Start" and "Open Ortoo Station Setup now" (both ticked) when the data
+folder has no `station.json`, else "Start Ortoo now" (ticked on an update only). A silent install runs none of them.
 
 The data folder is kept in the uninstall entry (`Inno Setup CodeFile: DataDir`). The uninstaller first
 asks "Uninstall Ortoo? Ortoo and its modem are stopped first ..." (not when silent; Inno's own
