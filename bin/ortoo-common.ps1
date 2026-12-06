@@ -172,34 +172,49 @@ function Send-OrtooCtrlC([int]$Id) {
 }
 
 # Stop's one-line summary (its box, its "SUMMARY: " line, stop.log). Ortoo / Modem: what happened to
-# each: none (not running), ctrlc (exited after its Ctrl+C), killed (ended by force), failed (still
-# running even after the force), unreachable (no Ctrl+C could be sent, left running: the modem).
+# each: none (not running), ctrlc (exited after its Ctrl+C; the modem: with exit code 0), exited (the
+# modem exited after its Ctrl+C with an error code), killed (ended by force), failed (still running
+# even after the force), unreachable (no Ctrl+C could be sent, left running: the modem).
 # Leftover: something of this install still running that Stop did not start. Bundle: the USB-stick
-# bundle's Ortoo or modem is running (reported, not stopped). Failed: Stop itself failed (the reason).
-# "released PTT" only when the modem exited after its Ctrl+C (vardefm releases PTT on Ctrl+C).
+# bundle's Ortoo or modem is running (reported, not stopped). Failed: Stop itself failed (the reason;
+# made one line). "released PTT" only when the modem exited 0 after its Ctrl+C (vardefm releases PTT
+# on Ctrl+C); a modem ended by force, or with an error, always gets the check-the-radio sentence,
+# whatever else went wrong (the installer's boxes show only this line).
 function Get-OrtooStopSummary([string]$Ortoo = 'none', [string]$Modem = 'none', [switch]$Leftover, [switch]$Bundle, [string]$Failed = '') {
     $released = 'The modem stopped and released PTT.'
     $check = 'Check the radio is NOT transmitting. CM108 / AIOC interface: unplug its USB plug to release PTT.'
-    $s = if ($Failed) {
-        "Ortoo could not be stopped: Stop failed ($Failed)."
-    } elseif ($Modem -eq 'unreachable') {
-        'Ortoo could not be stopped: the modem could not be sent its Ctrl+C. Press Ctrl+C in the modem window (ending it by force could leave the radio transmitting).'
-    } elseif ($Modem -eq 'failed') {
-        "Ortoo could not be stopped: the modem did not end, even by force. Press Ctrl+C in its window. $check"
-    } elseif ($Ortoo -eq 'failed') {
-        'Ortoo could not be stopped: it did not end, even by force. Press Ctrl+C in its window.'
-    } elseif ($Leftover) {
-        'Ortoo could not be stopped: an Ortoo or modem of this install that was not started for this data folder is still running. Press Ctrl+C in its window.'
-    } elseif ($Modem -eq 'killed') {
-        $who = switch ($Ortoo) { 'ctrlc' { 'Ortoo stopped, but the modem had' } 'killed' { 'Ortoo and the modem had' } default { 'The modem had' } }
-        "$who to be ended by force. $check"
-    } else {
-        $first = switch ($Ortoo) {
-            'ctrlc' { 'Ortoo stopped.' }
-            'killed' { 'Ortoo had to be ended by force, so it may not have saved its last changes.' }
-            default { 'Ortoo was not running.' }
+    $modemError = "The modem ended with an error after its Ctrl+C. $check"
+    $Failed = ([string]$Failed -replace '\s*[\r\n]+\s*', ' ').Trim()
+    $done = ($Ortoo -in 'ctrlc', 'killed', 'none') -and ($Modem -in 'ctrlc', 'exited', 'killed', 'none') -and -not $Leftover
+    # Stop failed after what it stopped stopped cleanly: say what happened, then that.
+    $after = $Failed -and (($Ortoo -ne 'none') -or ($Modem -ne 'none')) -and ($Ortoo -in 'ctrlc', 'none') -and ($Modem -in 'ctrlc', 'none')
+    if ($done -and (-not $Failed -or $after)) {
+        if ($Modem -eq 'killed') {
+            $who = switch ($Ortoo) { 'ctrlc' { 'Ortoo stopped, but the modem had' } 'killed' { 'Ortoo and the modem had' } default { 'The modem had' } }
+            $s = "$who to be ended by force. $check"
+        } else {
+            $s = switch ($Ortoo) {
+                'ctrlc' { 'Ortoo stopped.' }
+                'killed' { 'Ortoo had to be ended by force, so it may not have saved its last changes.' }
+                default { 'Ortoo was not running.' }
+            }
+            if ($Modem -eq 'ctrlc') { $s += " $released" } elseif ($Modem -eq 'exited') { $s += " $modemError" }
         }
-        if ($Modem -eq 'ctrlc') { "$first $released" } else { $first }
+        if ($after) { $s += " Stop then failed ($Failed)." }
+    } else {
+        $why = if ($Failed) {
+            "Stop failed ($Failed)."
+        } elseif ($Modem -eq 'unreachable') {
+            'the modem could not be sent its Ctrl+C. Press Ctrl+C in the modem window (ending it by force could leave the radio transmitting).'
+        } elseif ($Modem -eq 'failed') {
+            "the modem did not end, even by force. Press Ctrl+C in its window. $check"
+        } elseif ($Ortoo -eq 'failed') {
+            'it did not end, even by force. Press Ctrl+C in its window.'
+        } else {
+            'an Ortoo or modem of this install that was not started for this data folder is still running. Press Ctrl+C in its window.'
+        }
+        $s = "Ortoo could not be stopped: $why"
+        if ($Modem -eq 'killed') { $s += " The modem had to be ended by force. $check" } elseif ($Modem -eq 'exited') { $s += " $modemError" }
     }
     if ($Bundle) { $s += " The USB-stick bundle's Ortoo or modem is running and was not stopped: press Ctrl+C in its own window." }
     $s

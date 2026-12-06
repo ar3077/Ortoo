@@ -7,7 +7,8 @@
 ; The logic is in bin\ortoo-install.ps1 (tested in scripts-test), run from {tmp} before anything is
 ; copied, and in the installed bin\ortoo-stop.ps1:
 ;   PrepareToInstall  an update: the OLD install's Stop (-Quiet): 0 go on; 1 something was ended by
-;                     force: Stop's report and "Continue?" (default Yes); 2 or anything else: refused.
+;                     force: Stop's summary (StopText) and "Continue?" (default Yes); 2 or anything
+;                     else: refused.
 ;                     Then ortoo-install.ps1 -Check (this data folder's Ortoo, any modem, the stick
 ;                     bundle, a program run from {app}): refused while something runs. Then an update
 ;                     makes its backups (-Backup), a first install migrates from the stick bundle
@@ -15,7 +16,7 @@
 ;   The installer never closes or kills a program: CloseApplications=no (Inno's Restart Manager would
 ;   close a modem, and a modem ended that way can leave the radio transmitting).
 ;   InitializeUninstall  the installed Stop (-Quiet) first; exit 2 (or worse) cancels the uninstall; exit 1
-;                        (something ended by force) is shown, with Stop's report, and the uninstall goes on.
+;                        (something ended by force) is shown, with Stop's summary, and the uninstall goes on.
 ;   usPostUninstall      asks whether to delete the data folder too (default No; a silent uninstall
 ;                        keeps it).
 ; Everything run with an environment where ORTOO_SETTINGS names <data>\settings.json, so Stop and the
@@ -250,7 +251,7 @@ begin
   Result := Code;
 end;
 
-// What a box says of Stop: its "SUMMARY: " line and where its report is (<data>\stop.log). From a
+// What a box says of Stop: its "SUMMARY: " line and where its report is (<data>\stop.log, if there). From a
 // Stop without that line (an older install's, updated now): its whole output.
 function StopText(const Text: String): String;
 var
@@ -265,7 +266,10 @@ begin
   I := Pos(#13, T);
   if I = 0 then I := Pos(#10, T);
   if I > 0 then T := Copy(T, 1, I - 1);
-  Result := T + #13#10#13#10 + 'Details: ' + DataDirValue + '\stop.log' + #13#10;
+  Result := T + #13#10;
+  // Stop writes it only once it found the data folder.
+  if FileExists(DataDirValue + '\stop.log') then
+    Result := Result + #13#10 + 'Details: ' + DataDirValue + '\stop.log' + #13#10;
 end;
 
 function Refuse(const Why: String): String;

@@ -152,6 +152,9 @@ Steps:
      vox        the interface keys the radio when it hears audio
                (Test PTT is off then; use Test tone)
    A port marked "not a radio interface" is a Bluetooth link (listed last).
+   No names shown (Windows was slow to answer)? Unplug the interface and
+   click Refresh devices: the COM port that went away is the interface.
+   Plug it in again and click Refresh devices.
 5. TX delay: leave 0.25 seconds, unless your radio is slow to key up.
 6. Click Test PTT, then Yes. The radio transmits for 2 seconds. Check that
    it keyed.

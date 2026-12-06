@@ -98,9 +98,10 @@ Before anything is copied (`PrepareToInstall`; a refusal stops Setup on that pag
 exit code 7 in a silent install, and the Setup log has a `Refused:` line):
 
 1. An update (`{app}\bin\ortoo-stop.ps1` exists): the OLD install's `ortoo-stop.ps1 -Quiet`.
-   0 = go on; 1 = something had to be ended by force: Stop's report (with the PTT warning if it was
-   the modem) and "Continue with the update?" (default Yes); 2 or anything else = refused, with Stop's
-   report: "Stop it with Ctrl+C in its window".
+   0 = go on; 1 = something had to be ended by force: Stop's one-line summary (with the PTT warning
+   if it was the modem) and "Details: <data>\stop.log", then "Continue with the update?" (default Yes);
+   2 or anything else = refused, with Stop's summary: "Stop it with Ctrl+C in its window". (An older
+   Stop, with no summary line: its whole report.) Stop's report is in the Setup log either way.
 2. `ortoo-install.ps1 -Check -Data <data> -Bundle <bundle> [-App {app}]` (`-App` whenever `{app}` exists, a
    broken install too), run from `{tmp}`: refused while this data folder's Ortoo, any modem, the stick
    bundle or a program run from `{app}` runs.
@@ -129,8 +130,8 @@ folder has no `station.json`, else "Start Ortoo now" (ticked: an update, or a fi
 The data folder is kept in the uninstall entry (`Inno Setup CodeFile: DataDir`). The uninstaller first
 asks "Uninstall Ortoo? Ortoo and its modem are stopped first ..." (not when silent; Inno's own
 confirmation follows, so nothing is stopped for an uninstall that is cancelled at the first question),
-then runs the installed `ortoo-stop.ps1 -Quiet` (1 = something was ended by force: shown with Stop's report, PTT warning included, and the uninstall goes on; 2 or worse = the uninstall is cancelled, with the
-report), removes `{app}` and the shortcuts, and asks whether to delete the data folder too (default No; a
+then runs the installed `ortoo-stop.ps1 -Quiet` (1 = something was ended by force: shown with Stop's summary, PTT warning included, and "Details: <data>\stop.log", and the uninstall goes on; 2 or worse = the uninstall is cancelled, with the
+summary), removes `{app}` and the shortcuts, and asks whether to delete the data folder too (default No; a
 silent uninstall keeps it). It is deleted only if it looks like one: `settings.json`, `station.json` or
 `backups\` in it, and not a drive root, the profile, AppData or Documents. Received files and the chat logs (`<downloadDir>\Logs`)
 are not in it (unless settings.json's `downloadDir` was set inside it by hand), and the question says

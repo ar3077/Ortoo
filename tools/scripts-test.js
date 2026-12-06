@@ -260,7 +260,12 @@ async function launchConsole(programArgs, want, env) {
   const r = await ps(LAUNCH, { ...env, OT_CMD: cmd, OT_WANT: want });
   let info = null;
   try { info = JSON.parse(r.out.trim()); } catch { /* below */ }
-  if (info && !info.pid) { for (const p of [info.wrapper, info.conhost]) { try { if (p) process.kill(p); } catch { /* gone */ } } info = null; }
+  // Given up on: the whole console, a program its wrapper started late included (review 4).
+  if (info && !info.pid) {
+    if (info.wrapper) spawnSync('taskkill', ['/PID', String(info.wrapper), '/T', '/F'], { stdio: 'ignore', windowsHide: true });
+    try { if (info.conhost) process.kill(info.conhost); } catch { /* gone */ }
+    info = null;
+  }
   if (!info) throw new Error(`console for ${want} not started: ${(r.err || r.out).trim().slice(0, 300)}`);
   cleanups.push(async () => { for (const p of [info.pid, info.wrapper, info.conhost]) { try { process.kill(p); } catch { /* gone */ } } });
   return info;

@@ -24,7 +24,9 @@ windows). Setup refuses while it runs.
    - Audio input and Audio output: your interface
      (Digirig: "USB Audio Device" or "USB PnP Sound Device").
    - PTT: Digirig: the rts: line of the COM port named "Silicon Labs
-     CP210x USB to UART Bridge".
+     CP210x USB to UART Bridge". No names shown? Unplug the Digirig,
+     click Refresh devices; the COM port that went away is the Digirig.
+     Plug it in again and click Refresh devices.
    - Click Test PTT, then Yes. The radio keys for 2 seconds.
    - Click Save.
    Moving from the USB-stick bundle? The values are already filled in.

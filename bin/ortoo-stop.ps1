@@ -70,7 +70,8 @@ function Stop-OrtooProcess([string]$Role, $Proc, [string]$Found) {
     $watch = [Diagnostics.Stopwatch]::StartNew()
     if ($Proc.WaitForExit(5000)) {
         Say ("{0} pid {1} ({2}): {3}; exited (code {4}) after {5} ms{6}" -f $Role, $id, $Found, $sent, $Proc.ExitCode, [long]$watch.ElapsedMilliseconds, $at)
-        $outcome[$Role] = 'ctrlc'
+        # "released PTT" only for a modem that exited 0 (vardefm's own Ctrl+C exit); the exit code stays 0.
+        $outcome[$Role] = if ($Role -eq 'modem' -and $Proc.ExitCode -ne 0) { 'exited' } else { 'ctrlc' }
         return 0
     }
     try { Stop-Process -Id $id -Force } catch { }

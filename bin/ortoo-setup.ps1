@@ -58,7 +58,7 @@ try {
             if ((Show-Box "$why`r`n`r`nStop Ortoo now?" 'YesNo' 'Question') -ne 'Yes') { exit 2 }
             # Its own streams read here: with ErrorActionPreference Stop, a line on stderr through 2>&1
             # would end this script instead of being shown.
-            $si = New-Object Diagnostics.ProcessStartInfo (Get-OrtooPowerShell), ('-NoProfile -NonInteractive -ExecutionPolicy Bypass -File ' + (ConvertTo-OrtooArgument (Join-Path $OrtooBin 'ortoo-stop.ps1')) + ' -Quiet')
+            $si = New-Object Diagnostics.ProcessStartInfo (Get-OrtooPowerShell), ('-NoProfile -NonInteractive -ExecutionPolicy Bypass -File ' + (ConvertTo-OrtooArgument (Join-Path $OrtooBin 'ortoo-stop.ps1')) + ' -Quiet -ShowText')
             $si.UseShellExecute = $false
             $si.CreateNoWindow = $true
             $si.RedirectStandardOutput = $true
@@ -68,7 +68,9 @@ try {
             $se = $sp.StandardError.ReadToEndAsync()
             $sp.WaitForExit()
             $stopCode = $sp.ExitCode
-            $report = (($so.Result.Trim(), $se.Result.Trim()) | Where-Object { $_ }) -join "`r`n"
+            # What Stop's own box would show (-ShowText: "BOX: " lines); its raw output if it printed none.
+            $report = (@($so.Result -split "`r?`n" | Where-Object { $_ -like 'BOX:*' } | ForEach-Object { $_ -replace '^BOX: ?', '' }) -join "`r`n").Trim()
+            if (-not $report) { $report = (($so.Result.Trim(), $se.Result.Trim()) | Where-Object { $_ }) -join "`r`n" }
             if ($stopCode -eq 2) { $null = Show-Box "Stop Ortoo could not stop everything:`r`n$report`r`n`r`nStation Setup stays closed."; exit 2 }
             $running = @(Get-OrtooRunning $paths)
             if ($running.Count) {
