@@ -211,9 +211,9 @@ let edge;
         const el = bar.querySelector('#mycall');
         const barRight = Math.round(bar.getBoundingClientRect().right);
         const withCall = { buttons: buttons(), help: helpRect(), barH: bar.offsetHeight, rows: kids.map((k) => { const r = k.getBoundingClientRect(); return [r.top, r.bottom]; }), call: el ? el.getBoundingClientRect().right : null, helpLeft: help ? help.getBoundingClientRect().left : null, helpRight: help ? help.getBoundingClientRect().right : null, scrollW: document.documentElement.scrollWidth };
-        if (el) el.style.display = 'none';
+        if (el) el.hidden = true; // as renderState hides it (app.js: $('mycall').hidden = !me)
         const without = { buttons: buttons(), help: helpRect(), barH: bar.offsetHeight };
-        if (el) el.style.display = '';
+        if (el) el.hidden = false;
         return { withCall, without, barRight, shown: !!el && el.offsetParent !== null, width: innerWidth };
       })()`);
       check(lay.width === 900, `window ${lay.width} px`);
