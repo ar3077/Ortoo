@@ -907,8 +907,8 @@ function onCmdData(chunk) {
   }
 }
 
-// Tests only (tools/logio-test.js, ORTOO_TEST_HOOKS=1): modem lines that crash,
-// leave a rejected promise, hold the main thread or emit a signal.
+// Tests only (tools/logio-test.js, tools/snr-test.js, ORTOO_TEST_HOOKS=1): modem lines that crash,
+// leave a rejected promise, hold the main thread, emit a signal or run the S/N tick now.
 const TEST_HOOKS = process.env.ORTOO_TEST_HOOKS === '1';
 function testHook(line) {
   const [w, arg] = line.split(/\s+/);
@@ -921,6 +921,7 @@ function testHook(line) {
     return true;
   }
   if (w === 'ORTOO-TEST-SIGNAL') { process.emit(arg, arg); return true; }
+  if (w === 'ORTOO-TEST-SNR-TICK') { snrTick(); return true; } // the 1 s S/N tick, at a set moment
   return false;
 }
 

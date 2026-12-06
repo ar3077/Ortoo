@@ -132,7 +132,7 @@ function spawnOrtoo(st, serverJs) {
   st.gen = (st.gen || 0) + 1;
   const outFile = fs.openSync(path.join(st.dir, 'server.out'), 'a');
   st.proc = spawn(process.execPath, [serverJs], {
-    env: { ...process.env, ORTOO_SETTINGS: st.settingsPath, PORT: String(st.http), ORTOO_AFTER_FILE_QUIET_MS: String(AFTER_FILE_QUIET_MS) },
+    env: { ...process.env, ORTOO_SETTINGS: st.settingsPath, PORT: String(st.http), ORTOO_AFTER_FILE_QUIET_MS: String(AFTER_FILE_QUIET_MS), ORTOO_TEST_HOOKS: '1' }, // ORTOO-TEST-SNR-TICK (reply-slot)
     stdio: ['ignore', outFile, outFile],
     windowsHide: true,
   });
@@ -790,6 +790,32 @@ scenario('reply-slot', 'a remembered Ortoo calls us (fake VardeFM): our hello + 
     await sleep(1000);
     w = ours(t);
     check(w.length === 1 && tagsOf(w[0].text).join(' ') === 'ACK SNR', `ACK and the held reply in one write (${JSON.stringify(w.map((x) => x.text))})`);
+
+    // 10) As 9, but the 1 s S/N tick lands inside the BUFFER_DATA_WAIT_MS wait after
+    // BUFFER 0 (ORTOO-TEST-SNR-TICK, a test hook, in the same command chunk: no race).
+    // The tick must not send the reply ahead of the file's start: it rides in the ACK.
+    await sleep(3200);
+    fake.line('BUFFER 120');
+    await sleep(100);
+    t = Date.now();
+    fake.dataSock.write('9 \x01SNR 10.5');
+    await sleep(500);
+    check(!ours(t).length, `BUFFER 120: no reply yet (${ours(t).length})`);
+    const dl10 = debugLog(FAKE).length;
+    fake.line('BUFFER 0\rORTOO-TEST-SNR-TICK'); // one write: the tick right after BUFFER 0
+    await new Promise((res) => setImmediate(res)); // the data right behind it, on the other port
+    fake.dataSock.write(file2.subarray(0, 6));
+    await sleep(600);
+    const log10 = debugLog(FAKE).slice(dl10);
+    check(/CMD < ORTOO-TEST-SNR-TICK/.test(log10), 'the test tick ran (hook line in the debug log)');
+    check(!ours(t).length, `tick inside the wait after BUFFER 0, then a file's start: nothing until the ACK (${JSON.stringify(ours(t).map((x) => x.text))})`);
+    fake.dataSock.write(file2.subarray(6));
+    await sleep(1000);
+    w = ours(t);
+    check(w.length === 1 && tagsOf(w[0].text).join(' ') === 'ACK SNR', `tick in the wait: ACK and the held reply in one write (${JSON.stringify(w.map((x) => x.text))})`);
+    const log10b = debugLog(FAKE).slice(dl10);
+    check(!/held write \(reply\) released by tick/.test(log10b) && /held write \(reply\) released by our ACK/.test(log10b),
+      `tick in the wait: debug log says released by our ACK, not by tick (${(log10b.match(/held write \(reply\) released by [^\n]*/g) || ['none']).join('; ')})`);
     await hangUp();
 
     // 8) A caller not remembered yet: its hello and the start of a file in one
