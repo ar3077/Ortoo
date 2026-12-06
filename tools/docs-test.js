@@ -14,6 +14,10 @@
 //             Recommended, under 1 on Best performance): the Quick Start's install step, the Full
 //             Guide's install section, and its "buffer underrun or overrun now and then" entry (Power
 //             mode on Windows 11 and 10, the numbers; no longer only the High performance power plan).
+// download    Edge's warning on the unsigned Setup.exe, as seen in 2e: "<file> isn't commonly downloaded.
+//             Make sure you trust <file> before you open it." and the way past it ("..." > Keep >
+//             Show more > Keep anyway), one sentence for other browsers; Windows SmartScreen "may"
+//             appear (it did not in 2e). The Full Guide's sections 1 and 2, the Quick Start's install.
 
 'use strict';
 
@@ -97,6 +101,22 @@ scenario('power', 'Power mode "Best performance": the Quick Start, the Full Guid
   check(/Windows 10\b[^.]*battery icon[^.]*Best performance/.test(entry), 'the entry: Windows 10, the battery icon\'s slider to Best performance');
   check(/about 6 underruns a minute/.test(entry) && /less than 1 a minute/.test(entry), `the entry: the numbers measured (about 6 a minute on Recommended, less than 1 on Best performance)`);
   check(!/Set the Windows power plan to High performance/.test(flat(g)), 'no longer only "Set the Windows power plan to High performance"');
+});
+
+scenario('download', 'Edge\'s "isn\'t commonly downloaded" warning and Keep > Show more > Keep anyway; other browsers; SmartScreen "may" appear', () => {
+  const g = readText(GUIDE);
+  const s1 = flat(section(g, 1));
+  check(/isn't commonly downloaded\. Make sure you trust [^ ]+ before you open it\./.test(s1),
+    `Full Guide, 1: Edge's words "... isn't commonly downloaded. Make sure you trust ... before you open it." (${(s1.match(/[^.]*isn't commonly downloaded[^"]*/) || ['none'])[0].trim()})`);
+  const order = ['"..."', 'Keep', 'Show more', 'Keep anyway'].map((w) => s1.indexOf(w));
+  check(order.every((i) => i >= 0) && order.every((i, k) => k === 0 || i > order[k - 1]), `Full Guide, 1: "..." > Keep > Show more > Keep anyway, in that order (${JSON.stringify(order)})`);
+  check(/Other browsers [^.]*keep the file/.test(s1), `Full Guide, 1: one sentence for other browsers (${(s1.match(/Other browsers[^.]*\./) || ['none'])[0]})`);
+  const s2 = flat(section(g, 2));
+  check(/may show "Windows protected your PC"/.test(s2) && /may not (appear|show)/.test(s2),
+    `Full Guide, 2: SmartScreen "may show", and it may not appear at all (${(s2.match(/[^.]*Windows protected your PC[^.]*\./) || ['none'])[0].trim()})`);
+  const qInstall = flat((/^1\. INSTALL\n([\s\S]*?)^2\. /m.exec(readText(QS)) || ['', ''])[1]);
+  check(/isn't commonly downloaded/.test(qInstall) && /Keep anyway/.test(qInstall), `Quick Start, 1. INSTALL: Edge's warning, Keep anyway (${(qInstall.match(/[^-]*Keep anyway[^-]*/) || ['none'])[0].trim()})`);
+  check(/"Windows protected your PC"[^-]*\bmay\b|\bmay\b[^-]*"Windows protected your PC"/.test(qInstall), `Quick Start, 1. INSTALL: "Windows protected your PC" with "may" (${(qInstall.match(/[^-]*Windows protected your PC[^-]*/) || ['none'])[0].trim()})`);
 });
 
 console.log('');
