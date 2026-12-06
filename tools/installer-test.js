@@ -17,7 +17,8 @@
 //                SHA256 is pinned) + LICENSE; modem\ = the fork's dist vardefm.exe (0.3.2-ortoo.6),
 //                LICENSE-MIT / -APACHE and cargo-about's THIRD-PARTY-LICENSES.html; app\ = the
 //                allowlist from HEAD, no LAXNORTHEAST form (files, or entries in forms.json);
-//                bin\ = HEAD's bin\, ASCII; version.txt; THIRD-PARTY-NOTICES.txt filled in;
+//                bin\ = HEAD's bin\, ASCII; README.txt and QUICK-START.txt when HEAD has the docs (a
+//                WARNING in build.log when it has no docs\QUICK-START.md); version.txt; THIRD-PARTY-NOTICES.txt filled in;
 //                build.log lists every input and payload file with its SHA256; the repo's git
 //                status unchanged; installer\payload and installer\output git-ignored.
 //                build.log says whether the fork's worktree is at its tag and clean (else a warning).
@@ -28,7 +29,8 @@
 //                that is not the pinned one, a commit without installer\THIRD-PARTY-NOTICES.txt (the
 //                template comes from the commit).
 // build-tag      a release build: a scratch clone of HEAD gets the tag v<version> and builds itself:
-//                refused without docs\HOW-TO-START-UP.md; with it Ortoo-<version>-Setup.exe, README.txt,
+//                refused without docs\HOW-TO-START-UP.md, without docs\QUICK-START.md, and with either
+//                not ASCII; with both Ortoo-<version>-Setup.exe, README.txt, QUICK-START.txt,
 //                no /DOrtooTest (the release .iss errors on it). SKIPPED unless the fork's worktree is
 //                at its tag and clean (a release build refuses otherwise).
 //
@@ -44,14 +46,16 @@
 //                could not be copied ...", nothing installed or migrated, the bundle unchanged.
 // install        test build a (-TestLabel a): the files = the payload; the shortcuts (powershell.exe
 //                -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden, minimized, setting ORTOO_SETTINGS to the test's data folder,
-//                ortoo.ico; the data folder through explorer.exe); the HKCU uninstall entry, with the data
+//                ortoo.ico; the data folder through explorer.exe; "Ortoo Full Guide" -> README.txt and
+//                "Ortoo Quick Start" -> QUICK-START.txt, no "Ortoo README"; the .iss's finish-page
+//                "Read the Quick Start", ticked, first install only); the HKCU uninstall entry, with the data
 //                folder for the uninstaller; the migration from a fake bundle (MIGRATED.txt); -Check and
 //                -Migrate in the Setup log, no path with a trailing backslash.
 // run-installed  the installed Start (its own node.exe and vardefm.exe) answers /api/state; the installed
 //                Stop: exit 0, both by Ctrl+C, T 0 last. SKIPPED without VB-Cable.
 // update         test build b while the station runs: the OLD Stop stops it (Ctrl+C, T 0, nothing
 //                killed); backups\app-<a> and data-<time>-before-<b>; settings kept; a file not in b gone
-//                ([InstallDelete]); a program that only has a file of {app} open is not closed and the
+//                ([InstallDelete]); the old "Ortoo README" shortcut gone ([InstallDelete]); a program that only has a file of {app} open is not closed and the
 //                file is replaced (CloseApplications=no: the installer never closes a program).
 // update-refused a "modem" in run.json the Ctrl+C can't reach (no console): the installed Stop exits 2,
 //                Setup exits 7 with "Refused: Ortoo could not be stopped" and Stop's report; {app}
@@ -80,6 +84,7 @@ const http = require('http');
 const { spawn, spawnSync } = require('child_process');
 
 const REPO = path.join(__dirname, '..');
+const ISS = path.join(REPO, 'installer', 'ortoo.iss'); // the build compiles the worktree's .iss
 const BUILD_PS1 = path.join(REPO, 'installer', 'build-installer.ps1');
 const ISCC = process.env.ORTOO_ISCC || path.join(process.env.LOCALAPPDATA || '', 'Programs', 'Inno Setup 6', 'ISCC.exe');
 const FORK = path.join(REPO, '..', 'vardeFM');
@@ -229,8 +234,15 @@ async function run() {
     const files = listFiles(pay);
     const top = fs.existsSync(pay) ? fs.readdirSync(pay).sort() : [];
     const docAtHead = git('cat-file', '-e', 'HEAD:docs/HOW-TO-START-UP.md').status === 0;
-    const wantTop = ['LICENSE', 'THIRD-PARTY-NOTICES.txt', 'app', 'bin', 'modem', 'node', 'ortoo.ico', 'version.txt'].concat(docAtHead ? ['README.txt'] : []).sort();
+    const qsAtHead = git('cat-file', '-e', 'HEAD:docs/QUICK-START.md').status === 0;
+    const wantTop = ['LICENSE', 'THIRD-PARTY-NOTICES.txt', 'app', 'bin', 'modem', 'node', 'ortoo.ico', 'version.txt'].concat(docAtHead ? ['README.txt'] : [], qsAtHead ? ['QUICK-START.txt'] : []).sort();
     check(JSON.stringify(top) === JSON.stringify(wantTop), `payload top level (${JSON.stringify(top)})`);
+    const bLog = noCr(readText(path.join(outDir, 'build.log')) || '');
+    if (qsAtHead) {
+      check(noCr(readText(path.join(pay, 'QUICK-START.txt')) || '') === noCr(git('show', 'HEAD:docs/QUICK-START.md').stdout), 'QUICK-START.txt = HEAD\'s docs\\QUICK-START.md');
+    } else {
+      check(/WARNING: no docs\\QUICK-START\.md at this commit/.test(bLog), 'build.log: WARNING, no docs\\QUICK-START.md at this commit (a test build goes on)');
+    }
     const leftOver = fs.existsSync(path.join(wd, 'payload')) ? fs.readdirSync(path.join(wd, 'payload')) : [];
     check(JSON.stringify(leftOver) === '["files"]', `nothing else left in the payload folder: no sources, no fork export (${JSON.stringify(leftOver)})`);
 
@@ -355,7 +367,7 @@ async function run() {
 
   // A release build needs a tag v<package.json version>: made in a scratch clone of HEAD (never in this repo),
   // whose own installer\build-installer.ps1 builds it (the script finds its repo as its parent folder).
-  await scenario('build-tag', 'a release build (-Tag) in a scratch clone of HEAD: refused without docs\\HOW-TO-START-UP.md; with it Ortoo-<ver>-Setup.exe, README.txt, no OrtooTest, the fork checked at its tag', async () => {
+  await scenario('build-tag', 'a release build (-Tag) in a scratch clone of HEAD: refused without either doc or with one not ASCII; with both Ortoo-<ver>-Setup.exe, README.txt, QUICK-START.txt, no OrtooTest, the fork checked at its tag', async () => {
     if (!forkAtTag()) throw new Skip(`the fork's worktree is not at v${VARDEFM_VERSION} or not clean (a release build refuses that)`);
     const wd = path.join(workdir, 'tag');
     const clone = path.join(wd, 'clone');
@@ -367,27 +379,38 @@ async function run() {
     const tag = `v${ver}`;
     const script = path.join(clone, 'installer', 'build-installer.ps1');
     const doc = path.join(clone, 'docs', 'HOW-TO-START-UP.md');
-    if (fs.existsSync(doc)) { g('rm', '-q', 'docs/HOW-TO-START-UP.md'); g('commit', '-q', '-m', 'installer-test: no HOW-TO-START-UP'); }
-    g('tag', '-f', tag);
-    const w1 = path.join(wd, 'w1');
-    let r = runBuild(['-Tag', tag, '-WorkDir', w1, '-VardeFMRepo', FORK], 900000, script);
-    say(r.text);
+    const qs = path.join(clone, 'docs', 'QUICK-START.md');
+    const DOC_TEXT = '# How to start up\n\ninstaller-test text\n';
+    const QS_TEXT = 'ORTOO QUICK START\n\ninstaller-test quick start\n';
     const outOf = (w) => { try { return fs.readdirSync(path.join(w, 'output')).sort(); } catch { return []; } };
-    check(r.code !== 0 && /HOW-TO-START-UP\.md is missing/.test(r.text) && JSON.stringify(outOf(w1)) === '["build.log"]', `without docs\\HOW-TO-START-UP.md: refused, only build.log (${r.code}, ${JSON.stringify(outOf(w1))})`);
+    // Commit the docs as given (null: no such file), tag, build; returns the build's result.
+    let n = 0;
+    const buildWith = (docText, qsText, what) => {
+      for (const [file, text, rel] of [[doc, docText, 'docs/HOW-TO-START-UP.md'], [qs, qsText, 'docs/QUICK-START.md']]) {
+        if (text === null) { if (fs.existsSync(file)) g('rm', '-q', rel); } else { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, text); g('add', rel); }
+      }
+      g('commit', '-q', '--allow-empty', '-m', `installer-test: ${what}`);
+      g('tag', '-f', tag);
+      const w = path.join(wd, `w${++n}`);
+      const r = runBuild(['-Tag', tag, '-WorkDir', w, '-VardeFMRepo', FORK], 900000, script);
+      say(r.text);
+      return { ...r, w };
+    };
+    const refused = (r, re, what) => check(r.code !== 0 && re.test(r.text) && JSON.stringify(outOf(r.w)) === '["build.log"]', `${what}: refused (${re}), only build.log (${r.code}, ${JSON.stringify(outOf(r.w))})`);
 
-    fs.mkdirSync(path.dirname(doc), { recursive: true });
-    fs.writeFileSync(doc, '# How to start up\n\ninstaller-test text\n');
-    g('add', 'docs/HOW-TO-START-UP.md');
-    g('commit', '-q', '-m', 'installer-test: HOW-TO-START-UP');
-    g('tag', '-f', tag);
+    refused(buildWith(null, QS_TEXT, 'no HOW-TO-START-UP'), /HOW-TO-START-UP\.md is missing/, 'without docs\\HOW-TO-START-UP.md');
+    refused(buildWith(DOC_TEXT, null, 'no QUICK-START'), /QUICK-START\.md is missing/, 'without docs\\QUICK-START.md');
+    refused(buildWith(DOC_TEXT, 'ORTOO QUICK START — not ASCII\n', 'QUICK-START not ASCII'), /docs\\QUICK-START\.md must be ASCII/, 'a non-ASCII docs\\QUICK-START.md');
+    refused(buildWith('# How to start up é\n', QS_TEXT, 'HOW-TO-START-UP not ASCII'), /docs\\HOW-TO-START-UP\.md must be ASCII/, 'a non-ASCII docs\\HOW-TO-START-UP.md');
+
+    const r = buildWith(DOC_TEXT, QS_TEXT, 'both docs');
     const commit = g('rev-parse', 'HEAD').stdout.trim();
-    const w2 = path.join(wd, 'w2');
-    r = runBuild(['-Tag', tag, '-WorkDir', w2, '-VardeFMRepo', FORK], 900000, script);
-    say(r.text);
-    check(r.code === 0, `with it: exit 0 (${r.code})`);
+    const w2 = r.w;
+    check(r.code === 0, `with both: exit 0 (${r.code})`);
     check(JSON.stringify(outOf(w2)) === JSON.stringify([`Ortoo-${ver}-Setup.exe`, `Ortoo-${ver}-Setup.exe.sha256`, 'build.log'].sort()), `output: Ortoo-${ver}-Setup.exe (${JSON.stringify(outOf(w2))})`);
     const pay = path.join(w2, 'payload', 'files');
-    check(noCr(readText(path.join(pay, 'README.txt'))) === '# How to start up\n\ninstaller-test text\n', 'README.txt = docs\\HOW-TO-START-UP.md');
+    check(noCr(readText(path.join(pay, 'README.txt'))) === DOC_TEXT, 'README.txt = docs\\HOW-TO-START-UP.md');
+    check(noCr(readText(path.join(pay, 'QUICK-START.txt'))) === QS_TEXT, 'QUICK-START.txt = docs\\QUICK-START.md');
     check(noCr(readText(path.join(pay, 'version.txt')) || '').startsWith(`Ortoo ${ver} (${commit}), `), `version.txt: Ortoo ${ver} (the tag's commit)`);
     const log = noCr(readText(path.join(w2, 'output', 'build.log')) || '');
     check(log.includes(`(tag ${tag})`) && !/OrtooTest/.test(log) && new RegExp(`^VardeFM fork worktree: at v${VARDEFM_VERSION.replace(/\./g, '\\.')}, clean$`, 'm').test(log), 'build.log: the tag, no /DOrtooTest, the fork at its tag and clean');
@@ -484,8 +507,25 @@ async function run() {
       s.Args.includes(`-Command "$env:ORTOO_SETTINGS=${psq(path.join(IN.data, 'settings.json'))}; & ${psq(path.join(IN.app, 'bin', script))}"`) &&
       /-ExecutionPolicy Bypass/.test(s.Args) && /-WindowStyle Hidden/.test(s.Args) && /-NoProfile/.test(s.Args) && s.Style === 7 &&
       s.Icon.toLowerCase().startsWith(path.join(IN.app, 'ortoo.ico').toLowerCase());
-    const wantNames = ['Ortoo Station Setup.lnk', 'Ortoo data folder.lnk', 'Start Ortoo.lnk', 'Stop Ortoo.lnk'].concat(fs.existsSync(path.join(IN.a.payload, 'README.txt')) ? ['Ortoo README.lnk'] : []).sort();
-    check(JSON.stringify(Object.keys(sc).sort()) === JSON.stringify(wantNames), `Start menu "${TEST_GROUP}": ${JSON.stringify(Object.keys(sc).sort())}`);
+    // The guides: "Ortoo Full Guide" (README.txt, once "Ortoo README") and "Ortoo Quick Start" (QUICK-START.txt).
+    const hasGuide = fs.existsSync(path.join(IN.a.payload, 'README.txt'));
+    const hasQs = fs.existsSync(path.join(IN.a.payload, 'QUICK-START.txt'));
+    const wantNames = ['Ortoo Station Setup.lnk', 'Ortoo data folder.lnk', 'Start Ortoo.lnk', 'Stop Ortoo.lnk']
+      .concat(hasGuide ? ['Ortoo Full Guide.lnk'] : [], hasQs ? ['Ortoo Quick Start.lnk'] : []).sort();
+    check(JSON.stringify(Object.keys(sc).sort()) === JSON.stringify(wantNames), `Start menu "${TEST_GROUP}": ${JSON.stringify(Object.keys(sc).sort())} (no "Ortoo README")`);
+    check(hasQs, 'the payload has QUICK-START.txt (docs\\QUICK-START.md at HEAD)');
+    const docLink = (s, file) => !!s && path.resolve(s.Target).toLowerCase() === path.join(IN.app, file).toLowerCase() && !s.Args;
+    if (hasGuide) check(docLink(sc['Ortoo Full Guide.lnk'], 'README.txt'), `"Ortoo Full Guide" -> {app}\\README.txt (${sc['Ortoo Full Guide.lnk'] ? sc['Ortoo Full Guide.lnk'].Target : 'none'})`);
+    if (hasQs) check(docLink(sc['Ortoo Quick Start.lnk'], 'QUICK-START.txt'), `"Ortoo Quick Start" -> {app}\\QUICK-START.txt (${sc['Ortoo Quick Start.lnk'] ? sc['Ortoo Quick Start.lnk'].Target : 'none'})`);
+    // The finish page's "Read the Quick Start" (a silent Setup skips postinstall entries, so it is read
+    // from the .iss: ticked, first install only (NoStation), opened with the shell, before Station Setup).
+    const runSection = ((readText(ISS) || '').split(/^\[Run\]\s*$/m)[1] || '').split(/^\[/m)[0];
+    const runLines = runSection.split(/\r?\n/).filter((l) => /^Filename:/.test(l));
+    const qsRun = runLines.findIndex((l) => /Description: "Read the Quick Start"/.test(l));
+    const setupRun = runLines.findIndex((l) => /Description: "Open Ortoo Station Setup now"/.test(l));
+    const q = runLines[qsRun] || '';
+    check(qsRun >= 0 && qsRun < setupRun && /Filename: "\{app\}\\QUICK-START\.txt"/.test(q) && /\bshellexec\b/.test(q) && /\bpostinstall\b/.test(q) &&
+      /\bskipifsilent\b/.test(q) && !/\bunchecked\b/.test(q) && /Check: NoStation\b/.test(q), `ortoo.iss [Run]: "Read the Quick Start" (${q.trim() || 'none'})`);
     check(psLink(sc['Start Ortoo.lnk'], 'ortoo-start.ps1') && psLink(sc['Stop Ortoo.lnk'], 'ortoo-stop.ps1') && psLink(sc['Ortoo Station Setup.lnk'], 'ortoo-setup.ps1'),
       'Start / Stop / Station Setup: powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -Command "$env:ORTOO_SETTINGS=<test data>; & {app}\\bin\\..." (a test build), minimized, ortoo.ico');
     const df = sc['Ortoo data folder.lnk'];
@@ -540,6 +580,10 @@ async function run() {
     const noStation = !st;
     const settingsBefore = readText(path.join(IN.data, 'settings.json'));
     fs.writeFileSync(path.join(IN.app, 'app', 'removed-upstream.js'), '// not in build b');
+    // The shortcut of the old name, as an install before the rename left it ("Ortoo README" -> "Ortoo Full Guide").
+    const oldLnk = path.join(START_MENU, TEST_GROUP, 'Ortoo README.lnk');
+    runPs1Text(`$l = (New-Object -ComObject WScript.Shell).CreateShortcut('${oldLnk.replace(/'/g, "''")}'); $l.TargetPath = '${path.join(IN.app, 'README.txt').replace(/'/g, "''")}'; $l.Save()`);
+    check(fs.existsSync(oldLnk), 'the old "Ortoo README" shortcut placed in the test group');
     // an .exe: Inno's Restart Manager only looks at CloseApplicationsFilter's files (*.exe, *.dll, *.chm)
     const holder = await holdOpen(path.join(IN.app, 'modem', 'vardefm.exe'));
     const t = Date.now();
@@ -564,6 +608,8 @@ async function run() {
     check(bks.some((n) => n.startsWith('data-') && n.endsWith(`-before-${IN.b.version}`) && fs.existsSync(path.join(bk, n, 'settings.json'))), 'backups\\data-<time>-before-<new version> with settings.json');
     check(readText(path.join(IN.data, 'settings.json')) === settingsBefore, 'settings.json kept');
     check(!fs.existsSync(path.join(IN.app, 'app', 'removed-upstream.js')), 'a file not in build b is gone ([InstallDelete])');
+    const scAfter = Object.keys(shortcutsOf(path.join(START_MENU, TEST_GROUP))).sort();
+    check(!fs.existsSync(oldLnk) && scAfter.includes('Ortoo Full Guide.lnk') && scAfter.includes('Ortoo Quick Start.lnk'), `the old "Ortoo README" shortcut gone, Full Guide and Quick Start there (${JSON.stringify(scAfter)})`);
     check((readText(path.join(IN.app, 'version.txt')) || '').startsWith(`Ortoo ${IN.b.version} `), 'version.txt: build b');
     check(sha256(path.join(IN.app, 'modem', 'vardefm.exe')) === sha256(path.join(IN.b.payload, 'modem', 'vardefm.exe')) &&
       readText(path.join(IN.app, 'THIRD-PARTY-NOTICES.txt')) === readText(path.join(IN.b.payload, 'THIRD-PARTY-NOTICES.txt')), 'the files of build b in place, the one that was held open too');
