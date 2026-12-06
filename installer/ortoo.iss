@@ -134,8 +134,8 @@ Name: "{userdesktop}\{#MyDesktopName}"; Filename: "{#PS}"; Parameters: "{code:Ps
 Filename: "{app}\QUICK-START.txt"; Description: "Read the Quick Start"; Flags: postinstall shellexec nowait skipifsilent; Check: NoStation
 #endif
 Filename: "{#PS}"; Parameters: "{code:PsArgs|ortoo-setup.ps1}"; WorkingDir: "{app}"; Description: "Open Ortoo Station Setup now"; Flags: postinstall nowait skipifsilent runminimized; Check: NoStation
-Filename: "{#PS}"; Parameters: "{code:PsArgs|ortoo-start.ps1}"; WorkingDir: "{app}"; Description: "Start Ortoo now"; Flags: postinstall nowait skipifsilent runminimized; Check: HasStation and IsUpdate
-Filename: "{#PS}"; Parameters: "{code:PsArgs|ortoo-start.ps1}"; WorkingDir: "{app}"; Description: "Start Ortoo now"; Flags: postinstall nowait skipifsilent runminimized unchecked; Check: HasStation and not IsUpdate
+; With a station.json (an update, or a first install that found one: a migration, data kept by an uninstall): ticked.
+Filename: "{#PS}"; Parameters: "{code:PsArgs|ortoo-start.ps1}"; WorkingDir: "{app}"; Description: "Start Ortoo now"; Flags: postinstall nowait skipifsilent runminimized; Check: HasStation
 
 [Code]
 const
@@ -217,11 +217,6 @@ begin
 #else
   Result := '-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "' + ExpandConstant('{app}\bin\') + Script + '"';
 #endif
-end;
-
-function IsUpdate: Boolean;
-begin
-  Result := IsUpdateInstall;
 end;
 
 // A PowerShell script, hidden, its output captured (and logged line by line); the exit code, or -1.

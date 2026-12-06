@@ -19,7 +19,7 @@ windows). Setup refuses while it runs.
    - Audio input and Audio output: your interface
      (Digirig: "USB Audio Device" or "USB PnP Sound Device").
    - PTT: rts:COMn (Digirig).
-   - Click Test PTT, then OK. The radio keys for 2 seconds.
+   - Click Test PTT, then Yes. The radio keys for 2 seconds.
    - Click Save.
    Moving from the USB-stick bundle? The values are already filled in.
    Check them and click Save.

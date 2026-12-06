@@ -243,7 +243,7 @@ try {
         $ptt = ConvertFrom-OrtooPttText $pttBox.Text
         $bad = Test-OrtooPtt $ptt $script:dev
         if ($bad) { $null = Show-Box $bad; return }
-        if ((Show-Box "Test PTT keys the transmitter ($ptt) for 2 seconds.`r`n`r`nIs the radio on a dummy load or a clear frequency?" 'OKCancel' 'Question') -ne 'OK') { return }
+        if ((Show-Box "Test PTT keys the transmitter ($ptt) for 2 seconds.`r`n`r`nIs the radio on a dummy load or a clear frequency?" 'YesNo' 'Question') -ne 'Yes') { return }
         Add-Info "--- Test PTT: vardefm ptt-test --ptt $ptt --seconds 2"
         try { $script:test = Start-OrtooHidden $paths.Vardefm @('ptt-test', '--ptt', $ptt, '--seconds', '2') } catch { Add-Info "Could not start: $($_.Exception.Message)"; return }
         Update-Buttons
@@ -256,7 +256,7 @@ try {
         $bad = Test-OrtooPtt $ptt $script:dev
         if ($bad) { $null = Show-Box $bad; return }
         $sec = @(Get-OrtooToneLengths)[$toneLen.SelectedIndex]
-        if ((Show-Box (Get-OrtooToneQuestion $out $ptt $sec) 'OKCancel' 'Question') -ne 'OK') { return }
+        if ((Show-Box (Get-OrtooToneQuestion $out $ptt $sec) 'YesNo' 'Question') -ne 'Yes') { return }
         Add-Info "--- Test tone: vardefm tone --audio-out `"$out`" --ptt $ptt --seconds $sec"
         try { $script:test = Start-OrtooTone $paths.Vardefm $out $ptt $sec } catch { Add-Info "Could not start: $($_.Exception.Message)"; return }
         Update-Buttons

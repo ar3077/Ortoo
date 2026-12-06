@@ -137,10 +137,10 @@ Steps:
      vox        the interface keys the radio when it hears audio
                (Test PTT is off then; use Test tone)
 5. TX delay: leave 0.25 seconds, unless your radio is slow to key up.
-6. Click Test PTT, then OK. The radio transmits for 2 seconds. Check that it keyed.
-7. Leave "Test tone length" at 10 s. Click Test tone. The radio sends a
-   1000 Hz tone. Check that the radio keys and that the tone goes out.
-   Click Stop to end the tone early.
+6. Click Test PTT, then Yes. The radio transmits for 2 seconds. Check that it keyed.
+7. Leave "Test tone length" at 10 s. Click Test tone, then Yes. The radio
+   sends a 1000 Hz tone. Check that the radio keys and that the tone goes
+   out. Click Stop to end the tone early.
 8. Click Save.
 
 Device not in the list? Plug it in, then click "Refresh devices".
@@ -168,7 +168,7 @@ Set the transmit level
   3. Watch your signal on the SDR's spectrum, with a narrow FFT (a fine
      frequency resolution). Zoom in until you see separate lines 1 kHz
      apart around the carrier.
-  4. Click Test tone. Raise the level slowly. Stop at the point where the
+  4. Click Test tone, then Yes. Raise the level slowly. Stop at the point where the
      carrier line FIRST disappears. That is about 2.4 kHz deviation.
   5. The tone ends after 60 s. Need more time? Click Test tone again.
 
