@@ -51,7 +51,9 @@
 //   git-heads     commit read from .git without git: a branch in packed-refs, a detached HEAD,
 //                 a worktree's ".git" file (gitdir + commondir)
 //   topics        Help topics... opens the Help dialog; old wording gone ("must be running",
-//                 "in a build with one", VARA, "0.3.2-ortoo.2"); Deliveries and the guides there
+//                 "in a build with one", VARA, "0.3.2-ortoo.2", "Plug the Digirig"); there: Station Setup,
+//                 Deliveries, the guides, "Leave the modem and KISS ports as they are", "the radio
+//                 interface (Digirig, SignaLink, AIOC)"
 //   routes        /help/* : GET only, fixed paths (/help/guide/x, /help/../server.js: no file)
 
 'use strict';
@@ -515,6 +517,9 @@ let edge;
         check(!re.test(t), `no ${what}`);
       }
       check(/Station Setup/.test(t), 'names Station Setup');
+      check(/Leave the modem and KISS ports as they are/.test(t), 'Settings: "Leave the modem and KISS ports as they are"');
+      check(/radio interface \(Digirig, SignaLink, AIOC\)/.test(t), 'Audio Level Check: "the radio interface (Digirig, SignaLink, AIOC)"');
+      check(!/Plug the Digirig/.test(t), 'no "Plug the Digirig"');
       check(dts.includes('Deliveries'), `a Deliveries entry (${dts.join(', ')})`);
       check(/Quick Start/.test(t) && /Full Guide/.test(t), 'names the Quick Start and the Full Guide');
       for (const d of ['Settings', 'Audio Level Check', 'Connect', 'Heard', 'CQ', 'Broadcast', 'Files', 'Clear', 'Send File']) check(dts.includes(d), `still has "${d}"`);
