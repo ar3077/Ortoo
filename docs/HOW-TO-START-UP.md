@@ -278,8 +278,8 @@ data is kept. The old program is in %LOCALAPPDATA%\Ortoo\backups.
    (%LOCALAPPDATA%\Ortoo). The default is No: your data is kept. Answer Yes
    only if you want your settings, history, forms and backups gone.
 
-Received files (Documents\Ortoo\Received) and C:\OrtooBundle are never
-deleted.
+Received files and chat logs (Documents\Ortoo\Received, the chat logs in
+its Logs folder) and C:\OrtooBundle are never deleted.
 
 
 11. IF SOMETHING GOES WRONG

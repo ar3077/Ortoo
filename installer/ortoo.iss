@@ -406,7 +406,7 @@ begin
   if (CurUninstallStep = usPostUninstall) and (not UninstallSilent) and DirExists(DataDirValue) then
   begin
     if MsgBox('Also delete your Ortoo settings, station setup, Deliveries, relay queue, backups and logs?' + #13#10#13#10 +
-        DataDirValue + #13#10#13#10 + 'Received files are kept either way.', mbConfirmation, MB_YESNO or MB_DEFBUTTON2) = IDYES then
+        DataDirValue + #13#10#13#10 + 'Received files and chat logs are kept either way.', mbConfirmation, MB_YESNO or MB_DEFBUTTON2) = IDYES then
     begin
       if DataDirDeletable(DataDirValue) then
       begin

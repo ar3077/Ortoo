@@ -132,8 +132,9 @@ confirmation follows, so nothing is stopped for an uninstall that is cancelled a
 then runs the installed `ortoo-stop.ps1 -Quiet` (1 = something was ended by force: shown with Stop's report, PTT warning included, and the uninstall goes on; 2 or worse = the uninstall is cancelled, with the
 report), removes `{app}` and the shortcuts, and asks whether to delete the data folder too (default No; a
 silent uninstall keeps it). It is deleted only if it looks like one: `settings.json`, `station.json` or
-`backups\` in it, and not a drive root, the profile, AppData or Documents. Received files are not in it
-(unless settings.json's `downloadDir` was set inside it by hand).
+`backups\` in it, and not a drive root, the profile, AppData or Documents. Received files and the chat logs (`<downloadDir>\Logs`)
+are not in it (unless settings.json's `downloadDir` was set inside it by hand), and the question says
+so: "Received files and chat logs are kept either way."
 
 A test build (`/DOrtooTest=1`) is a separate program: its own AppId, "Ortoo Test" in Apps & Features and
 the Start menu, the desktop shortcut "Start Ortoo Test", `{autopf}\Ortoo Test`; its data folder comes
