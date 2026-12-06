@@ -147,6 +147,8 @@ scenario('ptt-names', 'the guides\' PTT steps: the COM port\'s Windows name (Dig
   const setup = flat(section(readText(GUIDE), 4));
   check(/Silicon Labs CP210x USB to UART Bridge/.test(setup) && /not a radio interface[^.]*Bluetooth|Bluetooth[^.]*not a radio interface/.test(setup) && /Windows name/.test(setup),
     `Full Guide, 4. Station Setup: the ports' Windows names, the CP210x, "not a radio interface" = Bluetooth (${(setup.match(/[^.]*not a radio interface[^.]*\./) || ['none'])[0].trim()})`);
+  // review 11: what to do when the list shows no names (the lookup failed or was slow).
+  check(/no names?[^.]*(plug|Refresh devices)/i.test(ptt) && /no names?[^.]*(plug|Refresh devices)/i.test(setup), `both: what to do when the ports show no names (${JSON.stringify([(ptt.match(/[^.]*no names?[^.]*\./i) || ['none'])[0], (setup.match(/[^.]*no names?[^.]*\./i) || ['none'])[0]])})`);
   check(!/Digirig and most serial interfaces/.test(readText(GUIDE)), 'Full Guide: no "Digirig and most serial interfaces" (the list no longer says it)');
 });
 

@@ -1087,8 +1087,8 @@ async function issText() {
       `[Run]: one "Start Ortoo now", ticked, Check: HasStation only (${starts.length} entries: ${starts.map((l) => (l.match(/Flags: [^;]*; Check: .*$/) || [l])[0]).join(' | ') || 'none'})`);
     // orange 3: Stop's boxes show its SUMMARY line and "Details: <data>\stop.log", not its whole output.
     const fn = (/^function StopText\(const Text: String\): String;[\s\S]*?^end;$/m.exec(iss) || [''])[0];
-    check(/'SUMMARY: '/.test(fn) && /'Details: ' \+ DataDirValue \+ '\\stop\.log'/.test(fn) && /Result := Text/.test(fn),
-      `StopText: the SUMMARY line + "Details: " + DataDirValue + "\\stop.log"; the whole output from a Stop without one (an older install's) (${fn ? 'found' : 'no function StopText'})`);
+    check(/'SUMMARY: '/.test(fn) && /'Details: ' \+ DataDirValue \+ '\\stop\.log'/.test(fn) && /Result := Text/.test(fn) && /FileExists\(DataDirValue \+ '\\stop\.log'\)/.test(fn),
+      `StopText: the SUMMARY line + "Details: " + DataDirValue + "\\stop.log"; the whole output from a Stop without one (an older install's); "Details:" only when stop.log is there (review 9) (${fn ? 'found' : 'no function StopText'})`);
     const uses = iss.split('\n').filter((l) => /StopText\(Text\)/.test(l));
     check(uses.length === 4 && !/(by force|could not be stopped[^']*):' \+ #13#10#13#10 \+ Text \+/.test(iss), `the update's "Continue?" box and refusal, the uninstall's "goes on" and "not uninstalled" boxes use StopText(Text), none shows Stop's Text itself (${uses.length} uses)`);
     check(/'Stop Ortoo had to end something by force/.test(iss) && /Refuse\('Ortoo could not be stopped:/.test(iss) && /Log\('Stop Ortoo had to end something by force; the uninstall goes on\.'\)/.test(iss),

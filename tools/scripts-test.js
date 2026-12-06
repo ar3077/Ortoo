@@ -384,9 +384,9 @@ function standInJs(dir, mark) {
 }
 
 // A stand-in that ends by itself: notes when its Ctrl+C arrives (ms), exits with code 0 delay ms later.
-function standInExitJs(dir, name, mark, delay) {
+function standInExitJs(dir, name, mark, delay, code = 0) {
   const js = path.join(dir, `stand-in-${name}.js`);
-  fs.writeFileSync(js, `process.on('SIGINT', () => { require('fs').writeFileSync(${JSON.stringify(mark)}, String(Date.now())); setTimeout(() => process.exit(0), ${Number(delay)}); });\nsetInterval(() => {}, 1000);\n`);
+  fs.writeFileSync(js, `process.on('SIGINT', () => { require('fs').writeFileSync(${JSON.stringify(mark)}, String(Date.now())); setTimeout(() => process.exit(${Number(code)}), ${Number(delay)}); });\nsetInterval(() => {}, 1000);\n`);
   return js;
 }
 
@@ -784,8 +784,8 @@ Serial ports (--ptt rts:<port> or dtr:<port>):
 `;
 
 // Win32_PnPEntity's "Name|PNPDeviceID" for COM ports, as Get-OrtooSerialNames' query prints them
-// (from the 2e Orange PC and this one; one line without a COM port, one Prolific with "(COM10)" in
-// the middle of its name is not a match for COM1).
+// (from the 2e Orange PC and this one; one line without a COM port; COM10 is not COM1; a "(COM3)"
+// in the middle of a name is not a port, only the last "(COMn)" is).
 const SERIAL_NAMES = [
   'Silicon Labs CP210x USB to UART Bridge (COM5)|USB\\VID_10C4&PID_EA60\\0001',
   'Standard Serial over Bluetooth link (COM9)|BTHENUM\\{00001101-0000-1000-8000-00805F9B34FB}_LOCALMFG&0002\\7&2A1B&0&000000000000_00000000',
@@ -793,6 +793,7 @@ const SERIAL_NAMES = [
   'USB Serial Device (COM12)|USB\\VID_2341&PID_0043\\75735',
   'Communications Port (COM1)|ACPI\\PNP0501\\0',
   'Prolific USB-to-Serial Comm Port (COM10)|USB\\VID_067B&PID_2303\\5&1',
+  'Foo (COM3) Adapter (COM14)|USB\\VID_1234&PID_0001\\1',
   'Intel(R) Wireless Bluetooth(R)|USB\\VID_8087&PID_0026\\5&2',
 ].join('\n');
 
@@ -951,6 +952,16 @@ async function run() {
     const line = r.text.split(/\r?\n/).find((l) => /^ortoo pid/i.test(l)) || '';
     check(/could not be sent/i.test(line), `the report says the Ctrl+C could not be sent (${JSON.stringify(line)})`);
     check(line && !/Ctrl\+C at/i.test(line), 'no "(Ctrl+C at ...)" time on that line: no Ctrl+C went out');
+  });
+
+  await scenario('stop-exit-error', 'a modem that exits with an error code after its Ctrl+C: exit 0 as before, but the summary does not say "released PTT" (review 2)', async () => {
+    const dir = freshDataDir('stop-exit-error');
+    const mark = path.join(dir, 'modem-ctrlc.txt');
+    const m = await launchConsole([process.execPath, standInExitJs(dir, 'modem', mark, 0, 3)], 'node.exe', {});
+    fs.writeFileSync(path.join(dir, 'run.json'), runJson(null, m));
+    const r = await runStop(dir, { showText: true });
+    check(r.code === 0 && /modem pid \d+ .*Ctrl\+C sent; exited \(code 3\)/.test(r.text), `exit 0, the report line as before ("exited (code 3)") (${r.code})`);
+    check(/The modem ended with an error after its Ctrl\+C\. Check the radio is NOT transmitting/.test(r.summary) && !/released PTT/.test(r.summary), `SUMMARY: no "released PTT" (${JSON.stringify(r.summary)})`);
   });
 
   await scenario('stop-stale', 'run.json with a reused pid (other start time) and a gone pid: nothing touched, exit 0', async () => {
@@ -1456,11 +1467,28 @@ $o.leftover = Get-OrtooStopSummary -Ortoo ctrlc -Modem ctrlc -Leftover
 $o.failed = Get-OrtooStopSummary -Ortoo none -Modem none -Failed 'Access is denied.'
 $o.bundle = Get-OrtooStopSummary -Ortoo ctrlc -Modem ctrlc -Bundle
 $o.bundleNothing = Get-OrtooStopSummary -Ortoo none -Modem none -Bundle
+$o.leftoverKilled = Get-OrtooStopSummary -Ortoo ctrlc -Modem killed -Leftover
+$o.stuckKilled = Get-OrtooStopSummary -Ortoo failed -Modem killed
+$o.failedKilled = Get-OrtooStopSummary -Ortoo ctrlc -Modem killed -Failed 'Access is denied.'
+$o.exited = Get-OrtooStopSummary -Ortoo ctrlc -Modem exited
+$o.failedAfter = Get-OrtooStopSummary -Ortoo ctrlc -Modem ctrlc -Failed 'The file is in use.'
+$o.multiline = Get-OrtooStopSummary -Ortoo none -Modem none -Failed "first line\`r\`n   second line"
 $o.box0 = Get-OrtooStopBoxText -Summary 'S.' -Code 0 -Details @('a', 'b') -LogPath 'C:\\d\\stop.log'
 $o.box1 = Get-OrtooStopBoxText -Summary 'S.' -Code 1 -Details @('a', 'b') -LogPath 'C:\\d\\stop.log'
 $o.box2 = Get-OrtooStopBoxText -Summary 'S.' -Code 2 -Details @('a') -LogPath ''
 `);
-    const all = ['both', 'ortoo', 'modem', 'nothing', 'modemForced', 'ortooForced', 'ortooForcedOnly', 'unreachable', 'stuck', 'leftover', 'failed', 'bundle', 'bundleNothing'];
+    const all = ['both', 'ortoo', 'modem', 'nothing', 'modemForced', 'ortooForced', 'ortooForcedOnly', 'unreachable', 'stuck', 'leftover', 'failed', 'bundle', 'bundleNothing',
+      'leftoverKilled', 'stuckKilled', 'failedKilled', 'exited', 'failedAfter', 'multiline'];
+    // review 1: a modem ended by force is always said, whatever else went wrong (the installer's boxes show only this line).
+    check(['leftoverKilled', 'stuckKilled', 'failedKilled'].every((k) => /^Ortoo could not be stopped: /.test(r[k] || '') && /modem had to be ended by force\. Check the radio is NOT transmitting\. .*unplug/.test(r[k] || '')),
+      `a forced modem with another problem: both said, the PTT warning kept (${JSON.stringify([r.leftoverKilled, r.stuckKilled, r.failedKilled])})`);
+    // review 2: a modem that exited after its Ctrl+C with an error code: no "released PTT".
+    check(/^Ortoo stopped\. The modem ended with an error after its Ctrl\+C\. Check the radio is NOT transmitting\./.test(r.exited || '') && !/released PTT/.test(r.exited || ''),
+      `the modem exited with an error code: no "released PTT", the check (${JSON.stringify(r.exited)})`);
+    // review 8: Stop failing after both stopped: what happened is still said.
+    check(/^Ortoo stopped\. The modem stopped and released PTT\. Stop then failed \(The file is in use\.\)\.$/.test(r.failedAfter || ''), `Stop failed after both stopped (${JSON.stringify(r.failedAfter)})`);
+    // review 7: a multi-line error message still gives one line.
+    check(r.multiline === 'Ortoo could not be stopped: Stop failed (first line second line).', `a multi-line error: one line (${JSON.stringify(r.multiline)})`);
     check(all.every((k) => typeof r[k] === 'string' && r[k] && !/[\r\n]/.test(r[k]) && /^[\x20-\x7e]+$/.test(r[k])), `each a single plain ASCII line (${JSON.stringify(all.map((k) => r[k]))})`);
     check(r.both === 'Ortoo stopped. The modem stopped and released PTT.', `both by Ctrl+C (${JSON.stringify(r.both)})`);
     check(r.ortoo === 'Ortoo stopped.', `only Ortoo running (${JSON.stringify(r.ortoo)})`);
@@ -1558,7 +1586,7 @@ $o.pc = @(foreach ($k in $pc.Keys) { "$k=$($pc[$k].Name)" })
 `, { OT_NAMES: SERIAL_NAMES });
     const names = arr(r.names);
     const by = Object.fromEntries(names.map((n) => [n.Port, n]));
-    check(JSON.stringify(names.map((n) => n.Port)) === JSON.stringify(['COM1', 'COM10', 'COM12', 'COM5', 'COM8', 'COM9']), `the fixture's COM ports, the line without one skipped (${JSON.stringify(names.map((n) => n.Port))})`);
+    check(JSON.stringify(names.map((n) => n.Port)) === JSON.stringify(['COM1', 'COM10', 'COM12', 'COM14', 'COM5', 'COM8', 'COM9']), `the fixture's COM ports, the line without one skipped (${JSON.stringify(names.map((n) => n.Port))})`);
     check(by.COM5 && by.COM5.Name === 'Silicon Labs CP210x USB to UART Bridge' && by.COM5.Bluetooth === false, `COM5: its name without " (COM5)", not Bluetooth (${JSON.stringify(by.COM5)})`);
     check(by.COM9 && by.COM9.Bluetooth === true && by.COM8 && by.COM8.Bluetooth === true && by.COM12 && by.COM12.Bluetooth === false,
       `Bluetooth: by its name (COM9) or by BTHENUM (COM8, "Serial Port Link"); a USB serial device is not (${JSON.stringify([by.COM9, by.COM8, by.COM12])})`);
@@ -1580,7 +1608,9 @@ $o.pc = @(foreach ($k in $pc.Keys) { "$k=$($pc[$k].Name)" })
     check(r.thrown === 0 && r.thrownMs < 3000, `a query that throws: no names (${r.thrown}, ${r.thrownMs} ms)`);
     check(r.hung === 0 && r.hungMs >= 400 && r.hungMs < 2500, `a query that hangs: no names after its timeout (500 ms: ${r.hungMs} ms)`);
     check(r.given === 'Silicon Labs CP210x USB to UART Bridge', `a query's lines parsed (${JSON.stringify(r.given)})`);
-    check(typeof r.pcMs === 'number' && r.pcMs < 3500, `this PC's query (Win32_PnPEntity) within its 3 s (${r.pcMs} ms: ${JSON.stringify(arr(r.pc))})`);
+    check(typeof r.pcMs === 'number' && r.pcMs < 2900, `this PC's query (Win32_PnPEntity) answered before its 3 s timeout (${r.pcMs} ms: ${JSON.stringify(arr(r.pc))})`);
+    const serial = thisPcDevices().serial;
+    check(!serial.length || serial.some((p) => arr(r.pc).some((x) => x.startsWith(`${p}=`))), `a name for this PC's COM port(s) ${JSON.stringify(serial)} (review 3: a query that never answers would pass otherwise)`);
   });
 
   await scenario('setup-vox-hint', 'the vox hint ("Test PTT is off; use Test tone") at most once per dialog, however often PTT goes back to vox (2b-hand F3)', async () => {
@@ -1906,6 +1936,12 @@ $o.q60 = Get-OrtooToneQuestion 'USB Audio' 'rts:COM5' 60
     check(!/for 10 seconds/.test(setup) && !/Start-OrtooTone [^\r\n]* 10\b/.test(setup), 'ortoo-setup.ps1: no fixed 10 s left for the tone');
     check(/\$sec = @\(Get-OrtooToneLengths\)\[\$toneLen\.SelectedIndex\]/.test(setup), 'ortoo-setup.ps1: the length in seconds is the chosen item of Get-OrtooToneLengths, not its index');
     check(/\$toneLen\.Enabled = -not \$busy/.test(setup), 'ortoo-setup.ps1: the length is greyed out while a test runs');
+  });
+
+  await scenario('setup-stop-text', 'Station Setup\'s own "Stop Ortoo" boxes show what Stop\'s box would (its -ShowText lines), not its raw output with the SUMMARY line (review 6)', async () => {
+    const setup = (readText(path.join(REPO, 'bin', 'ortoo-setup.ps1')) || '').replace(/\r/g, '');
+    check(/ortoo-stop\.ps1'\)\) \+ ' -Quiet -ShowText'\)/.test(setup), 'Setup runs Stop with -Quiet -ShowText');
+    check(/\^BOX: \?/.test(setup) && /\$report = /.test(setup), 'its report is the BOX: lines (prefix removed)');
   });
 
   await scenario('setup-questions', 'Station Setup\'s Test PTT and Test tone questions are Yes/No (Yes goes on); no OK/Cancel box left', async () => {
