@@ -2071,11 +2071,13 @@ function onBuffer(n) {
   // reply slot after the peer's burst that acknowledged it. BUFFER comes on the
   // command port, that burst's data on the data port, in no set order: wait
   // BUFFER_DATA_WAIT_MS for it, so a file starting in it holds the write for
-  // the file's ACK (snrBusy) instead of going out ahead of it.
+  // the file's ACK (snrBusy) instead of going out ahead of it. s.bufferWait
+  // while it runs: the 1 s tick sends nothing then (snrTick).
   if (n === 0 && was > 0 && snrSess) {
     const s = snrSess;
     const at = Date.now();
-    setTimeout(() => { if (snrSess === s) snrFlush({ rel: { by: 'BUFFER 0', at } }); }, BUFFER_DATA_WAIT_MS);
+    clearTimeout(s.bufferWait);
+    s.bufferWait = setTimeout(() => { s.bufferWait = null; if (snrSess === s) snrFlush({ rel: { by: 'BUFFER 0', at } }); }, BUFFER_DATA_WAIT_MS);
   }
 }
 
@@ -2544,6 +2546,8 @@ function startSnrSession(peer, { outgoing = false, route = [] } = {}) {
     // periodicHeld: the caller's periodic report came due while snrBusy held it
     // (snrTick); it goes at the flush that finds the hold over (snrFlush).
     answerDue: false, periodicHeld: false,
+    // bufferWait: the wait for a burst's data after BUFFER 0 (onBuffer); no tick sends meanwhile.
+    bufferWait: null,
   };
   setState({ snr: { rx: null, tx: null, txAt: null } });
   snrSess.tick = setInterval(snrTick, SNR_TICK_MS);
@@ -2590,6 +2594,7 @@ function endSnrSession(peer, { later = false } = {}) {
   if (!s) return;
   snrSess = null;
   clearInterval(s.tick);
+  clearTimeout(s.bufferWait);
   clearTimeout(s.helloTimer);
   clearTimeout(s.snWait);
   clearTimeout(s.holdTimer);
@@ -2676,6 +2681,10 @@ function onSessionSn(arg) {
 
 function snrTick() {
   updateSnrState();
+  // BUFFER 0's wait for its burst's data (onBuffer): a file may start in that
+  // burst, and only its ACK write may carry what is held. Nothing from the tick
+  // until the wait's own flush has run; the periodic report waits a tick too.
+  if (snrSess && snrSess.bufferWait) return;
   snrFlush();
   // Only the caller keeps time; the answerer replies to each report (onPeerSnr).
   // Held by snrBusy (a file in flight, our data in the modem): periodicHeld,
