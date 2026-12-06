@@ -691,6 +691,7 @@ async function run() {
     check(/ortoo-stop\.ps1 -Quiet: exit 1/.test(setupLog) && /killed|ended by force/i.test(setupLog) && /PTT/.test(setupLog), 'Setup log: Stop exit 1, the "modem" ended by force, with the PTT warning');
     check(Number(readText(s.mark)) > 0 && !alive(s.pid), 'the "modem" got the Ctrl+C, ignored it, and was ended by force');
     check(/^SUMMARY: .*modem had to be ended by force/m.test(readText(path.join(IN.data, 'stop.log')) || ''), 'the installed Stop wrote its summary to <data>\\stop.log (the box points there)');
+    check(stopBoxLogged(setupLog), 'Setup log: the "Continue with the update?" box (suppressed, logged) shows Stop\'s summary and "Details: <data>\\stop.log" (StopText)');
     check(fs.readdirSync(path.join(IN.data, 'backups')).length > bkBefore || /backup/i.test(setupLog), 'the update made its backups');
     check(regValues(TEST_KEY).DisplayVersion === IN.b.version && fs.existsSync(path.join(IN.app, 'bin', 'ortoo-stop.ps1')), 'build b installed');
   });
@@ -760,12 +761,21 @@ async function run() {
     check(done && Object.keys(regValues(TEST_KEY)).length === 0, 'the uninstall went on: the entry gone');
     check(/ortoo-stop\.ps1 -Quiet: exit 1/.test(ulog) && Number(readText(s.mark)) > 0 && !alive(s.pid), 'Stop exit 1: the "modem" got the Ctrl+C, ignored it, and was ended by force');
     check(/^.*Stop Ortoo had to end something by force/m.test(ulog) && /PTT/.test(ulog), 'uninstall log: "Stop Ortoo had to end something by force", with Stop\'s PTT warning (shown in a box when not silent)');
+    check(stopBoxLogged(ulog), 'uninstall log: the "goes on" box (suppressed, logged) shows Stop\'s summary and "Details: <data>\\stop.log" (StopText)');
     IN.installed = false;
     check(sameReal(), 'nothing of a real Ortoo touched');
   });
 }
 
 // ------------------------------------------------------------------ installer helpers --
+// A Setup / uninstall log in which a (suppressed) box showed StopText (Inno logs a box's text): a
+// line "Details: <...>\stop.log" after a blank line that follows Stop's summary (not one of RunPs's
+// "  | " output lines).
+function stopBoxLogged(log) {
+  const lines = log.split(/\r?\n/).map((l) => l.replace(/^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d\.\d+\s+/, ''));
+  return lines.some((l, i) => /^Details: .*\\stop\.log$/.test(l) && i >= 2 && lines[i - 1] === '' &&
+    /modem had to be ended by force/.test(lines[i - 2]) && !/^\s*\|/.test(lines[i - 2]));
+}
 const HTTP = 3551;
 const CMD = 8351;
 const KISS = 8153;
