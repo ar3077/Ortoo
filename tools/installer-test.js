@@ -37,9 +37,11 @@
 //                at its tag and clean (a release build refuses otherwise).
 //
 // iss-text       the .iss's texts the silent installs never show (runs without ISCC too): the uninstaller's
-//                delete-the-data-folder question says received files and chat logs are kept either way; the
-//                finish page has one "Start Ortoo now", ticked whenever the data folder has a station.json
-//                (an update, or a first install that found one: a migration, data kept by an uninstall).
+//                delete-the-data-folder question deletes "backups and debug logs" and says received files and
+//                chat logs are kept either way; the finish page has one "Start Ortoo now", ticked whenever the
+//                data folder has a station.json (an update, or a first install whose data folder an uninstall
+//                kept; a migration writes none: Station Setup imports the bundle's values).
+//                Without ISCC every other scenario is SKIPPED and the run exits 1: the installer is not tested.
 //
 // The installer itself (release step 2c stage 3), test builds only: AppId {8B79FD9B-...}, "Ortoo Test"
 // in Apps & Features, the Start menu group "Ortoo Test", the desktop shortcut "Start Ortoo Test";
@@ -1063,6 +1065,7 @@ async function issText() {
     const iss = noCr(readText(ISS) || '');
     check(iss.length > 1000, `${ISS} read`);
     const q = (/MsgBox\('Also delete your Ortoo settings[\s\S]*?MB_DEFBUTTON2\)/.exec(iss) || [''])[0];
+    check(/relay queue, backups and debug logs\?'/.test(q), `the question deletes "backups and debug logs" (not "logs": the chat logs are kept) (${(q.match(/'Also delete[^']*'/) || ['none'])[0]})`);
     check(/'Received files and chat logs are kept either way\.'/.test(q),
       `the delete-the-data-folder question: "Received files and chat logs are kept either way." (${(q.match(/'Received[^']*'/) || ['none'])[0]})`);
     const runSection = (iss.split(/^\[Run\]\s*$/m)[1] || '').split(/^\[/m)[0];

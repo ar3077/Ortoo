@@ -13,11 +13,16 @@
 // power       Windows' power mode "Best performance" (2e: about 6 modem underruns a minute on
 //             Recommended, under 1 on Best performance): the Quick Start's install step, the Full
 //             Guide's install section, and its "buffer underrun or overrun now and then" entry (Power
-//             mode on Windows 11 and 10, the numbers; no longer only the High performance power plan).
+//             mode on Windows 11, its "Plugged in" choice where there are two, Windows 10's slider and
+//             what to do without one, the numbers; power saving "may be" the cause; no longer only the
+//             High performance power plan).
 // download    Edge's warning on the unsigned Setup.exe, as seen in 2e: "<file> isn't commonly downloaded.
 //             Make sure you trust <file> before you open it." and the way past it ("..." > Keep >
 //             Show more > Keep anyway), one sentence for other browsers; Windows SmartScreen "may"
 //             appear (it did not in 2e). The Full Guide's sections 1 and 2, the Quick Start's install.
+// finish      the Full Guide's install steps say what the last page offers after a reinstall that kept
+//             the data folder ("Start Ortoo now", not Station Setup).
+// width       no line of either guide is over 80 columns, but a command line (indented 5 or more).
 
 'use strict';
 
@@ -32,7 +37,7 @@ const ASCII_EXEMPT = new Set(['docs/vardefm-analysis.md']);
 
 const args = process.argv.slice(2);
 const onlyArg = args.indexOf('--only');
-const only = onlyArg !== -1 ? args[onlyArg + 1].split(',') : null;
+const only = onlyArg !== -1 ? String(args[onlyArg + 1] || '').split(',').filter(Boolean) : null;
 
 const results = [];
 let checks = [];
@@ -101,6 +106,9 @@ scenario('power', 'Power mode "Best performance": the Quick Start, the Full Guid
   check(/Windows 10\b[^.]*battery icon[^.]*Best performance/.test(entry), 'the entry: Windows 10, the battery icon\'s slider to Best performance');
   check(/about 6 underruns a minute/.test(entry) && /less than 1 a minute/.test(entry), `the entry: the numbers measured (about 6 a minute on Recommended, less than 1 on Best performance)`);
   check(!/Set the Windows power plan to High performance/.test(flat(g)), 'no longer only "Set the Windows power plan to High performance"');
+  check(/may be saving power/.test(entry) && !/Windows is saving power/.test(entry), 'the entry: Windows "may be" saving power (underruns have other causes too)');
+  check(/Plugged in/.test(entry) && /Plugged in/.test(install), 'the entry and the install section: the "Plugged in" choice, where Power mode has two');
+  check(/no slider/.test(entry) && /powercfg\.cpl/.test(entry), 'the entry: no slider (Windows 10) -> powercfg.cpl');
 });
 
 scenario('download', 'Edge\'s "isn\'t commonly downloaded" warning and Keep > Show more > Keep anyway; other browsers; SmartScreen "may" appear', () => {
@@ -108,8 +116,11 @@ scenario('download', 'Edge\'s "isn\'t commonly downloaded" warning and Keep > Sh
   const s1 = flat(section(g, 1));
   check(/isn't commonly downloaded\. Make sure you trust [^ ]+ before you open it\./.test(s1),
     `Full Guide, 1: Edge's words "... isn't commonly downloaded. Make sure you trust ... before you open it." (${(s1.match(/[^.]*isn't commonly downloaded[^"]*/) || ['none'])[0].trim()})`);
-  const order = ['"..."', 'Keep', 'Show more', 'Keep anyway'].map((w) => s1.indexOf(w));
-  check(order.every((i) => i >= 0) && order.every((i, k) => k === 0 || i > order[k - 1]), `Full Guide, 1: "..." > Keep > Show more > Keep anyway, in that order (${JSON.stringify(order)})`);
+  // Each searched after the one before (the first "Keep" alone could be in another sentence).
+  const order = [];
+  for (const w of ['"..."', 'Keep', 'Show more', 'Keep anyway']) order.push(s1.indexOf(w, order.length ? order[order.length - 1] + 1 : 0));
+  const keepAlone = order[1] >= 0 && !s1.startsWith('Keep anyway', order[1]);
+  check(order.every((i) => i >= 0) && keepAlone, `Full Guide, 1: "..." > Keep > Show more > Keep anyway, in that order (${JSON.stringify(order)})`);
   check(/Other browsers [^.]*keep the file/.test(s1), `Full Guide, 1: one sentence for other browsers (${(s1.match(/Other browsers[^.]*\./) || ['none'])[0]})`);
   const s2 = flat(section(g, 2));
   check(/may show "Windows protected your PC"/.test(s2) && /may not (appear|show)/.test(s2),
@@ -117,6 +128,19 @@ scenario('download', 'Edge\'s "isn\'t commonly downloaded" warning and Keep > Sh
   const qInstall = flat((/^1\. INSTALL\n([\s\S]*?)^2\. /m.exec(readText(QS)) || ['', ''])[1]);
   check(/isn't commonly downloaded/.test(qInstall) && /Keep anyway/.test(qInstall), `Quick Start, 1. INSTALL: Edge's warning, Keep anyway (${(qInstall.match(/[^-]*Keep anyway[^-]*/) || ['none'])[0].trim()})`);
   check(/"Windows protected your PC"[^-]*\bmay\b|\bmay\b[^-]*"Windows protected your PC"/.test(qInstall), `Quick Start, 1. INSTALL: "Windows protected your PC" with "may" (${(qInstall.match(/[^-]*Windows protected your PC[^-]*/) || ['none'])[0].trim()})`);
+});
+
+scenario('finish', 'the Full Guide\'s install steps: a reinstall with the data kept offers "Start Ortoo now" on the last page', () => {
+  const install = flat(section(readText(GUIDE), 2));
+  check(/data folder kept[^.]*Start Ortoo now|Start Ortoo now[^.]*data folder kept/.test(install),
+    `2. Install: after a reinstall that kept the data folder, the last page offers "Start Ortoo now" (${(install.match(/[^.(]*Start Ortoo now[^.]*\./) || ['none'])[0].trim()})`);
+});
+
+scenario('width', 'no line of either guide over 80 columns (command lines, indented 5 or more, excepted)', () => {
+  for (const [name, f] of [['Full Guide', GUIDE], ['Quick Start', QS]]) {
+    const wide = readText(f).split('\n').map((l, i) => [i + 1, l]).filter(([, l]) => l.length > 80 && !/^ {5,}\S/.test(l));
+    check(!wide.length, `${name}: ${wide.length ? wide.map(([n, l]) => `line ${n} (${l.length})`).join(', ') : 'none over 80'}`);
+  }
 });
 
 console.log('');
