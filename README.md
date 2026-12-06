@@ -1,5 +1,8 @@
 # Ortoo
 
+New station? Start with the [Quick Start](docs/QUICK-START.md): one page, from
+the install to the first contact.
+
 Ortoo is peer-to-peer chat and file transfer for amateur radio stations, over
 FM. It runs on a Windows PC at each station. You use it in your web browser.
 
@@ -12,10 +15,10 @@ Ortoo and VardeFM.
 
 ## Install and use
 
-Read [How to install and start up](docs/HOW-TO-START-UP.md). It covers the
-download, the install, Station Setup, audio levels, Start / Stop, updates and
-troubleshooting. The installer puts the same guide in the Start menu as
-"Ortoo README".
+Everything else: [How to install and start up](docs/HOW-TO-START-UP.md) (the
+Full Guide). It covers the download, the install, Station Setup, audio levels,
+Start / Stop, updates and troubleshooting. The installer puts both in the Start
+menu, as "Ortoo Quick Start" and "Ortoo Full Guide".
 
 ## Licence
 

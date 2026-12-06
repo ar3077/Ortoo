@@ -1,0 +1,56 @@
+ORTOO QUICK START
+=================
+You need: Windows 10 or 11 (64-bit), your radio with its interface (e.g.
+Digirig) plugged into the USB port you will always use, and another Ortoo
+station on the air to test with.
+
+Moving from the USB-stick bundle? Stop it first (Ctrl+C in both of its
+windows). Setup refuses while it runs.
+
+1. INSTALL
+   - Double-click Ortoo-<version>-Setup.exe.
+   - "Windows protected your PC": click More info, then Run anyway.
+   - Choose "I accept the agreement", then Next, Next, Install.
+   - Leave "Open Ortoo Station Setup now" ticked. Click Finish.
+
+2. STATION SETUP (opens by itself)
+   - Call sign: yours.
+   - Audio input and Audio output: your interface
+     (Digirig: "USB Audio Device" or "USB PnP Sound Device").
+   - PTT: rts:COMn (Digirig).
+   - Click Test PTT, then OK. The radio keys for 2 seconds.
+   - Click Save.
+   Moving from the USB-stick bundle? The values are already filled in.
+   Check them and click Save.
+
+3. START
+   - Double-click Start Ortoo (desktop or Start menu).
+   - Two small windows open minimized. Leave them alone.
+   - Ortoo opens in your browser.
+
+4. SET THE RECEIVE LEVEL (once)
+   - Ask another station to send a Broadcast every 15-20 seconds.
+   - In Ortoo: Settings > Audio Level Check... (greyed out until the
+     modem is connected: the right dot in the status bar is green).
+   - Change the Windows recording level (Win+R, mmsys.cpl, Recording,
+     your interface, Properties, Levels) until the ARROW sits in the
+     green band (-10 to -6 dBFS).
+
+5. MAKE A CONTACT
+   - Connect > Call station: their call sign > Connect.
+   - Type in the bar at the bottom, press Enter.
+   - Send File: choose the file (max 1 MB), check To, click Send.
+
+6. STOP
+   - Start menu > Stop Ortoo.
+   - Never close the modem window with its X.
+
+GOOD TO KNOW
+   - Turn on your radio's time-out timer (about 3 minutes).
+   - Security software may say vardefm.exe uses the microphone. That is
+     expected: don't end it.
+   - If the other station hears you weakly or can't decode you:
+     Full Guide, "Set the transmit level".
+
+Problem, or something not covered here? Start menu > Ortoo Full Guide,
+or Help > Full Guide in Ortoo.

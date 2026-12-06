@@ -4,6 +4,9 @@ ORTOO - HOW TO INSTALL AND START UP
 Ortoo is chat and file transfer between stations, over FM radio. It uses the
 VardeFM modem. This guide is for the operator at the station PC.
 
+Short version: the Quick Start (Start menu > Ortoo Quick Start, or
+QUICK-START.txt in the program folder). This is the Full Guide.
+
 You need
   - Windows 10 or 11, 64-bit.
   - A radio interface (for example Digirig, SignaLink, AIOC), or a radio with
@@ -29,7 +32,7 @@ Where things are
   Your data:      %LOCALAPPDATA%\Ortoo  (settings, station, history, forms, backups)
   Received files: Documents\Ortoo\Received, unless you chose another folder
   Start menu:     Ortoo (Start Ortoo, Stop Ortoo, Ortoo Station Setup,
-                  Ortoo data folder, Ortoo README)
+                  Ortoo data folder, Ortoo Quick Start, Ortoo Full Guide)
 
 To open a folder like %LOCALAPPDATA%\Ortoo: press Win+R, paste the path,
 press Enter. Or use the "Ortoo data folder" shortcut.
@@ -66,7 +69,8 @@ Setup stops the installed Ortoo itself: section 9.)
 4. Leave "Desktop shortcut "Start Ortoo"" ticked if you want one. Click Next,
    then Install.
 5. On the last page, leave "Open Ortoo Station Setup now" ticked. Click
-   Finish. Then go on with section 4.
+   Finish. Then go on with section 4. ("Read the Quick Start" opens the
+   short version of this guide.)
 
 Setup does not ask for a folder. It always installs into
 %LOCALAPPDATA%\Programs\Ortoo.
@@ -181,7 +185,7 @@ another USB port.
    signal the modem decoded ("Last decoded signal: -8.2 dBFS, 12 s ago").
 5. Set the Windows recording level (Win+R, mmsys.cpl, Recording tab, the
    radio interface, Properties, Levels). Move it until the ARROW sits in the
-   target band, -10 to -6 dBFS.
+   green band, -10 to -6 dBFS.
 6. Wait for the next burst. Check again.
 
 Tips:
