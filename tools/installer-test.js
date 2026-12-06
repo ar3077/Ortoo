@@ -36,6 +36,9 @@
 //                no /DOrtooTest (the release .iss errors on it). SKIPPED unless the fork's worktree is
 //                at its tag and clean (a release build refuses otherwise).
 //
+// iss-text       the .iss's texts the silent installs never show (runs without ISCC too): the uninstaller's
+//                delete-the-data-folder question says received files and chat logs are kept either way.
+//
 // The installer itself (release step 2c stage 3), test builds only: AppId {8B79FD9B-...}, "Ortoo Test"
 // in Apps & Features, the Start menu group "Ortoo Test", the desktop shortcut "Start Ortoo Test";
 // /DIR, /DATADIR and /BUNDLE under <workdir>\inst. A real Ortoo (%LOCALAPPDATA%\Ortoo,
@@ -1052,10 +1055,22 @@ async function startInstalled() {
   return { started: ok, why: ok ? null : `exit ${r.code}, run.json ${JSON.stringify(run)}`, state: state && state.state, rig, ortooPid: run && run.ortoo && run.ortoo.pid, modemPid: run && run.modem && run.modem.pid };
 }
 
+// The .iss's texts a silent install never shows (the boxes, the finish page): read from the file.
+async function issText() {
+  await scenario('iss-text', 'the .iss texts a silent install never shows: the uninstaller\'s data-folder question', async () => {
+    const iss = noCr(readText(ISS) || '');
+    check(iss.length > 1000, `${ISS} read`);
+    const q = (/MsgBox\('Also delete your Ortoo settings[\s\S]*?MB_DEFBUTTON2\)/.exec(iss) || [''])[0];
+    check(/'Received files and chat logs are kept either way\.'/.test(q),
+      `the delete-the-data-folder question: "Received files and chat logs are kept either way." (${(q.match(/'Received[^']*'/) || ['none'])[0]})`);
+  });
+}
+
 async function main() {
   fs.mkdirSync(workdir, { recursive: true });
   let fatal = null;
   try {
+    await issText();
     if (!fs.existsSync(ISCC)) {
       for (const n of ['build', 'build-refused', 'build-tag', 'install-refused', 'install', 'run-installed', 'update', 'update-refused', 'update-check-refused', 'update-forced', 'uninstall-refused', 'uninstall', 'uninstall-forced']) if (!only || only.includes(n)) results.push({ name: n, title: '', skipped: `no ISCC.exe at ${ISCC} (set ORTOO_ISCC)`, ok: false });
     } else {
