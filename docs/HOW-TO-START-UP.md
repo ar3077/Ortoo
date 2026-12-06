@@ -223,7 +223,10 @@ Start:
 Stop:
 1. Click Stop Ortoo (Start menu).
 2. It stops Ortoo and the modem. The modem releases PTT itself.
-3. The browser tab stays open. Close it.
+3. A box says what happened, e.g. "Ortoo stopped. The modem stopped and
+   released PTT." If something went wrong, the box also shows the details.
+   Each Stop is written to %LOCALAPPDATA%\Ortoo\stop.log.
+4. The browser tab stays open. Close it.
 
 ALWAYS use Stop Ortoo. NEVER close the modem window with its X, and never end
 vardefm.exe in Task Manager. If the modem is cut off while it transmits, the
@@ -266,7 +269,8 @@ Update:
 1. Download and check the new Setup.exe (section 1).
 2. Run it. You do not have to uninstall first.
 3. If Ortoo runs, Setup stops it first, with Stop Ortoo. If Stop had to end
-   something by force, Setup shows what and asks "Continue with the update?".
+   something by force, Setup says what and asks "Continue with the update?".
+   The details are in %LOCALAPPDATA%\Ortoo\stop.log.
 4. Setup saves backups in %LOCALAPPDATA%\Ortoo\backups: the old program
    (app-<version>) and your data (data-<time>-before-<version>). It keeps the
    last 2 program and the last 5 data backups.

@@ -250,6 +250,24 @@ begin
   Result := Code;
 end;
 
+// What a box says of Stop: its "SUMMARY: " line and where its report is (<data>\stop.log). From a
+// Stop without that line (an older install's, updated now): its whole output.
+function StopText(const Text: String): String;
+var
+  I: Integer;
+  T: String;
+begin
+  Result := Text;
+  T := #10 + Text;
+  I := Pos(#10 + 'SUMMARY: ', T);
+  if I = 0 then exit;
+  T := Copy(T, I + 1 + Length('SUMMARY: '), MaxInt);
+  I := Pos(#13, T);
+  if I = 0 then I := Pos(#10, T);
+  if I > 0 then T := Copy(T, 1, I - 1);
+  Result := T + #13#10#13#10 + 'Details: ' + DataDirValue + '\stop.log' + #13#10;
+end;
+
 function Refuse(const Why: String): String;
 begin
   Log('Refused: ' + Why);
@@ -284,7 +302,7 @@ begin
     Code := RunPs(StopPs, '-Quiet', Text);
     if Code = 1 then
     begin
-      if SuppressibleMsgBox('Stop Ortoo had to end something by force:' + #13#10#13#10 + Text + #13#10 + 'Continue with the update?',
+      if SuppressibleMsgBox('Stop Ortoo had to end something by force:' + #13#10#13#10 + StopText(Text) + #13#10 + 'Continue with the update?',
           mbConfirmation, MB_YESNO, IDYES) <> IDYES then
       begin
         Result := Refuse('Update cancelled. Nothing was changed.');
@@ -293,7 +311,7 @@ begin
     end
     else if Code <> 0 then
     begin
-      Result := Refuse('Ortoo could not be stopped:' + #13#10#13#10 + Text + #13#10 + 'Stop it with Ctrl+C in its window, then run Setup again. Nothing was changed.');
+      Result := Refuse('Ortoo could not be stopped:' + #13#10#13#10 + StopText(Text) + #13#10 + 'Stop it with Ctrl+C in its window, then run Setup again. Nothing was changed.');
       exit;
     end;
   end;
@@ -371,12 +389,12 @@ begin
     begin
       // Something was ended by force (for the modem: PTT may still be keyed): say so, then go on.
       Log('Stop Ortoo had to end something by force; the uninstall goes on.');
-      SuppressibleMsgBox('Stop Ortoo had to end something by force:' + #13#10#13#10 + Text + #13#10 + 'The uninstall goes on.', mbError, MB_OK, IDOK);
+      SuppressibleMsgBox('Stop Ortoo had to end something by force:' + #13#10#13#10 + StopText(Text) + #13#10 + 'The uninstall goes on.', mbError, MB_OK, IDOK);
     end
     else if Code <> 0 then
     begin
       Log('Uninstall cancelled: Ortoo could not be stopped.');
-      SuppressibleMsgBox('Ortoo could not be stopped, so it was not uninstalled:' + #13#10#13#10 + Text + #13#10 +
+      SuppressibleMsgBox('Ortoo could not be stopped, so it was not uninstalled:' + #13#10#13#10 + StopText(Text) + #13#10 +
         'Stop it with Ctrl+C in its window, then uninstall again.', mbError, MB_OK, IDOK);
       Result := False;
     end;
