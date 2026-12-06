@@ -1,0 +1,530 @@
+// help-ui-test.js — the Help menu at the right end of the top bar, About Ortoo,
+// and the Quick Start / Full Guide served by Ortoo itself (headless Edge).
+//
+//   node tools/help-ui-test.js [workdir] [--only name,name]
+//
+// One Ortoo at a time on HTTP 3371 (CDP 9281). The fake VardeFM listens on 7890 / 7891
+// only in about-dev (KISS 7892 has no listener). Scratch ports, settings and copies only:
+// your settings.json is never touched. Layouts (server.js run from):
+//   dev        this checkout (its .git: commit = git rev-parse HEAD)
+//   installed  <w>\inst\app\ (a copy of the app files) with <w>\inst\version.txt,
+//              README.txt and QUICK-START.txt (marker text), as {app} of the installer
+//   copies     <w>\<name>\ortoo\ (a copy, no .git) for the docs and .git cases below
+//
+// About Ortoo... shows a table (th = label, td = value), Copy puts "<label>: <value>"
+// lines on the clipboard:
+//   Ortoo           <version> (commit <12 hex>[, dev])   "commit unknown" with no commit
+//   Modem           the modem's VERSION reply ("VardeFM 0.3.2-ortoo.9") | "not connected"
+//                   | "not connected (installed: VardeFM <v>)" (installed: from version.txt)
+//   Node            process.version
+//   Data folder     the folder of ORTOO_SETTINGS
+//   Program folder  installed: the folder above app\; else the folder of server.js
+//   Windows         os.release() + ' ' + process.arch
+//
+//   menu          Help is a menu (button #m-help, #help-menu) after the own call, at the right
+//                 end; items About Ortoo... / Quick Start / Full Guide / Help topics... /
+//                 Report a problem, two separators; click, ArrowDown, Escape, click outside as
+//                 the Settings menu; opening one closes the other; Quick Start, Full Guide and
+//                 Report a problem open a new tab (window.open(url, '_blank', 'noopener')); at
+//                 900 px one row and the open dropdown inside the window; readable in every scheme
+//   about-dev     this checkout: version, commit (dev), Node, data and program folders, Windows;
+//                 modem "not connected", then the fake modem's VERSION reply
+//   about-copy    Copy: exactly the table's lines; the button says "Copied"
+//   installed     About from version.txt; the two guides served byte for byte as
+//                 text/plain; charset=utf-8, nosniff, no-store
+//   dev-docs      a copy with docs\: docs\QUICK-START.md / HOW-TO-START-UP.md, never the decoy
+//                 README.txt / QUICK-START.txt one folder up (no version.txt there); also with a
+//                 version.txt up there but the folder not named app
+//   no-docs       no docs\, no version.txt (the USB-stick bundle): both items greyed with
+//                 "The Quick Start / Full Guide is not in this copy of Ortoo.", both routes 404
+//                 with that text; commit unknown; also a folder named app without version.txt
+//   git-heads     commit read from .git without git: a branch in packed-refs, a detached HEAD,
+//                 a worktree's ".git" file (gitdir + commondir)
+//   topics        Help topics... opens the Help dialog; old wording gone ("must be running",
+//                 "in a build with one", VARA, "0.3.2-ortoo.2"); Deliveries and the guides there
+//   routes        /help/* : GET only, fixed paths (/help/guide/x, /help/../server.js: no file)
+
+'use strict';
+
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const http = require('http');
+const { spawn, execFileSync } = require('child_process');
+const { launchEdge } = require('./edge');
+const { fakeVarde } = require('./fake-modems');
+
+const REPO = path.join(__dirname, '..');
+const CDP = 9281;
+const HTTP = 3371;
+const MODEM = 7890;
+const DEAD_KISS = 7892;
+const args = process.argv.slice(2);
+const onlyAt = args.indexOf('--only');
+const only = onlyAt >= 0 ? String(args[onlyAt + 1] || '').split(',').filter(Boolean) : null;
+const positional = args.filter((a, i) => !(onlyAt >= 0 && (i === onlyAt || i === onlyAt + 1)));
+const workdir = positional[0] || fs.mkdtempSync(path.join(os.tmpdir(), 'ortoo-help-ui-test-'));
+fs.mkdirSync(workdir, { recursive: true });
+const sleep = (ms) => new Promise((r) => { setTimeout(r, ms); });
+const t0 = Date.now();
+const out = (...p) => console.log(`[${String(((Date.now() - t0) / 1000).toFixed(1)).padStart(5)} s]`, ...p);
+
+const PKG = JSON.parse(fs.readFileSync(path.join(REPO, 'package.json'), 'utf8'));
+const REPORT_URL = 'https://github.com/ar3077/ortoo/issues';
+const WINDOWS = `${os.release()} ${process.arch}`;
+const NO_QS = 'The Quick Start is not in this copy of Ortoo.';
+const NO_GUIDE = 'The Full Guide is not in this copy of Ortoo.';
+const APP_FILES = ['server.js', 'console-writer.js', 'deliveries.js', 'form-loader.js', 'relay-store.js',
+  'package.json', 'settings.default.json', 'LICENSE', 'public', 'forms'];
+
+const results = [];
+let checks;
+const check = (ok, what) => { checks.push({ ok: !!ok, what }); out(`   ${ok ? 'ok  ' : 'FAIL'} ${what}`); return !!ok; };
+async function scenario(name, title, fn) {
+  if (only && !only.includes(name)) return;
+  out(`--- ${name}: ${title}`);
+  checks = [];
+  try { await fn(); } catch (err) { check(false, `error: ${err.message}`); }
+  results.push({ name, title, ok: checks.length > 0 && checks.every((c) => c.ok) });
+}
+async function waitFor(fn, ms, what) {
+  const end = Date.now() + ms;
+  for (;;) {
+    try { const v = await fn(); if (v) return v; } catch { /* not yet */ }
+    if (Date.now() > end) throw new Error(`timed out waiting for ${what}`);
+    await sleep(100);
+  }
+}
+const becomes = (fn, ms) => waitFor(fn, ms, '').then(() => true, () => false);
+
+// ------------------------------------------------------------------ Edge --
+
+let ws; let id = 0;
+const pend = new Map();
+function send(method, params = {}) {
+  return new Promise((res) => {
+    const i = ++id;
+    pend.set(i, res);
+    ws.send(JSON.stringify({ id: i, method, params }));
+  });
+}
+async function evalIn(expr) {
+  const r = await send('Runtime.evaluate', { expression: expr, returnByValue: true, awaitPromise: true });
+  if (r.exceptionDetails) throw new Error(`eval: ${JSON.stringify(r.exceptionDetails).slice(0, 300)}`);
+  return r.result.value;
+}
+function rgbOf(c) {
+  if (c.startsWith('#')) return [1, 3, 5].map((i) => parseInt(c.slice(i, i + 2), 16));
+  return c.match(/\d+(\.\d+)?/g).slice(0, 3).map(Number);
+}
+function lum(c) {
+  const [r, g, b] = rgbOf(c).map((v) => { const s = v / 255; return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4; });
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+}
+const contrast = (a, b) => { const [hi, lo] = [lum(a), lum(b)].sort((x, y) => y - x); return (hi + 0.05) / (lo + 0.05); };
+
+// ---------------------------------------------------------------- layouts --
+
+function copyApp(to) {
+  fs.mkdirSync(to, { recursive: true });
+  for (const f of APP_FILES) fs.cpSync(path.join(REPO, f), path.join(to, f), { recursive: true });
+  return to;
+}
+function writeFile(p, text) { fs.mkdirSync(path.dirname(p), { recursive: true }); fs.writeFileSync(p, text); return p; }
+
+let ortoo = null;
+let dataDir = null;
+async function startOrtoo(serverDir, name, { callsign = 'N3LO' } = {}) {
+  await stopOrtoo();
+  dataDir = path.join(workdir, `data-${name}`);
+  fs.mkdirSync(path.join(dataDir, 'files'), { recursive: true });
+  const settingsPath = path.join(dataDir, 'settings.json');
+  fs.writeFileSync(settingsPath, JSON.stringify({
+    callsign, varaHost: '127.0.0.1', varaCmdPort: MODEM, varaDataPort: MODEM + 1,
+    httpPort: HTTP, listen: true, modem: 'auto', saveLog: false, downloadDir: path.join(dataDir, 'files'),
+    kissHost: '127.0.0.1', kissPort: DEAD_KISS,
+  }, null, 2));
+  const o = fs.openSync(path.join(dataDir, 'server.out'), 'a');
+  ortoo = spawn(process.execPath, [path.join(serverDir, 'server.js')], { env: { ...process.env, ORTOO_SETTINGS: settingsPath, PORT: String(HTTP) }, stdio: ['ignore', o, o], windowsHide: true });
+  fs.closeSync(o);
+  await waitFor(async () => (await fetch(`http://127.0.0.1:${HTTP}/api/state`)).ok, 20000, `Ortoo (${name})`);
+  await send('Page.navigate', { url: `http://127.0.0.1:${HTTP}/` });
+  await waitFor(() => evalIn("typeof renderState === 'function' && serverUp === true && !!settings.callsign"), 20000, 'page');
+  // window.open and the clipboard are recorded, not used: no tab opens, your clipboard is left alone.
+  await evalIn(`(() => {
+    window.__opened = [];
+    window.open = (...a) => { window.__opened.push(a); return null; };
+    window.__copied = [];
+    if (navigator.clipboard) navigator.clipboard.writeText = async (t) => { window.__copied.push(t); };
+    return true;
+  })()`);
+  return dataDir;
+}
+async function stopOrtoo() {
+  if (!ortoo) return;
+  const p = ortoo;
+  ortoo = null;
+  if (p.exitCode !== null || p.signalCode !== null) return;
+  const gone = new Promise((r) => p.once('exit', r));
+  p.kill();
+  await gone;
+}
+
+// GET (or another method) with the path exactly as given (no URL normalising).
+function raw(method, p) {
+  return new Promise((resolve, reject) => {
+    const req = http.request({ host: '127.0.0.1', port: HTTP, path: p, method }, (res) => {
+      const chunks = [];
+      res.on('data', (c) => chunks.push(c));
+      res.on('end', () => resolve({ status: res.statusCode, headers: res.headers, body: Buffer.concat(chunks) }));
+    });
+    req.on('error', reject);
+    req.end();
+  });
+}
+
+// ------------------------------------------------------------- the page --
+
+const has = (sel) => evalIn(`!!document.querySelector(${JSON.stringify(sel)})`);
+const click = (sel) => evalIn(`(() => { const el = document.querySelector(${JSON.stringify(sel)}); if (!el) return false; el.click(); return true; })()`);
+const key = (sel, k) => evalIn(`(() => { const el = document.querySelector(${JSON.stringify(sel)}); if (!el) return false; el.dispatchEvent(new KeyboardEvent('keydown', { key: ${JSON.stringify(k)}, bubbles: true, cancelable: true })); return true; })()`);
+const menuOpen = () => evalIn("(() => { const m = document.getElementById('help-menu'); return !!m && !m.hidden; })()");
+const itemLabel = "(b) => ((b.querySelector('.label') || b).textContent || '').trim()";
+
+// About Ortoo...: open it from the menu, read its rows { label: value }.
+async function about() {
+  if (!await has('#mi-about')) throw new Error('no About Ortoo... item (#mi-about)');
+  await click('#m-help');
+  await click('#mi-about');
+  await waitFor(() => evalIn("!!document.getElementById('dlg-about') && document.getElementById('dlg-about').open"), 3000, 'the About dialog');
+  // The values come from /api/about: wait until the Ortoo row is filled in.
+  await waitFor(() => evalIn("[...document.querySelectorAll('#dlg-about tr')].some((r) => r.querySelector('th') && r.querySelector('th').textContent.trim() === 'Ortoo' && r.querySelector('td').textContent.trim())"), 3000, 'the About values');
+  return evalIn(`(() => {
+    const o = {};
+    for (const r of document.querySelectorAll('#dlg-about tr')) {
+      const th = r.querySelector('th'); const td = r.querySelector('td');
+      if (th && td) o[th.textContent.trim()] = td.textContent.trim();
+    }
+    return o;
+  })()`);
+}
+const closeAbout = () => evalIn("(() => { const d = document.getElementById('dlg-about'); if (d && d.open) d.close(); return true; })()");
+
+function checkRows(rows, want, what) {
+  for (const [k, v] of Object.entries(want)) {
+    check(rows[k] === v, `${what}: ${k} "${rows[k]}"${rows[k] === v ? '' : ` (wanted "${v}")`}`);
+  }
+}
+
+// The two guide items: greyed or not, with their titles.
+const guideItems = () => evalIn(`(() => ['mi-quickstart', 'mi-guide'].map((i) => { const b = document.getElementById(i); return b ? { disabled: b.disabled, title: b.title } : null; }))()`);
+
+function gitHead() { return execFileSync('git', ['-C', REPO, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim(); }
+
+// ------------------------------------------------------------- scenarios --
+
+let edge;
+(async () => {
+  out(`workdir ${workdir}`);
+  try {
+    edge = launchEdge({ cdp: CDP, profile: path.join(workdir, 'edge') });
+    await waitFor(async () => {
+      const p = (await (await fetch(`http://127.0.0.1:${CDP}/json/list`)).json()).find((t) => t.type === 'page');
+      if (!p) return false;
+      ws = new WebSocket(p.webSocketDebuggerUrl);
+      await new Promise((r, j) => { ws.onopen = r; ws.onerror = j; });
+      return true;
+    }, 20000, 'Edge');
+    ws.onmessage = (e) => {
+      const m = JSON.parse(e.data);
+      if (m.id && pend.has(m.id)) { pend.get(m.id)(m.result || { exceptionDetails: m.error }); pend.delete(m.id); }
+    };
+    await send('Page.enable');
+    await send('Runtime.enable');
+    await send('Emulation.setDeviceMetricsOverride', { width: 1100, height: 760, deviceScaleFactor: 1, mobile: false });
+
+    // The installed layout and the copies, made once.
+    const inst = path.join(workdir, 'inst');
+    copyApp(path.join(inst, 'app'));
+    const instHash = 'abcdef1234567890abcdef1234567890abcdef12';
+    writeFile(path.join(inst, 'version.txt'), `Ortoo 0.1.0-dev+abcdef123456.t1 (${instHash}), VardeFM 0.3.2-ortoo.6, Node 24.23.0, built 2026-12-05T00:00:00Z\r\n`);
+    writeFile(path.join(inst, 'README.txt'), 'ORTOO - HOW TO INSTALL AND START UP\r\ninstalled guide marker\r\n');
+    writeFile(path.join(inst, 'QUICK-START.txt'), 'ORTOO QUICK START\r\ninstalled quick start marker\r\n');
+
+    await scenario('menu', 'Help is a menu after the own call, at the right end', async () => {
+      await startOrtoo(REPO, 'menu');
+      const s = await evalIn(`(() => {
+        const bar = document.querySelector('.menubar');
+        const kids = [...bar.children].filter((k) => k.offsetParent !== null);
+        const last = kids[kids.length - 1];
+        const help = document.getElementById('m-help');
+        const menu = document.getElementById('help-menu');
+        return {
+          lastIsHelp: !!last && !!help && last.contains(help) && last.classList.contains('menu'),
+          beforeIsCall: kids.length > 1 && kids[kids.length - 2].id === 'mycall',
+          popup: help ? help.getAttribute('aria-haspopup') : null,
+          role: menu ? menu.getAttribute('role') : null,
+          items: menu ? [...menu.querySelectorAll(':scope > button')].map(${itemLabel}) : [],
+          ids: menu ? [...menu.querySelectorAll(':scope > button')].map((b) => b.id) : [],
+          seps: menu ? menu.querySelectorAll(':scope > hr').length : 0,
+          hidden: menu ? menu.hidden : null,
+        };
+      })()`);
+      check(s.lastIsHelp, 'the last item of the top bar is the Help menu (div.menu with #m-help)');
+      check(s.beforeIsCall, 'the own call (#mycall) just before it');
+      check(s.popup === 'menu' && s.role === 'menu', `#m-help aria-haspopup "${s.popup}", #help-menu role "${s.role}"`);
+      check(JSON.stringify(s.items) === JSON.stringify(['About Ortoo...', 'Quick Start', 'Full Guide', 'Help topics...', 'Report a problem']), `items: ${s.items.join(' | ')}`);
+      check(JSON.stringify(s.ids) === JSON.stringify(['mi-about', 'mi-quickstart', 'mi-guide', 'mi-topics', 'mi-report']), `item ids: ${s.ids.join(' ')}`);
+      check(s.seps === 2, `${s.seps} separators (hr)`);
+      check(s.hidden === true, 'closed at first');
+
+      // Mouse: click opens, click again closes, a click outside closes.
+      await click('#m-help');
+      check(await menuOpen() && await evalIn("document.getElementById('m-help').getAttribute('aria-expanded') === 'true'"), 'click: open, aria-expanded true');
+      await click('#m-help');
+      check(!await menuOpen(), 'click again: closed');
+      await click('#m-help');
+      await evalIn("document.querySelector('.screen').dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })), true");
+      check(!await menuOpen(), 'a click outside: closed');
+      // Settings and Help: one menu open at a time.
+      await click('#m-settings');
+      await click('#m-help');
+      check(await menuOpen() && await evalIn("document.getElementById('settings-menu').hidden"), 'opening Help closes Settings');
+      await click('#m-settings');
+      check(!await menuOpen() && !await evalIn("document.getElementById('settings-menu').hidden"), 'opening Settings closes Help');
+      await evalIn("closeMenus(), true");
+      // Keyboard.
+      await key('#m-help', 'ArrowDown');
+      check(await menuOpen() && await evalIn("document.activeElement && document.activeElement.id === 'mi-about'"), 'ArrowDown on Help: open, About Ortoo... focused');
+      await key('#mi-about', 'ArrowDown');
+      check(await evalIn("document.activeElement && document.activeElement.id === 'mi-quickstart'"), 'ArrowDown: Quick Start focused');
+      await key('#mi-quickstart', 'Escape');
+      check(!await menuOpen() && await evalIn("document.activeElement && document.activeElement.id === 'm-help'"), 'Escape: closed, Help focused');
+
+      // The new-tab items.
+      const opened = async (sel) => {
+        await evalIn('window.__opened = [], true');
+        await click('#m-help');
+        await click(sel);
+        return evalIn('window.__opened');
+      };
+      const nt = (a, url) => !!a && a.length === 1 && String(a[0][0]).replace(/^https?:\/\/127\.0\.0\.1:\d+/, '') === url && a[0][1] === '_blank' && /noopener/.test(a[0][2] || '');
+      const qs = await opened('#mi-quickstart');
+      check(nt(qs, '/help/quick-start'), `Quick Start: window.open ${JSON.stringify(qs)}`);
+      check(!await menuOpen(), 'the menu closes after an item');
+      const g = await opened('#mi-guide');
+      check(nt(g, '/help/guide'), `Full Guide: window.open ${JSON.stringify(g)}`);
+      check(PKG.bugs && PKG.bugs.url === REPORT_URL, `package.json bugs.url "${PKG.bugs && PKG.bugs.url}"`);
+      const r = await opened('#mi-report');
+      check(nt(r, REPORT_URL), `Report a problem: window.open ${JSON.stringify(r)}`);
+      const rt = await evalIn("(document.getElementById('mi-report') || {}).title || ''");
+      check(/internet/i.test(rt) && /About Ortoo/.test(rt), `Report a problem's title: "${rt}"`);
+
+      // Readable in every scheme: the Help button and an item.
+      const themes = await evalIn('THEMES.map((t) => t.id)');
+      for (const theme of themes) {
+        const m = await evalIn(`(() => {
+          settings.colorTheme = ${JSON.stringify(theme)};
+          applyDisplay();
+          const menu = document.getElementById('help-menu');
+          menu.hidden = false;
+          const bgOf = (el) => { let bg = 'rgba(0, 0, 0, 0)'; for (let n = el; n && /rgba\\(.*, 0\\)$|transparent/.test(bg); n = n.parentElement) bg = getComputedStyle(n).backgroundColor; return bg; };
+          const help = document.getElementById('m-help'); const item = document.getElementById('mi-topics');
+          const r = { help: [getComputedStyle(help).color, bgOf(help)], item: [getComputedStyle(item).color, bgOf(item)] };
+          menu.hidden = true;
+          return r;
+        })()`);
+        const a = contrast(...m.help); const b = contrast(...m.item);
+        check(a >= 4.5 && b >= 4.5, `${theme}: Help ${a.toFixed(2)}:1, item ${b.toFixed(2)}:1`);
+      }
+
+      // 900 px, a long call: one row; the open dropdown inside the window.
+      await send('Emulation.setDeviceMetricsOverride', { width: 900, height: 700, deviceScaleFactor: 1, mobile: false });
+      await evalIn(`(() => { settings.colorTheme = 'black'; applyDisplay(); return true; })()`);
+      await fetch(`http://127.0.0.1:${HTTP}/api/settings`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ callsign: 'KD2ABC-15' }) });
+      await becomes(() => evalIn("document.getElementById('mycall').textContent.trim() === 'KD2ABC-15'"), 2000);
+      await click('#m-help');
+      const lay = await evalIn(`(() => {
+        const bar = document.querySelector('.menubar');
+        const kids = [...bar.children].filter((k) => k.offsetParent !== null);
+        const rows = kids.map((k) => { const r = k.getBoundingClientRect(); return [r.top, r.bottom]; });
+        const d = document.getElementById('help-menu').getBoundingClientRect();
+        return { rows, drop: [d.left, d.right], scrollW: document.documentElement.scrollWidth, width: innerWidth };
+      })()`);
+      const [top0, bottom0] = lay.rows[0];
+      check(lay.rows.every(([t, b]) => t < bottom0 && b > top0), `900 px: one row (${lay.rows.map(([t, b]) => `${Math.round(t)}-${Math.round(b)}`).join(' ')})`);
+      check(lay.drop[0] >= 0 && lay.drop[1] <= lay.width && lay.scrollW <= lay.width, `900 px: dropdown ${Math.round(lay.drop[0])}-${Math.round(lay.drop[1])}, page ${lay.scrollW} px`);
+      await evalIn('closeMenus(), true');
+      await send('Emulation.setDeviceMetricsOverride', { width: 1100, height: 760, deviceScaleFactor: 1, mobile: false });
+    });
+
+    await scenario('about-dev', 'About in this checkout: version, commit, Node, folders, Windows; the modem live', async () => {
+      const data = await startOrtoo(REPO, 'about-dev');
+      const rows = await about();
+      checkRows(rows, {
+        Ortoo: `${PKG.version} (commit ${gitHead().slice(0, 12)}, dev)`,
+        Modem: 'not connected',
+        Node: process.version,
+        'Data folder': data,
+        'Program folder': path.resolve(REPO),
+        Windows: WINDOWS,
+      }, 'dev');
+      check(Object.keys(rows).join('|') === 'Ortoo|Modem|Node|Data folder|Program folder|Windows', `rows in order: ${Object.keys(rows).join(', ')}`);
+      await closeAbout();
+      const f = fakeVarde(MODEM, { goBox: false });
+      f.version = 'VardeFM 0.3.2-ortoo.9';
+      try {
+        await waitFor(async () => { const s = (await (await fetch(`http://127.0.0.1:${HTTP}/api/state`)).json()).state; return s.vara === 'online' && s.modem; }, 20000, 'the fake modem linked');
+        const r2 = await about();
+        check(r2.Modem === 'VardeFM 0.3.2-ortoo.9', `linked: Modem "${r2.Modem}"`);
+        await closeAbout();
+      } finally {
+        f.stop();
+      }
+    });
+
+    await scenario('about-copy', 'Copy: the table as "label: value" lines; "Copied"', async () => {
+      await startOrtoo(REPO, 'about-copy');
+      const rows = await about();
+      const want = Object.entries(rows).map(([k, v]) => `${k}: ${v}`).join('\n');
+      check(await click('#about-copy'), 'a Copy button (#about-copy)');
+      const got = await waitFor(() => evalIn('window.__copied.length ? window.__copied[0] : null'), 2000, 'the copy').catch(() => null);
+      check(got !== null && got.replace(/\r\n/g, '\n').trim() === want, `copied:\n${got}\n(wanted)\n${want}`);
+      check(Object.keys(rows).length === 6, `${Object.keys(rows).length} rows copied`);
+      check(await becomes(() => evalIn("document.getElementById('about-copy').textContent.trim() === 'Copied'"), 1000), 'the button says "Copied"');
+      check(await becomes(() => evalIn("document.getElementById('about-copy').textContent.trim() === 'Copy'"), 4000), '... and "Copy" again');
+      await closeAbout();
+    });
+
+    await scenario('installed', 'the installed layout: About from version.txt; the guides from {app}', async () => {
+      const data = await startOrtoo(path.join(inst, 'app'), 'installed');
+      const rows = await about();
+      checkRows(rows, {
+        Ortoo: `0.1.0-dev+abcdef123456.t1 (commit ${instHash.slice(0, 12)})`,
+        Modem: 'not connected (installed: VardeFM 0.3.2-ortoo.6)',
+        Node: process.version,
+        'Data folder': data,
+        'Program folder': path.resolve(inst),
+        Windows: WINDOWS,
+      }, 'installed');
+      await closeAbout();
+      const items = await guideItems();
+      check(items.every((i) => i && !i.disabled), `both guide items enabled (${JSON.stringify(items)})`);
+      for (const [route, file] of [['/help/quick-start', 'QUICK-START.txt'], ['/help/guide', 'README.txt']]) {
+        const r = await raw('GET', route);
+        check(r.status === 200 && r.body.equals(fs.readFileSync(path.join(inst, file))), `${route}: ${r.status}, ${r.body.length} bytes = ${file}`);
+        check(r.headers['content-type'] === 'text/plain; charset=utf-8', `${route}: Content-Type "${r.headers['content-type']}"`);
+        check(r.headers['x-content-type-options'] === 'nosniff', `${route}: X-Content-Type-Options "${r.headers['x-content-type-options']}"`);
+        check(r.headers['cache-control'] === 'no-store', `${route}: Cache-Control "${r.headers['cache-control']}"`);
+      }
+    });
+
+    await scenario('dev-docs', 'a checkout serves docs\\, never a README.txt one folder up', async () => {
+      for (const [name, withVersionTxt] of [['dev', false], ['vt', true]]) {
+        const top = path.join(workdir, name);
+        const app = copyApp(path.join(top, 'ortoo'));
+        writeFile(path.join(app, 'docs', 'QUICK-START.md'), `quick start in docs (${name})\n`);
+        writeFile(path.join(app, 'docs', 'HOW-TO-START-UP.md'), `how-to in docs (${name})\n`);
+        writeFile(path.join(top, 'README.txt'), 'DECOY README.txt one folder up\r\n');
+        writeFile(path.join(top, 'QUICK-START.txt'), 'DECOY QUICK-START.txt one folder up\r\n');
+        if (withVersionTxt) writeFile(path.join(top, 'version.txt'), 'Ortoo 9.9.9 (0000000000000000000000000000000000000000), VardeFM 0, Node 0, built x\r\n');
+        await startOrtoo(app, `dev-docs-${name}`);
+        const what = withVersionTxt ? 'version.txt up there, folder "ortoo"' : 'no version.txt';
+        const qs = await raw('GET', '/help/quick-start');
+        check(qs.status === 200 && qs.body.toString() === `quick start in docs (${name})\n`, `${what}: /help/quick-start ${qs.status} "${qs.body.toString().trim().slice(0, 60)}"`);
+        const g = await raw('GET', '/help/guide');
+        check(g.status === 200 && g.body.toString() === `how-to in docs (${name})\n`, `${what}: /help/guide ${g.status} "${g.body.toString().trim().slice(0, 60)}"`);
+        const rows = await about().catch(() => ({}));
+        check(rows.Ortoo === `${PKG.version} (commit unknown)`, `${what}: Ortoo "${rows.Ortoo}" (no .git, not installed)`);
+        check(rows['Program folder'] === path.resolve(app), `${what}: Program folder "${rows['Program folder']}"`);
+        await closeAbout();
+      }
+    });
+
+    await scenario('no-docs', 'no docs (the bundle): items greyed, routes 404; also a folder named app without version.txt', async () => {
+      for (const [name, sub] of [['bundle', 'Ortoo'], ['noapp', 'app']]) {
+        const top = path.join(workdir, name);
+        const app = copyApp(path.join(top, sub));
+        if (sub === 'app') {
+          writeFile(path.join(top, 'README.txt'), 'DECOY README.txt next to app\\\r\n');
+          writeFile(path.join(top, 'QUICK-START.txt'), 'DECOY QUICK-START.txt next to app\\\r\n');
+        }
+        await startOrtoo(app, `no-docs-${name}`);
+        const items = await guideItems();
+        check(!!items[0] && items[0].disabled && items[0].title === NO_QS, `${name}: Quick Start ${JSON.stringify(items[0])}`);
+        check(!!items[1] && items[1].disabled && items[1].title === NO_GUIDE, `${name}: Full Guide ${JSON.stringify(items[1])}`);
+        const qs = await raw('GET', '/help/quick-start');
+        check(qs.status === 404 && qs.body.toString().trim() === NO_QS, `${name}: /help/quick-start ${qs.status} "${qs.body.toString().trim().slice(0, 60)}"`);
+        const g = await raw('GET', '/help/guide');
+        check(g.status === 404 && g.body.toString().trim() === NO_GUIDE, `${name}: /help/guide ${g.status} "${g.body.toString().trim().slice(0, 60)}"`);
+        const rows = await about().catch(() => ({}));
+        check(rows.Ortoo === `${PKG.version} (commit unknown)`, `${name}: Ortoo "${rows.Ortoo}"`);
+        check(rows.Modem === 'not connected', `${name}: Modem "${rows.Modem}"`);
+        await closeAbout();
+      }
+    });
+
+    await scenario('git-heads', 'the commit read from .git: packed-refs, detached HEAD, a worktree', async () => {
+      const h1 = '1111111111aa1111111111111111111111111111';
+      const h2 = '2222222222bb2222222222222222222222222222';
+      const h3 = '3333333333cc3333333333333333333333333333';
+      const packed = copyApp(path.join(workdir, 'git-packed', 'ortoo'));
+      writeFile(path.join(packed, '.git', 'HEAD'), 'ref: refs/heads/main\n');
+      writeFile(path.join(packed, '.git', 'packed-refs'), `# pack-refs with: peeled fully-peeled sorted \n${h1} refs/heads/main\n`);
+      const det = copyApp(path.join(workdir, 'git-detached', 'ortoo'));
+      writeFile(path.join(det, '.git', 'HEAD'), `${h2}\n`);
+      const main = path.join(workdir, 'git-main', '.git');
+      writeFile(path.join(main, 'refs', 'heads', 'feat'), `${h3}\n`);
+      writeFile(path.join(main, 'worktrees', 'wt', 'HEAD'), 'ref: refs/heads/feat\n');
+      writeFile(path.join(main, 'worktrees', 'wt', 'commondir'), '../..\n');
+      const wt = copyApp(path.join(workdir, 'git-wt', 'ortoo'));
+      writeFile(path.join(wt, '.git'), `gitdir: ${path.join(main, 'worktrees', 'wt').replace(/\\/g, '/')}\n`);
+      for (const [name, dir, hash] of [['packed-refs', packed, h1], ['detached', det, h2], ['worktree', wt, h3]]) {
+        await startOrtoo(dir, `git-${name}`);
+        const rows = await about().catch(() => ({}));
+        check(rows.Ortoo === `${PKG.version} (commit ${hash.slice(0, 12)}, dev)`, `${name}: Ortoo "${rows.Ortoo}"`);
+        await closeAbout();
+      }
+    });
+
+    await scenario('topics', 'Help topics...: the Help dialog, its wording current', async () => {
+      await startOrtoo(REPO, 'topics');
+      await click('#m-help');
+      check(await click('#mi-topics'), 'a Help topics... item');
+      check(await becomes(() => evalIn("document.getElementById('dlg-help').open"), 2000), 'the Help dialog opens');
+      const t = await evalIn("document.getElementById('dlg-help').textContent.replace(/\\s+/g, ' ')");
+      const dts = await evalIn("[...document.querySelectorAll('#dlg-help dt')].map((d) => d.textContent.trim())");
+      for (const [re, what] of [[/must be running/i, '"must be running"'], [/in a build with one/i, '"in a build with one"'], [/\bVARA\b/i, 'VARA'], [/0\.3\.2-ortoo\.2/, '"0.3.2-ortoo.2"']]) {
+        check(!re.test(t), `no ${what}`);
+      }
+      check(/Station Setup/.test(t), 'names Station Setup');
+      check(dts.includes('Deliveries'), `a Deliveries entry (${dts.join(', ')})`);
+      check(/Quick Start/.test(t) && /Full Guide/.test(t), 'names the Quick Start and the Full Guide');
+      for (const d of ['Settings', 'Audio Level Check', 'Connect', 'Heard', 'CQ', 'Broadcast', 'Files', 'Clear', 'Send File']) check(dts.includes(d), `still has "${d}"`);
+      await evalIn("document.getElementById('dlg-help').close(), true");
+    });
+
+    await scenario('routes', '/help/*: GET only, fixed paths', async () => {
+      await startOrtoo(path.join(inst, 'app'), 'routes');
+      const ok = await raw('GET', '/help/guide');
+      check(ok.status === 200, `GET /help/guide ${ok.status}`);
+      for (const [m, p] of [['POST', '/help/guide'], ['PUT', '/help/quick-start'], ['GET', '/help/guide/x'], ['GET', '/help/quick-start/'], ['GET', '/help/../server.js'], ['GET', '/help/..%2fserver.js'], ['GET', '/help/README.txt'], ['GET', '/help/']]) {
+        const r = await raw(m, p);
+        const body = r.body.toString();
+        check(r.status !== 200 && !/installed guide marker|installed quick start marker|require\('\.\/deliveries'\)/.test(body), `${m} ${p}: ${r.status}`);
+      }
+    });
+  } catch (err) {
+    out(`setup failed: ${err.stack || err.message}`);
+    results.push({ name: 'setup', title: err.message, ok: false });
+  } finally {
+    try { ws && ws.close(); } catch { /* closed */ }
+    if (edge) { const { left } = await edge.close(); if (left.length) out(`Edge processes still running: ${left.join(', ')}`); }
+    await stopOrtoo();
+  }
+  out('=== summary');
+  for (const r of results) out(`${r.ok ? 'PASS' : 'FAIL'}  ${r.name}: ${r.title}`);
+  const failed = results.filter((r) => !r.ok).length;
+  out(failed ? `${failed} of ${results.length} FAILED` : `all ${results.length} passed`);
+  process.exit(failed ? 1 : 0);
+})();

@@ -12,7 +12,8 @@
 //   topbar     the call in the menu bar: bold, clearly larger than the menu text,
 //              contrast >= 4.5:1 on the menu bar's background, in each of the 9 schemes
 //   narrow     at 900 px: one row, nothing wraps; the menu buttons sit exactly
-//              where they sit without the call
+//              where they sit without the call; the Help menu at the right end with
+//              or without it, the call just left of Help
 
 'use strict';
 
@@ -203,13 +204,17 @@ let edge;
         const bar = document.querySelector('.menubar');
         const kids = [...bar.children].filter((k) => k.offsetParent !== null);
         const rect = (k) => { const r = k.getBoundingClientRect(); return [Math.round(r.left), Math.round(r.top), Math.round(r.width), Math.round(r.height)].join(','); };
-        const buttons = () => [...bar.querySelectorAll(':scope > button, :scope > .menu > button')].map(rect);
+        // The buttons left of the call (Help, at the right end, is checked on its own).
+        const buttons = () => [...bar.querySelectorAll(':scope > button, :scope > .menu > button')].filter((b) => b.id !== 'm-help').map(rect);
+        const help = document.getElementById('m-help');
+        const helpRect = () => (help ? rect(help) : null);
         const el = bar.querySelector('#mycall');
-        const withCall = { buttons: buttons(), barH: bar.offsetHeight, rows: kids.map((k) => { const r = k.getBoundingClientRect(); return [r.top, r.bottom]; }), call: el ? el.getBoundingClientRect().right : null, scrollW: document.documentElement.scrollWidth };
+        const barRight = Math.round(bar.getBoundingClientRect().right);
+        const withCall = { buttons: buttons(), help: helpRect(), barH: bar.offsetHeight, rows: kids.map((k) => { const r = k.getBoundingClientRect(); return [r.top, r.bottom]; }), call: el ? el.getBoundingClientRect().right : null, helpLeft: help ? help.getBoundingClientRect().left : null, helpRight: help ? help.getBoundingClientRect().right : null, scrollW: document.documentElement.scrollWidth };
         if (el) el.style.display = 'none';
-        const without = { buttons: buttons(), barH: bar.offsetHeight };
+        const without = { buttons: buttons(), help: helpRect(), barH: bar.offsetHeight };
         if (el) el.style.display = '';
-        return { withCall, without, shown: !!el && el.offsetParent !== null, width: innerWidth };
+        return { withCall, without, barRight, shown: !!el && el.offsetParent !== null, width: innerWidth };
       })()`);
       check(lay.width === 900, `window ${lay.width} px`);
       check(lay.shown, 'the call is shown');
@@ -219,6 +224,10 @@ let edge;
       check(lay.withCall.barH === lay.without.barH, `bar height ${lay.withCall.barH} px, ${lay.without.barH} px without the call`);
       check(JSON.stringify(lay.withCall.buttons) === JSON.stringify(lay.without.buttons), 'menu buttons in the same place with and without the call');
       check(lay.withCall.call !== null && lay.withCall.call <= 900 && lay.withCall.scrollW <= 900, `call inside the window (right ${Math.round(lay.withCall.call)}, page ${lay.withCall.scrollW} px)`);
+      // Help: the last thing in the bar, in the same place with and without the call; the call just left of it.
+      check(lay.withCall.help !== null && JSON.stringify(lay.withCall.help) === JSON.stringify(lay.without.help), `Help at ${lay.withCall.help} with the call, ${lay.without.help} without`);
+      check(lay.withCall.helpRight !== null && lay.barRight - lay.withCall.helpRight <= 12, `Help at the right end (its right ${Math.round(lay.withCall.helpRight)}, the bar's ${lay.barRight})`);
+      check(lay.withCall.call !== null && lay.withCall.helpLeft !== null && lay.withCall.call <= lay.withCall.helpLeft + 1 && lay.withCall.helpLeft - lay.withCall.call <= 24, `the call just left of Help (call right ${Math.round(lay.withCall.call)}, Help left ${Math.round(lay.withCall.helpLeft)})`);
     });
   } catch (err) {
     out(`setup failed: ${err.stack || err.message}`);

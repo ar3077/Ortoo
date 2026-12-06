@@ -670,6 +670,25 @@ async function run() {
     await h.holds(Date.now(), FOREVER, 'the next link');
   }));
 
+  // Not about the wait: the reason a file still going out shows when the modem connection
+  // closes (the log line and its Deliveries row). It said "VARA link closed" before.
+  await scenario('modem-dropped-file', 'the modem drops while our file goes out: "modem link closed"', () => withVarde(async (h) => {
+    await h.link();
+    h.f.holdBuffer = true;
+    h.since = Date.now();
+    await h.post_file('cut.bin', noise(3000, 18));
+    await waitFor(() => h.st.state.buffer > 0, 3000, 'sending');
+    h.f.linked = false;
+    h.f.sock.destroy();
+    h.f.dataSock.destroy();
+    await waitFor(() => !online(h.st), 5000, 'offline');
+    const row = await waitFor(async () => { const r = await rowOf(h.st, 'cut.bin'); return r && r.status === 'notcompleted' ? r : null; }, 5000, 'the row not completed');
+    check(row.reason === 'modem link closed', `Deliveries reason "${row.reason}"`);
+    const lines = h.st.logs.filter((l) => l.at >= h.since && /^File cut\.bin not completed/.test(l.text)).map((l) => l.text);
+    check(lines.length === 1 && lines[0] === 'File cut.bin not completed: modem link closed', `log ${JSON.stringify(lines)}`);
+    check(!h.st.logs.some((l) => l.at >= h.since && /VARA/.test(l.text)), 'no log line says VARA');
+  }));
+
   await scenario('turned-off', 'setting turned off cancels; on again waits for the next delivery', () => withVarde(async (h) => {
     await h.link();
     const at = await h.deliver('one.bin');
