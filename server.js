@@ -5111,6 +5111,105 @@ function paginate(text) {
 
 const PUBLIC_DIR = path.join(__dirname, 'public');
 
+// -------------------------------------------------------- about, the guides --
+//
+// Help > About Ortoo... (GET /api/about) and the two guides (GET /help/quick-start, /help/guide),
+// served from this PC: no internet needed. Where they come from depends on the layout:
+//   installed  this folder is named "app" AND ..\version.txt exists (the installer's {app}):
+//              the version, commit and modem version from version.txt ("Ortoo <ver> (<commit>),
+//              VardeFM <ver>, Node <ver>, built <time>"); ..\QUICK-START.txt, ..\README.txt
+//   otherwise  a checkout or the USB-stick bundle: package.json's version; the commit read from .git
+//              (no git process; none in the bundle: "unknown"); docs\QUICK-START.md and
+//              docs\HOW-TO-START-UP.md (none in the bundle: 404)
+// Both tests matter: a checkout at C:\apps\Ortoo must never serve a C:\apps\README.txt.
+const APP_ROOT = path.dirname(__dirname);
+const INSTALLED = path.basename(__dirname).toLowerCase() === 'app' && fs.existsSync(path.join(APP_ROOT, 'version.txt'));
+const GUIDES = {
+  'quick-start': {
+    file: INSTALLED ? path.join(APP_ROOT, 'QUICK-START.txt') : path.join(__dirname, 'docs', 'QUICK-START.md'),
+    missing: `The Quick Start is not in this copy of ${APP_NAME}.`,
+  },
+  guide: {
+    file: INSTALLED ? path.join(APP_ROOT, 'README.txt') : path.join(__dirname, 'docs', 'HOW-TO-START-UP.md'),
+    missing: `The Full Guide is not in this copy of ${APP_NAME}.`,
+  },
+};
+const COMMIT_RE = /^[0-9a-f]{40}([0-9a-f]{24})?$/; // SHA-1, or SHA-256 repositories
+
+// version.txt of an installed Ortoo, or null.
+function readVersionTxt() {
+  try {
+    const t = fs.readFileSync(path.join(APP_ROOT, 'version.txt'), 'latin1');
+    const m = /^Ortoo (\S+) \(([0-9a-f]+)\), VardeFM (\S+),/.exec(t);
+    return m && COMMIT_RE.test(m[2]) ? { version: m[1], commit: m[2], vardefm: m[3] } : null;
+  } catch { return null; }
+}
+
+// The commit of a checkout at dir, read from its .git (a folder, or a worktree's ".git" file naming its
+// gitdir; HEAD detached or a branch, in its own file or in packed-refs), or null.
+function gitCommit(dir) {
+  try {
+    let gitDir = path.join(dir, '.git');
+    if (fs.statSync(gitDir).isFile()) {
+      const m = /^gitdir:\s*(.+?)\s*$/m.exec(fs.readFileSync(gitDir, 'utf8'));
+      if (!m) return null;
+      gitDir = path.resolve(dir, m[1]);
+    }
+    let common = gitDir; // a worktree's branches are in the main .git
+    try { common = path.resolve(gitDir, fs.readFileSync(path.join(gitDir, 'commondir'), 'utf8').trim()); } catch { /* not a worktree */ }
+    const head = fs.readFileSync(path.join(gitDir, 'HEAD'), 'utf8').trim();
+    if (COMMIT_RE.test(head)) return head;
+    const ref = /^ref:\s*(\S+)$/.exec(head);
+    if (!ref || /(^|\/)\.\.(\/|$)/.test(ref[1])) return null;
+    for (const base of [gitDir, common]) {
+      try { const h = fs.readFileSync(path.join(base, ref[1]), 'utf8').trim(); if (COMMIT_RE.test(h)) return h; } catch { /* packed */ }
+    }
+    for (const line of fs.readFileSync(path.join(common, 'packed-refs'), 'utf8').split(/\r?\n/)) {
+      const m = /^([0-9a-f]+) (\S+)$/.exec(line);
+      if (m && m[2] === ref[1] && COMMIT_RE.test(m[1])) return m[1];
+    }
+    return null;
+  } catch { return null; }
+}
+
+// What does not change while Ortoo runs, read once.
+const ABOUT = (() => {
+  const v = INSTALLED ? readVersionTxt() : null;
+  const commit = INSTALLED ? (v && v.commit) : gitCommit(__dirname);
+  return {
+    name: APP_NAME,
+    version: v ? v.version : APP_VERSION,
+    commit: commit || null,
+    dev: !INSTALLED && !!commit, // a checkout
+    modemInstalled: v ? `VardeFM ${v.vardefm}` : null,
+    node: process.version,
+    dataDir: path.dirname(path.resolve(SETTINGS_PATH)),
+    programDir: INSTALLED ? APP_ROOT : __dirname,
+    windows: `${os.release()} ${process.arch}`,
+    reportUrl: (PKG.bugs && PKG.bugs.url) || null,
+  };
+})();
+
+function aboutInfo() {
+  return {
+    ...ABOUT,
+    modem: state.modem && state.modem.label ? state.modem.label : null, // the live VERSION reply
+    quickStart: fs.existsSync(GUIDES['quick-start'].file),
+    guide: fs.existsSync(GUIDES.guide.file),
+  };
+}
+
+// A guide as it is on disk now (read on each request), as plain text.
+function serveGuide(which, res) {
+  const g = GUIDES[which];
+  const headers = { 'Content-Type': 'text/plain; charset=utf-8', 'X-Content-Type-Options': 'nosniff', 'Cache-Control': 'no-store' };
+  fs.readFile(g.file, (err, buf) => {
+    if (err) { res.writeHead(404, headers); return res.end(`${g.missing}\n`); }
+    res.writeHead(200, { ...headers, 'Content-Length': buf.length });
+    res.end(buf);
+  });
+}
+
 // ----------------------------------------------------------- forms viewer --
 //
 // A forms.json maps a JSON "form" value to its form HTML (forms/README.md).
@@ -5251,6 +5350,11 @@ function readRaw(req, limit) {
 
 const routes = {
   'GET /api/state': (req, res) => sendJson(res, 200, { state, log }),
+
+  // Help > About Ortoo..., and the guides (see "about, the guides").
+  'GET /api/about': (req, res) => sendJson(res, 200, aboutInfo()),
+  'GET /help/quick-start': (req, res) => serveGuide('quick-start', res),
+  'GET /help/guide': (req, res) => serveGuide('guide', res),
 
   'GET /api/heard': (req, res) => sendJson(res, 200, heardList()),
   // S/N of the current session: the last 60 s of readings both ways (see "S/N reports").
