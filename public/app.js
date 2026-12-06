@@ -617,6 +617,7 @@ function saveDisplay(patch) {
 // -------------------------------------------------------- settings menu --
 
 const settingsMenu = $('settings-menu');
+const helpMenu = $('help-menu'); // the Help menu (help menu section below)
 
 function menuItem(label, { checked = false, swatch = null, onClick }) {
   const b = document.createElement('button');
@@ -668,6 +669,7 @@ function openSubmenu(host, focusFirst) {
   if (focusFirst) (sub.querySelector('[aria-checked="true"]') || sub.querySelector('button')).focus();
 }
 function openMenu() {
+  closeMenus(); // one menu open at a time (Help)
   settingsMenu.hidden = false;
   $('m-settings').setAttribute('aria-expanded', 'true');
 }
@@ -675,6 +677,8 @@ function closeMenus() {
   closeSubmenus();
   settingsMenu.hidden = true;
   $('m-settings').setAttribute('aria-expanded', 'false');
+  helpMenu.hidden = true;
+  $('m-help').setAttribute('aria-expanded', 'false');
 }
 
 $('m-settings').addEventListener('click', () => (settingsMenu.hidden ? openMenu() : closeMenus()));
@@ -718,9 +722,112 @@ settingsMenu.addEventListener('keydown', (e) => {
   }
 });
 
+// --------------------------------------------------------------- help menu --
+//
+// At the right end of the bar: About Ortoo... (/api/about), the Quick Start and the Full Guide (served
+// by Ortoo itself from this PC, in a new tab), the Help topics dialog, and Report a problem (GitHub
+// Issues, needs internet). The guide items are greyed when /api/about says the file is not in this copy
+// (the USB-stick bundle); Report a problem waits for its address from /api/about.
+
+let aboutInfo = null; // the last /api/about
+
+function openHelpMenu() {
+  closeMenus();
+  helpMenu.hidden = false;
+  $('m-help').setAttribute('aria-expanded', 'true');
+}
+$('m-help').addEventListener('click', () => (helpMenu.hidden ? openHelpMenu() : closeMenus()));
+$('m-help').addEventListener('keydown', (e) => {
+  if (e.key === 'ArrowDown') { e.preventDefault(); openHelpMenu(); helpMenu.querySelector('button:not(:disabled)').focus(); }
+});
+helpMenu.addEventListener('keydown', (e) => {
+  const item = e.target.closest('button');
+  if (!item) return;
+  const items = [...helpMenu.querySelectorAll(':scope > button')].filter((b) => !b.disabled);
+  if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+    e.preventDefault();
+    const i = items.indexOf(item);
+    items[(i + (e.key === 'ArrowDown' ? 1 : items.length - 1)) % items.length].focus();
+  } else if (e.key === 'Escape') {
+    e.preventDefault();
+    closeMenus();
+    $('m-help').focus();
+  }
+});
+const openTab = (url) => window.open(url, '_blank', 'noopener');
+$('mi-about').addEventListener('click', () => { closeMenus(); openAbout(); });
+$('mi-quickstart').addEventListener('click', () => { closeMenus(); openTab('/help/quick-start'); });
+$('mi-guide').addEventListener('click', () => { closeMenus(); openTab('/help/guide'); });
+$('mi-topics').addEventListener('click', () => { closeMenus(); ui.dlgHelp.showModal(); });
+$('mi-report').addEventListener('click', () => { closeMenus(); if (aboutInfo && aboutInfo.reportUrl) openTab(aboutInfo.reportUrl); });
+
+// The items that depend on this copy of Ortoo.
+function applyAboutInfo() {
+  const a = aboutInfo;
+  const name = (a && a.name) || appName;
+  for (const [id, has, missing] of [['mi-quickstart', a ? a.quickStart : true, `The Quick Start is not in this copy of ${name}.`],
+    ['mi-guide', a ? a.guide : true, `The Full Guide is not in this copy of ${name}.`]]) {
+    $(id).disabled = !has;
+    $(id).title = has ? 'Opens in a new tab' : missing;
+  }
+  $('mi-report').disabled = !(a && a.reportUrl);
+}
+async function loadAbout() {
+  const r = await fetch('/api/about');
+  if (!r.ok) throw new Error(`/api/about: ${r.status}`);
+  aboutInfo = await r.json();
+  applyAboutInfo();
+  return aboutInfo;
+}
+
+// About Ortoo...: label, value rows; empty until a fresh /api/about answers (the modem is live).
+function aboutRows(a) {
+  const commit = a.commit ? a.commit.slice(0, 12) : 'unknown';
+  return [
+    ['Ortoo', `${a.version} (commit ${commit}${a.dev ? ', dev' : ''})`],
+    ['Modem', a.modem || (a.modemInstalled ? `not connected (installed: ${a.modemInstalled})` : 'not connected')],
+    ['Node', a.node],
+    ['Data folder', a.dataDir],
+    ['Program folder', a.programDir],
+    ['Windows', a.windows],
+  ];
+}
+async function openAbout() {
+  $('about-rows').replaceChildren();
+  $('about-error').hidden = true;
+  $('about-copy').textContent = 'Copy';
+  $('dlg-about').showModal();
+  try {
+    const a = await loadAbout();
+    $('about-rows').replaceChildren(...aboutRows(a).map(([k, v]) => {
+      const tr = document.createElement('tr');
+      tr.append(Object.assign(document.createElement('th'), { scope: 'row', textContent: k }), Object.assign(document.createElement('td'), { textContent: v }));
+      return tr;
+    }));
+  } catch (err) {
+    $('about-error').textContent = `Could not read the details: ${err.message}`;
+    $('about-error').hidden = false;
+  }
+}
+// Copy: "label: value" lines, for a problem report.
+let copiedTimer = null;
+$('about-copy').addEventListener('click', async () => {
+  const text = [...$('about-rows').querySelectorAll('tr')].map((tr) => `${tr.cells[0].textContent}: ${tr.cells[1].textContent}`).join('\r\n');
+  if (!text) return;
+  const btn = $('about-copy');
+  try {
+    await navigator.clipboard.writeText(text);
+    btn.textContent = 'Copied';
+  } catch {
+    btn.textContent = 'Copy failed';
+  }
+  clearTimeout(copiedTimer);
+  copiedTimer = setTimeout(() => { btn.textContent = 'Copy'; }, 2000);
+});
+
 // A click anywhere else, or leaving the window, closes the menu.
 document.addEventListener('pointerdown', (e) => {
-  if (!settingsMenu.hidden && !e.target.closest('.menu')) closeMenus();
+  if ((!settingsMenu.hidden || !helpMenu.hidden) && !e.target.closest('.menu')) closeMenus();
 });
 window.addEventListener('blur', closeMenus);
 
@@ -778,6 +885,7 @@ function connectEvents() {
     renderState();
     ui.screen.scrollTop = ui.screen.scrollHeight;
     loadHeard(); // (re)sync after a reconnect: 'heard' events may have been missed
+    loadAbout().catch(() => {}); // this server's copy of Ortoo (another may have started)
   });
   es.addEventListener('state', (e) => {
     const was = state.session;
@@ -1377,9 +1485,8 @@ $('form-sendfile').addEventListener('submit', async (e) => {
   }
 });
 
-// Clear / Help
+// Clear (Help: the help menu)
 $('m-clear').addEventListener('click', () => api('/api/clear', {}).catch((err) => toast(err.message)));
-$('m-help').addEventListener('click', () => ui.dlgHelp.showModal());
 
 // --------------------------------------------------------- Deliveries --
 //

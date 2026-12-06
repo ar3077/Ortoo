@@ -30,9 +30,21 @@
     <button role="menuitem" id="m-clear" title="Clear the message display">Clear</button>
     <button role="menuitem" id="m-sendfile" title="Send a file to the connected station">Send File</button>
     <button role="menuitem" id="m-deliveries" aria-pressed="false" title="Show or hide the list of files sent and received">Deliveries</button>
-    <button role="menuitem" id="m-help">Help</button>
     <!-- Own call, so two stations' pages can't be mistaken for each other (app.js renderState) -->
     <span class="mycall" id="mycall" title="Your call sign" hidden></span>
+    <!-- Help, at the right end with or without the call (style.css .menu.help) -->
+    <div class="menu help">
+      <button role="menuitem" id="m-help" aria-haspopup="menu" aria-expanded="false">Help</button>
+      <div class="dropdown right" id="help-menu" role="menu" aria-label="Help" hidden>
+        <button role="menuitem" id="mi-about"><span class="check"></span><span class="label">About Ortoo...</span></button>
+        <button role="menuitem" id="mi-quickstart" title="Opens in a new tab"><span class="check"></span><span class="label">Quick Start</span></button>
+        <button role="menuitem" id="mi-guide" title="Opens in a new tab"><span class="check"></span><span class="label">Full Guide</span></button>
+        <hr>
+        <button role="menuitem" id="mi-topics"><span class="check"></span><span class="label">Help topics...</span></button>
+        <hr>
+        <button role="menuitem" id="mi-report" disabled title="Opens GitHub Issues (needs internet). Paste About Ortoo's text (Copy) into the report."><span class="check"></span><span class="label">Report a problem</span></button>
+      </div>
+    </div>
   </nav>
 
   <div class="workarea">
@@ -303,6 +315,20 @@
       <p>Type in the bar at the bottom and press <kbd>Enter</kbd> to send while connected.</p>
       <p class="note">Status bar: left dot is <span class="c-tx">red</span> while transmitting and <span class="c-rx">green</span> while the channel is busy. Right dot is <span class="c-rx">green</span> when the modem is linked, <span class="c-warn">amber</span> while connecting and <span class="c-tx">red</span> when offline.</p>
       <div class="buttons"><button type="button" class="primary" data-close>Close</button></div>
+    </div>
+  </dialog>
+
+  <!-- Help > About Ortoo... (app.js openAbout; the values from /api/about) -->
+  <dialog id="dlg-about">
+    <div class="help about">
+      <h2>About <span data-app-name>Ortoo</span></h2>
+      <table class="about-table"><tbody id="about-rows"></tbody></table>
+      <p class="error" id="about-error" hidden></p>
+      <p class="hint">To report a problem, copy this and paste it into the report.</p>
+      <div class="buttons">
+        <button type="button" id="about-copy">Copy</button>
+        <button type="button" class="primary" data-close>Close</button>
+      </div>
     </div>
   </dialog>
 
