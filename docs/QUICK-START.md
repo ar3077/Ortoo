@@ -8,8 +8,11 @@ Moving from the USB-stick bundle? Stop it first (Ctrl+C in both of its
 windows). Setup refuses while it runs.
 
 1. INSTALL
+   - Edge says the file "isn't commonly downloaded"? Click "..." next to
+     it, Keep, Show more, Keep anyway. (The file is not signed.)
    - Double-click Ortoo-<version>-Setup.exe.
-   - "Windows protected your PC": click More info, then Run anyway.
+   - Windows may show "Windows protected your PC": click More info, then
+     Run anyway.
    - Choose "I accept the agreement", then Next, Next, Install.
    - Leave "Read the Quick Start" and "Open Ortoo Station Setup now"
      ticked. Click Finish.

@@ -44,6 +44,11 @@ press Enter. Or use the "Ortoo data folder" shortcut.
      Ortoo-<version>-Setup.exe
      Ortoo-<version>-Setup.exe.sha256
    Save them in the same folder, for example Downloads.
+   Edge may say: "Ortoo-<version>-Setup.exe isn't commonly downloaded.
+   Make sure you trust Ortoo-<version>-Setup.exe before you open it."
+   This is normal: the file is not signed. In Edge's downloads list, click
+   "..." next to the file, then Keep. Then click Show more, then Keep
+   anyway. Other browsers show a similar warning: choose to keep the file.
 2. Open that folder. Click the address bar, type powershell, press Enter.
 3. Type this line (use your version number), then press Enter:
 
@@ -64,7 +69,8 @@ Setup stops the installed Ortoo itself: section 9.)
 
 1. Double-click Ortoo-<version>-Setup.exe.
 2. Windows may show "Windows protected your PC". This is normal: the file is
-   not signed. Click "More info", then "Run anyway".
+   not signed. Click "More info", then "Run anyway". (It may not appear at
+   all, for example after Edge's Keep anyway.)
 3. Read the licence (GNU GPL). Choose "I accept the agreement", then Next.
 4. Leave "Desktop shortcut "Start Ortoo"" ticked if you want one. Click Next,
    then Install.
