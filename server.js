@@ -2679,6 +2679,9 @@ function onSessionSn(arg) {
       s.snWait = null;
       if (snrSess !== s) return;
       if (s.helloTimer) snrHelloNow('first SN line', now);
+      // BUFFER 0 came since, its own wait still running (onBuffer): that flush sends,
+      // after the data of the burst BUFFER 0 is for.
+      else if (s.bufferWait) debug('S/N: SN line: left to the flush after BUFFER 0');
       else snrFlush({ rel: { by: 'SN line', at: now } });
     };
     s.snWait = setTimeout(s.snWaitFire, BUFFER_DATA_WAIT_MS);
@@ -2691,7 +2694,7 @@ function snrTick() {
   // BUFFER 0's wait for its burst's data (onBuffer): a file may start in that
   // burst, and only its ACK write may carry what is held. Nothing from the tick
   // until the wait's own flush has run; the periodic report waits a tick too.
-  if (snrSess && snrSess.bufferWait) return;
+  if (snrSess && snrSess.bufferWait) { debug('S/N: tick: nothing during the wait after BUFFER 0'); return; }
   snrFlush();
   // Only the caller keeps time; the answerer replies to each report (onPeerSnr).
   // Held by snrBusy (a file in flight, our data in the modem): periodicHeld,
@@ -2705,9 +2708,9 @@ function snrTick() {
 // pending reply, and the caller's periodic report held by a file (periodicHeld),
 // as soon as nothing is in flight (snrBusy). Called after each
 // control message's chunk (and peerIsOrtoo's), BUFFER_DATA_WAIT_MS after BUFFER 0
-// and after an SN line that a write waited for, when an incoming call's wait
-// for an SN line runs out (HELLO_SN_WAIT_MS), every tick, and before an
-// automatic DISCONNECT.
+// and after an SN line that a write waited for (not while BUFFER 0's wait runs),
+// when an incoming call's wait for an SN line runs out (HELLO_SN_WAIT_MS), every
+// tick (not while BUFFER 0's wait runs), and before an automatic DISCONNECT.
 // hangUp: just before our DISCONNECT (relayHangUp). Data still in the modem
 // buffer doesn't hold the report back then: DISCONNECT lets queued data go
 // first, so the report still reaches the peer before the link ends.
