@@ -134,7 +134,8 @@ Name: "{userdesktop}\{#MyDesktopName}"; Filename: "{#PS}"; Parameters: "{code:Ps
 Filename: "{app}\QUICK-START.txt"; Description: "Read the Quick Start"; Flags: postinstall shellexec nowait skipifsilent; Check: NoStation
 #endif
 Filename: "{#PS}"; Parameters: "{code:PsArgs|ortoo-setup.ps1}"; WorkingDir: "{app}"; Description: "Open Ortoo Station Setup now"; Flags: postinstall nowait skipifsilent runminimized; Check: NoStation
-; With a station.json (an update, or a first install that found one: a migration, data kept by an uninstall): ticked.
+; With a station.json (an update, or a first install whose data folder an uninstall kept): ticked. A migration
+; writes none (Station Setup imports the bundle's values), so it gets "Open Ortoo Station Setup now".
 Filename: "{#PS}"; Parameters: "{code:PsArgs|ortoo-start.ps1}"; WorkingDir: "{app}"; Description: "Start Ortoo now"; Flags: postinstall nowait skipifsilent runminimized; Check: HasStation
 
 [Code]
@@ -400,7 +401,7 @@ procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 begin
   if (CurUninstallStep = usPostUninstall) and (not UninstallSilent) and DirExists(DataDirValue) then
   begin
-    if MsgBox('Also delete your Ortoo settings, station setup, Deliveries, relay queue, backups and logs?' + #13#10#13#10 +
+    if MsgBox('Also delete your Ortoo settings, station setup, Deliveries, relay queue, backups and debug logs?' + #13#10#13#10 +
         DataDirValue + #13#10#13#10 + 'Received files and chat logs are kept either way.', mbConfirmation, MB_YESNO or MB_DEFBUTTON2) = IDYES then
     begin
       if DataDirDeletable(DataDirValue) then

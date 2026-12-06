@@ -124,7 +124,7 @@ Setup (each `powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidd
 payload has `QUICK-START.txt` / `README.txt`; an update removes the old "Ortoo README"); the desktop "Start
 Ortoo" (a task, ticked). Windows sorts the Start menu folder by name, so the Quick Start cannot be put
 first. At the end: "Read the Quick Start" and "Open Ortoo Station Setup now" (both ticked) when the data
-folder has no `station.json`, else "Start Ortoo now" (ticked: an update, or a first install that found a `station.json`, migrated or kept). A silent install runs none of them.
+folder has no `station.json`, else "Start Ortoo now" (ticked: an update, or a first install whose data folder, with its `station.json`, an uninstall kept; a migration writes no `station.json`). A silent install runs none of them.
 
 The data folder is kept in the uninstall entry (`Inno Setup CodeFile: DataDir`). The uninstaller first
 asks "Uninstall Ortoo? Ortoo and its modem are stopped first ..." (not when silent; Inno's own

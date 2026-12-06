@@ -29,7 +29,8 @@ Contents
 
 Where things are
   Program:        %LOCALAPPDATA%\Programs\Ortoo
-  Your data:      %LOCALAPPDATA%\Ortoo  (settings, station, history, forms, backups)
+  Your data:      %LOCALAPPDATA%\Ortoo
+                  (settings, station, history, forms, backups)
   Received files: Documents\Ortoo\Received, unless you chose another folder
   Start menu:     Ortoo (Start Ortoo, Stop Ortoo, Ortoo Station Setup,
                   Ortoo data folder, Ortoo Quick Start, Ortoo Full Guide)
@@ -77,14 +78,16 @@ Setup stops the installed Ortoo itself: section 9.)
 5. On the last page, leave "Open Ortoo Station Setup now" ticked. Click
    Finish. Then go on with section 4. ("Read the Quick Start" opens the
    short version of this guide.)
+   Reinstalled with your data folder kept? Then the last page offers
+   "Start Ortoo now" (ticked) instead: your station is already set up.
 
 Setup does not ask for a folder. It always installs into
 %LOCALAPPDATA%\Programs\Ortoo.
 
 Power: the modem needs the PC at full speed. Plug in the charger, then set
 the Power mode to Best performance (Windows 11: Settings > System > Power &
-battery > Power mode). Section 11, "buffer underrun or overrun now and
-then", says why.
+battery > Power mode; the "Plugged in" one, if there are two). Section 11,
+"buffer underrun or overrun now and then", says why.
 
 
 3. MOVING FROM THE USB-STICK BUNDLE (C:\OrtooBundle)
@@ -148,7 +151,8 @@ Steps:
      vox        the interface keys the radio when it hears audio
                (Test PTT is off then; use Test tone)
 5. TX delay: leave 0.25 seconds, unless your radio is slow to key up.
-6. Click Test PTT, then Yes. The radio transmits for 2 seconds. Check that it keyed.
+6. Click Test PTT, then Yes. The radio transmits for 2 seconds. Check that
+   it keyed.
 7. Leave "Test tone length" at 10 s. Click Test tone, then Yes. The radio
    sends a 1000 Hz tone. Check that the radio keys and that the tone goes
    out. Click Stop to end the tone early.
@@ -179,8 +183,9 @@ Set the transmit level
   3. Watch your signal on the SDR's spectrum, with a narrow FFT (a fine
      frequency resolution). Zoom in until you see separate lines 1 kHz
      apart around the carrier.
-  4. Click Test tone, then Yes. Raise the level slowly. Stop at the point where the
-     carrier line FIRST disappears. That is about 2.4 kHz deviation.
+  4. Click Test tone, then Yes. Raise the level slowly. Stop at the point
+     where the carrier line FIRST disappears. That is about 2.4 kHz
+     deviation.
   5. The tone ends after 60 s. Need more time? Click Test tone again.
 
 
@@ -310,14 +315,15 @@ error: buffer underrun or overrun". Nothing decodes. Calls get "No answer".
   Then Start Ortoo again.
 
 "buffer underrun or overrun" now and then in the modem window.
-  Windows is saving power. Plug in the charger (not battery). Then set the
-  power mode to Best performance:
-    Windows 11: Settings > System > Power & battery > Power mode.
+  Windows may be saving power. Plug in the charger (not battery). Then set
+  the power mode to Best performance:
+    Windows 11: Settings > System > Power & battery > Power mode (the
+    "Plugged in" one, if there are two).
     Windows 10: click the battery icon in the taskbar and move the slider
-    to Best performance.
+    to Best performance. If there is no slider: Win+R, powercfg.cpl, High
+    performance.
   On a test PC (a Surface), Recommended gave about 6 underruns a minute,
   Best performance less than 1 a minute.
-  (A PC that offers power plans: Win+R, powercfg.cpl, High performance.)
 
 Start says "the radio interface is not plugged in, or Windows gave it a new
 name".

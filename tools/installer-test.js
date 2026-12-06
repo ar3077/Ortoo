@@ -1100,7 +1100,9 @@ async function main() {
   const passed = results.filter((r) => r.ok).length;
   const skipped = results.filter((r) => r.skipped).length;
   const failed = results.length - passed - skipped;
-  const allOk = !fatal && passed > 0 && failed === 0;
+  // Without ISCC only iss-text runs: the installer is not tested, so not a pass.
+  const allOk = !fatal && passed > 0 && failed === 0 && fs.existsSync(ISCC);
+  if (!fs.existsSync(ISCC)) console.log(`no ISCC.exe at ${ISCC}: the installer was not tested (exit 1)`);
   console.log(`\n${passed} passed, ${failed} failed, ${skipped} skipped (of ${results.length})${allOk ? (skipped ? ' - ALL RUN PASS' : ' - ALL PASS') : ''}`);
   console.log(`logs: ${workdir}`);
   process.exit(allOk ? 0 : 1);
