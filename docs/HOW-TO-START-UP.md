@@ -137,7 +137,7 @@ Steps:
      vox        the interface keys the radio when it hears audio
                (Test PTT is off then; use Test tone)
 5. TX delay: leave 0.25 seconds, unless your radio is slow to key up.
-6. Click Test PTT. The radio transmits for 2 seconds. Check that it keyed.
+6. Click Test PTT, then OK. The radio transmits for 2 seconds. Check that it keyed.
 7. Leave "Test tone length" at 10 s. Click Test tone. The radio sends a
    1000 Hz tone. Check that the radio keys and that the tone goes out.
    Click Stop to end the tone early.

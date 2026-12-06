@@ -11,7 +11,8 @@ windows). Setup refuses while it runs.
    - Double-click Ortoo-<version>-Setup.exe.
    - "Windows protected your PC": click More info, then Run anyway.
    - Choose "I accept the agreement", then Next, Next, Install.
-   - Leave "Open Ortoo Station Setup now" ticked. Click Finish.
+   - Leave "Read the Quick Start" and "Open Ortoo Station Setup now"
+     ticked. Click Finish.
 
 2. STATION SETUP (opens by itself)
    - Call sign: yours.
@@ -24,7 +25,8 @@ windows). Setup refuses while it runs.
    Check them and click Save.
 
 3. START
-   - Double-click Start Ortoo (desktop or Start menu).
+   - Start Ortoo: double-click it on the desktop, or click it in the
+     Start menu.
    - Two small windows open minimized. Leave them alone.
    - Ortoo opens in your browser.
 
@@ -50,7 +52,7 @@ GOOD TO KNOW
    - Security software may say vardefm.exe uses the microphone. That is
      expected: don't end it.
    - If the other station hears you weakly or can't decode you:
-     Full Guide, "Set the transmit level".
+     Full Guide, section 4, "Set the transmit level".
 
 Problem, or something not covered here? Start menu > Ortoo Full Guide,
 or Help > Full Guide in Ortoo.
