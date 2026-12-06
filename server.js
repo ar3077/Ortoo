@@ -653,7 +653,7 @@ function scheduleReconnect(ms = RETRY_MS) {
 function teardownVara() {
   clearStop('modem connection closed'); // no late ABORT into the next connection
   snSeenOnConn = false; // the next connection must show its SN lines again (peerQuiet)
-  if (drain) finishDrain('VARA link closed'); // no waiting: the data socket is going away
+  if (drain) finishDrain('modem link closed'); // no waiting: the data socket is going away
   if (endCall() && relayJob && relayJob.phase === 'calling') relayFail('the modem connection was lost');
   endSnrSession(snrSess && snrSess.peer, { later: true }); // link lost: after the problem line
   unprotoSnReset('off');
@@ -669,7 +669,7 @@ function teardownVara() {
   split = null;
   endRejoin();
   dataBuf = Buffer.alloc(0);
-  abortTransfers('VARA link closed');
+  abortTransfers('modem link closed');
 }
 
 // Open one TCP socket with a connect timeout. Calls back once: (err) or (null).
