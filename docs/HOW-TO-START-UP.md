@@ -124,14 +124,39 @@ Steps:
                (Test PTT is off then; use Test tone)
 5. TX delay: leave 0.25 seconds, unless your radio is slow to key up.
 6. Click Test PTT. The radio transmits for 2 seconds. Check that it keyed.
-7. Click Test tone. The radio sends a 1000 Hz tone for 10 seconds. Set the
-   Windows output level and the radio's data/mic gain for about 2.5 kHz
-   deviation. Without a deviation meter: start low. Raise it until the other
-   station's Audio Level Check shows your signal in the target band.
+7. Leave "Test tone length" at 10 s. Click Test tone. The radio sends a
+   1000 Hz tone. Check that the radio keys and that the tone goes out.
    Click Stop to end the tone early.
 8. Click Save.
 
 Device not in the list? Plug it in, then click "Refresh devices".
+
+Set the transmit level
+  Do this once the station works. You set the level with the Windows output
+  level (Win+R, mmsys.cpl, Playback tab, the radio interface, Properties,
+  Levels) and the radio's data or mic gain.
+
+  Method A (no equipment needed):
+  1. Start Ortoo. Work with another station: you send to them, or they link
+     to you.
+  2. The OTHER station opens Heard in Ortoo. Your S/N is in the "I hear
+     them" column, on your call sign's line. (On your side, "They hear me"
+     shows the same number, when their Ortoo has reported it.)
+  3. Raise your transmit level one step. Send again. They read your S/N
+     again.
+  4. Repeat. The S/N rises, then stops rising.
+  5. Set the level at the START of that flat part. Going higher only
+     over-deviates: the S/N drops and decodes fail.
+
+  Method B (optional, with an RTL-SDR receiver):
+  1. Use the radio's data port if it has one. It passes flat audio.
+  2. In Station Setup, set "Test tone length" to 60 s. The tone is exactly
+     1000 Hz.
+  3. Watch your signal on the SDR's spectrum, with a narrow FFT (a fine
+     frequency resolution). You see the carrier as a line.
+  4. Click Test tone. Raise the level slowly. Stop at the point where the
+     carrier line FIRST disappears. That is about 2.4 kHz deviation.
+  5. The tone ends after 60 s. Need more time? Click Test tone again.
 
 
 5. SET THE RECEIVE LEVEL (AUDIO LEVEL CHECK)
