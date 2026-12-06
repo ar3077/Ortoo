@@ -83,6 +83,7 @@ try {
     }
 
     $dev = if ($paths.Vardefm) { Get-OrtooDevices $paths.Vardefm } else { [pscustomobject]@{ In = @(); Out = @(); Cm108 = @(); Cm108Info = @(); Serial = @(); Error = "vardefm.exe was not found ($($paths.Layout) layout)." } }
+    $names = Get-OrtooSerialNames   # the COM ports' Windows names, for the PTT list ({} if WMI fails or hangs)
     $init = Get-OrtooSetupValues $paths $dev
     $stationFile = Join-Path $paths.DataDir 'station.json'
 
@@ -152,12 +153,12 @@ try {
     function Fill-Devices {
         Set-Items $inBox @($dev.In)
         Set-Items $outBox @($dev.Out)
-        Set-Items $pttBox @(Get-OrtooPttChoices $dev | ForEach-Object { $_.Text })
+        Set-Items $pttBox @(Get-OrtooPttChoices $dev $names | ForEach-Object { $_.Text })
     }
     $inBox.Text = [string]$init.Values.audioIn
     $outBox.Text = [string]$init.Values.audioOut
     $pttText = [string]$init.Values.ptt
-    $match = @(Get-OrtooPttChoices $dev | Where-Object { $_.Value -ieq $pttText })
+    $match = @(Get-OrtooPttChoices $dev $names | Where-Object { $_.Value -ieq $pttText })
     $pttBox.Text = if ($match.Count) { $match[0].Text } else { $pttText }
     Fill-Devices
 
@@ -272,6 +273,7 @@ try {
     $refresh.Add_Click({
         $form.Cursor = [Windows.Forms.Cursors]::WaitCursor
         $script:dev = Get-OrtooDevices $paths.Vardefm
+        $script:names = Get-OrtooSerialNames
         Fill-Devices
         $form.Cursor = [Windows.Forms.Cursors]::Default
         if ($script:dev.Error) { Add-Info "The device list could not be read: $($script:dev.Error)" }

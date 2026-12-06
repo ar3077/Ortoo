@@ -573,21 +573,88 @@ function Get-OrtooDistinct([string[]]$List) {
     , @($List | Where-Object { $null -ne $_ -and $seen.Add($_) })
 }
 
+# Windows' own names of the COM ports (Device Manager's, Win32_PnPEntity "<name> (COMn)"), from
+# lines "<Name>|<PNPDeviceID>": a hashtable COMn -> Name (without " (COMn)"), Bluetooth (the name
+# says Bluetooth, or the device is under BTHENUM: a Bluetooth serial link, not a radio interface).
+function ConvertFrom-OrtooSerialNames([string[]]$Lines) {
+    $h = @{}
+    foreach ($l in @($Lines)) {
+        $parts = ([string]$l).Trim() -split '\|', 2
+        if ($parts[0] -notmatch '^(.*\S)\s*\((COM\d+)\)$') { continue }
+        $name = $Matches[1]
+        $port = $Matches[2].ToUpperInvariant()
+        $id = if ($parts.Count -gt 1) { [string]$parts[1] } else { '' }
+        $h[$port] = [pscustomobject]@{ Name = $name; Bluetooth = [bool](($name -match 'Bluetooth') -or ($id -like 'BTHENUM\*')) }
+    }
+    $h
+}
+
+# The COM ports' Windows names (ConvertFrom-OrtooSerialNames) from Query (default: Win32_PnPEntity),
+# run in a runspace of its own: one that fails, or takes over TimeoutMs (a hung WMI), gives none
+# (an empty hashtable), and the PTT list shows the bare port names.
+function Get-OrtooSerialNames([scriptblock]$Query = $null, [int]$TimeoutMs = 3000) {
+    if (-not $Query) {
+        $Query = { Get-CimInstance Win32_PnPEntity -Filter "Name LIKE '%(COM%'" -ErrorAction Stop | ForEach-Object { "$($_.Name)|$($_.PNPDeviceID)" } }
+    }
+    $ps = $null
+    try {
+        $ps = [PowerShell]::Create()
+        $null = $ps.AddScript($Query.ToString())
+        $run = $ps.BeginInvoke()
+        if (-not $run.AsyncWaitHandle.WaitOne($TimeoutMs)) {
+            $null = $ps.BeginStop($null, $null)   # not waited for: a hung query must not hold Setup
+            $ps = $null
+            return @{}
+        }
+        $out = @($ps.EndInvoke($run) | ForEach-Object { [string]$_ })
+        ConvertFrom-OrtooSerialNames $out
+    } catch {
+        @{}
+    } finally {
+        if ($ps) { $ps.Dispose() }
+    }
+}
+
+# Ports for a message: "COM5 (<Windows name>), COM7" (Names: Get-OrtooSerialNames), or "none".
+function Get-OrtooSerialPortsText([string[]]$Ports, $Names) {
+    $l = @(foreach ($p in @($Ports | Where-Object { $_ })) {
+        $n = if ($Names) { $Names[$p] } else { $null }
+        if ($n) { "$p ($($n.Name)$(if ($n.Bluetooth) { ' - not a radio interface' }))" } else { $p }
+    })
+    if ($l.Count) { $l -join ', ' } else { 'none' }
+}
+
 # The PTT choices for these devices (ConvertFrom-OrtooDeviceList): Value (what --ptt gets), Label,
 # Text (what the drop-down shows: the value first, then the label in brackets).
-#   rts:COMn / dtr:COMn per serial port; cm108 for one CM108-type device, cm108@<path> per device
+#   rts:COMn / dtr:COMn per serial port, labelled with its Windows name when Names
+#   (Get-OrtooSerialNames) has it: "(Digirig and others)" beside a CP210x (RTS); a Bluetooth link
+#   "- not a radio interface", listed last; cm108 for one CM108-type device, cm108@<path> per device
 #   when there are several (labelled with the product); vox.
-function Get-OrtooPttChoices($Devices) {
+function Get-OrtooPttChoices($Devices, $Names = $null) {
     $c = New-Object Collections.Generic.List[object]
     $add = { param($v, $l) $c.Add([pscustomobject]@{ Value = $v; Label = $l; Text = "$v   ($l)" }) }
+    $bluetooth = New-Object Collections.Generic.List[object]
     foreach ($p in @($Devices.Serial)) {
-        & $add "rts:$p" "RTS on ${p}: Digirig and most serial interfaces"
-        & $add "dtr:$p" "DTR on ${p}"
+        $n = if ($Names) { $Names[[string]$p] } else { $null }
+        if (-not $n) {
+            & $add "rts:$p" "RTS on $p"
+            & $add "dtr:$p" "DTR on $p"
+        } elseif ($n.Bluetooth) {
+            $bluetooth.Add([pscustomobject]@{ Port = $p; Name = $n.Name })
+        } else {
+            $digirig = if ($n.Name -match 'CP210x') { ' (Digirig and others)' } else { '' }
+            & $add "rts:$p" "RTS on ${p}: $($n.Name)$digirig"
+            & $add "dtr:$p" "DTR on ${p}: $($n.Name)"
+        }
     }
     $cm = @($Devices.Cm108Info)
     if ($cm.Count -eq 1) { & $add 'cm108' "CM108 / AIOC: $($cm[0].Label)" }
     elseif ($cm.Count -gt 1) { foreach ($d in $cm) { & $add "cm108@$($d.Path)" $d.Label } }
     & $add 'vox' 'vox: the interface keys the radio when it hears audio'
+    foreach ($b in $bluetooth) {
+        & $add "rts:$($b.Port)" "RTS on $($b.Port): $($b.Name) - not a radio interface"
+        & $add "dtr:$($b.Port)" "DTR on $($b.Port): $($b.Name) - not a radio interface"
+    }
     $c.ToArray()
 }
 

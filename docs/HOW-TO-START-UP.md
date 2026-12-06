@@ -144,12 +144,14 @@ Steps:
      "USB Audio Device" or "USB PnP Sound Device"   (Digirig)
      "USB Audio CODEC"   (SignaLink, or a radio's built-in USB audio)
 3. Audio output: the radio interface (the same name).
-4. PTT: pick from the list.
-     rts:COMn   RTS on a COM port: Digirig and most serial interfaces
+4. PTT: pick from the list. Each COM port shows its Windows name.
+     rts:COMn   RTS on a COM port. Digirig: the port named "Silicon Labs
+                CP210x USB to UART Bridge" (Digirig and others).
      dtr:COMn   DTR on a COM port
      cm108      an AIOC or CM108-type interface
      vox        the interface keys the radio when it hears audio
                (Test PTT is off then; use Test tone)
+   A port marked "not a radio interface" is a Bluetooth link (listed last).
 5. TX delay: leave 0.25 seconds, unless your radio is slow to key up.
 6. Click Test PTT, then Yes. The radio transmits for 2 seconds. Check that
    it keyed.

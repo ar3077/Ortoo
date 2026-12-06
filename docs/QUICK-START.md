@@ -23,7 +23,8 @@ windows). Setup refuses while it runs.
    - Call sign: yours.
    - Audio input and Audio output: your interface
      (Digirig: "USB Audio Device" or "USB PnP Sound Device").
-   - PTT: rts:COMn (Digirig).
+   - PTT: Digirig: the rts: line of the COM port named "Silicon Labs
+     CP210x USB to UART Bridge".
    - Click Test PTT, then Yes. The radio keys for 2 seconds.
    - Click Save.
    Moving from the USB-stick bundle? The values are already filled in.

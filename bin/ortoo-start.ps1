@@ -74,9 +74,14 @@ function Test-Devices($Read, $Vardefm) {
         else { $missing += "$what '$want'" }
     }
     $ptt = [string]$st.ptt
+    $portsNow = ''
     if ($ptt -match '^-?(rts|dtr):(.+)$') {
         $port = $Matches[2]
-        if (-not ($dev.Serial | Where-Object { $_ -ieq $port })) { $missing += "PTT port $port" }
+        if (-not ($dev.Serial | Where-Object { $_ -ieq $port })) {
+            $missing += "PTT port $port"
+            # The COM ports there are, by their Windows names (which one is the interface now?).
+            $portsNow = "COM ports now: $(Get-OrtooSerialPortsText @($dev.Serial) (Get-OrtooSerialNames)).`r`n`r`n"
+        }
     } elseif ($ptt -match '^cm108(:\d+)?(@(.+))?$') {
         $at = $Matches[3]
         if ($at) { if (-not ($dev.Cm108 | Where-Object { $_ -ieq $at })) { $missing += "PTT interface (CM108) $at" } }
@@ -84,7 +89,7 @@ function Test-Devices($Read, $Vardefm) {
     }
     if ($missing) {
         Tell ("Not started: the radio interface is not plugged in, or Windows gave it a new name.`r`n`r`n" +
-            "Not found: $($missing -join '; ').`r`n`r`n" +
+            "Not found: $($missing -join '; ').`r`n`r`n" + $portsNow +
             "Plug it into the same USB port as before, or run Ortoo Station Setup to choose it again.")
         return $false
     }
