@@ -55,13 +55,14 @@ press Enter. Or use the "Ortoo data folder" shortcut.
 You do not need an administrator account. Ortoo installs for your Windows
 user only.
 
-Before you start: stop Ortoo if it runs (Stop Ortoo), and stop the USB-stick
-bundle if it runs (Ctrl+C in its windows). Setup refuses while either runs.
+Before you start: stop the USB-stick bundle if it runs (Ctrl+C in both of its
+windows). Setup refuses while the bundle or any modem runs. (On an update,
+Setup stops the installed Ortoo itself: section 9.)
 
 1. Double-click Ortoo-<version>-Setup.exe.
 2. Windows may show "Windows protected your PC". This is normal: the file is
    not signed. Click "More info", then "Run anyway".
-3. Read the licence (GNU GPL). Choose "I accept", then Next.
+3. Read the licence (GNU GPL). Choose "I accept the agreement", then Next.
 4. Leave "Desktop shortcut "Start Ortoo"" ticked if you want one. Click Next,
    then Install.
 5. On the last page, leave "Open Ortoo Station Setup now" ticked. Click
@@ -254,13 +255,22 @@ Update:
 Roll back: run the OLDER Setup.exe the same way. Keep the Setup.exe of each
 version you install, for this.
 
+If an update stops half-way (you cancel it, or an antivirus holds a file and
+you click Cancel), Ortoo will not start. Run the same Setup.exe again. Your
+data is kept. The old program is in %LOCALAPPDATA%\Ortoo\backups.
+
 
 10. UNINSTALL
 -------------
-1. Windows Settings > Apps > Installed apps > Ortoo > Uninstall.
-2. Answer Yes to "Uninstall Ortoo?". Then Yes to Windows' "Are you sure"
-   question. Ortoo and the modem are stopped first.
-3. At the end it asks whether to delete your data folder
+1. Windows 11: Settings > Apps > Installed apps > Ortoo > Uninstall.
+   Windows 10: Settings > Apps > Apps & features > Ortoo > Uninstall.
+2. Answer Yes to "Uninstall Ortoo?". Ortoo and the modem are stopped now.
+3. Answer Yes to "Are you sure you want to completely remove Ortoo ...?".
+   (If you answer No here, Ortoo stays installed but stopped. Start it
+   again with Start Ortoo.)
+   If Stop had to end something by force, a box says so first. Check the
+   radio is NOT transmitting.
+4. At the end it asks whether to delete your data folder
    (%LOCALAPPDATA%\Ortoo). The default is No: your data is kept. Answer Yes
    only if you want your settings, history, forms and backups gone.
 
@@ -307,9 +317,18 @@ The Windows playback level makes no difference to your transmit level.
   Some USB sound cards ignore it. Ask for help: the TX gain is not in
   Station Setup in this version.
 
-Setup says "Refused: Ortoo could not be stopped".
-  Stop Ortoo and the bundle (Ctrl+C in their windows). Run Setup again.
-  Nothing was changed.
+Setup says "Ortoo could not be stopped" or "Ortoo is still running".
+  Something of Ortoo still runs: Ortoo, a modem, or the USB-stick bundle.
+  The box lists it. Stop it (Stop Ortoo, or Ctrl+C in its window). Run
+  Setup again. Nothing was changed.
+
+Setup says "The backup before the update failed".
+  Nothing was changed. Read the reason in the box (often a file that is
+  open in another program). Close that program. Run Setup again.
+
+Setup says "Your data could not be copied from the USB-stick bundle".
+  Nothing was installed, and the bundle was not changed. Read the reason in
+  the box. Ask for help before you try again.
 
 Audio Level Check is greyed out.
   The modem is not running. Stop Ortoo, then Start Ortoo.
