@@ -47,7 +47,10 @@
 //               (look in the taskbar)" stays; Change... disabled, looking disabled (opacity, cursor;
 //               hover only when enabled) (orange2 6)
 //   no-answer   Yes, and the POST fails as a network error (Ortoo gone before it answered): the same
-//               taskbar text, plain; Change... stays disabled (orange2 6)
+//               taskbar text, plain; Change... disabled; Ortoo answering again (a one-off error)
+//               ends it: the text gone, Change... back (orange2 6, review 4)
+//   load-error  GET /api/station gets an HTTP error: "Could not read the station: <reason>", not
+//               "Ortoo is not running" (review 5)
 //   real        no ORTOO_SETUP_CMD: the server runs the real powershell.exe on a recording script
 //               (ORTOO_SETUP_PS1): -StopFirst bound, ORTOO_SETTINGS, and it outlives the server
 //               that started it, killed meanwhile (review 3)
@@ -532,20 +535,37 @@ let edge; let fv;
       await startOrtoo();
     });
 
-    await scenario('no-answer', 'Yes, and the POST gets no answer (Ortoo stopped first): the taskbar text, plain, Change... stays disabled (orange2 6)', async () => {
+    await scenario('no-answer', 'Yes, and the POST gets no answer: the taskbar text, plain, Change... disabled; but when Ortoo answers again (a one-off network error, Ortoo still running) the dialog does not stay stuck: the text goes, Change... back (orange2 6, review 4)', async () => {
       await openDialog();
       await evalIn(`(() => { const f = window.fetch; window.__realFetch = f; window.fetch = (u, o) => (String(u).includes('/api/station-setup') ? Promise.reject(new TypeError('Failed to fetch')) : f(u, o)); return true; })()`);
       try {
         await evalIn("document.getElementById('st-change').click(), true");
         await evalIn("document.getElementById('st-yes').click(), true");
-        await sleep(2500);
+        await sleep(300);
         const d = await dialog();
         check(OPEN_RE.test(d.message || '') && !d.error && !/Failed to fetch/.test(d.message), `the taskbar text, no error (${JSON.stringify(d.message)}, error ${d.error})`);
-        check(d.change.disabled, `Change... stays disabled (${JSON.stringify(d.change)})`);
+        check(d.change.disabled, `Change... disabled (${JSON.stringify(d.change)})`);
+        const back = await becomes(async () => { const x = await dialog(); return x.message === null && !x.change.disabled; }, 6000);
+        check(back, `Ortoo still answers: the text gone, Change... enabled again (${JSON.stringify((await dialog()).message)}, ${JSON.stringify((await dialog()).change)}) (review 4)`);
       } finally {
         await evalIn('(window.fetch = window.__realFetch, true)');
         await closeDialog();
       }
+    });
+
+    await scenario('load-error', 'Ortoo answers GET /api/station with an HTTP error: "Could not read the station: <reason>" (an error), not "Ortoo is not running"; gone once it answers again (review 5)', async () => {
+      await openDialog();
+      await evalIn(`(() => { const f = window.fetch; window.__realFetch = f; window.fetch = (u, o) => (/\\/api\\/station$/.test(String(u)) ? Promise.resolve(new Response(JSON.stringify({ error: 'disk on fire' }), { status: 500, headers: { 'Content-Type': 'application/json' } })) : f(u, o)); return true; })()`);
+      try {
+        const shown = await becomes(async () => /^Could not read the station: disk on fire/.test((await dialog()).message || ''), 5000);
+        const d = await dialog();
+        check(shown && d.error && !DOWN_RE.test(d.message || ''), `the reason, as an error (${JSON.stringify(d.message)}, error ${d.error})`);
+      } finally {
+        await evalIn('(window.fetch = window.__realFetch, true)');
+      }
+      const gone = await becomes(async () => { const x = await dialog(); return x.message === null && !x.change.disabled; }, 6000);
+      check(gone, `answers again: the text gone, Change... enabled (${JSON.stringify((await dialog()).message)})`);
+      await closeDialog();
     });
 
     await scenario('real', 'no stub: the real powershell.exe runs ORTOO_SETUP_PS1 (a recording script) with -StopFirst and ORTOO_SETTINGS, and outlives the server (review 3)', async () => {
