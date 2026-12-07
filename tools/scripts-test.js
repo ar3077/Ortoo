@@ -2425,7 +2425,7 @@ $o.code = $t.Process.ExitCode
     const bin = tmpInstallBin(dir);
     const app = path.join(dir, 'app');
     const put = (rel, text) => { const f = path.join(app, rel); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, text); };
-    const OLD = { 'app/server.js': 'old server', 'app/gone.js': 'removed upstream', 'bin/ortoo-start.ps1': 'old start', 'modem/vardefm.exe': 'old modem', 'node/node.exe': 'old node', 'version.txt': 'Ortoo 1.0.0 (aaa)', 'ortoo.ico': 'icon 1', 'unins000.exe': 'inno', 'unins000.dat': 'inno log', 'is-1A2B3.tmp': 'inno new uninstaller' };
+    const OLD = { 'app/server.js': 'old server', 'app/gone.js': 'removed upstream', 'app/old-only/x.js': 'old folder', 'bin/ortoo-start.ps1': 'old start', 'modem/vardefm.exe': 'old modem', 'node/node.exe': 'old node', 'version.txt': 'Ortoo 1.0.0 (aaa)', 'ortoo.ico': 'icon 1', 'unins000.exe': 'inno', 'unins000.dat': 'inno log', 'is-1A2B3.tmp': 'inno new uninstaller' };
     const NEW = { 'app/server.js': 'new server', 'app/public/app.js': 'new page', 'bin/ortoo-start.ps1': 'new start', 'modem/vardefm.exe': 'new modem', 'node/node.exe': 'new node', 'version.txt': 'Ortoo 2.0.0 (bbb)', 'ortoo.ico': 'icon 2', 'README.txt': 'guide' };
     const fresh = () => {
       fs.rmSync(app, { recursive: true, force: true });
@@ -2442,6 +2442,13 @@ $o.code = $t.Process.ExitCode
     let r = await runInstall(bin, ['-Swap', '-App', app]);
     check(r.code === 0 && same(texts(), want), `exit 0; {app} = the new files and Inno's unins000.* only (${r.code}; ${JSON.stringify(Object.keys(texts()))})`);
     check(!fs.existsSync(path.join(app, '.new')) && !fs.existsSync(path.join(app, '.old')), 'no .new or .old left');
+    check(!fs.existsSync(path.join(app, 'app', 'old-only')), 'a folder only the old install had is gone (no empty folders left)');
+    // A .old already there (a broken update not cleaned up): refused, nothing moved.
+    fresh();
+    put('.old/bin/ortoo-start.ps1', 'left by a broken update');
+    const before0 = treeHashes(app);
+    r = await runInstall(bin, ['-Swap', '-App', app]);
+    check(r.code === 2 && JSON.stringify(treeHashes(app)) === JSON.stringify(before0), `-Swap with a .old already there: exit 2, nothing moved (${r.code})`);
 
     // 2. An old file held without delete sharing for 0.8 s (a scanner): retried, then done.
     fresh();
