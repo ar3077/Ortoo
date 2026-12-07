@@ -2445,7 +2445,7 @@ $o.code = $t.Process.ExitCode
     check(!fs.existsSync(path.join(app, 'app', 'old-only')), 'a folder only the old install had is gone (no empty folders left)');
     // A .old already there (a broken update not cleaned up): refused, nothing moved.
     fresh();
-    put('.old/bin/ortoo-start.ps1', 'left by a broken update');
+    put('.old/bin/only-in-old.ps1', 'left by a broken update');
     const before0 = treeHashes(app);
     r = await runInstall(bin, ['-Swap', '-App', app]);
     check(r.code === 2 && JSON.stringify(treeHashes(app)) === JSON.stringify(before0), `-Swap with a .old already there: exit 2, nothing moved (${r.code})`);
@@ -2495,6 +2495,11 @@ $o.code = $t.Process.ExitCode
     check(!fs.existsSync(path.join(app, '.new')) && !fs.existsSync(path.join(app, '.old')), '-Clean: .new and .old removed');
     r = await runInstall(bin, ['-Clean', '-App', app]);
     check(r.code === 0, `-Clean with nothing to clean: exit 0 (${r.code})`);
+    // -Clean of a .old the swap had finished with (.swapped in it; it could not be removed): nothing put back.
+    put('.old/app/only-in-old.js', 'removed upstream');
+    put('.old/.swapped', '');
+    r = await runInstall(bin, ['-Clean', '-App', app]);
+    check(r.code === 0 && !fs.existsSync(path.join(app, 'app', 'only-in-old.js')) && !fs.existsSync(path.join(app, '.old')), `-Clean after a finished swap (.swapped): nothing put back, .old removed (${r.code})`);
     // -Swap with nothing staged: refused, nothing moved
     const before3 = treeHashes(app);
     r = await runInstall(bin, ['-Swap', '-App', app]);
