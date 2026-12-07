@@ -37,12 +37,13 @@ $Title = 'Ortoo Station Setup'
 # A box over the dialog when it is open; else on top of everything (an owner that is TopMost): Setup
 # started by Ortoo's Change... is started by a background process, and its box would open behind
 # the browser.
-function Show-Box([string]$Text, [string]$Buttons = 'OK', [string]$Icon = 'Warning') {
+# Default: the button Enter presses (Button2 = No in a Yes/No box).
+function Show-Box([string]$Text, [string]$Buttons = 'OK', [string]$Icon = 'Warning', [string]$Default = 'Button1') {
     Say $Text
-    if ($script:form -and $script:form.Visible) { return [string][Windows.Forms.MessageBox]::Show($script:form, $Text, $Title, $Buttons, $Icon) }
+    if ($script:form -and $script:form.Visible) { return [string][Windows.Forms.MessageBox]::Show($script:form, $Text, $Title, $Buttons, $Icon, $Default) }
     $owner = New-Object Windows.Forms.Form -Property @{ TopMost = $true; ShowInTaskbar = $false; Opacity = 0 }
     $owner.Show()
-    try { [string][Windows.Forms.MessageBox]::Show($owner, $Text, $Title, $Buttons, $Icon) } finally { $owner.Dispose() }
+    try { [string][Windows.Forms.MessageBox]::Show($owner, $Text, $Title, $Buttons, $Icon, $Default) } finally { $owner.Dispose() }
 }
 
 # Runs Stop (ortoo-stop.ps1 -Quiet -ShowText). Returns Code (its exit code) and Report: what Stop's own
@@ -118,7 +119,7 @@ try {
 
     $dev = if ($paths.Vardefm) { Get-OrtooDevices $paths.Vardefm } else { [pscustomobject]@{ In = @(); Out = @(); Cm108 = @(); Cm108Info = @(); Serial = @(); Error = "vardefm.exe was not found ($($paths.Layout) layout)." } }
     $names = Get-OrtooSerialNames   # the COM ports' Windows names, for the PTT list ({} if WMI fails or hangs)
-    $init = Get-OrtooSetupValues $paths $dev
+    $init = Get-OrtooSetupValues $paths $dev -Names $names
     $stationFile = Join-Path $paths.DataDir 'station.json'
 
     # ---------------------------------------------------------------- the dialog --
@@ -177,6 +178,8 @@ try {
     foreach ($s in Get-OrtooToneLengths) { [void]$toneLen.Items.Add("$s s") }
     $toneLen.SelectedIndex = 0
     Add-Row 'Test tone length' $toneLen 80
+    # The wheel over these changes nothing unless a list is open (a touchpad scroll picked a PTT).
+    Set-OrtooNoWheel @($inBox, $outBox, $pttBox, $delay, $toneLen)
 
     function Set-Items($Box, [string[]]$Items) {
         $keep = $Box.Text
@@ -344,6 +347,8 @@ try {
         $ptt = ConvertFrom-OrtooPttText $pttBox.Text
         $bad = Test-OrtooPtt $ptt $script:dev
         if ($bad) { $null = Show-Box $bad; $pttBox.Focus(); return }
+        $btq = Get-OrtooPttBluetoothQuestion $ptt $script:names $pttBox.Text
+        if ($btq -and (Show-Box $btq 'YesNo' 'Warning' 'Button2') -ne 'Yes') { $pttBox.Focus(); return }
         $values.ptt = $ptt
         $values.txDelay = [double]$delay.Value
         if ($init.Source -eq 'bundle' -and -not (Test-Path -LiteralPath $stationFile)) {

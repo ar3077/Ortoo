@@ -737,6 +737,61 @@ function Get-OrtooPttHint([string]$Ptt, [bool]$Shown) {
     'PTT vox: VardeFM keys nothing, so Test PTT is off; use Test tone (the interface keys the radio on the audio).'
 }
 
+# Save's question for a PTT on a port Windows names Bluetooth (a serial link to a phone or headset,
+# not a radio interface); '' for any other PTT, or without the port names (Get-OrtooSerialNames).
+# Label: the PTT as the operator sees it in the list.
+function Get-OrtooPttBluetoothQuestion([string]$Ptt, $Names, [string]$Label) {
+    if (-not $Names -or $Ptt -notmatch '^-?(rts|dtr):(COM\d+)$') { return '' }
+    $n = $Names[$Matches[2].ToUpperInvariant()]
+    if (-not $n -or -not $n.Bluetooth) { return '' }
+    "PTT: $Label. This port is not a radio interface. Save anyway?"
+}
+
+# The mouse wheel over a closed list or a number box changes it without a click: Windows sends the
+# wheel to the control under the pointer, focused or not (Orange: a touchpad scroll over Station
+# Setup's PTT box picked a Bluetooth port). Set-OrtooNoWheel drops the wheel on these controls and
+# all their parts (a ComboBox's edit box, a NumericUpDown's text box and arrows); an open list
+# still scrolls, and the keys still work.
+function Set-OrtooNoWheel([object[]]$Controls) {
+    Add-Type -AssemblyName System.Windows.Forms
+    if (-not ('OrtooNoWheel' -as [type])) {
+        Add-Type -ReferencedAssemblies System.Windows.Forms -TypeDefinition @'
+using System; using System.Collections.Generic; using System.Runtime.InteropServices; using System.Windows.Forms;
+public class OrtooNoWheel : NativeWindow {
+    public static int Passed, Dropped;
+    static readonly List<OrtooNoWheel> keep = new List<OrtooNoWheel>();
+    delegate bool EnumProc(IntPtr h, IntPtr l);
+    [DllImport("user32.dll")] static extern bool EnumChildWindows(IntPtr p, EnumProc f, IntPtr l);
+    readonly Control owner;
+    OrtooNoWheel(Control owner, IntPtr h) { this.owner = owner; AssignHandle(h); }
+    protected override void WndProc(ref Message m) {
+        if (m.Msg == 0x020A || m.Msg == 0x020E) {   // WM_MOUSEWHEEL, WM_MOUSEHWHEEL
+            ComboBox cb = owner as ComboBox;
+            if (cb == null || !cb.DroppedDown) { Dropped++; return; }
+            Passed++;
+        }
+        base.WndProc(ref m);
+    }
+    public static void Apply(Control c) { Apply(c, c); }
+    static void Apply(Control owner, Control c) {
+        c.HandleCreated += (s, e) => Hook(owner, c);
+        if (c.IsHandleCreated) Hook(owner, c);
+        foreach (Control k in c.Controls) Apply(owner, k);
+    }
+    static void Hook(Control owner, Control c) {
+        lock (keep) {
+            keep.RemoveAll(w => w.Handle == IntPtr.Zero);
+            keep.Add(new OrtooNoWheel(owner, c.Handle));
+            // Native parts that are no Control of their own (a ComboBox's edit box).
+            EnumChildWindows(c.Handle, (h, l) => { if (Control.FromHandle(h) == null) keep.Add(new OrtooNoWheel(owner, h)); return true; }, IntPtr.Zero);
+        }
+    }
+}
+'@
+    }
+    foreach ($c in $Controls) { [OrtooNoWheel]::Apply($c) }
+}
+
 # '' if vardefm takes this --ptt value, else the reason. Devices (ConvertFrom-OrtooDeviceList), if
 # given: the reason's examples are this PC's own (its COM ports, its CM108 device), else the forms.
 # Which values are taken does not depend on Devices (a port not plugged in now is still a value).
@@ -781,9 +836,11 @@ function Resolve-OrtooDeviceName([string]$Want, [string[]]$List, [string]$What =
 # The stick bundle's start-modem.ps1 (C:\OrtooBundle): its settings block ($AudioIn, $AudioOut,
 # $Ptt, $TxDelay, $Mode, $CmdPort, $KissPort) as station.json values, the device names resolved
 # against Devices (Resolve-OrtooDeviceName). Unset ('CHANGE_ME', 'rts:COMx') or unusable values
-# are left empty (or at the default) with a note. $null if the file is not there.
+# are left empty (or at the default) with a note. $null if the file is not there. Names (the COM
+# ports' Windows names, Get-OrtooSerialNames), if given: a $Ptt on a port Windows names Bluetooth is
+# not taken (not a radio interface), with a note.
 # Returns Values (ordered: audioIn, audioOut, ptt, txDelay, mode, cmdPort, kissPort) and Notes.
-function Import-OrtooBundleStation([string]$File, $Devices) {
+function Import-OrtooBundleStation([string]$File, $Devices, $Names = $null) {
     if (-not $File -or -not (Test-Path -LiteralPath $File -PathType Leaf)) { return $null }
     $text = [IO.File]::ReadAllText($File)
     $notes = New-Object Collections.Generic.List[string]
@@ -808,9 +865,15 @@ function Import-OrtooBundleStation([string]$File, $Devices) {
     if (-not $ptt -or $ptt -match 'COMx') { $notes.Add('PTT: $Ptt is not set in start-modem.ps1.') }
     elseif (Test-OrtooPtt $ptt $Devices) { $notes.Add("PTT from start-modem.ps1: $(Test-OrtooPtt $ptt $Devices)") }
     else {
-        $v.ptt = $ptt
-        if ($ptt -match '^-?(rts|dtr):(.+)$' -and -not (@($Devices.Serial) | Where-Object { $_ -ieq $Matches[2] })) {
-            $notes.Add("PTT from start-modem.ps1: $($Matches[2]) is not listed now (is the interface plugged in?).")
+        $btPort = if ($Names -and $ptt -match '^-?(rts|dtr):(COM\d+)$') { $Matches[2].ToUpperInvariant() } else { '' }
+        $bt = if ($btPort) { $Names[$btPort] } else { $null }
+        if ($bt -and $bt.Bluetooth) {
+            $notes.Add("PTT from start-modem.ps1: $btPort is now '$($bt.Name)', a Bluetooth link, not a radio interface: choose the PTT.")
+        } else {
+            $v.ptt = $ptt
+            if ($ptt -match '^-?(rts|dtr):(.+)$' -and -not (@($Devices.Serial) | Where-Object { $_ -ieq $Matches[2] })) {
+                $notes.Add("PTT from start-modem.ps1: $($Matches[2]) is not listed now (is the interface plugged in?).")
+            }
         }
     }
     $inv = [Globalization.CultureInfo]::InvariantCulture
@@ -833,7 +896,8 @@ function Import-OrtooBundleStation([string]$File, $Devices) {
 # What Station Setup opens with: Source 'station.json' (its audioIn / audioOut / ptt / txDelay; the
 # names resolved), else 'bundle' (Import-OrtooBundleStation), else 'none' (blanks, txDelay 0.25).
 # Callsign from settings.json ('' for none or N0CALL). Notes: what the operator should look at.
-function Get-OrtooSetupValues($Paths, $Devices, [string]$BundleFile = 'C:\OrtooBundle\start-modem.ps1') {
+# Names: the COM ports' Windows names, for the import (Import-OrtooBundleStation).
+function Get-OrtooSetupValues($Paths, $Devices, [string]$BundleFile = 'C:\OrtooBundle\start-modem.ps1', $Names = $null) {
     $r = [pscustomobject]@{ Source = 'none'; Callsign = (Get-OrtooCallsign $Paths); Values = $null; Notes = @() }
     $notes = New-Object Collections.Generic.List[string]
     $blank = [ordered]@{ audioIn = ''; audioOut = ''; ptt = ''; txDelay = 0.25 }
@@ -857,7 +921,7 @@ function Get-OrtooSetupValues($Paths, $Devices, [string]$BundleFile = 'C:\OrtooB
         }
         $notes.Add("$file is not a JSON object: fix it or delete it, or Save will refuse to change it.")
     }
-    $imp = Import-OrtooBundleStation $BundleFile $Devices
+    $imp = Import-OrtooBundleStation $BundleFile $Devices $Names
     if ($imp) {
         $r.Source = 'bundle'
         $r.Values = $imp.Values
