@@ -19,6 +19,10 @@
 //   settings    Chat Setup has no Modem choice, and saving it works
 //   texts       index.html never names VARA FM
 //   pages       (orange 2) GET /api/pages: 1 with the page open, 0 when it navigates away, 1 again
+//   reload      (orange2 10) after an update (Ortoo back with another page id: ORTOO_TEST_PAGE_ID)
+//               the page reloads by itself; the same id: it does not; with a dialog open or text
+//               typed: no reload, the banner "Ortoo was updated. Reload the page (Ctrl+R) to use the
+//               new version." and its Reload button reloads; the page's files are sent no-cache
 
 'use strict';
 
@@ -75,7 +79,7 @@ const VARDE_CAPS = { kiss: 'probe', listenCq: false, cqframe: false, via: false,
 const NO_KISS = 'Not available on this modem: its KISS port is not connected';
 const AFTER_FILE = 'After the other station confirms your file, and no chat or file has been sent or received for 10 s.';
 
-let ortoo; let edge;
+let ortoo; let edge; let startOrtoo;
 (async () => {
   out(`workdir ${workdir}`);
   try {
@@ -87,8 +91,15 @@ let ortoo; let edge;
       httpPort: HTTP, listen: true, modem: 'auto', saveLog: false, downloadDir: path.join(dir, 'files'),
       kissHost: '127.0.0.1', kissPort: 9932,
     }, null, 2));
-    const o = fs.openSync(path.join(dir, 'server.out'), 'a');
-    ortoo = spawn(process.execPath, [path.join(REPO, 'server.js')], { env: { ...process.env, ORTOO_SETTINGS: settingsPath, PORT: String(HTTP) }, stdio: ['ignore', o, o], windowsHide: true });
+    // ORTOO_TEST_PAGE_ID: stands in for the page files' hash (a "new version" without changing them).
+    startOrtoo = (pageId) => {
+      const o = fs.openSync(path.join(dir, 'server.out'), 'a');
+      const env = { ...process.env, ORTOO_SETTINGS: settingsPath, PORT: String(HTTP) };
+      if (pageId) env.ORTOO_TEST_PAGE_ID = pageId;
+      ortoo = spawn(process.execPath, [path.join(REPO, 'server.js')], { env, stdio: ['ignore', o, o], windowsHide: true });
+      fs.closeSync(o);
+    };
+    startOrtoo(null);
     edge = launchEdge({ cdp: CDP, profile: path.join(workdir, 'edge') });
     await waitFor(async () => {
       const p = (await (await fetch(`http://127.0.0.1:${CDP}/json/list`)).json()).find((t) => t.type === 'page');
@@ -188,6 +199,60 @@ let ortoo; let edge;
       ok = false;
       for (let i = 0; i < 50 && !ok; i++) { ok = (await pages()) === 1; if (!ok) await sleep(100); }
       check(ok, `back: 1 (${await pages()})`);
+    });
+
+    // After 'pages' (it restarts Ortoo under the page).
+    await scenario('reload', 'after an update the page reloads by itself, unless a dialog is open or text is typed: then the banner (orange2 10)', async () => {
+      for (const f of ['/', '/app.js', '/style.css']) {
+        const r = await fetch(`http://127.0.0.1:${HTTP}${f}`);
+        check(/no-cache/.test(r.headers.get('cache-control') || ''), `${f}: Cache-Control no-cache, a reload gets the new file (${r.headers.get('cache-control')})`);
+      }
+      const restart = async (pageId) => {
+        const p = ortoo;
+        const gone = new Promise((r) => p.once('exit', r));
+        p.kill();
+        await gone;
+        await waitFor(() => evalIn('serverUp === false').catch(() => false), 10000, 'the page to see Ortoo gone');
+        startOrtoo(pageId);
+        await waitFor(async () => (await fetch(`http://127.0.0.1:${HTTP}/api/state`)).ok, 20000, 'Ortoo back');
+      };
+      const mark = () => evalIn('(window.__mark = 1, true)');
+      const marked = () => evalIn('window.__mark === 1').catch(() => null);
+      const back = () => waitFor(() => evalIn("typeof serverUp !== 'undefined' && serverUp === true && !!settings.callsign").catch(() => false), 20000, 'the page connected again');
+      const banner = () => evalIn("(() => { const b = document.getElementById('update-banner'); return b && !b.hidden ? b.textContent.replace(/\\s+/g, ' ').trim() : null; })()").catch(() => null);
+      // A new version: reloaded (the mark gone), no banner.
+      await mark();
+      await restart('test-A');
+      await back();
+      await sleep(1000);
+      check(await marked() === false, 'Ortoo back with another page id: the page reloaded by itself (its mark is gone)');
+      check(await banner() === null, 'no banner after the reload');
+      // The same version again: no reload.
+      await mark();
+      await restart('test-A');
+      await back();
+      await sleep(1500);
+      check(await marked() === true, 'Ortoo back with the same page id: no reload (the mark is kept)');
+      // A dialog open: no reload, the banner.
+      await evalIn('(ui.dlgHelp.showModal(), true)');
+      await restart('test-B');
+      await back();
+      await sleep(1500);
+      check(await marked() === true, 'a new version with a dialog open: no reload (the mark is kept)');
+      const text = await banner();
+      check(/^Ortoo was updated\. Reload the page \(Ctrl\+R\) to use the new version\./.test(text || ''), `the banner (${JSON.stringify(text)})`);
+      await evalIn('(ui.dlgHelp.close(), true)');
+      // Text typed (no dialog): no reload either.
+      await evalIn("(document.getElementById('update-banner').hidden = true, ui.message.disabled = false, ui.message.value = 'draft', true)");
+      await restart('test-C');
+      await back();
+      await sleep(1500);
+      check(await marked() === true && /^Ortoo was updated/.test((await banner()) || ''), 'a new version with text typed: no reload, the banner');
+      // Its Reload button reloads.
+      await evalIn("(ui.message.value = '', document.getElementById('update-reload').click(), true)").catch(() => null);
+      await sleep(500);
+      await back();
+      check(await marked() === false, 'the banner\'s Reload reloads the page');
     });
   } catch (err) {
     out(`setup failed: ${err.stack || err.message}`);
