@@ -61,6 +61,7 @@
 //                  port.txt, Ortoo linked to the modem, the modem's command line
 //                  from station.json (no --tx-gain without txGain).
 // start-again      a second Start starts nothing; the same pids; the URL.
+// page-wait        Wait-OrtooPage: "no-answer" apart from no page; the wait about its Seconds.
 // start-page       (orange 2) a new tab only if no page holds /api/events: GET /api/pages counts
 //                  them (connect, disconnect); no page: Start waits 6 s for an old tab to reconnect,
 //                  then "would open" the browser (-NoBrowser); a page connected (before, or 2 s after
@@ -544,7 +545,9 @@ async function endStarted(dir) {
 // ps32: the 32-bit Windows PowerShell (as a 32-bit installer starts it); ignoreCtrlC: Start
 // inherits the "ignore Ctrl+C" flag (a helper sets it, then runs Start), as from a script or an
 // installer that has it set, so Start must clear it for its consoles.
-function runStart(dir, { answer = 'no', timeout = 30, ps32 = false, ignoreCtrlC = false } = {}) {
+// onRunning: called once, the moment Start prints "Ortoo is running:" (its page wait starts there);
+// r.runningAt is that time.
+function runStart(dir, { answer = 'no', timeout = 30, ps32 = false, ignoreCtrlC = false, onRunning = null } = {}) {
   if (!startedConsoles.has(dir)) {
     startedConsoles.set(dir, new Set());
     cleanups.push(() => endStarted(dir));
@@ -567,14 +570,18 @@ exit $LASTEXITCODE`;
       stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true,
     });
     let text = '';
-    p.stdout.on('data', (d) => { text += d; });
+    let runningAt = null;
+    p.stdout.on('data', (d) => {
+      text += d;
+      if (runningAt === null && /Ortoo is running: /.test(text)) { runningAt = Date.now(); if (onRunning) onRunning(); }
+    });
     p.stderr.on('data', (d) => { text += d; });
     p.on('exit', (code) => {
       fs.appendFileSync(path.join(dir, 'start-output.txt'), `${text}\r\n(exit ${code})\r\n\r\n`);
       for (const m of text.matchAll(/console (\d+)\)/g)) startedConsoles.get(dir).add(Number(m[1]));
       out(`   start: exit ${code} in ${((Date.now() - at) / 1000).toFixed(1)} s`);
       text.trim().split(/\r?\n/).filter(Boolean).forEach((l) => out(`     | ${l}`));
-      resolve({ code, text, at, ms: Date.now() - at });
+      resolve({ code, text, at, ms: Date.now() - at, runningAt, waitMs: runningAt === null ? null : Date.now() - runningAt });
     });
   });
 }
@@ -1171,8 +1178,8 @@ async function run() {
     // A fresh start, no page anywhere: the wait, then the browser.
     const r0 = await runStart(dir);
     await checkStarted(dir, st, r0);
-    check(/No page is open \(waited 6 s\): opening the browser\./.test(r0.text) && !/A page is already open/.test(r0.text) && r0.ms >= 6000,
-      `no page: waited 6 s, then the browser (${(r0.ms / 1000).toFixed(1)} s)`);
+    check(/No page is open \(waited 6 s\): opening the browser\./.test(r0.text) && !/A page is already open/.test(r0.text) && r0.waitMs >= 5800 && r0.waitMs < 7500,
+      `no page: waited 6 s (5.8-7.5 s after "Ortoo is running:": ${r0.waitMs} ms), then the browser`);
     const pages = async () => { try { return JSON.parse(await httpGet(`http://127.0.0.1:${HTTP}/api/pages`)).pages; } catch (e) { return `error: ${e.message}`; } };
     check(await pages() === 0, `GET /api/pages: 0 with no page (${await pages()})`);
     // A page (an /api/events client) connected before Start.
@@ -1188,19 +1195,42 @@ async function run() {
     check(r.ms < 6000, `no wait when a page is there (${(r.ms / 1000).toFixed(1)} s)`);
     c.close();
     check(await waitFor(async () => (await pages()) === 0, 3000), `GET /api/pages: 0 when it goes (${await pages()})`);
-    // An old tab that reconnects 2 s after Start began: found within the wait.
-    let timer = setTimeout(() => { c = sseClient(HTTP); }, 2000);
-    r = await runStart(dir);
-    clearTimeout(timer);
-    check(r.code === 0 && /A page is already open: no new tab\./.test(r.text) && !/opening the browser/.test(r.text), 'a page that connects 2 s after Start began: no new tab');
-    c.close();
+    // An old tab that reconnects 2 s into Start's wait (after "Ortoo is running:"): found.
+    let late = null;
+    r = await runStart(dir, { onRunning: () => setTimeout(() => { late = sseClient(HTTP); }, 2000) });
+    check(r.code === 0 && /A page is already open: no new tab\./.test(r.text) && !/opening the browser/.test(r.text) && r.waitMs >= 1800 && r.waitMs < 4500,
+      `a page that connects 2 s into the wait: no new tab (Start ended ${r.waitMs} ms after "Ortoo is running:")`);
+    if (late) late.close();
     await waitFor(async () => (await pages()) === 0, 3000);
-    // One that connects 8 s after: too late.
-    timer = setTimeout(() => { c = sseClient(HTTP); }, 8000);
-    r = await runStart(dir);
-    clearTimeout(timer);
-    check(r.code === 0 && /No page is open \(waited 6 s\): opening the browser\./.test(r.text), 'a page that connects 8 s after Start began: too late, the browser opens');
-    try { c.close(); } catch { /* not connected */ }
+    // One that connects 7.5 s into it: too late, and it really connected (after Start ended).
+    late = null;
+    r = await runStart(dir, { onRunning: () => setTimeout(() => { late = sseClient(HTTP); }, 7500) });
+    check(r.code === 0 && /No page is open \(waited 6 s\): opening the browser\./.test(r.text) && r.waitMs < 7500, `a page 7.5 s into the wait: too late, the browser opens (Start ended after ${r.waitMs} ms)`);
+    check(await waitFor(async () => (await pages()) === 1, 4000), 'that late page did connect (afterwards)');
+    if (late) late.close();
+    await waitFor(async () => (await pages()) === 0, 3000);
+    // Review 1: a Start in its page wait does not hold the station's lock: a second one at once is not delayed by it.
+    const [a, b] = await Promise.all([runStart(dir), sleep(1000).then(() => runStart(dir))]);
+    check(a.code === 0 && b.code === 0 && b.ms < 9500, `two Starts 1 s apart, no page: the second is not kept waiting by the first's page wait (${(a.ms / 1000).toFixed(1)} s, ${(b.ms / 1000).toFixed(1)} s)`);
+  });
+
+  await scenario('page-wait', 'Wait-OrtooPage: no answer from /api/pages is told apart from "no page"; the wait is about its Seconds, a slow answer included (review 5, 6)', async () => {
+    // A port that accepts and never answers (each request would block its 3 s) and one that is closed.
+    const silent = net.createServer((s) => { s.on('error', () => {}); }).listen(0, '127.0.0.1');
+    await new Promise((r) => silent.once('listening', r));
+    cleanups.push(async () => silent.close());
+    const r = await common(`
+$w = [Diagnostics.Stopwatch]::StartNew()
+$o.silent = Wait-OrtooPage ${silent.address().port} 2
+$o.silentMs = $w.ElapsedMilliseconds
+$w.Restart()
+$o.closed = Wait-OrtooPage 1 1
+$o.closedMs = $w.ElapsedMilliseconds
+`);
+    check(r.silent === 'no-answer' && r.silentMs < 3200, `a port that never answers: "no-answer", after about 2 s, not 2 s + a 3 s request (${r.silent}, ${r.silentMs} ms)`);
+    check(r.closed === 'no-answer' && r.closedMs < 2500, `a closed port: "no-answer" (${r.closed}, ${r.closedMs} ms)`);
+    const src = (readText(START_PS1) || '').replace(/\r/g, '');
+    check(/did not answer/.test(src) && /'no-answer'/.test(src), 'Start says when Ortoo did not answer /api/pages (not "No page is open")');
   });
 
   await scenario('start-again', 'a second Start starts nothing: the same processes, the URL', async () => {

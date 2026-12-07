@@ -158,6 +158,9 @@ scenario('start-tab', 'the Full Guide\'s Start steps: no second tab when Ortoo\'
   const s6 = flat(section(readText(GUIDE), 6));
   check(/already open[^.]*(no new tab|not open another|does not open)|(no new tab|not open another|does not open)[^.]*already open/i.test(s6) && /Its page is already open in your browser/.test(s6),
     `6. Start: a page already open gets no new tab, and the box's words (${(s6.match(/[^.]*already open[^.]*\./) || ['none'])[0].trim()})`);
+  // review 7: the Quick Start's Start step too.
+  const qs3 = (flat(readText(QS)).match(/3\. START(.*?)4\. /) || ['', ''])[1];
+  check(/already open/i.test(qs3), `Quick Start, 3. START: the page already open (${JSON.stringify(qs3.trim())})`);
 });
 
 scenario('width','no line of either guide over 80 columns (command lines, indented 5 or more, excepted)', () => {
