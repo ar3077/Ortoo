@@ -185,7 +185,7 @@ if (-not $NoStart -and (AskYes 'Start the modem and Ortoo now?')) {
     Start-Sleep -Seconds 4
     if (-not $TestMode) { Start-Process 'http://localhost:3000' -WorkingDirectory $Dst }
     elseif ($env:ORTOO_BUNDLE_BROWSER) { Start-Process $env:ORTOO_BUNDLE_BROWSER -WorkingDirectory $Dst }
-    Note 'Started. In the browser press Ctrl+F5 once.' 'Cyan'
+    Note 'Started. In the browser press Ctrl+R (or Ctrl+F5) once.' 'Cyan'
 }
 
 # 8. The summary to update-log.txt, then close
