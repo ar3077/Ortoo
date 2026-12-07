@@ -1227,7 +1227,7 @@ $w.Restart()
 $o.closed = Wait-OrtooPage 1 1
 $o.closedMs = $w.ElapsedMilliseconds
 `);
-    check(r.silent === 'no-answer' && r.silentMs < 3200, `a port that never answers: "no-answer", after about 2 s, not 2 s + a 3 s request (${r.silent}, ${r.silentMs} ms)`);
+    check(r.silent === 'no-answer' && r.silentMs < 2600, `a port that never answers: "no-answer", after about 2 s, not 2 s + a 3 s request (${r.silent}, ${r.silentMs} ms)`);
     check(r.closed === 'no-answer' && r.closedMs < 2500, `a closed port: "no-answer" (${r.closed}, ${r.closedMs} ms)`);
     const src = (readText(START_PS1) || '').replace(/\r/g, '');
     check(/did not answer/.test(src) && /'no-answer'/.test(src), 'Start says when Ortoo did not answer /api/pages (not "No page is open")');
