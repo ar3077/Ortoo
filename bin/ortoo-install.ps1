@@ -203,6 +203,8 @@ try {
             [IO.File]::WriteAllText($swapIn, ((@($newFiles | ForEach-Object { & $rel $_.FullName $newDir }) -join "`r`n") + "`r`n"))
             foreach ($d in $newDirs) { New-OrtooDirTracked (Join-Path $App (& $rel $d.FullName $newDir)) $made }
             foreach ($f in $newFiles) {
+                # Tests only: a power cut after <n> new files went in (no undo).
+                if ($env:ORTOO_INSTALL_FAULT -eq "swap-cut:$($moves.Count - $oldFiles.Count)") { Say 'test fault: the swap was cut off'; exit 9 }
                 $r = & $rel $f.FullName $newDir
                 $to = Join-Path $App $r
                 New-OrtooDirTracked ([IO.Path]::GetDirectoryName($to)) $made
