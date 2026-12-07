@@ -61,6 +61,12 @@
 //                  port.txt, Ortoo linked to the modem, the modem's command line
 //                  from station.json (no --tx-gain without txGain).
 // start-again      a second Start starts nothing; the same pids; the URL.
+// start-page       (orange 2) a new tab only if no page holds /api/events: GET /api/pages counts
+//                  them (connect, disconnect); no page: Start waits 6 s for an old tab to reconnect,
+//                  then "would open" the browser (-NoBrowser); a page connected (before, or 2 s after
+//                  Start began): "A page is already open: no new tab." and the box text "Ortoo is
+//                  running. Its page is already open in your browser."; one that connects 8 s after:
+//                  too late, the browser would open.
 // start-half-modem / start-half-ortoo   one console gone: only that one started.
 // port-busy        Ortoo's port held: Start reports the next one (from port.txt).
 // refuse-other     a modem not in run.json on the station's command port, or an
@@ -573,6 +579,17 @@ exit $LASTEXITCODE`;
   });
 }
 const startedLine = (text, who) => { const m = new RegExp(`^${who} pid (\\d+): started \\(console (\\d+)\\)`, 'm').exec(text); return m ? { pid: Number(m[1]), conhost: Number(m[2]) } : null; };
+// A page as far as Ortoo can tell: a client holding GET /api/events open. close() ends it.
+function sseClient(port) {
+  const req = http.get({ host: '127.0.0.1', port, path: '/api/events' }, (res) => res.resume());
+  req.on('error', () => { /* closed */ });
+  return { close: () => req.destroy() };
+}
+function httpGet(url) {
+  return new Promise((resolve, reject) => {
+    http.get(url, (res) => { let b = ''; res.on('data', (d) => { b += d; }); res.on('end', () => resolve(b)); }).on('error', reject);
+  });
+}
 const urlOf = (text) => { const m = /Ortoo is running: (http:\/\/localhost:\d+\/)/.exec(text); return m ? m[1] : null; };
 const readRun = (dir) => { try { return JSON.parse(readText(path.join(dir, 'run.json'))); } catch { return null; } };
 
@@ -1147,6 +1164,43 @@ async function run() {
       const ci = s.run[role] ? await consoleInfo(s.run[role].pid) : {};
       check(ci.iconic === true && ci.title === title, `${role}'s console minimized, titled "${title}" (${ci.iconic}, "${ci.title}")`);
     }
+  });
+
+  await scenario('start-page', 'Start opens a new tab only if no page is connected (GET /api/pages; a 6 s wait for an old tab to reconnect)', async () => {
+    const { dir, st } = scratchStation('start-page');
+    // A fresh start, no page anywhere: the wait, then the browser.
+    const r0 = await runStart(dir);
+    await checkStarted(dir, st, r0);
+    check(/No page is open \(waited 6 s\): opening the browser\./.test(r0.text) && !/A page is already open/.test(r0.text) && r0.ms >= 6000,
+      `no page: waited 6 s, then the browser (${(r0.ms / 1000).toFixed(1)} s)`);
+    const pages = async () => { try { return JSON.parse(await httpGet(`http://127.0.0.1:${HTTP}/api/pages`)).pages; } catch (e) { return `error: ${e.message}`; } };
+    check(await pages() === 0, `GET /api/pages: 0 with no page (${await pages()})`);
+    // A page (an /api/events client) connected before Start.
+    let c = sseClient(HTTP);
+    check(await waitFor(async () => (await pages()) === 1, 3000), `GET /api/pages: 1 with one page connected (${await pages()})`);
+    const c2 = sseClient(HTTP);
+    check(await waitFor(async () => (await pages()) === 2, 3000), `GET /api/pages: 2 with two (${await pages()})`);
+    c2.close();
+    check(await waitFor(async () => (await pages()) === 1, 3000), `GET /api/pages: back to 1 when one goes (${await pages()})`);
+    let r = await runStart(dir);
+    check(r.code === 0 && /A page is already open: no new tab\./.test(r.text) && /Ortoo is running\. Its page is already open in your browser\./.test(r.text) && !/opening the browser/.test(r.text),
+      'a page connected: no new tab, and the box says the page is already open');
+    check(r.ms < 6000, `no wait when a page is there (${(r.ms / 1000).toFixed(1)} s)`);
+    c.close();
+    check(await waitFor(async () => (await pages()) === 0, 3000), `GET /api/pages: 0 when it goes (${await pages()})`);
+    // An old tab that reconnects 2 s after Start began: found within the wait.
+    let timer = setTimeout(() => { c = sseClient(HTTP); }, 2000);
+    r = await runStart(dir);
+    clearTimeout(timer);
+    check(r.code === 0 && /A page is already open: no new tab\./.test(r.text) && !/opening the browser/.test(r.text), 'a page that connects 2 s after Start began: no new tab');
+    c.close();
+    await waitFor(async () => (await pages()) === 0, 3000);
+    // One that connects 8 s after: too late.
+    timer = setTimeout(() => { c = sseClient(HTTP); }, 8000);
+    r = await runStart(dir);
+    clearTimeout(timer);
+    check(r.code === 0 && /No page is open \(waited 6 s\): opening the browser\./.test(r.text), 'a page that connects 8 s after Start began: too late, the browser opens');
+    try { c.close(); } catch { /* not connected */ }
   });
 
   await scenario('start-again', 'a second Start starts nothing: the same processes, the URL', async () => {

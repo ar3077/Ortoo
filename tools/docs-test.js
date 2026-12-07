@@ -26,6 +26,8 @@
 //             Start's PTT step and the Full Guide's PTT list name the Digirig's "Silicon Labs CP210x USB
 //             to UART Bridge" and say what "not a radio interface" (Bluetooth) means; no bare
 //             "rts:COMn (Digirig)" left.
+// start-tab   (orange 2) the Full Guide's Start steps: Start opens no new tab when the page is already
+//             open, and its box says "Its page is already open in your browser."
 // width       no line of either guide is over 80 columns, but a command line (indented 5 or more).
 
 'use strict';
@@ -152,7 +154,13 @@ scenario('ptt-names', 'the guides\' PTT steps: the COM port\'s Windows name (Dig
   check(!/Digirig and most serial interfaces/.test(readText(GUIDE)), 'Full Guide: no "Digirig and most serial interfaces" (the list no longer says it)');
 });
 
-scenario('width', 'no line of either guide over 80 columns (command lines, indented 5 or more, excepted)', () => {
+scenario('start-tab', 'the Full Guide\'s Start steps: no second tab when Ortoo\'s page is already open; the box says so', () => {
+  const s6 = flat(section(readText(GUIDE), 6));
+  check(/already open[^.]*(no new tab|not open another|does not open)|(no new tab|not open another|does not open)[^.]*already open/i.test(s6) && /Its page is already open in your browser/.test(s6),
+    `6. Start: a page already open gets no new tab, and the box's words (${(s6.match(/[^.]*already open[^.]*\./) || ['none'])[0].trim()})`);
+});
+
+scenario('width','no line of either guide over 80 columns (command lines, indented 5 or more, excepted)', () => {
   for (const [name, f] of [['Full Guide', GUIDE], ['Quick Start', QS]]) {
     const wide = readText(f).split('\n').map((l, i) => [i + 1, l]).filter(([, l]) => l.length > 80 && !/^ {5,}\S/.test(l));
     check(!wide.length, `${name}: ${wide.length ? wide.map(([n, l]) => `line ${n} (${l.length})`).join(', ') : 'none over 80'}`);
