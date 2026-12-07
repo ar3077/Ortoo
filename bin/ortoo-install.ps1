@@ -29,16 +29,20 @@
 #            2 refused (the bundle runs) or failed.
 #   -Swap    -App <app>
 #            an install or update: the installer copies the new files into <app>\.new (the old install
-#            untouched while it copies, so a Cancel or a failed copy changes nothing), then runs this.
-#            File by file: every old file of <app> (not .new\, .old\, Inno's unins000.*, is-*.tmp) moved to
-#            <app>\.old\, then every new file from .new\ into its place; then .new and .old removed.
-#            A file that can't be moved (held open without delete sharing) is retried for about 2 s;
-#            then every move is undone (the old install as it was, .new as staged: Inno's rollback
-#            removes it). Exit 0 done, 2 failed and put back (the file named), 3 not all put back.
+#            untouched while it copies, so a Cancel or a failed copy leaves it as it was), then runs this.
+#            File by file: every old file of Ortoo's in <app> (app\ bin\ modem\ node\, the top-level
+#            files an install has, and the new files' top-level names; never Inno's unins000.* and
+#            is-*.tmp or anything else of a user's) moved to <app>\.old\; .swap-in.txt (the new files'
+#            paths) written; every new file from .new\ into its place; then .swap-done written and
+#            .old, .new, .swap-in.txt and last .swap-done removed. A file that can't be moved (held
+#            open without delete sharing) is retried for about 2 s; then every move is undone (the
+#            old install as it was, .new as staged: Inno's rollback removes it). Exit 0 done, 2 failed
+#            and put back (the file named), 3 not all put back (the next Setup's -Clean does).
 #   -Clean   -App <app>
-#            what an update that broke off (a power cut in -Swap) left: the files only in .old\ put
-#            back where <app> has none (never over a file), then .old and .new removed. Run before
-#            anything else of an install. Exit 0 done (or nothing to do), 2 failed.
+#            what an update that broke off (a power cut in -Swap) left: unless .swap-done says the
+#            swap had finished, the new files listed in .swap-in.txt taken out and every file in .old\
+#            put back (over a file there): the old install exactly; then .old, .new and the two marks
+#            removed. Run before anything else of an install. Exit 0 done (or nothing to do), 2 failed.
 # Output: what was done or why not, on stdout (the installer shows it).
 
 param([switch]$Check, [switch]$Backup, [switch]$Migrate, [switch]$Swap, [switch]$Clean, [string]$Data, [string]$App, [string]$NewVersion,
@@ -155,17 +159,33 @@ try {
         $App = [IO.Path]::GetFullPath($App).TrimEnd('\')
         $newDir = Join-Path $App '.new'
         $oldDir = Join-Path $App '.old'
-        # Written into .old once every new file is in place: a .old left after that (it could not be
-        # removed) holds nothing to put back.
-        $doneMark = Join-Path $oldDir '.swapped'
+        # Written before the first new file goes in (phase 2): the new files' paths, so -Clean can take
+        # them out again after a power cut.
+        $swapIn = Join-Path $App '.swap-in.txt'
+        # Written once every new file is in place and removed last: a .old left then holds nothing to put back.
+        $doneMark = Join-Path $App '.swap-done'
+        # What an Ortoo install ever had at the top of {app}. Anything else there (Inno's unins000.* and
+        # is-*.tmp, a user's own file) is never moved or removed.
+        $owned = @{}
+        foreach ($n in 'app', 'bin', 'modem', 'node', 'version.txt', 'ortoo.ico', 'LICENSE', 'QUICK-START.txt', 'README.txt', 'THIRD-PARTY-NOTICES.txt') { $owned[$n] = $true }
+        # The empty folders left in Ortoo's own top-level folders removed (those too, if empty).
+        $tidy = {
+            foreach ($n in @($owned.Keys)) {
+                $d = Join-Path $App $n
+                if (-not (Test-Path -LiteralPath $d -PathType Container)) { continue }
+                Remove-OrtooEmptyDirs $d
+                if (-not @(Get-ChildItem -LiteralPath $d -Force).Count) { try { [IO.Directory]::Delete($d) } catch { } }
+            }
+        }
     }
     if ($Swap) {
         if (-not (Test-Path -LiteralPath $newDir -PathType Container)) { Say "Nothing staged: $newDir is not there; nothing was moved."; exit 2 }
-        if (Test-Path -LiteralPath $oldDir) { Say "$oldDir is there from an earlier update (-Clean first); nothing was moved."; exit 2 }
+        foreach ($x in $oldDir, $swapIn, $doneMark) { if (Test-Path -LiteralPath $x) { Say "$x is there from an earlier update (-Clean first); nothing was moved."; exit 2 } }
         $rel = { param($f, $root) $f.Substring($root.Length + 1) }
+        # The new files' own top-level names are Ortoo's too.
+        foreach ($top in @(Get-ChildItem -LiteralPath $newDir -Force)) { $owned[$top.Name] = $true }
         $oldFiles = @(foreach ($top in @(Get-ChildItem -LiteralPath $App -Force)) {
-            # Inno's: its uninstaller and log, and its new uninstaller (is-*.tmp, renamed at the end).
-            if ($top.Name -match '^(\.new|\.old|unins\d{3}\.(exe|dat|msg)|is-[A-Za-z0-9]+\.tmp)$') { continue }
+            if (-not $owned.ContainsKey($top.Name)) { continue }
             if ($top.PSIsContainer) { Get-ChildItem -LiteralPath $top.FullName -Recurse -Force -File } else { $top }
         })
         $newFiles = @(Get-ChildItem -LiteralPath $newDir -Recurse -Force -File)
@@ -180,6 +200,7 @@ try {
                 Move-OrtooFileRetry $f.FullName $to $r
                 $moves.Add(@($f.FullName, $to, $r))
             }
+            [IO.File]::WriteAllText($swapIn, ((@($newFiles | ForEach-Object { & $rel $_.FullName $newDir }) -join "`r`n") + "`r`n"))
             foreach ($d in $newDirs) { New-OrtooDirTracked (Join-Path $App (& $rel $d.FullName $newDir)) $made }
             foreach ($f in $newFiles) {
                 $r = & $rel $f.FullName $newDir
@@ -197,37 +218,50 @@ try {
             }
             for ($i = $made.Count - 1; $i -ge 0; $i--) { try { [IO.Directory]::Delete($made[$i]) } catch { } }
             if ($stuck.Count) {
-                Say "The new files could not be put in place: $why. Moving back failed too for: $($stuck -join ', ') (the old ones are in $oldDir, the new ones in $newDir). Run Setup again."
+                Say "The new files could not be put in place: $why. Moving back failed too for: $($stuck -join ', ') (the old ones are in $oldDir, the new ones in $newDir; the next Setup puts the old ones back). Run Setup again."
                 exit 3
             }
+            try { if (Test-Path -LiteralPath $swapIn) { Remove-Item -LiteralPath $swapIn -Force } } catch { }
             Say "The new files could not be put in place: $why. The old install is back as it was."
             exit 2
         }
-        try { [IO.File]::WriteAllText($doneMark, '') } catch { }
-        foreach ($d in $oldDir, $newDir) {
-            try { Remove-Item -LiteralPath $d -Recurse -Force } catch { Say "Warning: $d could not be removed ($($_.Exception.Message)); the next Setup removes it." }
+        try { [IO.File]::WriteAllText($doneMark, '') } catch { Say "Warning: $doneMark could not be written ($($_.Exception.Message))." }
+        $left = $false
+        foreach ($x in $oldDir, $newDir, $swapIn) {
+            try { if (Test-Path -LiteralPath $x) { Remove-Item -LiteralPath $x -Recurse -Force } } catch { $left = $true; Say "Warning: $x could not be removed ($($_.Exception.Message)); the next Setup removes it." }
         }
-        Remove-OrtooEmptyDirs $App
+        if (-not $left) { try { Remove-Item -LiteralPath $doneMark -Force } catch { } }
+        & $tidy
         Say "The new files are in place ($($newFiles.Count) files)."
         exit 0
     }
     if ($Clean) {
         $back = 0
-        if ((Test-Path -LiteralPath $oldDir -PathType Container) -and -not (Test-Path -LiteralPath $doneMark)) {
+        $dropped = 0
+        if (-not (Test-Path -LiteralPath $doneMark) -and (Test-Path -LiteralPath $oldDir -PathType Container)) {
+            # A swap that broke off: every file in .old is the old install's. In phase 2 (.swap-in.txt) the
+            # new files already in place are taken out first; then the old ones go back, over anything there.
+            if (Test-Path -LiteralPath $swapIn -PathType Leaf) {
+                foreach ($r in @([IO.File]::ReadAllLines($swapIn) | Where-Object { $_ })) {
+                    $f = Join-Path $App $r
+                    if (Test-Path -LiteralPath $f -PathType Leaf) { Remove-Item -LiteralPath $f -Force; $dropped++ }
+                }
+            }
             foreach ($f in @(Get-ChildItem -LiteralPath $oldDir -Recurse -Force -File)) {
-                $to = Join-Path $App $f.FullName.Substring($oldDir.Length + 1)
-                if (Test-Path -LiteralPath $to) { continue }
+                $r = $f.FullName.Substring($oldDir.Length + 1)
+                $to = Join-Path $App $r
                 $null = [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($to))
-                Move-OrtooFileRetry $f.FullName $to $f.FullName.Substring($oldDir.Length + 1)
+                if (Test-Path -LiteralPath $to) { Remove-Item -LiteralPath $to -Force }
+                Move-OrtooFileRetry $f.FullName $to $r
                 $back++
             }
         }
-        foreach ($d in $oldDir, $newDir) {
-            if (-not (Test-Path -LiteralPath $d)) { continue }
-            try { Remove-Item -LiteralPath $d -Recurse -Force }
-            catch { Say "What an earlier update left in $d could not be removed: $($_.Exception.Message)"; exit 2 }
+        foreach ($x in $oldDir, $newDir, $swapIn, $doneMark) {
+            if (-not (Test-Path -LiteralPath $x)) { continue }
+            try { Remove-Item -LiteralPath $x -Recurse -Force }
+            catch { Say "What an earlier update left in $x could not be removed: $($_.Exception.Message)"; exit 2 }
         }
-        if ($back) { Say "Put back $back file(s) of the install from $oldDir (an update that broke off)." }
+        if ($back -or $dropped) { & $tidy; Say "Put back $back file(s) of the old install from $oldDir, took out $dropped new one(s) (an update that broke off)." }
         Say 'Nothing is left of an earlier update.'
         exit 0
     }

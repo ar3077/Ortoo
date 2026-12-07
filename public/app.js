@@ -864,7 +864,11 @@ async function loadStation() {
     $('st-why').hidden = true;
     $('st-confirm').hidden = true;
     document.querySelector('#dlg-station .station-table').classList.add('st-stale');
-    if (!stationLaunched) stMessage(ST_DOWN, false);
+    // No answer at all (a network error): Ortoo is down. An HTTP error from a running Ortoo: its reason.
+    if (!stationLaunched) {
+      if (err instanceof TypeError) stMessage(ST_DOWN, false);
+      else stMessage(`Could not read the station: ${err.message}`, true);
+    }
   }
 }
 function openStation() {
@@ -903,8 +907,9 @@ $('st-yes').addEventListener('click', async () => {
     stMessage(ST_OPEN, false);
   } catch (err) {
     // No answer at all (a network error, not a refusal): Ortoo stopped before it answered, which
-    // Station Setup does once it has started.
-    if (err instanceof TypeError) { stMessage(ST_OPEN, false); return; }
+    // Station Setup does once it has started. Marked gone, so that if Ortoo does answer the next poll
+    // (a one-off network error) the dialog is reset instead of staying stuck.
+    if (err instanceof TypeError) { stationGone = true; stMessage(ST_OPEN, false); return; }
     stationLaunched = false;
     stMessage(err.message, true);
     loadStation();

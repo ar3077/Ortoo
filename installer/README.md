@@ -119,12 +119,13 @@ The installer never closes or kills a program: `CloseApplications=no` (Inno's Re
 close programs using `{app}`'s exe files; a modem ended that way can leave the radio transmitting).
 
 Then the payload is copied by stage and swap: into `{app}\.new`, the old install untouched while it
-copies (Cancel, "Exit Setup?" or a failed copy change nothing: Inno removes `.new`); `version.txt` last,
-and after it `ortoo-install.ps1 -Swap` moves every old file to `{app}\.old` and every new file into its
+copies (Cancel, "Exit Setup?" or a failed copy leave it as it was: Inno removes `.new`); `version.txt` last,
+and after it `ortoo-install.ps1 -Swap` moves every old file of Ortoo's (never a user's own file there) to
+`{app}\.old` and every new file into its
 place, file by file (a file held without delete sharing is retried for about 2 s), then removes `.new`
 and `.old` (nothing removed upstream lingers). If a file can't be moved, every move is undone and Setup
 fails with the old install as it was. A `.new` / `.old` left by an update that broke off (a power cut) is
-cleaned up at the start of the next Setup (`-Clean`: the old files put back, never over a file). The
+cleaned up at the start of the next Setup (`-Clean`: the old install put back exactly). The
 uninstaller removes what the swap put in place (`[UninstallDelete]`). Shortcuts (Start menu folder "Ortoo"): Start Ortoo, Stop Ortoo, Ortoo Station
 Setup (each `powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File
 "{app}\bin\..."`, minimized), Ortoo data folder, Ortoo Quick Start and Ortoo Full Guide (when the

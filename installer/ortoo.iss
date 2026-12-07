@@ -14,9 +14,9 @@
 ;                     makes its backups (-Backup), a first install migrates from the stick bundle
 ;                     (-Migrate) when the data folder has no settings.json and the bundle has one.
 ;                     Before all that, a leftover {app}\.new / .old of an update that broke off is
-;                     cleaned up (-Clean: the old files put back, never over a file).
+;                     cleaned up (-Clean: the old install put back exactly).
 ;   The copy          stage and swap: the payload goes into {app}\.new, the old install untouched (a
-;                     Cancel or a failed copy changes nothing: Inno removes .new); version.txt last,
+;                     Cancel or a failed copy leaves it as it was: Inno removes .new); version.txt last,
 ;                     and after it SwapIn (ortoo-install.ps1 -Swap) puts the new files in place file by
 ;                     file. If a file can't be moved it puts everything back, and the guard entry after
 ;                     version.txt fails (its box says why; silent: exit 5), so Inno rolls the copy back
@@ -126,7 +126,7 @@ Type: files; Name: "{app}\ortoo.ico"
 Type: files; Name: "{app}\version.txt"
 
 [Messages]
-ExitSetupMessage=Setup is not complete. If you exit now, nothing is changed: an Ortoo that was installed stays as it was.%n%nYou can run Setup again later to finish.%n%nExit Setup?
+ExitSetupMessage=Setup is not complete. If you exit now, Ortoo is not installed or updated: an Ortoo that was installed stays as it was (if Setup stopped it, start it again from the Start menu).%n%nYou can run Setup again later to finish.%n%nExit Setup?
 
 [Dirs]
 Name: "{code:GetDataDir}"; Flags: uninsneveruninstall
@@ -224,14 +224,16 @@ begin
   Result := DataDirValue;
 end;
 
+// The finish page offers nothing after a failed swap (Ignore in the guard's box): it would run the OLD
+// scripts (an older ortoo-start.ps1 has no -NoPageBox).
 function NoStation: Boolean;
 begin
-  Result := not FileExists(GetDataDir('') + '\station.json');
+  Result := (not SwapFailedValue) and not FileExists(GetDataDir('') + '\station.json');
 end;
 
 function HasStation: Boolean;
 begin
-  Result := not NoStation;
+  Result := (not SwapFailedValue) and FileExists(GetDataDir('') + '\station.json');
 end;
 
 // A string for PowerShell, in single quotes.
@@ -334,7 +336,7 @@ begin
   InstallPs := ExpandConstant('{tmp}\ortoo-install.ps1');
 
   // What an update that broke off left ({app}\.new, .old) cleaned up first: the old files put back.
-  if DirExists(AppDir + '\.new') or DirExists(AppDir + '\.old') then
+  if DirExists(AppDir + '\.new') or DirExists(AppDir + '\.old') or FileExists(AppDir + '\.swap-in.txt') or FileExists(AppDir + '\.swap-done') then
   begin
     Code := RunPs(InstallPs, '-Clean -App ' + Q(AppDir), Text);
     if Code <> 0 then
