@@ -540,11 +540,15 @@ code { font-family: var(--mono); color: var(--text); }
 .about-table { border-collapse: collapse; }
 .about-table th { text-align: left; font-weight: 600; padding: 3px 16px 3px 0; white-space: nowrap; vertical-align: top; }
 .about-table td { padding: 3px 0; font-family: var(--mono); overflow-wrap: anywhere; user-select: text; }
-/* Settings > Station Setup...: label, saved, started with, the "changed" mark. */
+/* Settings > Station Setup...: label, saved, started with (the two value columns equal); a changed
+   row's note on its own line under it. Values wrap at spaces; a word breaks only when it can't fit. */
+.station-table { table-layout: fixed; width: 100%; }
+.station-table col.st-label { width: 9em; }
 .station-table thead th { font-weight: 600; color: var(--muted); text-align: left; padding: 3px 16px 3px 0; }
-.station-table td { padding: 3px 16px 3px 0; }
+.station-table td { padding: 3px 16px 3px 0; overflow-wrap: break-word; word-break: normal; }
+.station-table tr.st-note td { padding-top: 0; }
 .station-table .st-own { color: var(--muted); }
-.station-table .st-changed { font-family: var(--sans, inherit); color: var(--tx); white-space: nowrap; }
+.station-table .st-changed { font-family: var(--sans, inherit); color: var(--tx); }
 kbd { font-family: var(--mono); padding: 0 4px; border: 1px solid var(--border); border-radius: 3px; }
 .c-tx { color: var(--tx); }
 .c-rx { color: var(--rx); }
