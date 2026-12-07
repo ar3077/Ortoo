@@ -170,6 +170,11 @@
 // folder with no Ortoo layout (as from the installer's {tmp}), never with ORTOO_SETTINGS:
 // install-check    -Check -Data: exit 0 with nothing running; exit 2 naming a modem, this data folder's
 //                  Ortoo or the stick bundle; nothing stopped; no -Data = refused.
+// install-swap     (orange2 9) -Swap puts the staged {app}.new in place file by file (old files to
+//                  .old, then removed; Inno's unins000.* stay); a file held without delete sharing:
+//                  retried, then all moved back (old install and .new as before), exit 2; held with
+//                  delete sharing (node): no obstacle; -Clean puts back what a broken swap left in .old
+//                  and removes .new / .old; -Swap with nothing staged refused.
 // install-backup   -Backup: backups\app-<old version> (no node\), backups\data-<time>-before-<new>
 //                  (no logs); the last 2 / last 5 kept; a locked file = exit 2, nothing half-made.
 // install-migrate  -Migrate from a fake stick bundle: settings (downloadDir kept where it was),
@@ -2413,6 +2418,79 @@ $o.code = $t.Process.ExitCode
     const r4 = await runInstall(bin, ['-Check', '-Data', data]);
     check(r4.code === 2 && /bundle/i.test(r4.text) && new RegExp(`pid ${b.pid}`).test(r4.text), `the stick bundle's Ortoo: exit 2, named as the bundle's (${r4.code})`);
     check(alive(b.pid) && !fs.existsSync(mark), 'it still runs, no Ctrl+C reached it');
+  });
+
+  await scenario('install-swap', 'ortoo-install.ps1 -Swap: the staged {app}\\.new put in place file by file (the old files to .old, then gone); a file held without delete sharing: retried, then everything moved back; one held WITH it (node, a scanner) does not block; -Clean puts back what a broken swap left in .old and removes .new / .old (orange2 9)', async () => {
+    const dir = freshDataDir('install-swap');
+    const bin = tmpInstallBin(dir);
+    const app = path.join(dir, 'app');
+    const put = (rel, text) => { const f = path.join(app, rel); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, text); };
+    const OLD = { 'app/server.js': 'old server', 'app/gone.js': 'removed upstream', 'bin/ortoo-start.ps1': 'old start', 'modem/vardefm.exe': 'old modem', 'node/node.exe': 'old node', 'version.txt': 'Ortoo 1.0.0 (aaa)', 'ortoo.ico': 'icon 1', 'unins000.exe': 'inno', 'unins000.dat': 'inno log' };
+    const NEW = { 'app/server.js': 'new server', 'app/public/app.js': 'new page', 'bin/ortoo-start.ps1': 'new start', 'modem/vardefm.exe': 'new modem', 'node/node.exe': 'new node', 'version.txt': 'Ortoo 2.0.0 (bbb)', 'ortoo.ico': 'icon 2', 'README.txt': 'guide' };
+    const fresh = () => {
+      fs.rmSync(app, { recursive: true, force: true });
+      for (const [k, v] of Object.entries(OLD)) put(k, v);
+      for (const [k, v] of Object.entries(NEW)) put(`.new/${k}`, v);
+    };
+    const texts = () => { const o = {}; for (const k of Object.keys(treeHashes(app))) o[k] = fs.readFileSync(path.join(app, k), 'utf8'); return o; };
+    const want = { ...NEW, 'unins000.exe': 'inno', 'unins000.dat': 'inno log' };
+    const same = (a, b) => JSON.stringify(Object.entries(a).sort()) === JSON.stringify(Object.entries(b).sort());
+
+    // 1. A plain swap.
+    fresh();
+    let r = await runInstall(bin, ['-Swap', '-App', app]);
+    check(r.code === 0 && same(texts(), want), `exit 0; {app} = the new files and Inno's unins000.* only (${r.code}; ${JSON.stringify(Object.keys(texts()))})`);
+    check(!fs.existsSync(path.join(app, '.new')) && !fs.existsSync(path.join(app, '.old')), 'no .new or .old left');
+
+    // 2. An old file held without delete sharing for 0.8 s (a scanner): retried, then done.
+    fresh();
+    let lock = await lockFile(path.join(app, 'bin', 'ortoo-start.ps1'));
+    const released = sleep(800).then(() => lock.release());
+    r = await runInstall(bin, ['-Swap', '-App', app]);
+    await released;
+    check(r.code === 0 && same(texts(), want) && /retr/i.test(r.text), `a file held for 0.8 s: retried, then exit 0 with the new files (${r.code})`);
+
+    // 3. Held all along: everything moved back, the old install as it was, .new as it was (Inno removes it).
+    fresh();
+    const before = treeHashes(app);
+    lock = await lockFile(path.join(app, 'bin', 'ortoo-start.ps1'));
+    r = await runInstall(bin, ['-Swap', '-App', app]);
+    await lock.release();
+    check(r.code === 2 && /ortoo-start\.ps1/.test(r.text) && /old install is back/i.test(r.text), `held all along: exit 2, the file named, "the old install is back" (${r.code})`);
+    check(JSON.stringify(treeHashes(app)) === JSON.stringify(before), '{app} exactly as before the swap (old files, and .new as staged)');
+    // a new file held: the same
+    const before2 = treeHashes(app);
+    lock = await lockFile(path.join(app, '.new', 'modem', 'vardefm.exe'));
+    r = await runInstall(bin, ['-Swap', '-App', app]);
+    await lock.release();
+    check(r.code === 2 && JSON.stringify(treeHashes(app)) === JSON.stringify(before2), `a staged (new) file held: exit 2, {app} as before (${r.code})`);
+
+    // 4. A file held WITH delete sharing (as node and most scanners open files): no obstacle.
+    fresh();
+    const holder = spawn(process.execPath, ['-e', "require('fs').openSync(process.env.OT_HOLD,'r');console.log('open');setInterval(()=>{},1000)"], { env: { ...process.env, OT_HOLD: path.join(app, 'modem', 'vardefm.exe') }, stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true });
+    cleanups.push(async () => { try { holder.kill(); } catch { /* gone */ } });
+    await new Promise((res) => { holder.stdout.once('data', res); setTimeout(res, 3000); });
+    r = await runInstall(bin, ['-Swap', '-App', app]);
+    try { holder.kill(); } catch { /* gone */ }
+    await sleep(300);
+    check(r.code === 0 && fs.readFileSync(path.join(app, 'modem', 'vardefm.exe'), 'utf8') === 'new modem', `an old file open with delete sharing (node): exit 0, the new one in place (${r.code})`);
+    fs.rmSync(path.join(app, '.old'), { recursive: true, force: true });
+
+    // 5. -Clean after a broken swap (power cut): .old's files put back where missing, .new and .old removed.
+    fresh();
+    fs.mkdirSync(path.join(app, '.old', 'bin'), { recursive: true });
+    fs.renameSync(path.join(app, 'bin', 'ortoo-start.ps1'), path.join(app, '.old', 'bin', 'ortoo-start.ps1'));
+    put('.old/app/server.js', 'stale copy');
+    r = await runInstall(bin, ['-Clean', '-App', app]);
+    const t = texts();
+    check(r.code === 0 && t['bin/ortoo-start.ps1'] === 'old start' && t['app/server.js'] === 'old server', `-Clean: a file only in .old put back, one also in {app} not overwritten (${r.code}; ${JSON.stringify([t['bin/ortoo-start.ps1'], t['app/server.js']])})`);
+    check(!fs.existsSync(path.join(app, '.new')) && !fs.existsSync(path.join(app, '.old')), '-Clean: .new and .old removed');
+    r = await runInstall(bin, ['-Clean', '-App', app]);
+    check(r.code === 0, `-Clean with nothing to clean: exit 0 (${r.code})`);
+    // -Swap with nothing staged: refused, nothing moved
+    const before3 = treeHashes(app);
+    r = await runInstall(bin, ['-Swap', '-App', app]);
+    check(r.code === 2 && JSON.stringify(treeHashes(app)) === JSON.stringify(before3), `-Swap with no .new: exit 2, nothing moved (${r.code})`);
   });
 
   await scenario('install-backup', 'ortoo-install.ps1 -Backup: app-<old version> (app, bin, modem, version.txt; no node\\) and data-<time>-before-<new> (settings, station, deliveries, relay queue, forms; no logs); last 2 / last 5 kept; a locked file = exit 2, nothing half-made', async () => {

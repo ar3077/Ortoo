@@ -595,6 +595,11 @@ async function run() {
     runPs1Text(`$l = (New-Object -ComObject WScript.Shell).CreateShortcut('${oldLnk.replace(/'/g, "''")}'); $l.TargetPath = '${path.join(IN.app, 'README.txt').replace(/'/g, "''")}'; $l.Save()`);
     check(fs.existsSync(oldLnk), 'the old "Ortoo README" shortcut placed in the test group');
     // an .exe: Inno's Restart Manager only looks at CloseApplicationsFilter's files (*.exe, *.dll, *.chm)
+    // orange2 9: what an earlier update that broke off left behind: cleaned up first, never installed.
+    fs.mkdirSync(path.join(IN.app, '.new', 'app'), { recursive: true });
+    fs.writeFileSync(path.join(IN.app, '.new', 'app', 'stale.js'), '// left by a broken update');
+    fs.mkdirSync(path.join(IN.app, '.old', 'bin'), { recursive: true });
+    fs.writeFileSync(path.join(IN.app, '.old', 'bin', 'stale.ps1'), '# left by a broken update');
     const holder = await holdOpen(path.join(IN.app, 'modem', 'vardefm.exe'));
     const t = Date.now();
     const log = path.join(IN.root, 'setup-update.log');
@@ -617,7 +622,9 @@ async function run() {
     check(bks.includes(`app-${IN.a.version}`) && fs.existsSync(path.join(bk, `app-${IN.a.version}`, 'app', 'server.js')), `backups\\app-${IN.a.version} (${JSON.stringify(bks)})`);
     check(bks.some((n) => n.startsWith('data-') && n.endsWith(`-before-${IN.b.version}`) && fs.existsSync(path.join(bk, n, 'settings.json'))), 'backups\\data-<time>-before-<new version> with settings.json');
     check(readText(path.join(IN.data, 'settings.json')) === settingsBefore, 'settings.json kept');
-    check(!fs.existsSync(path.join(IN.app, 'app', 'removed-upstream.js')), 'a file not in build b is gone ([InstallDelete])');
+    check(!fs.existsSync(path.join(IN.app, 'app', 'removed-upstream.js')), 'a file not in build b is gone (the swap)');
+    check(!fs.existsSync(path.join(IN.app, '.new')) && !fs.existsSync(path.join(IN.app, '.old')) && !fs.existsSync(path.join(IN.app, 'app', 'stale.js')) && !fs.existsSync(path.join(IN.app, 'bin', 'stale.ps1')),
+      'a leftover {app}\.new / .old of a broken update cleaned up first, nothing of it installed; none left (orange2 9)');
     const scAfter = Object.keys(shortcutsOf(path.join(START_MENU, TEST_GROUP))).sort();
     check(!fs.existsSync(oldLnk) && scAfter.includes('Ortoo Full Guide.lnk') && scAfter.includes('Ortoo Quick Start.lnk'), `the old "Ortoo README" shortcut gone, Full Guide and Quick Start there (${JSON.stringify(scAfter)})`);
     check((readText(path.join(IN.app, 'version.txt')) || '').startsWith(`Ortoo ${IN.b.version} `), 'version.txt: build b');
@@ -628,6 +635,50 @@ async function run() {
     check(!/-Migrate\b/.test(setupLog), 'no migration on an update');
     check(sameReal(), 'nothing of a real Ortoo touched');
     if (noStation && checks.every(Boolean)) throw new Skip('the rest passed, but without VB-Cable no station ran, so the old Stop stopping it was not tested');
+  });
+
+  // orange2 9: an update that does not finish leaves the old install as it was, and it still runs.
+  const oldStillRuns = async (label) => {
+    let st = null;
+    try { st = await startInstalled(); } catch (err) { if (!(err instanceof Skip)) throw err; out(`   (no station: ${err.message})`); return; }
+    check(st.started, `${label}: the old install's Start works (${st.why || 'ok'})`);
+    const r = await runPs1(path.join(IN.app, 'bin', 'ortoo-stop.ps1'), ['-Quiet'], { ORTOO_SETTINGS: path.join(IN.data, 'settings.json') });
+    check(r.code === 0, `${label}: its Stop works (exit ${r.code})`);
+    st.rig && st.rig.close();
+  };
+  const noStage = () => !fs.existsSync(path.join(IN.app, '.new')) && !fs.existsSync(path.join(IN.app, '.old'));
+
+  await scenario('update-cancelled', 'an update stopped during the copy (a test-only fault, as Cancel there): Setup fails, {app} exactly as before (old version.txt), no .new / .old, the old install still starts and stops (orange2 9)', async () => {
+    if (!IN.installed || !IN.b) throw new Skip('nothing installed, or no build b (install / update did not run)');
+    const before = treeHashes(IN.app);
+    const log = path.join(IN.root, 'setup-cancelled.log');
+    const r = await runSetup(IN.b.setup, setupArgs(log), { ORTOO_TEST_FAIL_COPY: '1' });
+    const setupLog = readText(log) || '';
+    check(r.code !== 0 && /test fault: the copy stopped/.test(setupLog), `Setup failed during the copy (exit ${r.code}; the fault in its log: ${/test fault/.test(setupLog)})`);
+    const after = treeHashes(IN.app);
+    const diff = Object.keys({ ...before, ...after }).filter((k) => before[k] !== after[k]);
+    check(diff.length === 0, `{app} exactly as before (${diff.length ? JSON.stringify(diff.slice(0, 6)) : 'no difference'})`);
+    check((readText(path.join(IN.app, 'version.txt')) || '').startsWith(`Ortoo ${IN.b.version} `), 'version.txt: still the installed version');
+    check(noStage(), 'no .new or .old left');
+    await oldStillRuns('after the stopped update');
+    check(sameReal(), 'nothing of a real Ortoo touched');
+  });
+
+  await scenario('update-swap-fails', 'a file of {app} held without delete sharing all through the update: the swap retries, then puts everything back; Setup fails with why; {app} as before; the old install still starts and stops (orange2 9)', async () => {
+    if (!IN.installed || !IN.b) throw new Skip('nothing installed, or no build b (install / update did not run)');
+    const before = treeHashes(IN.app);
+    const lock = await lockNoShare(path.join(IN.app, 'bin', 'ortoo-start.ps1'));
+    const log = path.join(IN.root, 'setup-swap-fails.log');
+    const r = await runSetup(IN.b.setup, setupArgs(log));
+    await lock.release();
+    const setupLog = readText(log) || '';
+    check(r.code !== 0 && /old install is back/i.test(setupLog) && /ortoo-start\.ps1/.test(setupLog), `Setup failed, its log says why and that the old install is back (exit ${r.code})`);
+    const after = treeHashes(IN.app);
+    const diff = Object.keys({ ...before, ...after }).filter((k) => before[k] !== after[k]);
+    check(diff.length === 0, `{app} exactly as before (${diff.length ? JSON.stringify(diff.slice(0, 6)) : 'no difference'})`);
+    check(noStage(), 'no .new or .old left');
+    await oldStillRuns('after the failed swap');
+    check(sameReal(), 'nothing of a real Ortoo touched');
   });
 
   await scenario('update-refused', 'the installed Stop exits 2 (a modem in run.json the Ctrl+C cannot reach): Setup refuses with Stop\'s report (exit 7), nothing copied, no backup, the modem left running', async () => {
@@ -936,6 +987,21 @@ function holdOpen(file) {
   });
 }
 
+// A file held open with NO sharing by another process (a program or scanner that does not share
+// delete): it can't be moved while held. The path goes in the environment.
+function lockNoShare(file) {
+  return new Promise((resolve) => {
+    const p = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command',
+      "$f = [IO.File]::Open($env:OT_LOCK, 'Open', 'Read', 'Read'); 'locked'; [Console]::In.ReadLine() | Out-Null; $f.Close()"],
+    { env: { ...process.env, OT_LOCK: file }, stdio: ['pipe', 'pipe', 'ignore'], windowsHide: true });
+    let t = '';
+    const release = () => new Promise((r) => { p.on('exit', r); try { p.stdin.end('\n'); } catch { r(); } setTimeout(() => { try { p.kill(); } catch { /* gone */ } r(); }, 3000); });
+    cleanups.push(async () => { try { p.kill(); } catch { /* gone */ } });
+    p.stdout.on('data', (d) => { t += d; if (/locked/.test(t)) resolve({ release }); });
+    p.on('exit', () => resolve({ release: async () => {} }));
+  });
+}
+
 // A stand-in "modem" that ignores Ctrl+C (notes when one arrives in mark), in a console of its own as
 // Start opens one (conhost.exe, minimized, PowerShell running the program; as scripts-test's
 // launchConsole), so Stop can send it a Ctrl+C. Returns { conhost, wrapper, pid, exe, started }.
@@ -1087,6 +1153,26 @@ async function issText() {
       `[Run]: one "Start Ortoo now", ticked, Check: HasStation only (${starts.length} entries: ${starts.map((l) => (l.match(/Flags: [^;]*; Check: .*$/) || [l])[0]).join(' | ') || 'none'})`);
     // orange2 7+12: the finish page's Start passes -NoPageBox (no "already open" box behind the wizard / browser).
     check(/Parameters: "\{code:PsArgs\|ortoo-start\.ps1\} -NoPageBox"/.test(s), `[Run]: its Start runs with -NoPageBox (${(s.match(/Parameters: "[^"]*"/) || ['none'])[0]})`);
+    // orange2 9: stage and swap. The payload into {app}\.new, version.txt last with the swap after it;
+    // no [InstallDelete] of the four folders (that deleted the old install before the copy).
+    const filesSec = (iss.split(/^\[Files\]\s*$/m)[1] || '').split(/^\[/m)[0];
+    const fl = filesSec.split('\n').filter((l) => /^Source:/.test(l) && !/dontcopy/.test(l));
+    const payload = fl.filter((l) => /\{#PayloadDir\}\\\*"/.test(l));
+    const last = fl[fl.length - 1] || '';
+    check(payload.length === 1 && /DestDir: "\{app\}\\\.new"/.test(payload[0]) && /Excludes: "\\version\.txt"/.test(payload[0]),
+      `[Files]: the payload into {app}\\.new, without version.txt (${payload[0] || 'none'})`);
+    check(/version\.txt"; DestDir: "\{app\}\\\.new"/.test(last) && /AfterInstall: SwapIn/.test(last), `[Files]: version.txt last, then SwapIn (${last})`);
+    const del = (iss.split(/^\[InstallDelete\]\s*$/m)[1] || '').split(/^\[/m)[0];
+    check(!/\{app\}\\(app|bin|modem|node)"/.test(del), '[InstallDelete]: the old install is no longer deleted before the copy');
+    const un = (iss.split(/^\[UninstallDelete\]\s*$/m)[1] || '').split(/^\[/m)[0];
+    const unNames = [...un.matchAll(/Name: "\{app\}\\([^"]+)"/g)].map((m) => m[1]).sort();
+    check(['.new', '.old', 'LICENSE', 'QUICK-START.txt', 'README.txt', 'THIRD-PARTY-NOTICES.txt', 'app', 'bin', 'modem', 'node', 'ortoo.ico', 'version.txt'].every((n) => unNames.includes(n)),
+      `[UninstallDelete]: what the swap put in place (Inno's log names .new\\...) (${JSON.stringify(unNames)})`);
+    const swap = (/^procedure SwapIn;[\s\S]*?^end;$/m.exec(iss) || [''])[0];
+    check(/-Swap -App/.test(swap) && /RaiseException\(/.test(swap), `SwapIn runs ortoo-install.ps1 -Swap and raises on failure, so Inno undoes the install (${swap ? 'found' : 'none'})`);
+    const prep = (/^function PrepareToInstall[\s\S]*?^end;$/m.exec(iss) || [''])[0];
+    check(/'-Clean -App '/.test(prep) && prep.indexOf('-Clean -App') < prep.indexOf('-Backup -App'), 'PrepareToInstall cleans a leftover .new / .old first (-Clean), before the backup');
+    check(/^ExitSetupMessage=.*nothing is changed/m.test(iss), `[Messages] ExitSetupMessage: exiting changes nothing (${(iss.match(/^ExitSetupMessage=.*$/m) || ['none'])[0]})`);
     // orange 3: Stop's boxes show its SUMMARY line and "Details: <data>\stop.log", not its whole output.
     const fn = (/^function StopText\(const Text: String\): String;[\s\S]*?^end;$/m.exec(iss) || [''])[0];
     check(/'SUMMARY: '/.test(fn) && /'Details: ' \+ DataDirValue \+ '\\stop\.log'/.test(fn) && /Result := Text/.test(fn) && /FileExists\(DataDirValue \+ '\\stop\.log'\)/.test(fn),
@@ -1104,7 +1190,7 @@ async function main() {
   try {
     await issText();
     if (!fs.existsSync(ISCC)) {
-      for (const n of ['build', 'build-refused', 'build-tag', 'install-refused', 'install', 'run-installed', 'update', 'update-refused', 'update-check-refused', 'update-forced', 'uninstall-refused', 'uninstall', 'uninstall-forced']) if (!only || only.includes(n)) results.push({ name: n, title: '', skipped: `no ISCC.exe at ${ISCC} (set ORTOO_ISCC)`, ok: false });
+      for (const n of ['build', 'build-refused', 'build-tag', 'install-refused', 'install', 'run-installed', 'update', 'update-cancelled', 'update-swap-fails', 'update-refused', 'update-check-refused', 'update-forced', 'uninstall-refused', 'uninstall', 'uninstall-forced']) if (!only || only.includes(n)) results.push({ name: n, title: '', skipped: `no ISCC.exe at ${ISCC} (set ORTOO_ISCC)`, ok: false });
     } else {
       if (!fs.existsSync(FORK_VARDEFM)) throw new Error(`vardefm.exe not found at ${FORK_VARDEFM}`);
       REAL_BEFORE = realState();
