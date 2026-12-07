@@ -1,0 +1,366 @@
+// stationsetup-ui-test.js - Settings > "Station Setup..." in Ortoo's own page (headless Edge), and
+// the server's GET /api/station and POST /api/station-setup (orange 1).
+//
+//   node tools/stationsetup-ui-test.js [workdir] [--only name,name]
+//
+// One Ortoo on a scripted fake VardeFM (7970/7971, dead KISS 7979, HTTP 3441, CDP 9301), its data
+// folder under the workdir with a station.json and a run.json. ORTOO_SETUP_CMD points at a stub
+// (node) that only records its arguments and ORTOO_SETTINGS: no real Station Setup or Stop runs.
+// ORTOO_SETUP_PS1 points at a file in the workdir (the "no ortoo-setup.ps1" case deletes it).
+//
+//   menu        Settings has "Station Setup...", enabled
+//   rows        the dialog: call sign (settings.json); audio input / output, PTT, TX delay, mode
+//               (station.json); a second column "The modem was started with" from run.json's
+//               station block; a row that differs is marked "changed: Stop and Start Ortoo to use
+//               it", the others not
+//   unknown     run.json without a station block, or no run.json: the second column "unknown",
+//               nothing marked
+//   blocked     Change... disabled, its title saying why, and POST /api/station-setup 409 with the
+//               same reason: while calling, while linked, while a file goes, while a relay delivery
+//               is in progress (our own Send File to a station: the queue calls it), and with no
+//               ortoo-setup.ps1; the open dialog follows the state; enabled again when idle
+//   change      Change... asks "This stops Ortoo and the modem, and opens Station Setup. Go on?";
+//               No: nothing; Yes: POST, "Opening Station Setup; Ortoo stops now.", the stub run
+//               once with -File <ortoo-setup.ps1> -StopFirst and ORTOO_SETTINGS = this settings.json
+//   stale       a page that still shows Change enabled while the server is linked: Yes -> the 409's
+//               reason in the dialog, the stub not run
+//   origin      POST /api/station-setup from a foreign Origin: 403, the stub not run
+//   default     without ORTOO_SETUP_PS1 the server finds <repo>\bin\ortoo-setup.ps1 (the dev layout)
+//               and hands it to the stub
+
+'use strict';
+
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const http = require('http');
+const { spawn } = require('child_process');
+const { launchEdge } = require('./edge');
+const { fakeVarde } = require('./fake-modems');
+
+const REPO = path.join(__dirname, '..');
+const CDP = 9301;
+const HTTP = 3441;
+const MODEM = 7970;
+const DEAD_KISS = 7979;
+const CALL = 'N3LO';
+const args = process.argv.slice(2);
+const onlyAt = args.indexOf('--only');
+const only = onlyAt >= 0 ? String(args[onlyAt + 1] || '').split(',').filter(Boolean) : null;
+const positional = args.filter((a, i) => !(onlyAt >= 0 && (i === onlyAt || i === onlyAt + 1)));
+const workdir = path.resolve(positional[0] || fs.mkdtempSync(path.join(os.tmpdir(), 'ortoo-stationsetup-ui-test-')));
+fs.mkdirSync(workdir, { recursive: true });
+const sleep = (ms) => new Promise((r) => { setTimeout(r, ms); });
+const t0 = Date.now();
+const out = (...p) => console.log(`[${String(((Date.now() - t0) / 1000).toFixed(1)).padStart(5)} s]`, ...p);
+
+const results = [];
+let checks;
+const check = (ok, what) => { checks.push({ ok: !!ok, what }); out(`   ${ok ? 'ok  ' : 'FAIL'} ${what}`); return !!ok; };
+async function scenario(name, title, fn) {
+  if (only && !only.includes(name)) return;
+  out(`--- ${name}: ${title}`);
+  checks = [];
+  try { await fn(); } catch (err) { check(false, `error: ${err.message}`); }
+  results.push({ name, title, ok: checks.length > 0 && checks.every((c) => c.ok) });
+}
+async function waitFor(fn, ms, what) {
+  const end = Date.now() + ms;
+  for (;;) {
+    try { const v = await fn(); if (v) return v; } catch { /* not yet */ }
+    if (Date.now() > end) throw new Error(`timed out waiting for ${what}`);
+    await sleep(100);
+  }
+}
+const becomes = (fn, ms) => waitFor(fn, ms, '').then(() => true, () => false);
+
+// ------------------------------------------------------------------ Edge --
+let ws; let id = 0;
+const pend = new Map();
+function send(method, params = {}) {
+  return new Promise((res) => {
+    const i = ++id;
+    pend.set(i, res);
+    ws.send(JSON.stringify({ id: i, method, params }));
+  });
+}
+async function evalIn(expr) {
+  const r = await send('Runtime.evaluate', { expression: expr, returnByValue: true, awaitPromise: true });
+  if (r.exceptionDetails) throw new Error(`eval: ${JSON.stringify(r.exceptionDetails).slice(0, 300)}`);
+  return r.result.value;
+}
+
+// ------------------------------------------------------------ the station --
+const dataDir = path.join(workdir, 'data');
+const settingsPath = path.join(dataDir, 'settings.json');
+const fakeBin = path.join(workdir, 'fake-bin');
+const SETUP_PS1 = path.join(fakeBin, 'ortoo-setup.ps1');
+const STUB = path.join(workdir, 'setup-stub.js');
+const STUB_LOG = path.join(workdir, 'setup-stub-calls.jsonl');
+const SAVED = { audioIn: 'CABLE Output (VB-Audio Virtual Cable)', audioOut: 'CABLE Input (VB-Audio Virtual Cable)', ptt: 'rts:COM5', txDelay: 0.25, mode: 'narrow' };
+
+function writeStation() {
+  fs.writeFileSync(path.join(dataDir, 'station.json'), JSON.stringify({ version: 1, ...SAVED, cmdPort: MODEM, kissPort: DEAD_KISS, extraArgs: [] }, null, 2));
+}
+function writeRun(station) {
+  const run = { ortoo: { pid: process.pid, started: new Date().toISOString(), exe: process.execPath } };
+  if (station !== undefined) run.station = station;
+  fs.writeFileSync(path.join(dataDir, 'run.json'), JSON.stringify(run, null, 2));
+}
+const stubCalls = () => { try { return fs.readFileSync(STUB_LOG, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)); } catch { return []; } };
+
+let ortoo = null;
+async function startOrtoo({ setupPs1 = SETUP_PS1 } = {}) {
+  await stopOrtoo();
+  const env = { ...process.env, ORTOO_SETTINGS: settingsPath, PORT: String(HTTP), ORTOO_SETUP_CMD: STUB };
+  delete env.ORTOO_SETUP_PS1;
+  if (setupPs1) env.ORTOO_SETUP_PS1 = setupPs1;
+  const o = fs.openSync(path.join(dataDir, 'server.out'), 'a');
+  ortoo = spawn(process.execPath, [path.join(REPO, 'server.js')], { env, stdio: ['ignore', o, o], windowsHide: true });
+  fs.closeSync(o);
+  await waitFor(async () => { const s = (await (await fetch(`http://127.0.0.1:${HTTP}/api/state`)).json()).state; return s.vara === 'online' && s.modem; }, 30000, 'Ortoo online on the fake modem');
+  await send('Page.navigate', { url: `http://127.0.0.1:${HTTP}/` });
+  await waitFor(() => evalIn("typeof renderState === 'function' && serverUp === true && !!settings.callsign && !!state.modem"), 20000, 'page');
+  await sleep(500);
+}
+async function stopOrtoo() {
+  if (!ortoo) return;
+  const p = ortoo;
+  ortoo = null;
+  if (p.exitCode !== null || p.signalCode !== null) return;
+  const gone = new Promise((r) => p.once('exit', r));
+  p.kill();
+  await gone;
+}
+
+function request(method, p, body, headers = {}) {
+  return new Promise((resolve, reject) => {
+    const data = body === undefined ? null : Buffer.isBuffer(body) ? body : Buffer.from(JSON.stringify(body));
+    const req = http.request({ host: '127.0.0.1', port: HTTP, path: p, method, headers: { ...(data ? { 'Content-Length': data.length } : {}), ...headers } }, (res) => {
+      let b = '';
+      res.on('data', (d) => { b += d; });
+      res.on('end', () => { let json = null; try { json = JSON.parse(b); } catch { /* not JSON */ } resolve({ status: res.statusCode, body: b, json }); });
+    });
+    req.on('error', reject);
+    if (data) req.write(data);
+    req.end();
+  });
+}
+const stateOf = async () => (await request('GET', '/api/state')).json.state;
+const stationApi = async () => (await request('GET', '/api/station')).json || {};
+
+// The dialog as the page shows it.
+const DIALOG = `(() => {
+  const d = document.getElementById('dlg-station');
+  if (!d) return null;
+  const rows = [...d.querySelectorAll('tbody tr')].map((tr) => ({
+    key: tr.dataset.key, label: tr.cells[0].textContent.trim(), saved: tr.cells[1].textContent.trim(),
+    started: tr.cells[2] ? tr.cells[2].textContent.trim() : null, changed: (tr.querySelector('.st-changed') || {}).textContent || '' }));
+  const ch = document.getElementById('st-change');
+  const conf = document.getElementById('st-confirm');
+  const msg = document.getElementById('st-message');
+  return { open: d.open, rows, change: ch ? { disabled: ch.disabled, title: ch.title, text: ch.textContent.trim() } : null,
+    confirm: conf && !conf.hidden ? conf.textContent.replace(/\\s+/g, ' ').trim() : null,
+    message: msg && !msg.hidden ? msg.textContent.trim() : null };
+})()`;
+const dialog = () => evalIn(DIALOG);
+async function openDialog() {
+  await evalIn("(() => { const d = document.getElementById('dlg-station'); if (d && d.open) d.close(); return true; })()");
+  await evalIn("document.getElementById('m-settings').click(), true");
+  await evalIn("document.getElementById('mi-station-setup').click(), true");
+  await waitFor(async () => { const d = await dialog(); return d && d.open && d.rows.length >= 6 && d.change; }, 5000, 'the Station Setup dialog');
+  return dialog();
+}
+async function closeDialog() { await evalIn("(() => { const d = document.getElementById('dlg-station'); if (d && d.open) d.close(); return true; })()"); }
+
+// Back to idle with nothing queued.
+async function idleAgain(fv) {
+  const s = await stateOf();
+  if (s.session === 'connecting') await request('POST', '/api/call/cancel', {});
+  if (s.session === 'connected' || s.session === 'disconnecting') fv.down();
+  const relay = (await request('GET', '/api/relay')).json || { items: [] };
+  for (const it of relay.items || []) await request('POST', '/api/relay/cancel', { id: it.id });
+  await waitFor(async () => (await stateOf()).session === 'idle' && !(await request('GET', '/api/relay')).json.job, 10000, 'idle');
+  fv.holdBuffer = false;
+}
+
+let edge; let fv;
+(async () => {
+  out(`workdir ${workdir}`);
+  try {
+    fs.mkdirSync(path.join(dataDir, 'files'), { recursive: true });
+    fs.mkdirSync(fakeBin, { recursive: true });
+    fs.writeFileSync(SETUP_PS1, '# stands in for bin\\ortoo-setup.ps1: never run (ORTOO_SETUP_CMD is a stub)\r\n');
+    fs.writeFileSync(STUB, `require('fs').appendFileSync(${JSON.stringify(STUB_LOG)}, JSON.stringify({ argv: process.argv.slice(2), settings: process.env.ORTOO_SETTINGS || null, at: Date.now() }) + '\\n');\n`);
+    fs.writeFileSync(settingsPath, JSON.stringify({
+      callsign: CALL, varaHost: '127.0.0.1', varaCmdPort: MODEM, varaDataPort: MODEM + 1,
+      httpPort: HTTP, listen: true, modem: 'auto', saveLog: false, downloadDir: path.join(dataDir, 'files'),
+      kissHost: '127.0.0.1', kissPort: DEAD_KISS,
+    }, null, 2));
+    writeStation();
+    writeRun({ ...SAVED, ptt: 'rts:COM3' });
+    fv = fakeVarde(MODEM, { goBox: false });
+    edge = launchEdge({ cdp: CDP, profile: path.join(workdir, 'edge') });
+    await waitFor(async () => {
+      const p = (await (await fetch(`http://127.0.0.1:${CDP}/json/list`)).json()).find((t) => t.type === 'page');
+      if (!p) return false;
+      ws = new WebSocket(p.webSocketDebuggerUrl);
+      await new Promise((r, j) => { ws.onopen = r; ws.onerror = j; });
+      return true;
+    }, 20000, 'Edge');
+    ws.onmessage = (e) => {
+      const m = JSON.parse(e.data);
+      if (m.id && pend.has(m.id)) { pend.get(m.id)(m.result || { exceptionDetails: m.error }); pend.delete(m.id); }
+    };
+    await send('Page.enable');
+    await send('Runtime.enable');
+    await send('Emulation.setDeviceMetricsOverride', { width: 1100, height: 760, deviceScaleFactor: 1, mobile: false });
+    await startOrtoo();
+
+    await scenario('menu', 'Settings has "Station Setup...", enabled', async () => {
+      const item = await evalIn("(() => { const b = document.getElementById('mi-station-setup'); return b ? { text: b.textContent.trim(), disabled: b.disabled, inSettings: !!b.closest('#settings-menu') } : null; })()");
+      check(item && /^Station Setup\.\.\.$/.test(item.text) && !item.disabled && item.inSettings, `the menu item (${JSON.stringify(item)})`);
+    });
+
+    await scenario('rows', 'the dialog: station.json and the call sign; "The modem was started with" from run.json; the changed row marked', async () => {
+      const d = await openDialog();
+      const by = Object.fromEntries(d.rows.map((r) => [r.key, r]));
+      check(JSON.stringify(d.rows.map((r) => r.key)) === JSON.stringify(['callsign', 'audioIn', 'audioOut', 'ptt', 'txDelay', 'mode']), `the rows (${JSON.stringify(d.rows.map((r) => r.key))})`);
+      check(by.callsign && by.callsign.saved === CALL, `call sign from settings.json (${JSON.stringify(by.callsign)})`);
+      check(by.audioIn && by.audioIn.saved === SAVED.audioIn && by.audioOut.saved === SAVED.audioOut && by.ptt.saved === 'rts:COM5' && /^0\.25 s$/.test(by.txDelay.saved) && by.mode.saved === 'narrow',
+        `station.json's values (${JSON.stringify(d.rows.map((r) => r.saved))})`);
+      check(by.ptt.started === 'rts:COM3' && by.audioIn.started === SAVED.audioIn && /^0\.25 s$/.test(by.txDelay.started), `the second column from run.json (${JSON.stringify(d.rows.map((r) => r.started))})`);
+      check(by.ptt.changed === 'changed: Stop and Start Ortoo to use it' && d.rows.filter((r) => r.changed).length === 1, `only PTT marked changed (${JSON.stringify(d.rows.map((r) => r.changed))})`);
+      const head = await evalIn("[...document.querySelectorAll('#dlg-station thead th')].map((t) => t.textContent.trim())");
+      check(Array.isArray(head) && head.includes('The modem was started with'), `the second column's heading (${JSON.stringify(head)})`);
+      check(d.change && d.change.text === 'Change...' && !d.change.disabled, `Change... enabled (${JSON.stringify(d.change)})`);
+      await closeDialog();
+    });
+
+    await scenario('unknown', 'run.json without a station block, or none: "unknown", nothing marked', async () => {
+      writeRun(undefined);
+      let d = await openDialog();
+      check(d.rows.filter((r) => r.key !== 'callsign').every((r) => r.started === 'unknown') && !d.rows.some((r) => r.changed), `an old run.json (no station block): unknown (${JSON.stringify(d.rows.map((r) => [r.started, r.changed]))})`);
+      fs.rmSync(path.join(dataDir, 'run.json'), { force: true });
+      d = await openDialog();
+      check(d.rows.filter((r) => r.key !== 'callsign').every((r) => r.started === 'unknown') && !d.rows.some((r) => r.changed), `no run.json: unknown (${JSON.stringify(d.rows.map((r) => r.started))})`);
+      writeRun({ ...SAVED, ptt: 'rts:COM3' });
+      await closeDialog();
+    });
+
+    await scenario('blocked', 'Change... disabled with the reason, and POST 409, while calling / linked / a file goes / a relay delivery runs / no ortoo-setup.ps1', async () => {
+      const before = stubCalls().length;
+      await openDialog();
+      const cases = [
+        { name: 'calling', go: async () => { await request('POST', '/api/connect', { callsign: 'W1AW' }); await waitFor(async () => (await stateOf()).session === 'connecting', 5000, 'calling'); }, why: /calling W1AW.*Cancel call/i },
+        { name: 'linked', go: async () => { await request('POST', '/api/connect', { callsign: 'W1AW' }); await waitFor(async () => (await stateOf()).session === 'connecting', 5000, 'calling'); fv.connected(CALL, 'W1AW'); await waitFor(async () => (await stateOf()).session === 'connected', 5000, 'linked'); }, why: /linked with W1AW.*Disconnect/i },
+        { name: 'a file', go: async () => {
+          await request('POST', '/api/connect', { callsign: 'W1AW' }); await waitFor(async () => (await stateOf()).session === 'connecting', 5000, 'calling');
+          fv.connected(CALL, 'W1AW'); await waitFor(async () => (await stateOf()).session === 'connected', 5000, 'linked');
+          fv.holdBuffer = true;
+          const data = Buffer.alloc(3000, 65);
+          request('POST', '/api/sendfile', data, { 'X-Filename': 'big.bin', 'Content-Type': 'application/octet-stream' }).catch(() => {});
+          await waitFor(async () => (await stateOf()).transfers.length > 0, 5000, 'a file going');
+        }, why: /big\.bin/ },
+        { name: 'a relay delivery', go: async () => {
+          const data = Buffer.alloc(200, 66);
+          const r = await request('POST', '/api/sendfile', data, { 'X-Filename': 'relay.bin', 'X-To': 'W2XYZ', 'Content-Type': 'application/octet-stream' });
+          if (r.status >= 300) throw new Error(`sendfile: ${r.status} ${r.body}`);
+          await waitFor(async () => !!(await request('GET', '/api/relay')).json.job, 5000, 'the relay job');
+        }, why: /relay|W2XYZ/i },
+        { name: 'no ortoo-setup.ps1', go: async () => { fs.renameSync(SETUP_PS1, `${SETUP_PS1}.away`); }, undo: () => fs.renameSync(`${SETUP_PS1}.away`, SETUP_PS1), why: /Station Setup is not (part of|in) this copy/i },
+      ];
+      for (const c of cases) {
+        await c.go();
+        const api = await stationApi();
+        check(api.change && api.change.ok === false && c.why.test(api.change.why || ''), `${c.name}: GET /api/station says why (${JSON.stringify(api.change)})`);
+        const ok = await becomes(async () => { const d = await dialog(); return d.change.disabled && c.why.test(d.change.title); }, 5000);
+        const d = await dialog();
+        check(ok, `${c.name}: the open dialog's Change... disabled, its title saying why (${JSON.stringify(d.change)})`);
+        const r = await request('POST', '/api/station-setup', {});
+        check(r.status === 409 && c.why.test((r.json || {}).error || ''), `${c.name}: POST refused, 409, the same reason (${r.status} ${r.body})`);
+        if (c.undo) c.undo();
+        await idleAgain(fv);
+        const back = await becomes(async () => { const x = await dialog(); return !x.change.disabled; }, 5000);
+        check(back, `${c.name}: over, Change... enabled again`);
+      }
+      check(stubCalls().length === before, `the stub never ran (${stubCalls().length - before} calls)`);
+      await closeDialog();
+    });
+
+    await scenario('change', 'Change...: the question; No does nothing; Yes runs Setup -StopFirst (the stub) with this ORTOO_SETTINGS', async () => {
+      const before = stubCalls().length;
+      await openDialog();
+      await evalIn("document.getElementById('st-change').click(), true");
+      let d = await dialog();
+      check(d.confirm && /This stops Ortoo and the modem, and opens Station Setup\. Go on\?/.test(d.confirm), `the question (${JSON.stringify(d.confirm)})`);
+      await evalIn("document.getElementById('st-no').click(), true");
+      d = await dialog();
+      check(!d.confirm && d.open, 'No: the question gone, the dialog still open');
+      await sleep(500);
+      check(stubCalls().length === before, 'No: nothing run');
+      await evalIn("document.getElementById('st-change').click(), true");
+      await evalIn("document.getElementById('st-yes').click(), true");
+      const shown = await becomes(async () => (await dialog()).message === 'Opening Station Setup; Ortoo stops now.', 5000);
+      check(shown, `Yes: "Opening Station Setup; Ortoo stops now." (${JSON.stringify((await dialog()).message)})`);
+      const ran = await becomes(() => stubCalls().length === before + 1, 5000);
+      const call = stubCalls()[before] || {};
+      const argv = call.argv || [];
+      check(ran, `the stub ran once (${stubCalls().length - before})`);
+      check(argv.includes('-StopFirst') && argv[argv.indexOf('-File') + 1] === SETUP_PS1, `with -File <ortoo-setup.ps1> -StopFirst (${JSON.stringify(argv)})`);
+      check(call.settings && path.resolve(call.settings) === path.resolve(settingsPath), `ORTOO_SETTINGS = this Ortoo's settings.json (${call.settings})`);
+      await closeDialog();
+    });
+
+    await scenario('stale', 'a page still showing Change... enabled while the server is linked: Yes -> the 409 reason, nothing run', async () => {
+      const before = stubCalls().length;
+      await openDialog();
+      await evalIn("document.getElementById('st-change').click(), true");
+      // The server links now; the page's button is forced back on, as a stale page would have it.
+      await request('POST', '/api/connect', { callsign: 'W1AW' });
+      await waitFor(async () => (await stateOf()).session === 'connecting', 5000, 'calling');
+      fv.connected(CALL, 'W1AW');
+      await waitFor(async () => (await stateOf()).session === 'connected', 5000, 'linked');
+      await evalIn("(() => { const b = document.getElementById('st-yes'); b.disabled = false; b.click(); return true; })()");
+      const said = await becomes(async () => /linked with W1AW/i.test((await dialog()).message || ''), 5000);
+      check(said, `the dialog shows the refusal (${JSON.stringify((await dialog()).message)})`);
+      await sleep(500);
+      check(stubCalls().length === before, 'nothing run');
+      await idleAgain(fv);
+      await closeDialog();
+    });
+
+    await scenario('origin', 'POST /api/station-setup from a foreign Origin: 403, nothing run', async () => {
+      const before = stubCalls().length;
+      const r = await request('POST', '/api/station-setup', {}, { Origin: 'http://evil.example', 'Content-Type': 'text/plain' });
+      check(r.status === 403, `403 (${r.status} ${r.body})`);
+      await sleep(500);
+      check(stubCalls().length === before, 'nothing run');
+    });
+
+    await scenario('default', 'without ORTOO_SETUP_PS1: <repo>\\bin\\ortoo-setup.ps1 (the dev layout), handed to the stub', async () => {
+      await startOrtoo({ setupPs1: null });
+      const api = await stationApi();
+      check(api.change && api.change.ok === true, `Change possible (${JSON.stringify(api.change)})`);
+      const before = stubCalls().length;
+      const r = await request('POST', '/api/station-setup', {});
+      check(r.status === 202, `POST: 202 (${r.status} ${r.body})`);
+      await becomes(() => stubCalls().length === before + 1, 5000);
+      const argv = (stubCalls()[before] || {}).argv || [];
+      check(path.resolve(argv[argv.indexOf('-File') + 1] || '') === path.join(REPO, 'bin', 'ortoo-setup.ps1'), `the repo's bin\\ortoo-setup.ps1 (${JSON.stringify(argv)})`);
+    });
+  } catch (err) {
+    out(`setup failed: ${err.stack || err.message}`);
+    results.push({ name: 'setup', title: err.message, ok: false });
+  } finally {
+    try { ws && ws.close(); } catch { /* closed */ }
+    if (edge) { const { left } = await edge.close(); if (left.length) out(`Edge processes still running: ${left.join(', ')}`); }
+    await stopOrtoo();
+    if (fv) for (const s of fv.servers) s.close();
+  }
+  out('=== summary');
+  for (const r of results) out(`${r.ok ? 'PASS' : 'FAIL'}  ${r.name}: ${r.title}`);
+  const failed = results.filter((r) => !r.ok).length;
+  out(failed ? `${failed} of ${results.length} FAILED` : `all ${results.length} passed`);
+  process.exit(failed ? 1 : 0);
+})();

@@ -163,6 +163,15 @@ scenario('start-tab', 'the Full Guide\'s Start steps: no second tab when Ortoo\'
   check(/already open/i.test(qs3), `Quick Start, 3. START: the page already open (${JSON.stringify(qs3.trim())})`);
 });
 
+scenario('station-page', 'Station Setup from Ortoo\'s page (Settings > Station Setup..., Change...); Setup\'s "Start Ortoo now?" after Save (orange 1)', () => {
+  const s4 = flat(section(readText(GUIDE), 4));
+  check(/Settings > Station Setup\.\.\./.test(s4) && /Change\.\.\./.test(s4) && /started with/.test(s4),
+    `Full Guide, 4: Settings > Station Setup... in Ortoo, what the modem was started with, Change... (${(s4.match(/[^.]*Settings > Station Setup[^.]*\.[^.]*\./) || ['none'])[0].trim()})`);
+  check(/Start Ortoo now\?/.test(s4), `Full Guide, 4: after Save, "Start Ortoo now?" (${(s4.match(/[^.]*Start Ortoo now[^.]*\./) || ['none'])[0].trim()})`);
+  const qs2 = (flat(readText(QS)).match(/2\. STATION SETUP(.*?)3\. START/) || ['', ''])[1];
+  check(/Start Ortoo now\?/.test(qs2) && /Settings > Station Setup/.test(qs2), `Quick Start, 2: "Start Ortoo now?", and Settings > Station Setup... for later changes (${JSON.stringify(qs2.trim().slice(-300))})`);
+});
+
 scenario('width','no line of either guide over 80 columns (command lines, indented 5 or more, excepted)', () => {
   for (const [name, f] of [['Full Guide', GUIDE], ['Quick Start', QS]]) {
     const wide = readText(f).split('\n').map((l, i) => [i + 1, l]).filter(([, l]) => l.length > 80 && !/^ {5,}\S/.test(l));

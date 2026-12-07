@@ -1167,6 +1167,10 @@ async function run() {
       && has('--port', CMD) && has('--kiss-port', KISS) && has('--mode', 'narrow') && !cmd.includes('--tx-gain'),
     `the modem's command line from station.json, no --tx-gain (${cmd})`);
     check((readText(path.join(dir, 'ortoo-debug.log')) || '').includes(`settings: ${path.join(dir, 'settings.json')}`), 'Ortoo uses the data folder\'s settings.json (debug log)');
+    // orange 1: what the modem was started with, for Settings > Station Setup... in Ortoo's page.
+    const rs = s.run.station || {};
+    check(rs.audioIn === st.audioIn && rs.audioOut === st.audioOut && rs.ptt === st.ptt && rs.txDelay === 0.25 && rs.mode === 'narrow'
+      && JSON.stringify(Object.keys(rs)) === JSON.stringify(['audioIn', 'audioOut', 'ptt', 'txDelay', 'mode']), `run.json's station block: what the modem was started with (${JSON.stringify(s.run.station)})`);
     for (const [role, title] of [['modem', 'Ortoo modem - N0STP'], ['ortoo', 'Ortoo - N0STP']]) {
       const ci = s.run[role] ? await consoleInfo(s.run[role].pid) : {};
       check(ci.iconic === true && ci.title === title, `${role}'s console minimized, titled "${title}" (${ci.iconic}, "${ci.title}")`);
@@ -1252,6 +1256,10 @@ $o.closedMs = $w.ElapsedMilliseconds
       const c = s0[gone];
       for (const p of [c.prog, c.wrap, c.con]) { try { process.kill(p.ProcessId); } catch { /* gone */ } }
       check(await waitFor(() => !alive(c.prog.ProcessId), 5000), `the ${gone} (pid ${c.prog.ProcessId}) and its console ended by the test`);
+      // station.json changed meanwhile (txDelay 0.5): only a modem started now is started with it.
+      const sj = JSON.parse(readText(path.join(dir, 'station.json')));
+      sj.txDelay = 0.5;
+      fs.writeFileSync(path.join(dir, 'station.json'), JSON.stringify(sj, null, 2));
       const r = await runStart(dir);
       const s = await checkStarted(dir, st, r);
       const who = gone === 'modem' ? 'modem' : 'Ortoo';
@@ -1260,6 +1268,9 @@ $o.closedMs = $w.ElapsedMilliseconds
         `only the ${gone} started; the ${kept} "already running"`);
       check(s.run[kept] && s.run[kept].pid === s0.run[kept].pid && s.run[kept].started === s0.run[kept].started, `run.json keeps the ${kept}'s entry`);
       check(s.run[gone] && s.run[gone].pid !== s0.run[gone].pid, `run.json has the new ${gone}`);
+      const want = gone === 'modem' ? 0.5 : 0.25;
+      check(s.run.station && s.run.station.txDelay === want && s.run.station.ptt === st.ptt,
+        `run.json's station block: ${gone === 'modem' ? 'the new modem\'s (txDelay 0.5, station.json now)' : 'the running modem\'s, kept (txDelay 0.25, not station.json\'s new 0.5)'} (${JSON.stringify(s.run.station)})`);
     });
   }
 
@@ -1957,6 +1968,36 @@ $o.missing2 = @(Compare-OrtooPorts $p ([pscustomobject]@{ cmdPort = 8302 }))
     const r3 = await runCheck();
     check(r3.code === 2 && /bundle/i.test(r3.text) && new RegExp(`pid ${b.pid}`).test(r3.text), `the stick bundle's Ortoo running (pid ${b.pid}): exit 2, named as the bundle's (${r3.code})`);
     check(alive(b.pid) && !fs.existsSync(mark), 'it still runs, no Ctrl+C reached it');
+  });
+
+  await scenario('setup-stopfirst', 'ortoo-setup.ps1 -StopFirst (what Ortoo\'s Settings > Station Setup... > Change... runs), tried with -Check: stops this station\'s Ortoo and modem with no question, then says Setup can open (exit 0)', async () => {
+    const { dir, st } = scratchStation('setup-stopfirst');
+    const s0 = await checkStarted(dir, st, await runStart(dir));
+    const setupPs1 = path.join(REPO, 'bin', 'ortoo-setup.ps1');
+    const r = await new Promise((resolve) => {
+      const p = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', setupPs1, '-Check', '-StopFirst'], {
+        env: { ...process.env, ORTOO_SETTINGS: path.join(dir, 'settings.json'), ORTOO_VARDEFM: VARDEFM, ORTOO_NODE: process.execPath }, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true,
+      });
+      let text = '';
+      p.stdout.on('data', (d) => { text += d; });
+      p.stderr.on('data', (d) => { text += d; });
+      p.on('exit', (code) => { out(`   -Check -StopFirst: exit ${code}`); text.trim().split(/\r?\n/).filter(Boolean).forEach((l) => out(`     | ${l}`)); resolve({ code, text }); });
+    });
+    check(r.code === 0 && /^Stop Ortoo: /m.test(r.text) && /Nothing is running: Station Setup can open\./.test(r.text), `exit 0: Stop ran ("Stop Ortoo: ..."), then nothing runs (${r.code})`);
+    check(!/Stop Ortoo now\?/.test(r.text), 'no "Stop Ortoo now?" question');
+    check(!alive(s0.run.ortoo.pid) && !alive(s0.run.modem.pid) && !fs.existsSync(path.join(dir, 'run.json')), `this station's Ortoo (pid ${s0.run.ortoo.pid}) and modem (pid ${s0.run.modem.pid}) stopped, run.json gone`);
+    const src = (readText(setupPs1) || '').replace(/\r/g, '');
+    const q = src.split('\n').find((l) => /Stop Ortoo now\?/.test(l)) || '';
+    check(/\$StopFirst/.test(q), `without -Check, -StopFirst skips the "Stop Ortoo now?" box (${q.trim() || 'not found'})`);
+  });
+
+  await scenario('setup-start-now', 'Station Setup\'s last box after Save asks "Start Ortoo now?" (Yes/No); Yes runs ortoo-start.ps1, hidden, with this ORTOO_SETTINGS', async () => {
+    const src = (readText(path.join(REPO, 'bin', 'ortoo-setup.ps1')) || '').replace(/\r/g, '');
+    check(/'Start Ortoo now\?'/.test(src) && !/'Start Ortoo to go on air\.'/.test(src), 'the last line is "Start Ortoo now?" (no "Start Ortoo to go on air.")');
+    const box = src.split('\n').find((l) => /Show-Box \(\$done -join /.test(l)) || '';
+    check(/'YesNo' 'Question'\) -eq 'Yes'/.test(box), `the saved box is Yes/No, Yes starts (${box.trim() || 'not found'})`);
+    const sl = src.split('\n').find((l) => /Join-Path \$OrtooBin 'ortoo-start\.ps1'/.test(l)) || '';
+    check(/Start-Process/.test(sl) && /-WindowStyle Hidden.*-WindowStyle Hidden/.test(sl), `Yes runs bin\\ortoo-start.ps1, hidden (${sl.trim() || 'not found'})`);
   });
 
   await scenario('setup-tests', 'Test PTT (vardefm ptt-test, 2 s) and Test tone (vardefm tone, stopped early by Ctrl+C even from a caller that ignores Ctrl+C) on VB-Cable + the fake rigctld; vox refused by ptt-test', async () => {
