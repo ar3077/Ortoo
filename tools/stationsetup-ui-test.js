@@ -15,6 +15,11 @@
 //               it", the others not
 //   callsign    the call sign row's second column: "(set by Ortoo)" (muted; the title says the modem
 //               does not use it), not "-" (orange2 4)
+//   layout      at 250 % (CSS 1094x730, scale 2.5) with long device names and 3 changed rows: 3
+//               columns, the two value columns equal, each "changed" note on its own line under its
+//               row across both value columns (wrapping, not cut), value cells overflow-wrap
+//               break-word (never "anywhere"), no word split across lines, no sideways scroll
+//               (orange2 5+8)
 //   unknown     run.json without a station block, or no run.json: the second column "unknown",
 //               nothing marked
 //   blocked     Change... disabled, its title saying why, and POST /api/station-setup 409 with the
@@ -172,9 +177,11 @@ const stationApi = async () => (await request('GET', '/api/station')).json || {}
 const DIALOG = `(() => {
   const d = document.getElementById('dlg-station');
   if (!d) return null;
-  const rows = [...d.querySelectorAll('tbody tr')].map((tr) => ({
+  // A row's "changed" note: in the row itself, or (orange2 5) in the note row under it.
+  const note = (tr) => { const n = tr.nextElementSibling; return (tr.querySelector('.st-changed') || (n && !n.dataset.key && n.querySelector('.st-changed')) || {}).textContent || ''; };
+  const rows = [...d.querySelectorAll('tbody tr[data-key]')].map((tr) => ({
     key: tr.dataset.key, label: tr.cells[0].textContent.trim(), saved: tr.cells[1].textContent.trim(),
-    started: tr.cells[2] ? tr.cells[2].textContent.trim() : null, changed: (tr.querySelector('.st-changed') || {}).textContent || '' }));
+    started: tr.cells[2] ? tr.cells[2].textContent.trim() : null, changed: note(tr) }));
   const ch = document.getElementById('st-change');
   const conf = document.getElementById('st-confirm');
   const msg = document.getElementById('st-message');
@@ -264,6 +271,57 @@ let edge; let fv;
       check(c && c.color === c.muted, `muted (${c && c.color} vs ${c && c.muted})`);
       check(c && /Ortoo/.test(c.title) && /modem/.test(c.title), `its title says why (${c && c.title})`);
       await closeDialog();
+    });
+
+    await scenario('layout', 'at 250 % (1094x730 CSS px, scale 2.5) with long names: 3 columns, the two value columns equal, the note on its own line, wraps at spaces, no scrolling (orange2 5+8)', async () => {
+      const LONG = { audioIn: 'Microphone (USB Audio CODEC) - Digirig Mobile Rev 1.9', audioOut: 'Speakers (USB Audio CODEC) - Digirig Mobile Rev 1.9', ptt: 'rts:COM10' };
+      fs.writeFileSync(path.join(dataDir, 'station.json'), JSON.stringify({ version: 1, ...SAVED, ...LONG, cmdPort: MODEM, kissPort: DEAD_KISS, extraArgs: [] }, null, 2));
+      writeRun({ ...SAVED, ptt: 'rts:COM3' });
+      await send('Emulation.setDeviceMetricsOverride', { width: 1094, height: 730, deviceScaleFactor: 2.5, mobile: false });
+      try {
+        await openDialog();
+        await sleep(300);
+        const L = await evalIn(`(() => {
+          const d = document.getElementById('dlg-station');
+          const head = [...d.querySelectorAll('thead tr:last-child th')].length;
+          const data = [...d.querySelectorAll('tbody tr[data-key]')];
+          const w = (el) => el.getBoundingClientRect().width;
+          const widths = data.map((tr) => [tr.cells.length, w(tr.cells[1]), tr.cells[2] ? w(tr.cells[2]) : 0]);
+          const notes = data.filter((tr) => tr.nextElementSibling && !tr.nextElementSibling.dataset.key).map((tr) => {
+            const n = tr.nextElementSibling; const c = n.querySelector('.st-changed'); const cell = c && c.closest('td');
+            return { key: tr.dataset.key, below: n.getBoundingClientRect().top >= tr.getBoundingClientRect().bottom - 0.5,
+              span: cell ? cell.colSpan : 0, left: cell ? Math.round(cell.getBoundingClientRect().left - tr.cells[1].getBoundingClientRect().left) : null,
+              text: c ? c.textContent : '', ws: c ? getComputedStyle(c).whiteSpace : '', fits: cell ? cell.scrollWidth <= cell.clientWidth + 1 : false };
+          });
+          // A word broken across lines: one of its letters on another line than its first.
+          const split = []; let words = 0;
+          for (const tr of data) for (const td of [tr.cells[1], tr.cells[2]]) {
+            if (!td || !td.firstChild || td.firstChild.nodeType !== 3) continue;
+            const s = td.firstChild.data; const re = /\\S+/g; let m;
+            while ((m = re.exec(s))) {
+              words++;
+              const r = document.createRange(); r.setStart(td.firstChild, m.index); r.setEnd(td.firstChild, m.index + m[0].length);
+              const tops = new Set([...r.getClientRects()].map((x) => Math.round(x.top)));
+              if (tops.size > 1) split.push(m[0]);
+            }
+          }
+          const cs = getComputedStyle(data[1].cells[1]);
+          return { head, widths, notes, split, words, texts: data.map((tr) => tr.cells[1].textContent), wrap: cs.overflowWrap, wordBreak: cs.wordBreak,
+            dlg: [d.scrollWidth, d.clientWidth, d.scrollHeight, d.clientHeight] };
+        })()`);
+        check(L.head === 3 && L.widths.every(([n]) => n === 3), `3 columns: the header and every row (${L.head}; ${JSON.stringify(L.widths.map(([n]) => n))})`);
+        check(L.widths.every(([, a, b]) => Math.abs(a - b) <= 2), `the two value columns equal (${JSON.stringify(L.widths.map(([, a, b]) => [Math.round(a), Math.round(b)]))})`);
+        check(L.notes.length === 3 && L.notes.every((n) => n.below && n.span === 2 && Math.abs(n.left) <= 1 && n.text === 'changed: Stop and Start Ortoo to use it'),
+          `each changed row's note on its own line below it, across both value columns (${JSON.stringify(L.notes)})`);
+        check(L.notes.length && L.notes.every((n) => n.ws !== 'nowrap' && n.fits), `the notes wrap and are not cut (${JSON.stringify(L.notes.map((n) => [n.ws, n.fits]))})`);
+        check(L.wrap === 'break-word' && L.wordBreak === 'normal', `the value cells: overflow-wrap break-word, word-break normal (${L.wrap}, ${L.wordBreak})`);
+        check(L.words > 20 && !L.split.length, `no word broken across lines (${L.words} words measured; broken: ${JSON.stringify(L.split)}; ${JSON.stringify(L.texts)})`);
+        check(L.dlg[0] <= L.dlg[1], `no sideways scrolling in the dialog (scrollWidth ${L.dlg[0]}, clientWidth ${L.dlg[1]})`);
+        await closeDialog();
+      } finally {
+        await send('Emulation.setDeviceMetricsOverride', { width: 1100, height: 760, deviceScaleFactor: 1, mobile: false });
+        writeStation();
+      }
     });
 
     await scenario('unknown', 'run.json without a station block, or none: "unknown", nothing marked', async () => {
