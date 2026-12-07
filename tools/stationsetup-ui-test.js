@@ -276,7 +276,8 @@ let edge; let fv;
     await scenario('layout', 'at 250 % (1094x730 CSS px, scale 2.5) with long names: 3 columns, the two value columns equal, the note on its own line, wraps at spaces, no scrolling (orange2 5+8)', async () => {
       const LONG = { audioIn: 'Microphone (USB Audio CODEC) - Digirig Mobile Rev 1.9', audioOut: 'Speakers (USB Audio CODEC) - Digirig Mobile Rev 1.9', ptt: 'rts:COM10' };
       fs.writeFileSync(path.join(dataDir, 'station.json'), JSON.stringify({ version: 1, ...SAVED, ...LONG, cmdPort: MODEM, kissPort: DEAD_KISS, extraArgs: [] }, null, 2));
-      writeRun({ ...SAVED, ptt: 'rts:COM3' });
+      // Short names in the second column: only a fixed layout keeps the two columns equal (mutation M5a).
+      writeRun({ ...SAVED, audioIn: 'USB In', audioOut: 'USB Out', ptt: 'rts:COM3' });
       await send('Emulation.setDeviceMetricsOverride', { width: 1094, height: 730, deviceScaleFactor: 2.5, mobile: false });
       try {
         await openDialog();
