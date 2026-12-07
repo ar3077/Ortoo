@@ -39,9 +39,15 @@
 //   dead-modem  run.json's modem pid no longer running: the second column "unknown" (review 9a)
 //   twice       after a 202, a second POST is refused (409 "already"), GET /api/station says so,
 //               the stub ran once (review 1)
-//   restart     the dialog open while Ortoo stops: "Could not read the station"; Ortoo back: the
-//               error gone. After Yes, Ortoo back (Setup's "Start Ortoo now?"): Change... enabled,
-//               the "stops now" message gone (review 6, 7)
+//   restart     the dialog open while Ortoo stops: the plain "Ortoo is not running ...", Change...
+//               disabled and looking it, the rows greyed (orange2 6); Ortoo back: the text gone. After
+//               Yes, Ortoo back (Setup's "Start Ortoo now?"): Change... enabled, the "open in its own
+//               window" text gone (review 6, 7)
+//   stopped-after-change  after Yes, Ortoo stops: the plain "Station Setup is open in its own window
+//               (look in the taskbar)" stays; Change... disabled, looking disabled (opacity, cursor;
+//               hover only when enabled) (orange2 6)
+//   no-answer   Yes, and the POST fails as a network error (Ortoo gone before it answered): the same
+//               taskbar text, plain; Change... stays disabled (orange2 6)
 //   real        no ORTOO_SETUP_CMD: the server runs the real powershell.exe on a recording script
 //               (ORTOO_SETUP_PS1): -StopFirst bound, ORTOO_SETTINGS, and it outlives the server
 //               that started it, killed meanwhile (review 3)
@@ -187,9 +193,14 @@ const DIALOG = `(() => {
   const msg = document.getElementById('st-message');
   return { open: d.open, rows, change: ch ? { disabled: ch.disabled, title: ch.title, text: ch.textContent.trim() } : null,
     confirm: conf && !conf.hidden ? conf.textContent.replace(/\\s+/g, ' ').trim() : null,
-    message: msg && !msg.hidden ? msg.textContent.trim() : null };
+    message: msg && !msg.hidden ? msg.textContent.trim() : null, error: !!(msg && !msg.hidden && msg.classList.contains('error')),
+    look: ch ? { opacity: getComputedStyle(ch).opacity, cursor: getComputedStyle(ch).cursor } : null,
+    rowsOpacity: getComputedStyle(d.querySelector('.station-table')).opacity };
 })()`;
 const dialog = () => evalIn(DIALOG);
+// The page's plain texts (orange2 6): after Yes, and while Ortoo does not answer.
+const OPEN_RE = /^Station Setup is open in its own window \(look in the taskbar\)\./;
+const DOWN_RE = /^Ortoo is not running \(stopped, or starting again\)\./;
 async function openDialog() {
   await evalIn("(() => { const d = document.getElementById('dlg-station'); if (d && d.open) d.close(); return true; })()");
   await evalIn("document.getElementById('m-settings').click(), true");
@@ -407,8 +418,9 @@ let edge; let fv;
       check(stubCalls().length === before, 'No: nothing run');
       await evalIn("document.getElementById('st-change').click(), true");
       await evalIn("document.getElementById('st-yes').click(), true");
-      const shown = await becomes(async () => (await dialog()).message === 'Opening Station Setup; Ortoo stops now.', 5000);
-      check(shown, `Yes: "Opening Station Setup; Ortoo stops now." (${JSON.stringify((await dialog()).message)})`);
+      const shown = await becomes(async () => OPEN_RE.test((await dialog()).message || ''), 5000);
+      check(shown, `Yes: "Station Setup is open in its own window (look in the taskbar). ..." (${JSON.stringify((await dialog()).message)})`);
+      check(!(await dialog()).error, 'plain text, not an error (orange2 6)');
       const ran = await becomes(() => stubCalls().length === before + 1, 5000);
       const call = stubCalls()[before] || {};
       const argv = call.argv || [];
@@ -484,21 +496,56 @@ let edge; let fv;
     await scenario('restart', 'the open dialog through Ortoo stopping and coming back: the load error goes; after Yes, Change... comes back (review 6, 7)', async () => {
       await openDialog();
       await stopOrtoo();
-      const err = await becomes(async () => /Could not read the station/.test((await dialog()).message || ''), 8000);
-      check(err, `Ortoo gone: "Could not read the station" (${JSON.stringify((await dialog()).message)})`);
+      const err = await becomes(async () => DOWN_RE.test((await dialog()).message || ''), 8000);
+      const dd = await dialog();
+      check(err && !dd.error && !/Could not read|Failed to fetch/.test(dd.message), `Ortoo gone: plain "Ortoo is not running ..." (${JSON.stringify(dd.message)}, error ${dd.error}) (orange2 6)`);
+      check(dd.change.disabled && Number(dd.look.opacity) < 1 && dd.look.cursor === 'default' && Number(dd.rowsOpacity) < 1,
+        `Change... disabled and looks it; the rows greyed (${JSON.stringify([dd.change, dd.look, dd.rowsOpacity])}) (orange2 6)`);
       await startOrtoo({ navigate: false });
       const cleared = await becomes(async () => { const d = await dialog(); return d.message === null && d.rows.length === 6 && !d.change.disabled; }, 15000);
       check(cleared, `Ortoo back: the error gone, Change... enabled (${JSON.stringify(await dialog())})`);
       await evalIn("document.getElementById('st-change').click(), true");
       await evalIn("document.getElementById('st-yes').click(), true");
-      await becomes(async () => /stops now/.test((await dialog()).message || ''), 5000);
+      await becomes(async () => OPEN_RE.test((await dialog()).message || ''), 5000);
       await stopOrtoo();
       await sleep(2500);
       await startOrtoo({ navigate: false });
       const back = await becomes(async () => { const d = await dialog(); return d.message === null && !d.change.disabled; }, 15000);
-      check(back, `after Yes, Ortoo back: Change... enabled, no "stops now" (${JSON.stringify((await dialog()).message)}, ${JSON.stringify((await dialog()).change)})`);
+      check(back, `after Yes, Ortoo back: Change... enabled, no "open in its own window" (${JSON.stringify((await dialog()).message)}, ${JSON.stringify((await dialog()).change)})`);
       await closeDialog();
       await startOrtoo();
+    });
+
+    await scenario('stopped-after-change', 'after Yes Ortoo stops: the plain "open in its own window (look in the taskbar)" stays, Change... disabled and looking it (orange2 6)', async () => {
+      await openDialog();
+      await evalIn("document.getElementById('st-change').click(), true");
+      await evalIn("document.getElementById('st-yes').click(), true");
+      check(await becomes(async () => OPEN_RE.test((await dialog()).message || ''), 5000), `Yes: the taskbar text (${JSON.stringify((await dialog()).message)})`);
+      await stopOrtoo();
+      await sleep(4500); // two polls fail
+      const d = await dialog();
+      check(OPEN_RE.test(d.message || '') && !d.error, `Ortoo stopped: the plain taskbar text stays, no error (${JSON.stringify(d.message)}, error ${d.error})`);
+      check(d.change.disabled && Number(d.look.opacity) < 1 && d.look.cursor === 'default', `Change... disabled and looks it (${JSON.stringify([d.change, d.look])})`);
+      const hover = await evalIn("[...document.styleSheets].flatMap((s) => { try { return [...s.cssRules]; } catch { return []; } }).filter((r) => r.selectorText && /\\.buttons button:hover/.test(r.selectorText)).map((r) => r.selectorText)");
+      check(hover.length && hover.every((s) => /:not\(:disabled\)/.test(s)), `the dialog buttons' hover only when enabled (${JSON.stringify(hover)})`);
+      await closeDialog();
+      await startOrtoo();
+    });
+
+    await scenario('no-answer', 'Yes, and the POST gets no answer (Ortoo stopped first): the taskbar text, plain, Change... stays disabled (orange2 6)', async () => {
+      await openDialog();
+      await evalIn(`(() => { const f = window.fetch; window.__realFetch = f; window.fetch = (u, o) => (String(u).includes('/api/station-setup') ? Promise.reject(new TypeError('Failed to fetch')) : f(u, o)); return true; })()`);
+      try {
+        await evalIn("document.getElementById('st-change').click(), true");
+        await evalIn("document.getElementById('st-yes').click(), true");
+        await sleep(2500);
+        const d = await dialog();
+        check(OPEN_RE.test(d.message || '') && !d.error && !/Failed to fetch/.test(d.message), `the taskbar text, no error (${JSON.stringify(d.message)}, error ${d.error})`);
+        check(d.change.disabled, `Change... stays disabled (${JSON.stringify(d.change)})`);
+      } finally {
+        await evalIn('(window.fetch = window.__realFetch, true)');
+        await closeDialog();
+      }
     });
 
     await scenario('real', 'no stub: the real powershell.exe runs ORTOO_SETUP_PS1 (a recording script) with -StopFirst and ORTOO_SETTINGS, and outlives the server (review 3)', async () => {
