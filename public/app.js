@@ -806,6 +806,9 @@ let stationLaunched = false; // Yes was answered (and not refused): Ortoo is abo
 let stationGone = false;     // a load failed (Ortoo stopped or restarting): the next good one starts afresh
 let stationTimer = null;
 let stationKey = '';
+// Plain texts (not errors): after Yes, and while Ortoo does not answer (stopped, or restarting).
+const ST_OPEN = 'Station Setup is open in its own window (look in the taskbar). Ortoo and the modem stop now; Setup\'s "Start Ortoo now?" starts them again.';
+const ST_DOWN = 'Ortoo is not running (stopped, or starting again). This updates when it is back.';
 const stText = (k, v) => (v === null || v === undefined || v === '' ? 'not set' : k === 'txDelay' ? `${v} s` : String(v));
 function stMessage(text, error) {
   const m = $('st-message');
@@ -851,17 +854,24 @@ async function loadStation() {
     // Back after a failed load: Ortoo was restarted (e.g. Setup's "Start Ortoo now?"), or answers
     // again: the load error, or the "stops now" of a Change... that has run, is over.
     if (stationGone) { stationGone = false; stationLaunched = false; stMessage(''); }
+    document.querySelector('#dlg-station .station-table').classList.remove('st-stale');
     renderStation(info);
   } catch (err) {
     if (seq !== stationSeq) return;
+    // Nothing to change while Ortoo does not answer: Change... off, the rows greyed (they may be old).
     stationGone = true;
-    if (!stationLaunched) stMessage(`Could not read the station: ${err.message}`, true);
+    $('st-change').disabled = true;
+    $('st-why').hidden = true;
+    $('st-confirm').hidden = true;
+    document.querySelector('#dlg-station .station-table').classList.add('st-stale');
+    if (!stationLaunched) stMessage(ST_DOWN, false);
   }
 }
 function openStation() {
   stationLaunched = false;
   stationGone = false;
   stMessage('');
+  document.querySelector('#dlg-station .station-table').classList.remove('st-stale');
   $('st-confirm').hidden = true;
   $('st-change').disabled = true; // until the first load says
   $('st-why').hidden = true;
@@ -890,8 +900,11 @@ $('st-yes').addEventListener('click', async () => {
   $('st-change').disabled = true;
   try {
     await api('/api/station-setup', {});
-    stMessage('Opening Station Setup; Ortoo stops now.', false);
+    stMessage(ST_OPEN, false);
   } catch (err) {
+    // No answer at all (a network error, not a refusal): Ortoo stopped before it answered, which
+    // Station Setup does once it has started.
+    if (err instanceof TypeError) { stMessage(ST_OPEN, false); return; }
     stationLaunched = false;
     stMessage(err.message, true);
     loadStation();

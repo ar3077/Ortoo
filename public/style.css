@@ -505,7 +505,8 @@ code { font-family: var(--mono); color: var(--text); }
   border-radius: 3px;
   cursor: pointer;
 }
-.buttons button:hover { border-color: var(--muted); }
+.buttons button:hover:not(:disabled) { border-color: var(--muted); }
+.buttons button:disabled { opacity: .5; cursor: default; }
 .buttons button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
 
 .error { color: var(--tx); margin: 0; }
@@ -548,6 +549,7 @@ code { font-family: var(--mono); color: var(--text); }
 .station-table td { padding: 3px 16px 3px 0; overflow-wrap: break-word; word-break: normal; }
 .station-table tr.st-note td { padding-top: 0; }
 .station-table .st-own { color: var(--muted); }
+.station-table.st-stale { opacity: .5; }
 .station-table .st-changed { font-family: var(--sans, inherit); color: var(--tx); }
 kbd { font-family: var(--mono); padding: 0 4px; border: 1px solid var(--border); border-radius: 3px; }
 .c-tx { color: var(--tx); }
