@@ -22,7 +22,8 @@
 #   -StopFirst  Stop what Stop stops without asking "Stop Ortoo now?" (Ortoo's Settings > Station
 #               Setup... > Change... runs it so, having asked already). With -Check: Stop runs, its
 #               report is printed ("Stop Ortoo: ..."), then the check.
-# After Save the last box asks "Start Ortoo now?": Yes runs ortoo-start.ps1 (hidden, as its shortcut).
+# After Save the last box asks "Start Ortoo now?": Yes runs ortoo-start.ps1 (hidden, as its shortcut;
+# -NoPageBox: no "already open" box).
 # Exit code: 0 saved (or -Check: nothing running), 1 cancelled, 2 refused or failed.
 
 param([switch]$Check, [switch]$StopFirst)
@@ -382,7 +383,7 @@ try {
     function Start-OrtooFromSetup {
         try {
             $env:ORTOO_SETTINGS = $paths.Settings
-            Start-Process -FilePath (Get-OrtooPowerShell) -WindowStyle Hidden -ArgumentList ('-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File ' + (ConvertTo-OrtooArgument (Join-Path $OrtooBin 'ortoo-start.ps1')))
+            Start-Process -FilePath (Get-OrtooPowerShell) -WindowStyle Hidden -ArgumentList ('-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File ' + (ConvertTo-OrtooArgument (Join-Path $OrtooBin 'ortoo-start.ps1')) + ' -NoPageBox')
         } catch { $null = Show-Box "Start Ortoo did not start: $($_.Exception.Message)" }
     }
 

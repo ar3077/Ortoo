@@ -20,10 +20,13 @@
 #
 # Problems go to a message box (and the output). For tests: -Answer yes|no answers the question
 # and turns every message box off; -NoBrowser; -Timeout <s> for each wait (default 20).
+# -NoPageBox: no "Its page is already open" box (Station Setup's "Start Ortoo now?" and the
+# installer's finish page: started from a background process, the box would open behind other
+# windows, and the operator is looking at the page anyway).
 # Exit code: 0 Ortoo is running (started, or was already), 1 not started (the reason given),
 # 2 Start itself failed.
 
-param([switch]$NoBrowser, [int]$Timeout = 20, [ValidateSet('yes', 'no')][string]$Answer)
+param([switch]$NoBrowser, [int]$Timeout = 20, [ValidateSet('yes', 'no')][string]$Answer, [switch]$NoPageBox)
 
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'ortoo-common.ps1')
@@ -271,7 +274,7 @@ try {
     $page = Wait-OrtooPage $port 6
     if ($page -eq 'open') {
         Say 'A page is already open: no new tab.'
-        Inform 'Ortoo is running. Its page is already open in your browser.'
+        if ($NoPageBox) { Say '(-NoPageBox: no box)' } else { Inform 'Ortoo is running. Its page is already open in your browser.' }
     } else {
         if ($page -eq 'no-answer') { Say "Ortoo did not answer $($url)api/pages (6 s): opening the browser." }
         else { Say 'No page is open (waited 6 s): opening the browser.' }

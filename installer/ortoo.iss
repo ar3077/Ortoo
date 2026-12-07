@@ -137,7 +137,7 @@ Filename: "{app}\QUICK-START.txt"; Description: "Read the Quick Start"; Flags: p
 Filename: "{#PS}"; Parameters: "{code:PsArgs|ortoo-setup.ps1}"; WorkingDir: "{app}"; Description: "Open Ortoo Station Setup now"; Flags: postinstall nowait skipifsilent runminimized; Check: NoStation
 ; With a station.json (an update, or a first install whose data folder an uninstall kept): ticked. A migration
 ; writes none (Station Setup imports the bundle's values), so it gets "Open Ortoo Station Setup now".
-Filename: "{#PS}"; Parameters: "{code:PsArgs|ortoo-start.ps1}"; WorkingDir: "{app}"; Description: "Start Ortoo now"; Flags: postinstall nowait skipifsilent runminimized; Check: HasStation
+Filename: "{#PS}"; Parameters: "{code:PsArgs|ortoo-start.ps1} -NoPageBox"; WorkingDir: "{app}"; Description: "Start Ortoo now"; Flags: postinstall nowait skipifsilent runminimized; Check: HasStation
 
 [Code]
 const
