@@ -125,6 +125,15 @@
 // setup-import     the stick bundle's start-modem.ps1 settings ($AudioIn ... $KissPort), names
 //                  resolved, CHANGE_ME / rts:COMx empty; what Setup opens with: station.json, else
 //                  the import, else blanks; the call sign from settings.json (N0CALL = empty).
+// setup-values-bt  (orange2 2) the bundle's $Ptt on a port Windows names Bluetooth is not taken (PTT
+//                  empty, a note); a wired one is; no names (WMI failed): kept; Setup passes the names.
+// setup-save-bt    (orange2 2) Get-OrtooPttBluetoothQuestion: "PTT: <label>. This port is not a radio
+//                  interface. Save anyway?" for rts / dtr / inverted on a Bluetooth port, '' else; Save
+//                  asks it (Yes/No, default No) after checking the PTT; Show-Box's default button.
+// setup-wheel      (orange2 2) Set-OrtooNoWheel on a real (off-screen) form: the wheel, sent to the control
+//                  and its children as Windows does, changes nothing on a closed list or a NumericUpDown
+//                  (it does without); the Up arrow still works; an open list still gets it; Setup uses it
+//                  on its five boxes. (Orange: a touchpad scroll over the PTT box had picked rts:COM10.)
 // setup-station    station.json saved through node: the page's four values set, every other key
 //                  kept (one-element extraArgs, "off", unicode); a new file complete; no BOM; a
 //                  file that is not JSON is not overwritten.
@@ -1816,6 +1825,121 @@ $o.nothing = Get-OrtooSetupValues $p $d (Join-Path $env:OT_DIR 'none.ps1')
     check(fs2.Callsign === 'N3LO-7', `call sign from settings.json, upper case (${fs2.Callsign})`);
     const nt = r.nothing || {};
     check(nt.Source === 'none' && nt.Callsign === '' && (nt.Values || {}).audioIn === '' && Number((nt.Values || {}).txDelay) === 0.25, `neither: blanks, txDelay 0.25, N0CALL shown empty (${nt.Source}, "${nt.Callsign}")`);
+  });
+
+  await scenario('setup-values-bt', 'the bundle\'s $Ptt on a port Windows names Bluetooth ("not a radio interface") is not taken: PTT empty, a note; a wired port is; Setup passes the port names (orange2 2)', async () => {
+    const dir = freshDataDir('setup-values-bt');
+    const set = (t, name, v) => t.replace(new RegExp(`^(\\$${name}\\s*=\\s*)\\S+`, 'm'), (m, a) => `${a}${v}`);
+    const bt = path.join(dir, 'bt-start-modem.ps1');
+    const wired = path.join(dir, 'wired-start-modem.ps1');
+    fs.writeFileSync(bt, set(BUNDLE_TEMPLATE, 'Ptt', "'rts:COM9'"));
+    fs.writeFileSync(wired, set(BUNDLE_TEMPLATE, 'Ptt', "'rts:COM1'"));
+    const r = await common(`
+$d = ConvertFrom-OrtooDeviceList $env:OT_PC
+$d.Serial = @('COM1', 'COM9')
+$names = ConvertFrom-OrtooSerialNames ($env:OT_NAMES -split "\`n")
+$o.bt = Import-OrtooBundleStation $env:OT_BT $d $names
+$o.wired = Import-OrtooBundleStation $env:OT_WIRED $d $names
+$o.unnamed = Import-OrtooBundleStation $env:OT_BT $d
+$p = Get-OrtooPaths
+$o.setup = Get-OrtooSetupValues $p $d $env:OT_BT -Names $names
+`, { OT_PC: DEV_PC, OT_BT: bt, OT_WIRED: wired, OT_NAMES: SERIAL_NAMES, ORTOO_SETTINGS: path.join(dir, 'settings.json'), ORTOO_NODE: process.execPath });
+    const notes = (x) => arr(x && x.Notes).join(' | ');
+    check(r.bt && r.bt.Values && r.bt.Values.ptt === '' && /COM9/.test(notes(r.bt)) && /Bluetooth/.test(notes(r.bt)) && /not a radio interface/.test(notes(r.bt)),
+      `$Ptt rts:COM9, a Bluetooth port: not taken, the note says why (${JSON.stringify(r.bt && r.bt.Values && r.bt.Values.ptt)}; ${notes(r.bt)})`);
+    check(r.wired && r.wired.Values && r.wired.Values.ptt === 'rts:COM1' && !/Bluetooth/.test(notes(r.wired)), `$Ptt rts:COM1 (a wired port): taken (${JSON.stringify(r.wired && r.wired.Values)})`);
+    check(r.unnamed && r.unnamed.Values && r.unnamed.Values.ptt === 'rts:COM9', `no port names (WMI failed): kept, as before (${JSON.stringify(r.unnamed && r.unnamed.Values && r.unnamed.Values.ptt)})`);
+    check(r.setup && r.setup.Source === 'bundle' && r.setup.Values.ptt === '' && /not a radio interface/.test(notes(r.setup)), `Get-OrtooSetupValues -Names: the same (${JSON.stringify(r.setup && r.setup.Values)})`);
+    const src = (readText(path.join(REPO, 'bin', 'ortoo-setup.ps1')) || '').replace(/\r/g, '');
+    check(/\$init = Get-OrtooSetupValues \$paths \$dev -Names \$names/.test(src), 'Setup passes the port names to Get-OrtooSetupValues');
+  });
+
+  await scenario('setup-save-bt', 'Save with the PTT on a Bluetooth port asks "PTT: <label>. This port is not a radio interface. Save anyway?", default No (orange2 2)', async () => {
+    const r = await common(`
+$names = ConvertFrom-OrtooSerialNames ($env:OT_NAMES -split "\`n")
+$o.rts = Get-OrtooPttBluetoothQuestion 'rts:COM9' $names 'RTS on COM9: Standard Serial over Bluetooth link - not a radio interface'
+$o.dtr = Get-OrtooPttBluetoothQuestion 'dtr:COM8' $names 'DTR on COM8'
+$o.inv = Get-OrtooPttBluetoothQuestion '-rts:com9' $names '-rts:com9'
+$o.wired = Get-OrtooPttBluetoothQuestion 'rts:COM5' $names 'RTS on COM5'
+$o.vox = Get-OrtooPttBluetoothQuestion 'vox' $names 'vox'
+$o.cm = Get-OrtooPttBluetoothQuestion 'cm108' $names 'cm108'
+$o.none = Get-OrtooPttBluetoothQuestion 'rts:COM9' @{} 'rts:COM9'
+$o.nul = Get-OrtooPttBluetoothQuestion 'rts:COM9' $null 'rts:COM9'
+`, { OT_NAMES: SERIAL_NAMES });
+    check(r.rts === 'PTT: RTS on COM9: Standard Serial over Bluetooth link - not a radio interface. This port is not a radio interface. Save anyway?', `rts on a Bluetooth port: the question (${JSON.stringify(r.rts)})`);
+    check(r.dtr === 'PTT: DTR on COM8. This port is not a radio interface. Save anyway?' && /^PTT: -rts:com9\. This port/.test(r.inv || ''), `dtr, and an inverted lower-case one, too (${JSON.stringify([r.dtr, r.inv])})`);
+    check([r.wired, r.vox, r.cm, r.none, r.nul].every((x) => x === ''), `a wired port, vox, cm108, no names: no question (${JSON.stringify([r.wired, r.vox, r.cm, r.none, r.nul])})`);
+    const src = (readText(path.join(REPO, 'bin', 'ortoo-setup.ps1')) || '').replace(/\r/g, '');
+    const save = (src.match(/function Save-Station \{[\s\S]*?\n    \}/) || [''])[0];
+    const q = save.split('\n').find((l) => /Get-OrtooPttBluetoothQuestion/.test(l)) || '';
+    check(/Get-OrtooPttBluetoothQuestion \$ptt \$script:names \$pttBox\.Text/.test(q), `Save-Station asks it (${q.trim() || 'not found'})`);
+    const ask = save.split('\n').find((l) => /Show-Box \$btq/.test(l)) || '';
+    check(/Show-Box \$btq 'YesNo' 'Warning' 'Button2'\) -ne 'Yes'\) \{ \$pttBox\.Focus\(\); return \}/.test(ask), `Yes/No, No by default (Button2), anything but Yes returns to the PTT box (${ask.trim() || 'not found'})`);
+    check(save.indexOf('Get-OrtooPttBluetoothQuestion') > save.indexOf('Test-OrtooPtt') && save.indexOf('Get-OrtooPttBluetoothQuestion') < save.indexOf('$values.ptt = $ptt'), 'asked after the PTT is checked, before it is taken');
+    const sb = (src.match(/function Show-Box[\s\S]*?\n\}/) || [''])[0];
+    check(/\[string\]\$Default = 'Button1'/.test(sb) && (sb.match(/\$Icon, \$Default\)/g) || []).length === 2, `Show-Box takes the default button and passes it to both MessageBox.Show calls (${sb ? 'found' : 'not found'})`);
+  });
+
+  await scenario('setup-wheel', 'the mouse wheel over a closed list or the TX delay box does nothing (Set-OrtooNoWheel); keys still work, an open list still scrolls; Setup uses it on its five boxes (orange2 2)', async () => {
+    // A real form (off screen); the wheel sent as Windows does, to the control under the pointer and its children.
+    const r = await common(`
+Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+Add-Type @'
+using System; using System.Collections.Generic; using System.Runtime.InteropServices;
+public static class OtW {
+  public delegate bool EnumProc(IntPtr h, IntPtr l);
+  [DllImport("user32.dll")] public static extern bool EnumChildWindows(IntPtr p, EnumProc f, IntPtr l);
+  [DllImport("user32.dll")] public static extern IntPtr SendMessage(IntPtr h, int m, IntPtr w, IntPtr l);
+  public static List<IntPtr> All(IntPtr h) { var l = new List<IntPtr>(); l.Add(h); EnumChildWindows(h, (c, x) => { l.Add(c); return true; }, IntPtr.Zero); return l; }
+}
+'@
+$f = New-Object Windows.Forms.Form
+$f.ShowInTaskbar = $false; $f.StartPosition = 'Manual'; $f.Location = New-Object Drawing.Point -3000, -3000
+$mk = {
+    param($style)
+    $b = New-Object Windows.Forms.ComboBox; $b.DropDownStyle = $style
+    foreach ($i in 'RTS on COM10: Standard Serial over Bluetooth link - not a radio interface', 'DTR on COM10', 'vox') { [void]$b.Items.Add($i) }
+    $f.Controls.Add($b); $b
+}
+$cb = & $mk 'DropDown'; $cb.Text = ''
+$cl = & $mk 'DropDownList'; $cl.SelectedIndex = 1
+$nud = New-Object Windows.Forms.NumericUpDown; $nud.DecimalPlaces = 2; $nud.Increment = [decimal]0.05; $nud.Maximum = [decimal]5; $nud.Value = [decimal]0.25; $f.Controls.Add($nud)
+$cbFree = & $mk 'DropDown'; $cbFree.Text = ''
+$nudFree = New-Object Windows.Forms.NumericUpDown; $nudFree.DecimalPlaces = 2; $nudFree.Increment = [decimal]0.05; $nudFree.Maximum = [decimal]5; $nudFree.Value = [decimal]0.25; $f.Controls.Add($nudFree)
+Set-OrtooNoWheel @($cb, $cl, $nud)
+$f.Show(); [Windows.Forms.Application]::DoEvents()
+$wheel = {
+    param($c, [int]$delta)
+    $w = [IntPtr]([int64](($delta -band 0xFFFF) -shl 16))
+    foreach ($h in [OtW]::All($c.Handle)) { [void][OtW]::SendMessage($h, 0x020A, $w, [IntPtr]::Zero); [Windows.Forms.Application]::DoEvents() }
+}
+foreach ($c in $cb, $cl, $nud, $cbFree, $nudFree) { & $wheel $c -120; & $wheel $c -120 }
+$o.cb = @($cb.Text, $cb.SelectedIndex)
+$o.cl = $cl.SelectedIndex
+$o.nud = [string]$nud.Value
+$o.cbFree = @($cbFree.Text, $cbFree.SelectedIndex)
+$o.nudFree = [string]$nudFree.Value
+# Keys: the Up arrow in the TX delay box's text part.
+$edit = @($nud.Controls | Where-Object { $_ -is [Windows.Forms.TextBox] })[0]
+[void][OtW]::SendMessage($edit.Handle, 0x0100, [IntPtr]0x26, [IntPtr]::Zero); [Windows.Forms.Application]::DoEvents()
+$o.nudUp = [string]$nud.Value
+# An open list: the wheel goes through.
+$before = [OrtooNoWheel]::Passed
+$cb.DroppedDown = $true; [Windows.Forms.Application]::DoEvents()
+& $wheel $cb -120
+$o.passedOpen = [OrtooNoWheel]::Passed - $before
+$cb.DroppedDown = $false
+$f.Close(); $f.Dispose()
+`);
+    out(`   wheel: ${JSON.stringify(r)}`);
+    check(arr(r.cbFree)[1] >= 0 && r.nudFree !== '0.25', `without it the wheel changes a list and the TX delay box (the test sends it as Windows does) (${JSON.stringify([r.cbFree, r.nudFree])})`);
+    check(arr(r.cb)[0] === '' && arr(r.cb)[1] === -1, `a closed list (DropDown, empty): still empty, nothing selected (${JSON.stringify(r.cb)})`);
+    check(r.cl === 1, `a DropDownList: still its item (${r.cl})`);
+    check(r.nud === '0.25', `TX delay: still 0.25 (${r.nud})`);
+    check(r.nudUp === '0.30', `the Up arrow still changes TX delay (${r.nudUp})`);
+    check(r.passedOpen > 0, `an open list gets the wheel (${r.passedOpen} passed)`);
+    const src = (readText(path.join(REPO, 'bin', 'ortoo-setup.ps1')) || '').replace(/\r/g, '');
+    check(/Set-OrtooNoWheel @\(\$inBox, \$outBox, \$pttBox, \$delay, \$toneLen\)/.test(src), 'Setup: Set-OrtooNoWheel on PTT, both audio boxes, TX delay and the tone length');
   });
 
   await scenario('setup-station', 'station.json saved by Setup (through node): the page\'s four values set, every hand-edited key kept; a new file complete; unicode names; no BOM', async () => {
