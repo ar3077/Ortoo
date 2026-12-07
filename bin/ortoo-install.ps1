@@ -27,9 +27,21 @@
 #            written here: Station Setup imports start-modem.ps1. The bundle is not changed otherwise.
 #            Exit 0 migrated, 1 nothing done (no bundle settings.json, or <d> has settings.json),
 #            2 refused (the bundle runs) or failed.
+#   -Swap    -App <app>
+#            an install or update: the installer copies the new files into <app>\.new (the old install
+#            untouched while it copies, so a Cancel or a failed copy changes nothing), then runs this.
+#            File by file: every old file of <app> (not .new\, .old\, Inno's unins000.*) moved to
+#            <app>\.old\, then every new file from .new\ into its place; then .new and .old removed.
+#            A file that can't be moved (held open without delete sharing) is retried for about 2 s;
+#            then every move is undone (the old install as it was, .new as staged: Inno's rollback
+#            removes it). Exit 0 done, 2 failed and put back (the file named), 3 not all put back.
+#   -Clean   -App <app>
+#            what an update that broke off (a power cut in -Swap) left: the files only in .old\ put
+#            back where <app> has none (never over a file), then .old and .new removed. Run before
+#            anything else of an install. Exit 0 done (or nothing to do), 2 failed.
 # Output: what was done or why not, on stdout (the installer shows it).
 
-param([switch]$Check, [switch]$Backup, [switch]$Migrate, [string]$Data, [string]$App, [string]$NewVersion,
+param([switch]$Check, [switch]$Backup, [switch]$Migrate, [switch]$Swap, [switch]$Clean, [string]$Data, [string]$App, [string]$NewVersion,
     [string]$Bundle = 'C:\OrtooBundle', [string]$OldReceived, [string]$Node)
 
 $ErrorActionPreference = 'Stop'
@@ -105,9 +117,120 @@ function Get-OrtooInstallBusy([string]$BundlePath, [string]$AppPath) {
     }
 }
 
+# A file moved, retried while something holds it without delete sharing (a scanner, an editor).
+function Move-OrtooFileRetry([string]$From, [string]$To, [string]$Rel) {
+    for ($i = 1; ; $i++) {
+        try { [IO.File]::Move($From, $To); return }
+        catch {
+            $m = if ($_.Exception.InnerException) { $_.Exception.InnerException.Message } else { $_.Exception.Message }
+            if ($i -ge 8) { throw "$Rel`: $m" }
+            Say "  $Rel can not be moved yet ($m); retrying."
+            Start-Sleep -Milliseconds 250
+        }
+    }
+}
+
+# A folder made with its missing parents; each one made is added to Made (so it can be undone).
+function New-OrtooDirTracked([string]$Dir, $Made) {
+    if ([IO.Directory]::Exists($Dir)) { return }
+    New-OrtooDirTracked ([IO.Path]::GetDirectoryName($Dir)) $Made
+    $null = [IO.Directory]::CreateDirectory($Dir)
+    $Made.Add($Dir)
+}
+
+# The empty folders under Root removed, deepest first (Root itself kept).
+function Remove-OrtooEmptyDirs([string]$Root) {
+    foreach ($d in @(Get-ChildItem -LiteralPath $Root -Recurse -Force -Directory | Sort-Object { $_.FullName.Length } -Descending)) {
+        if (-not @(Get-ChildItem -LiteralPath $d.FullName -Force).Count) { try { [IO.Directory]::Delete($d.FullName) } catch { } }
+    }
+}
+
 try {
-    $modes = @($Check, $Backup, $Migrate | Where-Object { $_ })
-    if ($modes.Count -ne 1) { Say 'Give one of -Check, -Backup, -Migrate.'; exit 2 }
+    $modes = @($Check, $Backup, $Migrate, $Swap, $Clean | Where-Object { $_ })
+    if ($modes.Count -ne 1) { Say 'Give one of -Check, -Backup, -Migrate, -Swap, -Clean.'; exit 2 }
+
+    # ------------------------------------------------------------ -Swap -Clean --
+    if ($Swap -or $Clean) {
+        if (-not $App) { Say '-Swap and -Clean need -App; nothing was done.'; exit 2 }
+        $App = [IO.Path]::GetFullPath($App).TrimEnd('\')
+        $newDir = Join-Path $App '.new'
+        $oldDir = Join-Path $App '.old'
+        # Written into .old once every new file is in place: a .old left after that (it could not be
+        # removed) holds nothing to put back.
+        $doneMark = Join-Path $oldDir '.swapped'
+    }
+    if ($Swap) {
+        if (-not (Test-Path -LiteralPath $newDir -PathType Container)) { Say "Nothing staged: $newDir is not there; nothing was moved."; exit 2 }
+        if (Test-Path -LiteralPath $oldDir) { Say "$oldDir is there from an earlier update (-Clean first); nothing was moved."; exit 2 }
+        $rel = { param($f, $root) $f.Substring($root.Length + 1) }
+        $oldFiles = @(foreach ($top in @(Get-ChildItem -LiteralPath $App -Force)) {
+            if ($top.Name -match '^(\.new|\.old|unins\d{3}\.(exe|dat|msg))$') { continue }
+            if ($top.PSIsContainer) { Get-ChildItem -LiteralPath $top.FullName -Recurse -Force -File } else { $top }
+        })
+        $newFiles = @(Get-ChildItem -LiteralPath $newDir -Recurse -Force -File)
+        $newDirs = @(Get-ChildItem -LiteralPath $newDir -Recurse -Force -Directory)
+        $moves = New-Object Collections.Generic.List[object]
+        $made = New-Object Collections.Generic.List[string]
+        try {
+            foreach ($f in $oldFiles) {
+                $r = & $rel $f.FullName $App
+                $to = Join-Path $oldDir $r
+                New-OrtooDirTracked ([IO.Path]::GetDirectoryName($to)) $made
+                Move-OrtooFileRetry $f.FullName $to $r
+                $moves.Add(@($f.FullName, $to, $r))
+            }
+            foreach ($d in $newDirs) { New-OrtooDirTracked (Join-Path $App (& $rel $d.FullName $newDir)) $made }
+            foreach ($f in $newFiles) {
+                $r = & $rel $f.FullName $newDir
+                $to = Join-Path $App $r
+                New-OrtooDirTracked ([IO.Path]::GetDirectoryName($to)) $made
+                Move-OrtooFileRetry $f.FullName $to $r
+                $moves.Add(@($f.FullName, $to, $r))
+            }
+        } catch {
+            $why = $_.Exception.Message
+            $stuck = @()
+            for ($i = $moves.Count - 1; $i -ge 0; $i--) {
+                $m = $moves[$i]
+                try { Move-OrtooFileRetry $m[1] $m[0] $m[2] } catch { $stuck += $m[2] }
+            }
+            for ($i = $made.Count - 1; $i -ge 0; $i--) { try { [IO.Directory]::Delete($made[$i]) } catch { } }
+            if ($stuck.Count) {
+                Say "The new files could not be put in place: $why. Moving back failed too for: $($stuck -join ', ') (the old ones are in $oldDir, the new ones in $newDir). Run Setup again."
+                exit 3
+            }
+            Say "The new files could not be put in place: $why. The old install is back as it was."
+            exit 2
+        }
+        try { [IO.File]::WriteAllText($doneMark, '') } catch { }
+        foreach ($d in $oldDir, $newDir) {
+            try { Remove-Item -LiteralPath $d -Recurse -Force } catch { Say "Warning: $d could not be removed ($($_.Exception.Message)); the next Setup removes it." }
+        }
+        Remove-OrtooEmptyDirs $App
+        Say "The new files are in place ($($newFiles.Count) files)."
+        exit 0
+    }
+    if ($Clean) {
+        $back = 0
+        if ((Test-Path -LiteralPath $oldDir -PathType Container) -and -not (Test-Path -LiteralPath $doneMark)) {
+            foreach ($f in @(Get-ChildItem -LiteralPath $oldDir -Recurse -Force -File)) {
+                $to = Join-Path $App $f.FullName.Substring($oldDir.Length + 1)
+                if (Test-Path -LiteralPath $to) { continue }
+                $null = [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($to))
+                Move-OrtooFileRetry $f.FullName $to $f.FullName.Substring($oldDir.Length + 1)
+                $back++
+            }
+        }
+        foreach ($d in $oldDir, $newDir) {
+            if (-not (Test-Path -LiteralPath $d)) { continue }
+            try { Remove-Item -LiteralPath $d -Recurse -Force }
+            catch { Say "What an earlier update left in $d could not be removed: $($_.Exception.Message)"; exit 2 }
+        }
+        if ($back) { Say "Put back $back file(s) of the install from $oldDir (an update that broke off)." }
+        Say 'Nothing is left of an earlier update.'
+        exit 0
+    }
+
     if (-not $Data) { Say 'No -Data: the data folder (%LOCALAPPDATA%\Ortoo) must be given; nothing was done.'; exit 2 }
     $Data = [IO.Path]::GetFullPath($Data)
     if ($App) { $App = [IO.Path]::GetFullPath($App) }

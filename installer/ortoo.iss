@@ -13,6 +13,15 @@
 ;                     bundle, a program run from {app}): refused while something runs. Then an update
 ;                     makes its backups (-Backup), a first install migrates from the stick bundle
 ;                     (-Migrate) when the data folder has no settings.json and the bundle has one.
+;                     Before all that, a leftover {app}\.new / .old of an update that broke off is
+;                     cleaned up (-Clean: the old files put back, never over a file).
+;   The copy          stage and swap: the payload goes into {app}\.new, the old install untouched (a
+;                     Cancel or a failed copy changes nothing: Inno removes .new); version.txt last,
+;                     and after it SwapIn (ortoo-install.ps1 -Swap) puts the new files in place file by
+;                     file. If a file can't be moved it puts everything back, and the guard entry after
+;                     version.txt fails (its box says why; silent: exit 5), so Inno rolls the copy back
+;                     and the old install is as it was. Inno's uninstall log names the .new paths:
+;                     [UninstallDelete] lists what the swap put in place.
 ;   The installer never closes or kills a program: CloseApplications=no (Inno's Restart Manager would
 ;   close a modem, and a modem ended that way can leave the radio transmitting).
 ;   InitializeUninstall  the installed Stop (-Quiet) first; exit 2 (or worse) cancels the uninstall; exit 1
@@ -97,13 +106,27 @@ SetupLogging=yes
 Name: desktopicon; Description: "Desktop shortcut ""{#MyDesktopName}"""; GroupDescription: "Shortcuts:"
 
 [InstallDelete]
-; Files removed upstream must not linger in {app}.
+; (Files removed upstream do not linger in {app}: the swap moves every old file out.)
+; The Full Guide's shortcut had another name before: Inno never removes an icon it no longer lists.
+Type: files; Name: "{group}\Ortoo README.lnk"
+
+[UninstallDelete]
+; What the swap put in place (Inno's log names the {app}\.new paths it copied to).
 Type: filesandordirs; Name: "{app}\app"
 Type: filesandordirs; Name: "{app}\bin"
 Type: filesandordirs; Name: "{app}\modem"
 Type: filesandordirs; Name: "{app}\node"
-; The Full Guide's shortcut had another name before: Inno never removes an icon it no longer lists.
-Type: files; Name: "{group}\Ortoo README.lnk"
+Type: filesandordirs; Name: "{app}\.new"
+Type: filesandordirs; Name: "{app}\.old"
+Type: files; Name: "{app}\LICENSE"
+Type: files; Name: "{app}\QUICK-START.txt"
+Type: files; Name: "{app}\README.txt"
+Type: files; Name: "{app}\THIRD-PARTY-NOTICES.txt"
+Type: files; Name: "{app}\ortoo.ico"
+Type: files; Name: "{app}\version.txt"
+
+[Messages]
+ExitSetupMessage=Setup is not complete. If you exit now, nothing is changed: an Ortoo that was installed stays as it was.%n%nYou can run Setup again later to finish.%n%nExit Setup?
 
 [Dirs]
 Name: "{code:GetDataDir}"; Flags: uninsneveruninstall
@@ -115,7 +138,16 @@ Source: "{#PayloadDir}\bin\ortoo-install.ps1"; Flags: dontcopy
 Source: "{#PayloadDir}\bin\ortoo-common.ps1"; Flags: dontcopy
 Source: "{#PayloadDir}\bin\ortoo-json.js"; Flags: dontcopy
 Source: "{#PayloadDir}\node\node.exe"; Flags: dontcopy
-Source: "{#PayloadDir}\*"; DestDir: "{app}"; Flags: recursesubdirs createallsubdirs ignoreversion
+; The payload into {app}\.new; version.txt last, then the swap (SwapIn).
+Source: "{#PayloadDir}\*"; DestDir: "{app}\.new"; Excludes: "\version.txt"; Flags: recursesubdirs createallsubdirs ignoreversion
+; A failed entry is the one way [Code] can stop the copy with Inno's rollback (an exception in AfterInstall
+; is only shown, and Setup goes on): each guard below fails (its DestDir raises) only when its Check is true.
+#ifdef OrtooTest
+; Tests only: ORTOO_TEST_FAIL_COPY=1 stops the copy here, after the payload (as a Cancel there would).
+Source: "{#PayloadDir}\version.txt"; DestDir: "{code:TestFaultDir}"; Flags: ignoreversion; Check: TestFaultWanted
+#endif
+Source: "{#PayloadDir}\version.txt"; DestDir: "{app}\.new"; Flags: ignoreversion; AfterInstall: SwapIn
+Source: "{#PayloadDir}\version.txt"; DestDir: "{code:SwapFailedDir}"; Flags: ignoreversion; Check: SwapFailed
 
 [Icons]
 Name: "{group}\Start Ortoo"; Filename: "{#PS}"; Parameters: "{code:PsArgs|ortoo-start.ps1}"; WorkingDir: "{app}"; IconFilename: "{app}\ortoo.ico"; Flags: runminimized
@@ -147,6 +179,8 @@ var
   DataDirValue: String;
   BundleDirValue: String;
   IsUpdateInstall: Boolean;
+  SwapFailedValue: Boolean;
+  SwapText: String;
 
 // The installer's children (Stop, ortoo-install.ps1, the Setup / Start run at the end) inherit it.
 function SetEnvironmentVariable(lpName, lpValue: String): Integer;
@@ -292,13 +326,24 @@ begin
   Result := '';
   InitDirs;
   AppDir := RemoveBackslash(ExpandConstant('{app}'));
-  StopPs := AppDir + '\bin\ortoo-stop.ps1';
-  IsUpdateInstall := FileExists(StopPs);
   ExtractTemporaryFile('ortoo-install.ps1');
   ExtractTemporaryFile('ortoo-common.ps1');
   ExtractTemporaryFile('ortoo-json.js');
   ExtractTemporaryFile('node.exe');
   InstallPs := ExpandConstant('{tmp}\ortoo-install.ps1');
+
+  // What an update that broke off left ({app}\.new, .old) cleaned up first: the old files put back.
+  if DirExists(AppDir + '\.new') or DirExists(AppDir + '\.old') then
+  begin
+    Code := RunPs(InstallPs, '-Clean -App ' + Q(AppDir), Text);
+    if Code <> 0 then
+    begin
+      Result := Refuse('What an earlier update left could not be cleaned up:' + #13#10#13#10 + Text + #13#10 + 'Nothing was changed.');
+      exit;
+    end;
+  end;
+  StopPs := AppDir + '\bin\ortoo-stop.ps1';
+  IsUpdateInstall := FileExists(StopPs);
 
   // An update: the installed Stop first (the OLD one: it knows how what it started runs).
   if IsUpdateInstall then
@@ -353,6 +398,51 @@ begin
       exit;
     end;
   end;
+end;
+
+// After the last file (version.txt) went into {app}\.new: the new files put in place. A failure
+// (everything put back by -Swap) is kept for the guard entry after it, which fails, so Setup stops
+// (silent: exit 5) and Inno removes .new.
+procedure SwapIn;
+var
+  Code: Integer;
+begin
+  Code := RunPs(ExpandConstant('{tmp}\ortoo-install.ps1'), '-Swap -App ' + Q(ExpandConstant('{app}')), SwapText);
+  SwapFailedValue := Code <> 0;
+end;
+
+function SwapFailed: Boolean;
+begin
+  Result := SwapFailedValue;
+end;
+
+// The guard's DestDir: the box Inno shows (Abort / Retry / Ignore) says why; Abort is the default.
+function SwapFailedDir(Param: String): String;
+begin
+  Log('The swap failed: the copy is undone.');
+  RaiseException('The new files could not be put in place:' + #13#10#13#10 + SwapText + #13#10 +
+    'Choose Abort: Setup stops, the copy is undone, and the installed Ortoo stays as it was.');
+end;
+
+#ifdef OrtooTest
+function TestFaultWanted: Boolean;
+begin
+  Result := GetEnv('ORTOO_TEST_FAIL_COPY') = '1';
+end;
+
+function TestFaultDir(Param: String): String;
+begin
+  Log('test fault: the copy stopped');
+  RaiseException('test fault: the copy stopped');
+end;
+#endif
+
+// Ignore in the swap guard's box: Setup goes on without the new files. Said plainly.
+procedure CurStepChanged(CurStep: TSetupStep);
+begin
+  if (CurStep = ssPostInstall) and SwapFailedValue then
+    SuppressibleMsgBox('Setup did not finish: the new files were not put in place, and the installed Ortoo is as it was.' + #13#10#13#10 +
+      'Run Setup again (close what holds the file named before).', mbError, MB_OK, IDOK);
 end;
 
 procedure RegisterPreviousData(PreviousDataKey: Integer);

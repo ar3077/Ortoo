@@ -1162,10 +1162,16 @@ async function issText() {
     const filesSec = (iss.split(/^\[Files\]\s*$/m)[1] || '').split(/^\[/m)[0];
     const fl = filesSec.split('\n').filter((l) => /^Source:/.test(l) && !/dontcopy/.test(l));
     const payload = fl.filter((l) => /\{#PayloadDir\}\\\*"/.test(l));
-    const last = fl[fl.length - 1] || '';
+    const last = fl[fl.length - 2] || '';
+    const guard = fl[fl.length - 1] || '';
     check(payload.length === 1 && /DestDir: "\{app\}\\\.new"/.test(payload[0]) && /Excludes: "\\version\.txt"/.test(payload[0]),
       `[Files]: the payload into {app}\\.new, without version.txt (${payload[0] || 'none'})`);
     check(/version\.txt"; DestDir: "\{app\}\\\.new"/.test(last) && /AfterInstall: SwapIn/.test(last), `[Files]: version.txt last, then SwapIn (${last})`);
+    // An exception in AfterInstall is only shown (Setup goes on): a failed swap stops the copy through a
+    // guard entry after it that fails (Inno's rollback, exit 5).
+    check(/DestDir: "\{code:SwapFailedDir\}"/.test(guard) && /Check: SwapFailed$/.test(guard), `[Files]: the swap's guard entry last (${guard})`);
+    const guardDir = (/^function SwapFailedDir[\s\S]*?^end;$/m.exec(iss) || [''])[0];
+    check(/RaiseException\(/.test(guardDir) && /SwapText/.test(guardDir), 'the guard raises with what -Swap said');
     const del = (iss.split(/^\[InstallDelete\]\s*$/m)[1] || '').split(/^\[/m)[0];
     check(!/\{app\}\\(app|bin|modem|node)"/.test(del), '[InstallDelete]: the old install is no longer deleted before the copy');
     const un = (iss.split(/^\[UninstallDelete\]\s*$/m)[1] || '').split(/^\[/m)[0];
@@ -1173,7 +1179,7 @@ async function issText() {
     check(['.new', '.old', 'LICENSE', 'QUICK-START.txt', 'README.txt', 'THIRD-PARTY-NOTICES.txt', 'app', 'bin', 'modem', 'node', 'ortoo.ico', 'version.txt'].every((n) => unNames.includes(n)),
       `[UninstallDelete]: what the swap put in place (Inno's log names .new\\...) (${JSON.stringify(unNames)})`);
     const swap = (/^procedure SwapIn;[\s\S]*?^end;$/m.exec(iss) || [''])[0];
-    check(/-Swap -App/.test(swap) && /RaiseException\(/.test(swap), `SwapIn runs ortoo-install.ps1 -Swap and raises on failure, so Inno undoes the install (${swap ? 'found' : 'none'})`);
+    check(/-Swap -App/.test(swap) && /SwapFailedValue := Code <> 0/.test(swap), `SwapIn runs ortoo-install.ps1 -Swap and keeps a failure for the guard (${swap ? 'found' : 'none'})`);
     const prep = (/^function PrepareToInstall[\s\S]*?^end;$/m.exec(iss) || [''])[0];
     check(/'-Clean -App '/.test(prep) && prep.indexOf('-Clean -App') < prep.indexOf('-Backup -App'), 'PrepareToInstall cleans a leftover .new / .old first (-Clean), before the backup');
     check(/^ExitSetupMessage=.*nothing is changed/m.test(iss), `[Messages] ExitSetupMessage: exiting changes nothing (${(iss.match(/^ExitSetupMessage=.*$/m) || ['none'])[0]})`);
