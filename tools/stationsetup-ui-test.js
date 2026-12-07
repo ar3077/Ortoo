@@ -13,6 +13,8 @@
 //               (station.json); a second column "The modem was started with" from run.json's
 //               station block; a row that differs is marked "changed: Stop and Start Ortoo to use
 //               it", the others not
+//   callsign    the call sign row's second column: "(set by Ortoo)" (muted; the title says the modem
+//               does not use it), not "-" (orange2 4)
 //   unknown     run.json without a station block, or no run.json: the second column "unknown",
 //               nothing marked
 //   blocked     Change... disabled, its title saying why, and POST /api/station-setup 409 with the
@@ -251,6 +253,16 @@ let edge; let fv;
       const head = await evalIn("[...document.querySelectorAll('#dlg-station thead th')].map((t) => t.textContent.trim())");
       check(Array.isArray(head) && head.includes('The modem was started with'), `the second column's heading (${JSON.stringify(head)})`);
       check(d.change && d.change.text === 'Change...' && !d.change.disabled, `Change... enabled (${JSON.stringify(d.change)})`);
+      await closeDialog();
+    });
+
+    await scenario('callsign', 'the call sign row: the modem column says "(set by Ortoo)", muted, with why in its title (orange2 4)', async () => {
+      writeRun({ ...SAVED, ptt: 'rts:COM3' });
+      await openDialog();
+      const c = await evalIn("(() => { const tr = document.querySelector('#st-rows tr[data-key=callsign]'); const td = tr && tr.cells[2]; if (!td) return null; const cs = getComputedStyle(td); const muted = getComputedStyle(document.documentElement).getPropertyValue('--muted').trim(); const probe = document.createElement('span'); probe.style.color = muted; document.body.append(probe); const mc = getComputedStyle(probe).color; probe.remove(); return { text: td.textContent.trim(), title: td.title, color: cs.color, muted: mc }; })()");
+      check(c && c.text === '(set by Ortoo)', `the text (${JSON.stringify(c)})`);
+      check(c && c.color === c.muted, `muted (${c && c.color} vs ${c && c.muted})`);
+      check(c && /Ortoo/.test(c.title) && /modem/.test(c.title), `its title says why (${c && c.title})`);
       await closeDialog();
     });
 
