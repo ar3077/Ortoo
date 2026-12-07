@@ -19,6 +19,8 @@
 //               same reason: while calling, while linked, while a file goes, while a relay delivery
 //               is in progress (our own Send File to a station: the queue calls it), and with no
 //               ortoo-setup.ps1; the open dialog follows the state; enabled again when idle
+//   queued      a delivery only waiting in the queue (its call cancelled: no call, no link, no job):
+//               Change... enabled, GET /api/station ok (only one IN PROGRESS blocks)
 //   change      Change... asks "This stops Ortoo and the modem, and opens Station Setup. Go on?";
 //               No: nothing; Yes: POST, "Opening Station Setup; Ortoo stops now.", the stub run
 //               once with -File <ortoo-setup.ps1> -StopFirst and ORTOO_SETTINGS = this settings.json
@@ -267,7 +269,7 @@ let edge; let fv;
           const r = await request('POST', '/api/sendfile', data, { 'X-Filename': 'relay.bin', 'X-To': 'W2XYZ', 'Content-Type': 'application/octet-stream' });
           if (r.status >= 300) throw new Error(`sendfile: ${r.status} ${r.body}`);
           await waitFor(async () => !!(await request('GET', '/api/relay')).json.job, 5000, 'the relay job');
-        }, why: /relay|W2XYZ/i },
+        }, why: /delivery[^.]*relay\.bin|relay\.bin[^.]*delivery/i },
         { name: 'no ortoo-setup.ps1', go: async () => { fs.renameSync(SETUP_PS1, `${SETUP_PS1}.away`); }, undo: () => fs.renameSync(`${SETUP_PS1}.away`, SETUP_PS1), why: /Station Setup is not (part of|in) this copy/i },
       ];
       for (const c of cases) {
@@ -286,6 +288,24 @@ let edge; let fv;
       }
       check(stubCalls().length === before, `the stub never ran (${stubCalls().length - before} calls)`);
       await closeDialog();
+    });
+
+    await scenario('queued', 'a delivery only waiting in the queue (not in progress): Change... enabled', async () => {
+      const data = Buffer.alloc(200, 67);
+      const r = await request('POST', '/api/sendfile', data, { 'X-Filename': 'waiting.bin', 'X-To': 'W2XYZ', 'Content-Type': 'application/octet-stream' });
+      check(r.status < 300, `Send File to W2XYZ queued (${r.status})`);
+      await waitFor(async () => !!(await request('GET', '/api/relay')).json.job, 5000, 'the queue calling W2XYZ');
+      await request('POST', '/api/call/cancel', {});
+      const settled = await becomes(async () => { const q = (await request('GET', '/api/relay')).json; return !q.job && (await stateOf()).session === 'idle'; }, 8000);
+      const q = (await request('GET', '/api/relay')).json || {};
+      check(settled && (q.items || []).some((i) => i.name === 'waiting.bin'), `its call cancelled: still queued, no job, idle (${JSON.stringify((q.items || []).map((i) => [i.name, i.status]))}, job ${JSON.stringify(q.job)})`);
+      const api = await stationApi();
+      check(api.change && api.change.ok === true, `GET /api/station: Change possible (${JSON.stringify(api.change)})`);
+      await openDialog();
+      const on = await becomes(async () => !(await dialog()).change.disabled, 5000);
+      check(on, `Change... enabled (${JSON.stringify((await dialog()).change)})`);
+      await closeDialog();
+      for (const it of q.items || []) await request('POST', '/api/relay/cancel', { id: it.id });
     });
 
     await scenario('change', 'Change...: the question; No does nothing; Yes runs Setup -StopFirst (the stub) with this ORTOO_SETTINGS', async () => {
