@@ -1987,7 +1987,7 @@ $o.missing2 = @(Compare-OrtooPorts $p ([pscustomobject]@{ cmdPort = 8302 }))
     check(!/Stop Ortoo now\?/.test(r.text), 'no "Stop Ortoo now?" question');
     check(!alive(s0.run.ortoo.pid) && !alive(s0.run.modem.pid) && !fs.existsSync(path.join(dir, 'run.json')), `this station's Ortoo (pid ${s0.run.ortoo.pid}) and modem (pid ${s0.run.modem.pid}) stopped, run.json gone`);
     const src = (readText(setupPs1) || '').replace(/\r/g, '');
-    const q = src.split('\n').find((l) => /Stop Ortoo now\?/.test(l)) || '';
+    const q = src.split('\n').find((l) => /Show-Box .*Stop Ortoo now\?/.test(l)) || '';
     check(/\$StopFirst/.test(q), `without -Check, -StopFirst skips the "Stop Ortoo now?" box (${q.trim() || 'not found'})`);
   });
 
