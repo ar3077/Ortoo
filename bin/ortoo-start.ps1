@@ -43,7 +43,10 @@ function Inform([string]$Text) {
     if ($Unattended) { return }
     try {
         Add-Type -AssemblyName System.Windows.Forms
-        [void][Windows.Forms.MessageBox]::Show($Text, 'Start Ortoo', 'OK', 'Information')
+        # On top (an owner that is): a box behind the browser looks like nothing happened.
+        $owner = New-Object Windows.Forms.Form -Property @{ TopMost = $true; ShowInTaskbar = $false; Opacity = 0 }
+        $owner.Show()
+        try { [void][Windows.Forms.MessageBox]::Show($owner, $Text, 'Start Ortoo', 'OK', 'Information') } finally { $owner.Dispose() }
     } catch { }
 }
 function Ask([string]$Text) {
@@ -258,13 +261,17 @@ try {
     }
     $url = "http://localhost:$port/"
     Say "Ortoo is running: $url"
+    # Everything is started: the next Start need not wait for this one's page wait or box.
+    try { $mutex.ReleaseMutex() } catch { }
     # A new tab only if no page is open. An old tab (after a restart, or Station Setup) reconnects
-    # by itself within about 3 s: 6 s for it, asked every 500 ms.
-    if (Wait-OrtooPage $port 6) {
+    # by itself within a few seconds: 6 s for it, asked every 500 ms (Wait-OrtooPage).
+    $page = Wait-OrtooPage $port 6
+    if ($page -eq 'open') {
         Say 'A page is already open: no new tab.'
         Inform 'Ortoo is running. Its page is already open in your browser.'
     } else {
-        Say 'No page is open (waited 6 s): opening the browser.'
+        if ($page -eq 'no-answer') { Say "Ortoo did not answer $($url)api/pages (6 s): opening the browser." }
+        else { Say 'No page is open (waited 6 s): opening the browser.' }
         if ($NoBrowser) { Say '(-NoBrowser: the browser was not opened)' } else { Start-Process $url }
     }
 } catch {

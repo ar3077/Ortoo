@@ -552,26 +552,35 @@ function Stop-OrtooStartedConsole($R, [string]$Want) {
 }
 
 # How many of Ortoo's pages are open on this port (GET /api/pages: the clients of /api/events), or
-# -1 if it does not answer.
-function Get-OrtooPageCount([int]$Port) {
+# -1 if it does not answer within TimeoutMs.
+function Get-OrtooPageCount([int]$Port, [int]$TimeoutMs = 3000) {
     try {
         $q = [Net.HttpWebRequest]::Create("http://127.0.0.1:$Port/api/pages")
         $q.Proxy = $null
-        $q.Timeout = 3000
+        $q.Timeout = $TimeoutMs
         $resp = $q.GetResponse()
         try { $body = (New-Object IO.StreamReader $resp.GetResponseStream()).ReadToEnd() } finally { $resp.Close() }
         [int](($body | ConvertFrom-Json).pages)
     } catch { -1 }
 }
 
-# $true once a page of Ortoo's is open on this port, asking every 500 ms for up to Seconds (an
-# old tab reconnects within about 3 s: Chromium retries its event stream that often).
+# Whether a page of Ortoo's is open on this port, asking every 500 ms for up to Seconds (an old
+# tab reconnects by itself: Chromium retries its event stream about every 3 s, Firefox about every
+# 5 s; a sleeping tab may not, and gets a second tab). Each request gets at most the time left, so
+# a hung one does not stretch the wait. Returns 'open', 'none', or 'no-answer' (/api/pages never
+# answered).
 function Wait-OrtooPage([int]$Port, [int]$Seconds = 6) {
-    $end = (Get-Date).AddSeconds($Seconds)
+    $watch = [Diagnostics.Stopwatch]::StartNew()
+    $limit = $Seconds * 1000
+    $answered = $false
     while ($true) {
-        if ((Get-OrtooPageCount $Port) -gt 0) { return $true }
-        if ((Get-Date) -ge $end) { return $false }
-        Start-Sleep -Milliseconds 500
+        $left = $limit - $watch.ElapsedMilliseconds
+        $n = Get-OrtooPageCount $Port ([int][Math]::Max(200, [Math]::Min(3000, $left)))
+        if ($n -gt 0) { return 'open' }
+        if ($n -ge 0) { $answered = $true }
+        $left = $limit - $watch.ElapsedMilliseconds
+        if ($left -le 0) { return $(if ($answered) { 'none' } else { 'no-answer' }) }
+        Start-Sleep -Milliseconds ([int][Math]::Min(500, $left))   # the last ask at the end of the wait
     }
 }
 

@@ -36,7 +36,8 @@ windows). Setup refuses while it runs.
    - Start Ortoo: double-click it on the desktop, or click it in the
      Start menu.
    - Two small windows open minimized. Leave them alone.
-   - Ortoo opens in your browser.
+   - Ortoo opens in your browser. (Its page already open? Then a box
+     says so, and no second tab opens.)
 
 4. SET THE RECEIVE LEVEL (once)
    - Ask another station to send a Broadcast every 15-20 seconds.
