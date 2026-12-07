@@ -134,6 +134,8 @@
 //                  and its children as Windows does, changes nothing on a closed list or a NumericUpDown
 //                  (it does without); the Up arrow still works; an open list still gets it; Setup uses it
 //                  on its five boxes. (Orange: a touchpad scroll over the PTT box had picked rts:COM10.)
+// setup-dropdown-width (orange2 3) the lists open as wide as their longest item (text + scrollbar), the
+//                  box's width at least, the screen's at most; Fill-Devices sets it on PTT and audio.
 // setup-station    station.json saved through node: the page's four values set, every other key
 //                  kept (one-element extraArgs, "off", unicode); a new file complete; no BOM; a
 //                  file that is not JSON is not overwritten.
@@ -1940,6 +1942,35 @@ $f.Close(); $f.Dispose()
     check(r.passedOpen > 0, `an open list gets the wheel (${r.passedOpen} passed)`);
     const src = (readText(path.join(REPO, 'bin', 'ortoo-setup.ps1')) || '').replace(/\r/g, '');
     check(/Set-OrtooNoWheel @\(\$inBox, \$outBox, \$pttBox, \$delay, \$toneLen\)/.test(src), 'Setup: Set-OrtooNoWheel on PTT, both audio boxes, TX delay and the tone length');
+  });
+
+  await scenario('setup-dropdown-width', 'Station Setup\'s lists open as wide as their longest item (the box\'s width at least, the screen at most): Get-OrtooDropDownWidth, Set-OrtooDropDownWidth on the PTT and audio boxes (orange2 3)', async () => {
+    const r = await common(`
+Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+$font = New-Object Drawing.Font 'Segoe UI', 9
+$long = 'RTS on COM10: Standard Serial over Bluetooth link - not a radio interface'
+$o.textW = [Windows.Forms.TextRenderer]::MeasureText($long, $font).Width
+$o.sb = [Windows.Forms.SystemInformation]::VerticalScrollBarWidth
+$o.long = Get-OrtooDropDownWidth @('vox', $long) $font 200 2000
+$o.short = Get-OrtooDropDownWidth @('vox', 'cm108') $font 200 2000
+$o.capped = Get-OrtooDropDownWidth @($long) $font 200 300
+$o.empty = Get-OrtooDropDownWidth @() $font 200 2000
+$b = New-Object Windows.Forms.ComboBox
+$b.Font = $font; $b.Width = 220
+foreach ($i in 'vox', $long) { [void]$b.Items.Add($i) }
+Set-OrtooDropDownWidth $b
+$o.box = @($b.Width, $b.DropDownWidth)
+$o.screen = [Windows.Forms.Screen]::PrimaryScreen.WorkingArea.Width
+`);
+    out(`   widths: ${JSON.stringify(r)}`);
+    check(r.long >= r.textW + r.sb && r.long < r.textW + r.sb + 40, `a long item: its text width + the scrollbar (${r.long} for text ${r.textW} + ${r.sb})`);
+    check(r.short === 200 && r.empty === 200, `short items, none: the box's width (${r.short}, ${r.empty})`);
+    check(r.capped === 300, `capped at the most (${r.capped})`);
+    const box = arr(r.box);
+    check(box[1] > box[0] && box[1] >= r.textW && box[1] <= r.screen, `Set-OrtooDropDownWidth: the list wider than the box, within the screen (${JSON.stringify(box)})`);
+    const src = (readText(path.join(REPO, 'bin', 'ortoo-setup.ps1')) || '').replace(/\r/g, '');
+    const fill = (src.match(/function Fill-Devices \{[\s\S]*?\n    \}/) || [''])[0];
+    check(/foreach \(\$b in \$inBox, \$outBox, \$pttBox\) \{ Set-OrtooDropDownWidth \$b \}/.test(fill), `Fill-Devices (and so Refresh devices) sets it on the PTT and both audio boxes (${fill ? 'found' : 'not found'})`);
   });
 
   await scenario('setup-station', 'station.json saved by Setup (through node): the page\'s four values set, every hand-edited key kept; a new file complete; unicode names; no BOM', async () => {
