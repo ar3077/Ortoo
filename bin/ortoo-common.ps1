@@ -747,6 +747,21 @@ function Get-OrtooPttBluetoothQuestion([string]$Ptt, $Names, [string]$Label) {
     "PTT: $Label. This port is not a radio interface. Save anyway?"
 }
 
+# How wide a list opens: its longest item (in Font) and the scrollbar, at least Min (the box's
+# width), at most Max (pixels). Set-OrtooDropDownWidth: on a ComboBox, from its own items and font,
+# at most its screen's width (long PTT and device names are cut off in a list as wide as the box).
+function Get-OrtooDropDownWidth([string[]]$Items, $Font, [int]$Min, [int]$Max) {
+    Add-Type -AssemblyName System.Windows.Forms
+    $w = 0
+    foreach ($i in @($Items)) { $w = [Math]::Max($w, [Windows.Forms.TextRenderer]::MeasureText([string]$i, $Font).Width) }
+    if ($w) { $w += [Windows.Forms.SystemInformation]::VerticalScrollBarWidth + 8 }
+    [Math]::Min($Max, [Math]::Max($Min, $w))
+}
+function Set-OrtooDropDownWidth($Box) {
+    $max = [Windows.Forms.Screen]::FromControl($Box).WorkingArea.Width - 40
+    $Box.DropDownWidth = Get-OrtooDropDownWidth @($Box.Items | ForEach-Object { [string]$_ }) $Box.Font $Box.Width $max
+}
+
 # The mouse wheel over a closed list or a number box changes it without a click: Windows sends the
 # wheel to the control under the pointer, focused or not (Orange: a touchpad scroll over Station
 # Setup's PTT box picked a Bluetooth port). Set-OrtooNoWheel drops the wheel on these controls and

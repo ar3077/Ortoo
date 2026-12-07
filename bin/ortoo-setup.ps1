@@ -191,6 +191,8 @@ try {
         Set-Items $inBox @($dev.In)
         Set-Items $outBox @($dev.Out)
         Set-Items $pttBox @(Get-OrtooPttChoices $dev $names | ForEach-Object { $_.Text })
+        # The lists as wide as their longest item (a PTT label is long).
+        foreach ($b in $inBox, $outBox, $pttBox) { Set-OrtooDropDownWidth $b }
     }
     $inBox.Text = [string]$init.Values.audioIn
     $outBox.Text = [string]$init.Values.audioOut
