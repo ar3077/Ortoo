@@ -1182,7 +1182,16 @@ async function issText() {
     check(/-Swap -App/.test(swap) && /SwapFailedValue := Code <> 0/.test(swap), `SwapIn runs ortoo-install.ps1 -Swap and keeps a failure for the guard (${swap ? 'found' : 'none'})`);
     const prep = (/^function PrepareToInstall[\s\S]*?^end;$/m.exec(iss) || [''])[0];
     check(/'-Clean -App '/.test(prep) && prep.indexOf('-Clean -App') < prep.indexOf('-Backup -App'), 'PrepareToInstall cleans a leftover .new / .old first (-Clean), before the backup');
-    check(/^ExitSetupMessage=.*nothing is changed/m.test(iss), `[Messages] ExitSetupMessage: exiting changes nothing (${(iss.match(/^ExitSetupMessage=.*$/m) || ['none'])[0]})`);
+    // Exiting during the copy: the installed Ortoo stays as it was, but Setup may have stopped it (and made
+    // backups): never "nothing is changed" (review 7).
+    const exitMsg = (iss.match(/^ExitSetupMessage=.*$/m) || ['none'])[0];
+    check(/stays as it was/.test(exitMsg) && /start it again/i.test(exitMsg) && !/nothing is changed/.test(exitMsg), `[Messages] ExitSetupMessage: the old install stays, start it again if stopped (${exitMsg})`);
+    // Ignore in the swap guard's box: nothing offered on the finish page (it would run the OLD scripts,
+    // e.g. the old ortoo-start.ps1 without -NoPageBox) (review 6).
+    for (const fn of ['NoStation', 'HasStation']) {
+      const body = (new RegExp(`^function ${fn}: Boolean;[\\s\\S]*?^end;$`, 'm').exec(iss) || [''])[0];
+      check(/not SwapFailedValue/.test(body), `${fn} is false after a failed swap (${body ? 'found' : 'none'})`);
+    }
     // orange 3: Stop's boxes show its SUMMARY line and "Details: <data>\stop.log", not its whole output.
     const fn = (/^function StopText\(const Text: String\): String;[\s\S]*?^end;$/m.exec(iss) || [''])[0];
     check(/'SUMMARY: '/.test(fn) && /'Details: ' \+ DataDirValue \+ '\\stop\.log'/.test(fn) && /Result := Text/.test(fn) && /FileExists\(DataDirValue \+ '\\stop\.log'\)/.test(fn),

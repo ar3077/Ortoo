@@ -2425,7 +2425,7 @@ $o.code = $t.Process.ExitCode
     const bin = tmpInstallBin(dir);
     const app = path.join(dir, 'app');
     const put = (rel, text) => { const f = path.join(app, rel); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, text); };
-    const OLD = { 'app/server.js': 'old server', 'app/gone.js': 'removed upstream', 'app/old-only/x.js': 'old folder', 'bin/ortoo-start.ps1': 'old start', 'modem/vardefm.exe': 'old modem', 'node/node.exe': 'old node', 'version.txt': 'Ortoo 1.0.0 (aaa)', 'ortoo.ico': 'icon 1', 'unins000.exe': 'inno', 'unins000.dat': 'inno log', 'is-1A2B3.tmp': 'inno new uninstaller' };
+    const OLD = { 'app/server.js': 'old server', 'app/gone.js': 'removed upstream', 'app/old-only/x.js': 'old folder', 'bin/ortoo-start.ps1': 'old start', 'modem/vardefm.exe': 'old modem', 'node/node.exe': 'old node', 'version.txt': 'Ortoo 1.0.0 (aaa)', 'ortoo.ico': 'icon 1', 'unins000.exe': 'inno', 'unins000.dat': 'inno log', 'is-1A2B3.tmp': 'inno new uninstaller', 'my-notes.txt': 'a user file', 'Tools/tool.exe': 'a user folder' };
     const NEW = { 'app/server.js': 'new server', 'app/public/app.js': 'new page', 'bin/ortoo-start.ps1': 'new start', 'modem/vardefm.exe': 'new modem', 'node/node.exe': 'new node', 'version.txt': 'Ortoo 2.0.0 (bbb)', 'ortoo.ico': 'icon 2', 'README.txt': 'guide' };
     const fresh = () => {
       fs.rmSync(app, { recursive: true, force: true });
@@ -2433,7 +2433,8 @@ $o.code = $t.Process.ExitCode
       for (const [k, v] of Object.entries(NEW)) put(`.new/${k}`, v);
     };
     const texts = () => { const o = {}; for (const k of Object.keys(treeHashes(app))) o[k] = fs.readFileSync(path.join(app, k), 'utf8'); return o; };
-    const want = { ...NEW, 'unins000.exe': 'inno', 'unins000.dat': 'inno log', 'is-1A2B3.tmp': 'inno new uninstaller' };
+    const want = { ...NEW, 'unins000.exe': 'inno', 'unins000.dat': 'inno log', 'is-1A2B3.tmp': 'inno new uninstaller', 'my-notes.txt': 'a user file', 'Tools/tool.exe': 'a user folder' };
+    // (my-notes.txt, Tools: not Ortoo's: the swap leaves them where they are (review 1).)
     // (is-*.tmp: Inno writes its new uninstaller into {app} under such a name before the copy and renames it at the end.)
     const same = (a, b) => JSON.stringify(Object.entries(a).sort()) === JSON.stringify(Object.entries(b).sort());
 
@@ -2484,22 +2485,40 @@ $o.code = $t.Process.ExitCode
     check(r.code === 0 && fs.readFileSync(path.join(app, 'modem', 'vardefm.exe'), 'utf8') === 'new modem', `an old file open with delete sharing (node): exit 0, the new one in place (${r.code})`);
     fs.rmSync(path.join(app, '.old'), { recursive: true, force: true });
 
-    // 5. -Clean after a broken swap (power cut): .old's files put back where missing, .new and .old removed.
+    // 5. -Clean after a broken swap (power cut). Phase 1 (old files going to .old): the old install back.
+    const OLDTREE = () => { fs.rmSync(app, { recursive: true, force: true }); for (const [k, v] of Object.entries(OLD)) put(k, v); return texts(); };
+    const oldTexts = OLDTREE();
     fresh();
     fs.mkdirSync(path.join(app, '.old', 'bin'), { recursive: true });
     fs.renameSync(path.join(app, 'bin', 'ortoo-start.ps1'), path.join(app, '.old', 'bin', 'ortoo-start.ps1'));
-    put('.old/app/server.js', 'stale copy');
     r = await runInstall(bin, ['-Clean', '-App', app]);
-    const t = texts();
-    check(r.code === 0 && t['bin/ortoo-start.ps1'] === 'old start' && t['app/server.js'] === 'old server', `-Clean: a file only in .old put back, one also in {app} not overwritten (${r.code}; ${JSON.stringify([t['bin/ortoo-start.ps1'], t['app/server.js']])})`);
+    check(r.code === 0 && same(texts(), oldTexts), `-Clean after phase 1: exactly the old install (${r.code}; ${JSON.stringify(texts())})`);
     check(!fs.existsSync(path.join(app, '.new')) && !fs.existsSync(path.join(app, '.old')), '-Clean: .new and .old removed');
     r = await runInstall(bin, ['-Clean', '-App', app]);
-    check(r.code === 0, `-Clean with nothing to clean: exit 0 (${r.code})`);
-    // -Clean of a .old the swap had finished with (.swapped in it; it could not be removed): nothing put back.
-    put('.old/app/only-in-old.js', 'removed upstream');
-    put('.old/.swapped', '');
+    check(r.code === 0 && same(texts(), oldTexts), `-Clean with nothing to clean: exit 0, nothing changed (${r.code})`);
+    // Phase 2 (new files going in): every old file in .old, some new ones in {app} (one the old install
+    // did not have), the rest still in .new, the list of new files written first (.swap-in.txt).
+    fresh();
+    for (const k of Object.keys(OLD).filter((k) => !/^(unins|is-|my-notes|Tools)/.test(k))) {
+      fs.mkdirSync(path.dirname(path.join(app, '.old', k)), { recursive: true });
+      fs.renameSync(path.join(app, k), path.join(app, '.old', k));
+    }
+    fs.writeFileSync(path.join(app, '.swap-in.txt'), Object.keys(NEW).map((k) => k.replace(/\//g, '\\')).join('\r\n') + '\r\n');
+    for (const k of ['app/server.js', 'app/public/app.js']) { fs.mkdirSync(path.dirname(path.join(app, k)), { recursive: true }); fs.renameSync(path.join(app, '.new', k), path.join(app, k)); }
     r = await runInstall(bin, ['-Clean', '-App', app]);
-    check(r.code === 0 && !fs.existsSync(path.join(app, 'app', 'only-in-old.js')) && !fs.existsSync(path.join(app, '.old')), `-Clean after a finished swap (.swapped): nothing put back, .old removed (${r.code})`);
+    check(r.code === 0 && same(texts(), oldTexts), `-Clean after phase 2: exactly the old install, no new file left (${r.code}; ${JSON.stringify(texts())}) (review 2)`);
+    check(!fs.existsSync(path.join(app, '.swap-in.txt')) && !fs.existsSync(path.join(app, '.old')) && !fs.existsSync(path.join(app, '.new')), '-Clean: .swap-in.txt, .old and .new removed');
+    // A swap that had finished (.swap-done, outside .old) but whose .old could not be removed: nothing put back.
+    put('.old/app/only-in-old.js', 'removed upstream');
+    put('.swap-done', '');
+    r = await runInstall(bin, ['-Clean', '-App', app]);
+    check(r.code === 0 && !fs.existsSync(path.join(app, 'app', 'only-in-old.js')) && !fs.existsSync(path.join(app, '.old')) && !fs.existsSync(path.join(app, '.swap-done')),
+      `-Clean after a finished swap (.swap-done): nothing put back, .old and the mark removed (${r.code}) (review 3)`);
+    // A plain swap leaves no mark or list behind.
+    fresh();
+    r = await runInstall(bin, ['-Swap', '-App', app]);
+    check(r.code === 0 && !fs.existsSync(path.join(app, '.swap-done')) && !fs.existsSync(path.join(app, '.swap-in.txt')), `a swap leaves no .swap-done / .swap-in.txt (${r.code})`);
+    fs.rmSync(path.join(app, '.new'), { recursive: true, force: true });
     // -Swap with nothing staged: refused, nothing moved
     const before3 = treeHashes(app);
     r = await runInstall(bin, ['-Swap', '-App', app]);
