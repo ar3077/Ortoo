@@ -2425,7 +2425,7 @@ $o.code = $t.Process.ExitCode
     const bin = tmpInstallBin(dir);
     const app = path.join(dir, 'app');
     const put = (rel, text) => { const f = path.join(app, rel); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, text); };
-    const OLD = { 'app/server.js': 'old server', 'app/gone.js': 'removed upstream', 'bin/ortoo-start.ps1': 'old start', 'modem/vardefm.exe': 'old modem', 'node/node.exe': 'old node', 'version.txt': 'Ortoo 1.0.0 (aaa)', 'ortoo.ico': 'icon 1', 'unins000.exe': 'inno', 'unins000.dat': 'inno log' };
+    const OLD = { 'app/server.js': 'old server', 'app/gone.js': 'removed upstream', 'bin/ortoo-start.ps1': 'old start', 'modem/vardefm.exe': 'old modem', 'node/node.exe': 'old node', 'version.txt': 'Ortoo 1.0.0 (aaa)', 'ortoo.ico': 'icon 1', 'unins000.exe': 'inno', 'unins000.dat': 'inno log', 'is-1A2B3.tmp': 'inno new uninstaller' };
     const NEW = { 'app/server.js': 'new server', 'app/public/app.js': 'new page', 'bin/ortoo-start.ps1': 'new start', 'modem/vardefm.exe': 'new modem', 'node/node.exe': 'new node', 'version.txt': 'Ortoo 2.0.0 (bbb)', 'ortoo.ico': 'icon 2', 'README.txt': 'guide' };
     const fresh = () => {
       fs.rmSync(app, { recursive: true, force: true });
@@ -2433,7 +2433,8 @@ $o.code = $t.Process.ExitCode
       for (const [k, v] of Object.entries(NEW)) put(`.new/${k}`, v);
     };
     const texts = () => { const o = {}; for (const k of Object.keys(treeHashes(app))) o[k] = fs.readFileSync(path.join(app, k), 'utf8'); return o; };
-    const want = { ...NEW, 'unins000.exe': 'inno', 'unins000.dat': 'inno log' };
+    const want = { ...NEW, 'unins000.exe': 'inno', 'unins000.dat': 'inno log', 'is-1A2B3.tmp': 'inno new uninstaller' };
+    // (is-*.tmp: Inno writes its new uninstaller into {app} under such a name before the copy and renames it at the end.)
     const same = (a, b) => JSON.stringify(Object.entries(a).sort()) === JSON.stringify(Object.entries(b).sort());
 
     // 1. A plain swap.
