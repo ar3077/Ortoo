@@ -819,13 +819,15 @@ function renderStation(info) {
     tr.dataset.key = k;
     const own = k === 'callsign';
     const saved = own ? info.callsign : (info.saved || {})[k];
-    const started = own ? '-' : info.started ? stText(k, info.started[k]) : 'unknown';
+    const started = own ? '(set by Ortoo)' : info.started ? stText(k, info.started[k]) : 'unknown';
     const changed = !own && info.started && stText(k, saved) !== started;
     const mark = document.createElement('td');
     if (changed) mark.append(Object.assign(document.createElement('span'), { className: 'st-changed', textContent: 'changed: Stop and Start Ortoo to use it' }));
     tr.append(Object.assign(document.createElement('th'), { scope: 'row', textContent: label }),
       Object.assign(document.createElement('td'), { textContent: stText(k, saved) }),
-      Object.assign(document.createElement('td'), { textContent: started }), mark);
+      Object.assign(document.createElement('td'), own
+        ? { textContent: started, className: 'st-own', title: "The call sign is Ortoo's setting; the modem does not use it." }
+        : { textContent: started }), mark);
     return tr;
   }));
   const c = info.change || { ok: false, why: '' };
