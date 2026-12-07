@@ -215,12 +215,15 @@ try {
         $late = Stop-OrtooStartedConsole $R $Want
         if ($late) {
             $procs[$Role] = $late
-            Write-OrtooRun $Paths $procs
+            Write-OrtooRun $Paths $procs $runStation
             Say ("{0} pid {1}: came up late and still runs (console {2}); in run.json: Stop Ortoo stops it" -f $roleName[$Role], $late.Id, $R.Conhost)
         }
     }
     $modemNote = ''
+    $runStation = $null   # run.json's station block: set for a modem started now, else run.json's kept
     if (-not $procs.modem) {
+        # What run-modem.ps1 reads in a moment (station.json, a new device name saved above included).
+        $runStation = Get-OrtooRunStation (Read-OrtooStation $Paths).Station
         $m = Start-OrtooConsole 'run-modem.ps1' 'vardefm.exe' $Timeout
         if ($m.Error) {
             Close-Console $m 'modem' 'vardefm.exe'
@@ -229,7 +232,7 @@ try {
         }
         Say "modem pid $($m.Pid): started (console $($m.Conhost))"
         $procs.modem = $m.Process
-        Write-OrtooRun $Paths $procs
+        Write-OrtooRun $Paths $procs $runStation
         $cmdPort = [int](Get-OrtooStationValue $read.Station 'cmdPort')
         $end = (Get-Date).AddSeconds($Timeout)
         while (-not (Test-OrtooListening $cmdPort $m.Pid)) {
@@ -248,7 +251,7 @@ try {
         }
         Say "Ortoo pid $($o.Pid): started (console $($o.Conhost))"
         $procs.ortoo = $o.Process
-        Write-OrtooRun $Paths $procs
+        Write-OrtooRun $Paths $procs $runStation
     }
 
     $port = Wait-Ortoo $procs.ortoo

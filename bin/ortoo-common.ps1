@@ -484,15 +484,29 @@ function Set-OrtooStationString($Read, [string]$Key, [string]$Value) {
     Write-OrtooFile $Read.File ($text -replace '^\uFEFF', '') $bom
 }
 
-# run.json for these processes (role -> Process; $null roles left out).
-function Write-OrtooRun($Paths, $Procs) {
+# run.json for these processes (role -> Process; $null roles left out). With the modem, a station
+# block: what it was started with (Station: Get-OrtooRunStation's, for a modem started now; $null
+# keeps run.json's, the modem already running), for Ortoo's Settings > Station Setup....
+function Write-OrtooRun($Paths, $Procs, $Station = $null) {
     $o = [ordered]@{}
     foreach ($role in 'ortoo', 'modem') {
         if (-not $Procs[$role]) { continue }
         $s = Get-OrtooProcessStamp $Procs[$role].Id
         if ($s) { $o[$role] = [ordered]@{ pid = $s.pid; started = $s.started; exe = $s.exe } }
     }
+    if ($o.Contains('modem')) {
+        if (-not $Station) { $old = Read-OrtooRun $Paths; if ($old -and $old.station) { $Station = $old.station } }
+        if ($Station) { $o.station = $Station }
+    }
     Write-OrtooFile (Get-OrtooRunPath $Paths) ($o | ConvertTo-Json -Depth 3)
+}
+
+# What a modem started now is started with: station.json's audioIn, audioOut, ptt, txDelay, mode,
+# the defaults filled in (as run-modem.ps1 does).
+function Get-OrtooRunStation($Station) {
+    $s = [ordered]@{}
+    foreach ($k in 'audioIn', 'audioOut', 'ptt', 'txDelay', 'mode') { $s[$k] = Get-OrtooStationValue $Station $k }
+    $s
 }
 
 # conhost.exe; a 32-bit PowerShell (as a 32-bit installer starts it) sees System32 as SysWOW64,

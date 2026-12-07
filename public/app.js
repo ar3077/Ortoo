@@ -689,6 +689,8 @@ $('mi-chat-setup').addEventListener('click', () => { closeMenus(); openChatSetup
 $('mi-chat-setup').addEventListener('mouseenter', () => closeSubmenus());
 $('mi-levels').addEventListener('click', () => { closeMenus(); openLevels(); });
 $('mi-levels').addEventListener('mouseenter', () => closeSubmenus());
+$('mi-station-setup').addEventListener('click', () => { closeMenus(); openStation(); });
+$('mi-station-setup').addEventListener('mouseenter', () => closeSubmenus());
 settingsMenu.querySelectorAll('.submenu-host').forEach((host) => {
   host.addEventListener('mouseenter', () => openSubmenu(host, false));
   host.firstElementChild.addEventListener('click', () => openSubmenu(host, false));
@@ -794,6 +796,90 @@ function aboutRows(a) {
     ['Windows', a.windows],
   ];
 }
+// Settings > Station Setup...: station.json's values beside what the modem was started with (run.json's
+// station block; "unknown" without one), a row that differs marked; Change... (after a question) asks
+// the server to run Station Setup, which stops Ortoo and the modem first. Kept up to date while open:
+// on a change of the link / files / queue, and every 2 s (run.json, ortoo-setup.ps1).
+const ST_ROWS = [['callsign', 'Call sign'], ['audioIn', 'Audio input'], ['audioOut', 'Audio output'], ['ptt', 'PTT'], ['txDelay', 'TX delay'], ['mode', 'Mode']];
+let stationSeq = 0;
+let stationLaunched = false; // Yes was answered and accepted: Ortoo is about to stop
+let stationTimer = null;
+let stationKey = '';
+const stText = (k, v) => (v === null || v === undefined || v === '' ? 'not set' : k === 'txDelay' ? `${v} s` : String(v));
+function stMessage(text, error) {
+  const m = $('st-message');
+  m.textContent = text || '';
+  m.className = error ? 'error' : '';
+  m.hidden = !text;
+}
+function renderStation(info) {
+  $('st-rows').replaceChildren(...ST_ROWS.map(([k, label]) => {
+    const tr = document.createElement('tr');
+    tr.dataset.key = k;
+    const own = k === 'callsign';
+    const saved = own ? info.callsign : (info.saved || {})[k];
+    const started = own ? '-' : info.started ? stText(k, info.started[k]) : 'unknown';
+    const changed = !own && info.started && stText(k, saved) !== started;
+    const mark = document.createElement('td');
+    if (changed) mark.append(Object.assign(document.createElement('span'), { className: 'st-changed', textContent: 'changed: Stop and Start Ortoo to use it' }));
+    tr.append(Object.assign(document.createElement('th'), { scope: 'row', textContent: label }),
+      Object.assign(document.createElement('td'), { textContent: stText(k, saved) }),
+      Object.assign(document.createElement('td'), { textContent: started }), mark);
+    return tr;
+  }));
+  const c = info.change || { ok: false, why: '' };
+  const b = $('st-change');
+  b.disabled = stationLaunched || !c.ok;
+  b.title = c.ok ? 'Stops Ortoo and the modem, and opens Station Setup' : c.why;
+  $('st-why').textContent = c.ok || stationLaunched ? '' : c.why;
+  $('st-why').hidden = c.ok || stationLaunched;
+  if (!c.ok) $('st-confirm').hidden = true;
+}
+async function loadStation() {
+  const seq = ++stationSeq;
+  try {
+    const info = await api('/api/station');
+    if (seq === stationSeq && $('dlg-station').open) renderStation(info);
+  } catch (err) {
+    if (seq === stationSeq && !stationLaunched) stMessage(`Could not read the station: ${err.message}`, true);
+  }
+}
+function openStation() {
+  stationLaunched = false;
+  stMessage('');
+  $('st-confirm').hidden = true;
+  $('st-rows').replaceChildren();
+  $('dlg-station').showModal();
+  loadStation();
+  clearInterval(stationTimer);
+  stationTimer = setInterval(() => { if ($('dlg-station').open) loadStation(); else clearInterval(stationTimer); }, 2000);
+}
+// From the state event: refetch when what blocks Change... may have changed.
+function stationStateChanged() {
+  const key = [state.session, state.peer, (state.transfers || []).length, state.relayQueue].join('|');
+  if (key === stationKey) return;
+  stationKey = key;
+  if ($('dlg-station').open) loadStation();
+}
+$('st-change').addEventListener('click', () => {
+  stMessage('');
+  $('st-confirm').hidden = false;
+  $('st-no').focus();
+});
+$('st-no').addEventListener('click', () => { $('st-confirm').hidden = true; });
+$('st-yes').addEventListener('click', async () => {
+  $('st-confirm').hidden = true;
+  try {
+    await api('/api/station-setup', {});
+    stationLaunched = true;
+    $('st-change').disabled = true;
+    stMessage('Opening Station Setup; Ortoo stops now.', false);
+  } catch (err) {
+    stMessage(err.message, true);
+    loadStation();
+  }
+});
+
 async function openAbout() {
   $('about-rows').replaceChildren();
   $('about-error').hidden = true;
@@ -905,6 +991,7 @@ function connectEvents() {
     const wasPeer = state.peer;
     state = JSON.parse(e.data);
     renderState();
+    stationStateChanged();
     if (was !== state.session || wasPeer !== state.peer) rerenderQueueRows(); // Cancel / Retry now follow the link
     // New link (incoming or outgoing): put the cursor in the message box.
     if (was !== 'connected' && state.session === 'connected' && !document.querySelector('dialog[open]')) {

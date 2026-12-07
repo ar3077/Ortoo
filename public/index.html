@@ -13,6 +13,7 @@
       <div class="dropdown" id="settings-menu" role="menu" aria-label="Settings" hidden>
         <button role="menuitem" id="mi-chat-setup"><span class="check"></span><span class="label">Chat Setup...</span><span class="accel">Ctrl+S</span></button>
         <button role="menuitem" id="mi-levels" disabled title="needs VardeFM 0.3.2-ortoo.2 or later"><span class="check"></span><span class="label">Audio Level Check...</span></button>
+        <button role="menuitem" id="mi-station-setup"><span class="check"></span><span class="label">Station Setup...</span></button>
         <div class="submenu-host">
           <button role="menuitem" aria-haspopup="menu" aria-expanded="false"><span class="check"></span><span class="label">Font Size</span><span class="arrow">▸</span></button>
           <div class="dropdown submenu" id="font-menu" role="menu" aria-label="Font Size" hidden></div>
@@ -329,6 +330,31 @@
       <p class="hint">To report a problem, copy this and paste it into the report.</p>
       <div class="buttons">
         <button type="button" id="about-copy">Copy</button>
+        <button type="button" class="primary" data-close>Close</button>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- Settings > Station Setup... (app.js openStation; GET /api/station, POST /api/station-setup) -->
+  <dialog id="dlg-station" class="wide">
+    <div class="help station">
+      <h2>Station Setup</h2>
+      <p class="hint">What Station Setup saved, and what the modem now running was started with.</p>
+      <table class="about-table station-table">
+        <thead><tr><th></th><th>Saved</th><th>The modem was started with</th><th></th></tr></thead>
+        <tbody id="st-rows"></tbody>
+      </table>
+      <p class="hint" id="st-why" hidden></p>
+      <div id="st-confirm" hidden>
+        <p>This stops Ortoo and the modem, and opens Station Setup. Go on?</p>
+        <div class="buttons">
+          <button type="button" id="st-no">No</button>
+          <button type="button" class="primary" id="st-yes">Yes</button>
+        </div>
+      </div>
+      <p id="st-message" hidden></p>
+      <div class="buttons">
+        <button type="button" id="st-change">Change...</button>
         <button type="button" class="primary" data-close>Close</button>
       </div>
     </div>

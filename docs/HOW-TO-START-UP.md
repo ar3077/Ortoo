@@ -131,6 +131,12 @@ Station Setup saves your call sign, sound devices, PTT and TX delay. Open it
 from the Start menu: Ortoo Station Setup. It does not open while Ortoo runs.
 It offers to stop Ortoo first.
 
+Ortoo running? In Ortoo, Settings > Station Setup... shows what is saved,
+and what the modem was started with. A row that differs says "changed":
+Stop and Start Ortoo to use it. Change... stops Ortoo and the modem, and
+opens Station Setup. It waits while Ortoo calls, is linked, sends a file or
+delivers a queued file.
+
 Before you start:
   - Plug in the radio interface. Use the SAME USB port every time. Windows
     treats another port as a new device, with other sound levels.
@@ -161,7 +167,7 @@ Steps:
 7. Leave "Test tone length" at 10 s. Click Test tone, then Yes. The radio
    sends a 1000 Hz tone. Check that the radio keys and that the tone goes
    out. Click Stop to end the tone early.
-8. Click Save.
+8. Click Save. Station Setup asks "Start Ortoo now?". Click Yes to start it.
 
 Device not in the list? Plug it in, then click "Refresh devices".
 

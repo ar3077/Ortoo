@@ -14,7 +14,7 @@ const net = require('net');
 const fs = require('fs');
 const path = require('path');
 const os = require('os');
-const { execFile } = require('child_process');
+const { execFile, spawn } = require('child_process');
 const zlib = require('zlib');
 const crypto = require('crypto');
 const util = require('util');
@@ -5332,6 +5332,58 @@ const MIME = {
   '.ico': 'image/x-icon',
 };
 
+// ------------------------------------------------ Station Setup from the page --
+// Settings > Station Setup... (orange 1): what station.json has, what the modem was started with
+// (run.json's station block, written by Start), and Change...: Station Setup with -StopFirst (it
+// stops Ortoo and the modem first, then opens), detached so it outlives this process.
+// The script: ORTOO_SETUP_PS1 (tests), else bin\ortoo-setup.ps1 of this copy: <checkout>\bin, or
+// {app}\bin beside the installed {app}\app\server.js. ORTOO_SETUP_CMD (tests only): a node script
+// run in PowerShell's place with the same arguments.
+const STATION_KEYS = ['audioIn', 'audioOut', 'ptt', 'txDelay', 'mode'];
+const STATION_DEFAULTS = { txDelay: 0.25, mode: 'narrow' }; // as Start fills them in (Get-OrtooStationValue)
+function setupScript() {
+  const own = process.env.ORTOO_SETUP_PS1;
+  const list = own ? [own] : [path.join(__dirname, 'bin', 'ortoo-setup.ps1'), path.join(__dirname, '..', 'bin', 'ortoo-setup.ps1')];
+  return list.find((f) => { try { return fs.statSync(f).isFile(); } catch { return false; } }) || null;
+}
+function readDataJson(name) {
+  try { return JSON.parse(fs.readFileSync(path.join(path.dirname(SETTINGS_PATH), name), 'utf8').replace(/^\uFEFF/, '')); } catch { return null; }
+}
+// Why Change... can't run now ('' if it can). Only what is going on now blocks it: a relay delivery
+// in progress (not one only queued), a file going, a call, a link.
+function stationChangeBlock() {
+  if (relayJob) return `A queued delivery is in progress (${relayLabel(relayJob.item)} to ${relayJob.item.nextHop}): wait for it, or cancel it in Deliveries.`;
+  if (state.transfers.length) return `A file is going (${state.transfers.map((t) => t.name).join(', ')}): wait for it, or Stop it.`;
+  if (state.session === 'connecting') return `Ortoo is calling ${state.peer}: Cancel call first.`;
+  if (state.session === 'connected' || state.session === 'disconnecting') return `Ortoo is linked with ${state.peer}: Disconnect first.`;
+  if (!setupScript()) return 'Station Setup is not part of this copy of Ortoo (no bin\\ortoo-setup.ps1).';
+  return '';
+}
+function stationInfo() {
+  const st = readDataJson('station.json');
+  const run = readDataJson('run.json');
+  const saved = {};
+  for (const k of STATION_KEYS) {
+    const v = st ? st[k] : null;
+    saved[k] = v === undefined || v === null || v === '' ? (st && k in STATION_DEFAULTS ? STATION_DEFAULTS[k] : null) : v;
+  }
+  const rs = run && run.station && typeof run.station === 'object' ? run.station : null;
+  const started = rs ? Object.fromEntries(STATION_KEYS.map((k) => [k, rs[k] === undefined ? null : rs[k]])) : null;
+  const why = stationChangeBlock();
+  return { callsign: settings.callsign, saved, started, change: { ok: !why, why } };
+}
+function startStationSetup() {
+  const ps1 = setupScript();
+  const args = ['-File', ps1, '-StopFirst'];
+  const cmd = process.env.ORTOO_SETUP_CMD;
+  const exe = cmd ? process.execPath : path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+  const argv = cmd ? [cmd, ...args] : ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', ...args];
+  const p = spawn(exe, argv, { detached: true, stdio: 'ignore', env: { ...process.env, ORTOO_SETTINGS: path.resolve(SETTINGS_PATH) } });
+  p.on('error', (err) => addLog('sys', `Station Setup did not start: ${err.message}`));
+  p.unref();
+  debug(`station setup: ${exe} ${argv.join(' ')}`);
+}
+
 function sendJson(res, status, body) {
   res.writeHead(status, { 'Content-Type': 'application/json' });
   res.end(JSON.stringify(body));
@@ -5373,6 +5425,16 @@ const routes = {
   'GET /api/state': (req, res) => sendJson(res, 200, { state, log }),
   // How many pages are open (each holds /api/events): Start opens a new tab only if none is.
   'GET /api/pages': (req, res) => sendJson(res, 200, { pages: clients.size }),
+
+  // Settings > Station Setup... (see "Station Setup from the page").
+  'GET /api/station': (req, res) => sendJson(res, 200, stationInfo()),
+  'POST /api/station-setup': (req, res) => {
+    const why = stationChangeBlock();
+    if (why) return sendJson(res, 409, { error: why });
+    try { startStationSetup(); } catch (err) { return sendJson(res, 500, { error: `Station Setup did not start: ${err.message}` }); }
+    addLog('sys', 'Station Setup: opening it; Ortoo and the modem stop now.');
+    sendJson(res, 202, { ok: true });
+  },
 
   // Help > About Ortoo..., and the guides (see "about, the guides").
   'GET /api/about': (req, res) => sendJson(res, 200, aboutInfo()),

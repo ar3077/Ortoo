@@ -540,6 +540,10 @@ code { font-family: var(--mono); color: var(--text); }
 .about-table { border-collapse: collapse; }
 .about-table th { text-align: left; font-weight: 600; padding: 3px 16px 3px 0; white-space: nowrap; vertical-align: top; }
 .about-table td { padding: 3px 0; font-family: var(--mono); overflow-wrap: anywhere; user-select: text; }
+/* Settings > Station Setup...: label, saved, started with, the "changed" mark. */
+.station-table thead th { font-weight: 600; color: var(--muted); text-align: left; padding: 3px 16px 3px 0; }
+.station-table td { padding: 3px 16px 3px 0; }
+.station-table .st-changed { font-family: var(--sans, inherit); color: var(--tx); white-space: nowrap; }
 kbd { font-family: var(--mono); padding: 0 4px; border: 1px solid var(--border); border-radius: 3px; }
 .c-tx { color: var(--tx); }
 .c-rx { color: var(--rx); }

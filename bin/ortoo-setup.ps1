@@ -18,10 +18,14 @@
 # sends the test a Ctrl+C (it releases PTT itself). While a test runs, Save, Cancel and the length
 # wait.
 #
-#   -Check   no dialog: exit 2 with the reason if something running keeps Setup closed, else 0.
+#   -Check      no dialog: exit 2 with the reason if something running keeps Setup closed, else 0.
+#   -StopFirst  Stop what Stop stops without asking "Stop Ortoo now?" (Ortoo's Settings > Station
+#               Setup... > Change... runs it so, having asked already). With -Check: Stop runs, its
+#               report is printed ("Stop Ortoo: ..."), then the check.
+# After Save the last box asks "Start Ortoo now?": Yes runs ortoo-start.ps1 (hidden, as its shortcut).
 # Exit code: 0 saved (or -Check: nothing running), 1 cancelled, 2 refused or failed.
 
-param([switch]$Check)
+param([switch]$Check, [switch]$StopFirst)
 
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'ortoo-common.ps1')
@@ -34,11 +38,36 @@ function Show-Box([string]$Text, [string]$Buttons = 'OK', [string]$Icon = 'Warni
     [string][Windows.Forms.MessageBox]::Show($Text, $Title, $Buttons, $Icon)
 }
 
+# Runs Stop (ortoo-stop.ps1 -Quiet -ShowText). Returns Code (its exit code) and Report: what Stop's own
+# box would show ("BOX: " lines), else its raw output.
+function Invoke-SetupStop {
+    # Its own streams read here: with ErrorActionPreference Stop, a line on stderr through 2>&1
+    # would end this script instead of being shown.
+    $si = New-Object Diagnostics.ProcessStartInfo (Get-OrtooPowerShell), ('-NoProfile -NonInteractive -ExecutionPolicy Bypass -File ' + (ConvertTo-OrtooArgument (Join-Path $OrtooBin 'ortoo-stop.ps1')) + ' -Quiet -ShowText')
+    $si.UseShellExecute = $false
+    $si.CreateNoWindow = $true
+    $si.RedirectStandardOutput = $true
+    $si.RedirectStandardError = $true
+    $sp = [Diagnostics.Process]::Start($si)
+    $so = $sp.StandardOutput.ReadToEndAsync()
+    $se = $sp.StandardError.ReadToEndAsync()
+    $sp.WaitForExit()
+    $report = (@($so.Result -split "`r?`n" | Where-Object { $_ -like 'BOX:*' } | ForEach-Object { $_ -replace '^BOX: ?', '' }) -join "`r`n").Trim()
+    if (-not $report) { $report = (($so.Result.Trim(), $se.Result.Trim()) | Where-Object { $_ }) -join "`r`n" }
+    [pscustomobject]@{ Code = $sp.ExitCode; Report = $report }
+}
+
 try {
     $paths = Get-OrtooPaths
     $running = @(Get-OrtooRunning $paths)
     $lines = { param($list) ($list | ForEach-Object { "  - $($_.What): $($_.Label)" }) -join "`r`n" }
     if ($Check) {
+        if ($StopFirst -and @($running | Where-Object { $_.Stop }).Count) {
+            $st = Invoke-SetupStop
+            Say "Stop Ortoo: $($st.Report)"
+            if ($st.Code -eq 2) { Say 'Stop Ortoo could not stop everything.'; exit 2 }
+            $running = @(Get-OrtooRunning $paths)
+        }
         if ($running.Count) {
             Say "Station Setup stays closed while these run (the sound card and PTT port are in use; Ortoo would overwrite settings.json):"
             Say (& $lines $running)
@@ -55,22 +84,11 @@ try {
     if ($running.Count) {
         $why = "Ortoo Station Setup can't open while these run:`r`n$(& $lines $running)`r`n`r`nThe sound card and PTT port are in use, and Ortoo would overwrite settings.json with its own copy."
         if (@($running | Where-Object { $_.Stop }).Count) {
-            if ((Show-Box "$why`r`n`r`nStop Ortoo now?" 'YesNo' 'Question') -ne 'Yes') { exit 2 }
-            # Its own streams read here: with ErrorActionPreference Stop, a line on stderr through 2>&1
-            # would end this script instead of being shown.
-            $si = New-Object Diagnostics.ProcessStartInfo (Get-OrtooPowerShell), ('-NoProfile -NonInteractive -ExecutionPolicy Bypass -File ' + (ConvertTo-OrtooArgument (Join-Path $OrtooBin 'ortoo-stop.ps1')) + ' -Quiet -ShowText')
-            $si.UseShellExecute = $false
-            $si.CreateNoWindow = $true
-            $si.RedirectStandardOutput = $true
-            $si.RedirectStandardError = $true
-            $sp = [Diagnostics.Process]::Start($si)
-            $so = $sp.StandardOutput.ReadToEndAsync()
-            $se = $sp.StandardError.ReadToEndAsync()
-            $sp.WaitForExit()
-            $stopCode = $sp.ExitCode
-            # What Stop's own box would show (-ShowText: "BOX: " lines); its raw output if it printed none.
-            $report = (@($so.Result -split "`r?`n" | Where-Object { $_ -like 'BOX:*' } | ForEach-Object { $_ -replace '^BOX: ?', '' }) -join "`r`n").Trim()
-            if (-not $report) { $report = (($so.Result.Trim(), $se.Result.Trim()) | Where-Object { $_ }) -join "`r`n" }
+            # -StopFirst: asked already (Ortoo's Change...).
+            if (-not $StopFirst -and (Show-Box "$why`r`n`r`nStop Ortoo now?" 'YesNo' 'Question') -ne 'Yes') { exit 2 }
+            $st = Invoke-SetupStop
+            $stopCode = $st.Code
+            $report = $st.Report
             if ($stopCode -eq 2) { $null = Show-Box "Stop Ortoo could not stop everything:`r`n$report`r`n`r`nStation Setup stays closed."; exit 2 }
             $running = @(Get-OrtooRunning $paths)
             if ($running.Count) {
@@ -340,10 +358,19 @@ try {
         }
         $changed = -not $before.Station -or [string]$before.Station.audioIn -cne $values.audioIn -or [string]$before.Station.audioOut -cne $values.audioOut
         if ($changed) { $done.Add('The sound devices are new or changed: do the Audio Level Check in Ortoo before going on air.') }
-        $done.Add('Start Ortoo to go on air.')
-        $null = Show-Box ($done -join "`r`n`r`n") 'OK' 'Information'
+        $done.Add('Start Ortoo now?')
+        $startNow = (Show-Box ($done -join "`r`n`r`n") 'YesNo' 'Question') -eq 'Yes'
         $script:result = 0
         $form.Close()
+        if ($startNow) { Start-OrtooFromSetup }
+    }
+    # "Start Ortoo now?" Yes: Start as its shortcut runs it (hidden; it opens its own minimized
+    # consoles and the browser), with this station's ORTOO_SETTINGS.
+    function Start-OrtooFromSetup {
+        try {
+            $env:ORTOO_SETTINGS = $paths.Settings
+            Start-Process -FilePath (Get-OrtooPowerShell) -WindowStyle Hidden -ArgumentList ('-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File ' + (ConvertTo-OrtooArgument (Join-Path $OrtooBin 'ortoo-start.ps1')))
+        } catch { $null = Show-Box "Start Ortoo did not start: $($_.Exception.Message)" }
     }
 
     Update-Buttons
