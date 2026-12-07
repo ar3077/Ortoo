@@ -28,6 +28,8 @@
 //             "rts:COMn (Digirig)" left.
 // start-tab   (orange 2) the Full Guide's Start steps: Start opens no new tab when the page is already
 //             open, and its box says "Its page is already open in your browser."
+// reload-keys (orange2 11) a reload is written "Ctrl+R (or Ctrl+F5)" in docs\, bundle\, public\ and
+//             bin\: F5 needs Fn on a Surface keyboard.
 // width       no line of either guide is over 80 columns, but a command line (indented 5 or more).
 
 'use strict';
@@ -172,6 +174,22 @@ scenario('station-page', 'Station Setup from Ortoo\'s page (Settings > Station S
   check(/Start Ortoo now\?/.test(s4), `Full Guide, 4: after Save, "Start Ortoo now?" (${(s4.match(/[^.]*Start Ortoo now[^.]*\./) || ['none'])[0].trim()})`);
   const qs2 = (flat(readText(QS)).match(/2\. STATION SETUP(.*?)3\. START/) || ['', ''])[1];
   check(/Start Ortoo now\?/.test(qs2) && /Settings > Station Setup/.test(qs2), `Quick Start, 2: "Start Ortoo now?", and Settings > Station Setup... for later changes (${JSON.stringify(qs2.trim().slice(-300))})`);
+});
+
+scenario('reload-keys', 'a reload is "Ctrl+R (or Ctrl+F5)": no bare Ctrl+F5 (F5 needs Fn on a Surface keyboard) (orange2 11)', () => {
+  const ls = spawnSync('git', ['ls-files', 'docs', 'bundle', 'public', 'bin'], { cwd: REPO, encoding: 'utf8' });
+  const files = ls.stdout.split('\n').filter(Boolean).filter((f) => !ASCII_EXEMPT.has(f));
+  check(ls.status === 0 && files.length > 10, `git ls-files docs bundle public bin: ${files.length} files`);
+  const bare = [];
+  let seen = 0;
+  for (const f of files) {
+    readText(path.join(REPO, f)).split('\n').forEach((l, i) => {
+      if (!/Ctrl\+F5/i.test(l)) return;
+      seen++;
+      if (!/Ctrl\+R \(or Ctrl\+F5\)/.test(l)) bare.push(`${f}:${i + 1}: ${l.trim()}`);
+    });
+  }
+  check(!bare.length, `every Ctrl+F5 reads "Ctrl+R (or Ctrl+F5)" (${seen} found${bare.length ? `; bare: ${bare.join(' | ')}` : ''})`);
 });
 
 scenario('width','no line of either guide over 80 columns (command lines, indented 5 or more, excepted)', () => {
