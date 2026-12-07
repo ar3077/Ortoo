@@ -1988,7 +1988,28 @@ $o.missing2 = @(Compare-OrtooPorts $p ([pscustomobject]@{ cmdPort = 8302 }))
     check(!alive(s0.run.ortoo.pid) && !alive(s0.run.modem.pid) && !fs.existsSync(path.join(dir, 'run.json')), `this station's Ortoo (pid ${s0.run.ortoo.pid}) and modem (pid ${s0.run.modem.pid}) stopped, run.json gone`);
     const src = (readText(setupPs1) || '').replace(/\r/g, '');
     const q = src.split('\n').find((l) => /Show-Box .*Stop Ortoo now\?/.test(l)) || '';
-    check(/\$StopFirst/.test(q), `without -Check, -StopFirst skips the "Stop Ortoo now?" box (${q.trim() || 'not found'})`);
+    check(/if \(-not \$StopFirst -and \(Show-Box /.test(q), `without -Check, -StopFirst skips the "Stop Ortoo now?" box (${q.trim() || 'not found'})`);
+  });
+
+  await scenario('setup-stopfirst-foreign', 'ortoo-setup.ps1 -Check -StopFirst with something Stop will not stop also running (another vardefm.exe): exit 2 naming it, and this station NOT stopped (review 4)', async () => {
+    const { dir, st } = scratchStation('setup-stopfirst-foreign');
+    const s0 = await checkStarted(dir, st, await runStart(dir));
+    const mark = path.join(dir, 'got-ctrlc.txt');
+    const fake = linkExe(process.execPath, path.join(dir, 'other', 'vardefm.exe'));
+    const m = await launchConsole([fake, standInJs(dir, mark)], 'vardefm.exe', {});
+    cleanups.push(async () => { for (const p of [m.pid, m.wrapper, m.conhost]) { try { process.kill(p); } catch { /* gone */ } } });
+    const setupPs1 = path.join(REPO, 'bin', 'ortoo-setup.ps1');
+    const r = await new Promise((resolve) => {
+      const p = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', setupPs1, '-Check', '-StopFirst'], {
+        env: { ...process.env, ORTOO_SETTINGS: path.join(dir, 'settings.json'), ORTOO_VARDEFM: VARDEFM, ORTOO_NODE: process.execPath }, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true,
+      });
+      let text = '';
+      p.stdout.on('data', (d) => { text += d; });
+      p.stderr.on('data', (d) => { text += d; });
+      p.on('exit', (code) => { out(`   -Check -StopFirst: exit ${code}`); text.trim().split(/\r?\n/).filter(Boolean).forEach((l) => out(`     | ${l}`)); resolve({ code, text }); });
+    });
+    check(r.code === 2 && new RegExp(`pid ${m.pid}`).test(r.text) && !/^Stop Ortoo: /m.test(r.text), `exit 2, the other vardefm.exe (pid ${m.pid}) named, Stop not run (${r.code})`);
+    check(alive(s0.run.ortoo.pid) && alive(s0.run.modem.pid) && fs.existsSync(path.join(dir, 'run.json')) && !fs.existsSync(mark), 'this station\'s Ortoo and modem still run; nothing got a Ctrl+C');
   });
 
   await scenario('setup-start-now', 'Station Setup\'s last box after Save asks "Start Ortoo now?" (Yes/No); Yes runs ortoo-start.ps1, hidden, with this ORTOO_SETTINGS', async () => {
@@ -1996,6 +2017,12 @@ $o.missing2 = @(Compare-OrtooPorts $p ([pscustomobject]@{ cmdPort = 8302 }))
     check(/'Start Ortoo now\?'/.test(src) && !/'Start Ortoo to go on air\.'/.test(src), 'the last line is "Start Ortoo now?" (no "Start Ortoo to go on air.")');
     const box = src.split('\n').find((l) => /Show-Box \(\$done -join /.test(l)) || '';
     check(/'YesNo' 'Question'\) -eq 'Yes'/.test(box), `the saved box is Yes/No, Yes starts (${box.trim() || 'not found'})`);
+    check(/if \(\$startNow\) \{ Start-OrtooFromSetup \}/.test(src), 'Start-OrtooFromSetup only on Yes (review 8)');
+    const fn = (src.match(/function Start-OrtooFromSetup \{[\s\S]*?\n    \}/) || [''])[0];
+    check(/\$env:ORTOO_SETTINGS = \$paths\.Settings[\s\S]*Start-Process/.test(fn), `it sets ORTOO_SETTINGS before Start-Process (review 8) (${fn ? 'found' : 'not found'})`);
+    // review 2: started by Ortoo's server (a background process), Setup's window and boxes must come to the front.
+    check(/TopMost = \$true/.test((src.match(/function Show-Box[\s\S]*?\n\}/) || [''])[0]), 'Show-Box: a TopMost owner, so a box is not behind the browser (review 2)');
+    check(/Add_Shown\(\{[^\n]*TopMost = \$true[^\n]*Activate\(\)[^\n]*TopMost = \$false/.test(src), 'the form comes to the front when shown (TopMost on, Activate, off) (review 2)');
     const sl = src.split('\n').find((l) => /Join-Path \$OrtooBin 'ortoo-start\.ps1'/.test(l)) || '';
     check(/Start-Process/.test(sl) && /-WindowStyle Hidden.*-WindowStyle Hidden/.test(sl), `Yes runs bin\\ortoo-start.ps1, hidden (${sl.trim() || 'not found'})`);
   });

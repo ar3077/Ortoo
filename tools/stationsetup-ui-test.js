@@ -27,6 +27,17 @@
 //   stale       a page that still shows Change enabled while the server is linked: Yes -> the 409's
 //               reason in the dialog, the stub not run
 //   origin      POST /api/station-setup from a foreign Origin: 403, the stub not run
+//   defaults    station.json without txDelay / mode: "0.25 s" / "narrow" (Start's defaults), not
+//               marked changed against a run.json block holding them (review 9b)
+//   dead-modem  run.json's modem pid no longer running: the second column "unknown" (review 9a)
+//   twice       after a 202, a second POST is refused (409 "already"), GET /api/station says so,
+//               the stub ran once (review 1)
+//   restart     the dialog open while Ortoo stops: "Could not read the station"; Ortoo back: the
+//               error gone. After Yes, Ortoo back (Setup's "Start Ortoo now?"): Change... enabled,
+//               the "stops now" message gone (review 6, 7)
+//   real        no ORTOO_SETUP_CMD: the server runs the real powershell.exe on a recording script
+//               (ORTOO_SETUP_PS1): -StopFirst bound, ORTOO_SETTINGS, and it outlives the server
+//               that started it, killed meanwhile (review 3)
 //   default     without ORTOO_SETUP_PS1 the server finds <repo>\bin\ortoo-setup.ps1 (the dev layout)
 //               and hands it to the stub
 
@@ -104,23 +115,27 @@ const SAVED = { audioIn: 'CABLE Output (VB-Audio Virtual Cable)', audioOut: 'CAB
 function writeStation() {
   fs.writeFileSync(path.join(dataDir, 'station.json'), JSON.stringify({ version: 1, ...SAVED, cmdPort: MODEM, kissPort: DEAD_KISS, extraArgs: [] }, null, 2));
 }
-function writeRun(station) {
-  const run = { ortoo: { pid: process.pid, started: new Date().toISOString(), exe: process.execPath } };
+// The modem's pid: this test's own (alive) unless given (a dead one).
+function writeRun(station, modemPid = process.pid) {
+  const run = { ortoo: { pid: process.pid, started: new Date().toISOString(), exe: process.execPath },
+    modem: { pid: modemPid, started: new Date().toISOString(), exe: 'vardefm.exe' } };
   if (station !== undefined) run.station = station;
   fs.writeFileSync(path.join(dataDir, 'run.json'), JSON.stringify(run, null, 2));
 }
 const stubCalls = () => { try { return fs.readFileSync(STUB_LOG, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)); } catch { return []; } };
 
 let ortoo = null;
-async function startOrtoo({ setupPs1 = SETUP_PS1 } = {}) {
+async function startOrtoo({ setupPs1 = SETUP_PS1, navigate = true, stub = true } = {}) {
   await stopOrtoo();
   const env = { ...process.env, ORTOO_SETTINGS: settingsPath, PORT: String(HTTP), ORTOO_SETUP_CMD: STUB };
   delete env.ORTOO_SETUP_PS1;
+  if (!stub) delete env.ORTOO_SETUP_CMD;
   if (setupPs1) env.ORTOO_SETUP_PS1 = setupPs1;
   const o = fs.openSync(path.join(dataDir, 'server.out'), 'a');
   ortoo = spawn(process.execPath, [path.join(REPO, 'server.js')], { env, stdio: ['ignore', o, o], windowsHide: true });
   fs.closeSync(o);
   await waitFor(async () => { const s = (await (await fetch(`http://127.0.0.1:${HTTP}/api/state`)).json()).state; return s.vara === 'online' && s.modem; }, 30000, 'Ortoo online on the fake modem');
+  if (!navigate) return;
   await send('Page.navigate', { url: `http://127.0.0.1:${HTTP}/` });
   await waitFor(() => evalIn("typeof renderState === 'function' && serverUp === true && !!settings.callsign && !!state.modem"), 20000, 'page');
   await sleep(500);
@@ -330,6 +345,7 @@ let edge; let fv;
       check(argv.includes('-StopFirst') && argv[argv.indexOf('-File') + 1] === SETUP_PS1, `with -File <ortoo-setup.ps1> -StopFirst (${JSON.stringify(argv)})`);
       check(call.settings && path.resolve(call.settings) === path.resolve(settingsPath), `ORTOO_SETTINGS = this Ortoo's settings.json (${call.settings})`);
       await closeDialog();
+      await startOrtoo(); // this one has launched Setup: the next scenarios need a fresh one
     });
 
     await scenario('stale', 'a page still showing Change... enabled while the server is linked: Yes -> the 409 reason, nothing run', async () => {
@@ -356,6 +372,92 @@ let edge; let fv;
       check(r.status === 403, `403 (${r.status} ${r.body})`);
       await sleep(500);
       check(stubCalls().length === before, 'nothing run');
+    });
+
+    await scenario('defaults', 'station.json without txDelay / mode: Start\'s defaults shown, not marked changed (review 9b)', async () => {
+      const { txDelay, mode, ...rest } = SAVED;
+      fs.writeFileSync(path.join(dataDir, 'station.json'), JSON.stringify({ version: 1, ...rest, cmdPort: MODEM, kissPort: DEAD_KISS, extraArgs: [] }, null, 2));
+      writeRun({ ...SAVED });
+      const d = await openDialog();
+      const by = Object.fromEntries(d.rows.map((r) => [r.key, r]));
+      check(by.txDelay.saved === '0.25 s' && by.mode.saved === 'narrow' && !d.rows.some((r) => r.changed), `0.25 s / narrow, nothing changed (${JSON.stringify(d.rows.map((r) => [r.saved, r.started, r.changed]))})`);
+      await closeDialog();
+      writeStation();
+      writeRun({ ...SAVED, ptt: 'rts:COM3' });
+    });
+
+    await scenario('dead-modem', 'run.json names a modem that no longer runs: "unknown" (review 9a)', async () => {
+      const gone = spawn(process.execPath, ['-e', '']);
+      const deadPid = gone.pid;
+      await new Promise((r) => gone.once('exit', r));
+      await sleep(300);
+      writeRun({ ...SAVED, ptt: 'rts:COM3' }, deadPid);
+      const d = await openDialog();
+      check(d.rows.filter((r) => r.key !== 'callsign').every((r) => r.started === 'unknown') && !d.rows.some((r) => r.changed), `modem pid ${deadPid} gone: unknown, nothing marked (${JSON.stringify(d.rows.map((r) => r.started))})`);
+      await closeDialog();
+      writeRun({ ...SAVED, ptt: 'rts:COM3' });
+    });
+
+    await scenario('twice', 'after a 202 a second POST is refused (409, "already"); GET /api/station says so; the stub ran once (review 1)', async () => {
+      const before = stubCalls().length;
+      const r1 = await request('POST', '/api/station-setup', {});
+      const r2 = await request('POST', '/api/station-setup', {});
+      check(r1.status === 202 && r2.status === 409 && /already/i.test((r2.json || {}).error || ''), `202, then 409 "already" (${r1.status}; ${r2.status} ${r2.body})`);
+      const api = await stationApi();
+      check(api.change && api.change.ok === false && /already/i.test(api.change.why || ''), `GET /api/station: not now, already (${JSON.stringify(api.change)})`);
+      await sleep(1000);
+      check(stubCalls().length === before + 1, `the stub ran once (${stubCalls().length - before})`);
+      await startOrtoo();
+    });
+
+    await scenario('restart', 'the open dialog through Ortoo stopping and coming back: the load error goes; after Yes, Change... comes back (review 6, 7)', async () => {
+      await openDialog();
+      await stopOrtoo();
+      const err = await becomes(async () => /Could not read the station/.test((await dialog()).message || ''), 8000);
+      check(err, `Ortoo gone: "Could not read the station" (${JSON.stringify((await dialog()).message)})`);
+      await startOrtoo({ navigate: false });
+      const cleared = await becomes(async () => { const d = await dialog(); return d.message === null && d.rows.length === 6 && !d.change.disabled; }, 15000);
+      check(cleared, `Ortoo back: the error gone, Change... enabled (${JSON.stringify(await dialog())})`);
+      await evalIn("document.getElementById('st-change').click(), true");
+      await evalIn("document.getElementById('st-yes').click(), true");
+      await becomes(async () => /stops now/.test((await dialog()).message || ''), 5000);
+      await stopOrtoo();
+      await sleep(2500);
+      await startOrtoo({ navigate: false });
+      const back = await becomes(async () => { const d = await dialog(); return d.message === null && !d.change.disabled; }, 15000);
+      check(back, `after Yes, Ortoo back: Change... enabled, no "stops now" (${JSON.stringify((await dialog()).message)}, ${JSON.stringify((await dialog()).change)})`);
+      await closeDialog();
+      await startOrtoo();
+    });
+
+    await scenario('real', 'no stub: the real powershell.exe runs ORTOO_SETUP_PS1 (a recording script) with -StopFirst and ORTOO_SETTINGS, and outlives the server (review 3)', async () => {
+      const rec = path.join(workdir, 'record.ps1');
+      const recOut = path.join(workdir, 'record.json');
+      const gone = path.join(workdir, 'server-gone.txt');
+      const alive = path.join(workdir, 'alive-after.txt');
+      for (const f of [recOut, gone, alive]) fs.rmSync(f, { force: true });
+      fs.writeFileSync(rec, [
+        'param([switch]$StopFirst)',
+        `$o = [ordered]@{ stopFirst = [bool]$StopFirst; settings = $env:ORTOO_SETTINGS; pid = $PID; args = @($args) }`,
+        `[IO.File]::WriteAllText('${recOut.replace(/'/g, "''")}', ($o | ConvertTo-Json -Compress))`,
+        `$end = (Get-Date).AddSeconds(30)`,
+        `while (-not (Test-Path -LiteralPath '${gone.replace(/'/g, "''")}') -and (Get-Date) -lt $end) { Start-Sleep -Milliseconds 200 }`,
+        `[IO.File]::WriteAllText('${alive.replace(/'/g, "''")}', 'alive')`,
+        '',
+      ].join('\r\n'));
+      await startOrtoo({ setupPs1: rec, stub: false });
+      const r = await request('POST', '/api/station-setup', {});
+      check(r.status === 202, `POST: 202 (${r.status} ${r.body})`);
+      const got = await becomes(() => fs.existsSync(recOut), 15000);
+      let o = {};
+      try { o = JSON.parse(fs.readFileSync(recOut, 'utf8').replace(/^\uFEFF/, '')); } catch { /* none */ }
+      check(got && o.stopFirst === true && (o.args || []).length === 0 && o.settings && path.resolve(o.settings) === path.resolve(settingsPath),
+        `powershell.exe ran it: -StopFirst bound, no stray arguments, ORTOO_SETTINGS this settings.json (${JSON.stringify(o)})`);
+      await stopOrtoo();   // the server that started it: killed
+      fs.writeFileSync(gone, 'gone');
+      const lived = await becomes(() => fs.existsSync(alive), 10000);
+      check(lived, 'it outlived the server (wrote its marker after the server was killed)');
+      await startOrtoo();
     });
 
     await scenario('default', 'without ORTOO_SETUP_PS1: <repo>\\bin\\ortoo-setup.ps1 (the dev layout), handed to the stub', async () => {

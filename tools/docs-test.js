@@ -167,6 +167,8 @@ scenario('station-page', 'Station Setup from Ortoo\'s page (Settings > Station S
   const s4 = flat(section(readText(GUIDE), 4));
   check(/Settings > Station Setup\.\.\./.test(s4) && /Change\.\.\./.test(s4) && /started with/.test(s4),
     `Full Guide, 4: Settings > Station Setup... in Ortoo, what the modem was started with, Change... (${(s4.match(/[^.]*Settings > Station Setup[^.]*\.[^.]*\./) || ['none'])[0].trim()})`);
+  // review 10: greyed out (not "waits"), receiving a file too.
+  check(/greyed out/.test(s4) && /receives a file/.test(s4) && !/It waits while Ortoo calls/.test(s4), `Full Guide, 4: Change... greyed out while ... sends or receives a file (${(s4.match(/[^.]*greyed out[^.]*\./) || ['none'])[0].trim()})`);
   check(/Start Ortoo now\?/.test(s4), `Full Guide, 4: after Save, "Start Ortoo now?" (${(s4.match(/[^.]*Start Ortoo now[^.]*\./) || ['none'])[0].trim()})`);
   const qs2 = (flat(readText(QS)).match(/2\. STATION SETUP(.*?)3\. START/) || ['', ''])[1];
   check(/Start Ortoo now\?/.test(qs2) && /Settings > Station Setup/.test(qs2), `Quick Start, 2: "Start Ortoo now?", and Settings > Station Setup... for later changes (${JSON.stringify(qs2.trim().slice(-300))})`);
