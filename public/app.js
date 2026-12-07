@@ -802,7 +802,8 @@ function aboutRows(a) {
 // on a change of the link / files / queue, and every 2 s (run.json, ortoo-setup.ps1).
 const ST_ROWS = [['callsign', 'Call sign'], ['audioIn', 'Audio input'], ['audioOut', 'Audio output'], ['ptt', 'PTT'], ['txDelay', 'TX delay'], ['mode', 'Mode']];
 let stationSeq = 0;
-let stationLaunched = false; // Yes was answered and accepted: Ortoo is about to stop
+let stationLaunched = false; // Yes was answered (and not refused): Ortoo is about to stop
+let stationGone = false;     // a load failed (Ortoo stopped or restarting): the next good one starts afresh
 let stationTimer = null;
 let stationKey = '';
 const stText = (k, v) => (v === null || v === undefined || v === '' ? 'not set' : k === 'txDelay' ? `${v} s` : String(v));
@@ -839,15 +840,24 @@ async function loadStation() {
   const seq = ++stationSeq;
   try {
     const info = await api('/api/station');
-    if (seq === stationSeq && $('dlg-station').open) renderStation(info);
+    if (seq !== stationSeq || !$('dlg-station').open) return;
+    // Back after a failed load: Ortoo was restarted (e.g. Setup's "Start Ortoo now?"), or answers
+    // again: the load error, or the "stops now" of a Change... that has run, is over.
+    if (stationGone) { stationGone = false; stationLaunched = false; stMessage(''); }
+    renderStation(info);
   } catch (err) {
-    if (seq === stationSeq && !stationLaunched) stMessage(`Could not read the station: ${err.message}`, true);
+    if (seq !== stationSeq) return;
+    stationGone = true;
+    if (!stationLaunched) stMessage(`Could not read the station: ${err.message}`, true);
   }
 }
 function openStation() {
   stationLaunched = false;
+  stationGone = false;
   stMessage('');
   $('st-confirm').hidden = true;
+  $('st-change').disabled = true; // until the first load says
+  $('st-why').hidden = true;
   $('st-rows').replaceChildren();
   $('dlg-station').showModal();
   loadStation();
@@ -869,12 +879,13 @@ $('st-change').addEventListener('click', () => {
 $('st-no').addEventListener('click', () => { $('st-confirm').hidden = true; });
 $('st-yes').addEventListener('click', async () => {
   $('st-confirm').hidden = true;
+  stationLaunched = true; // before the answer: a poll meanwhile must not turn Change... back on
+  $('st-change').disabled = true;
   try {
     await api('/api/station-setup', {});
-    stationLaunched = true;
-    $('st-change').disabled = true;
     stMessage('Opening Station Setup; Ortoo stops now.', false);
   } catch (err) {
+    stationLaunched = false;
     stMessage(err.message, true);
     loadStation();
   }

@@ -13,7 +13,10 @@
 #
 # run.json (in the data folder), written by Start, read and removed by Stop:
 #   {"ortoo": {"pid": 1234, "started": "2026-12-04T23:01:02.1234567Z", "exe": "C:\\...\\node.exe"},
-#    "modem": {"pid": 1240, "started": "...", "exe": "C:\\...\\vardefm.exe"}}
+#    "modem": {"pid": 1240, "started": "...", "exe": "C:\\...\\vardefm.exe"},
+#    "station": {"audioIn": "...", "audioOut": "...", "ptt": "rts:COM5", "txDelay": 0.25, "mode": "narrow"}}
+# station (with the modem only): what the modem was started with (Write-OrtooRun), for Ortoo's
+# Settings > Station Setup....
 # started = the process's StartTime in UTC, round-trip format. An entry counts only while that pid
 # is still the process with that start time and exe: a pid Windows has given to another program
 # since is never touched.

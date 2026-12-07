@@ -5335,7 +5335,7 @@ const MIME = {
 // ------------------------------------------------ Station Setup from the page --
 // Settings > Station Setup... (orange 1): what station.json has, what the modem was started with
 // (run.json's station block, written by Start), and Change...: Station Setup with -StopFirst (it
-// stops Ortoo and the modem first, then opens), detached so it outlives this process.
+// stops Ortoo and the modem first, then opens), outliving this process (see startStationSetup).
 // The script: ORTOO_SETUP_PS1 (tests), else bin\ortoo-setup.ps1 of this copy: <checkout>\bin, or
 // {app}\bin beside the installed {app}\app\server.js. ORTOO_SETUP_CMD (tests only): a node script
 // run in PowerShell's place with the same arguments.
@@ -5349,9 +5349,14 @@ function setupScript() {
 function readDataJson(name) {
   try { return JSON.parse(fs.readFileSync(path.join(path.dirname(SETTINGS_PATH), name), 'utf8').replace(/^\uFEFF/, '')); } catch { return null; }
 }
-// Why Change... can't run now ('' if it can). Only what is going on now blocks it: a relay delivery
-// in progress (not one only queued), a file going, a call, a link.
+// When Change... last started Station Setup (0: never): it stops this Ortoo within seconds, so a
+// second one (another tab, a second click) is refused meanwhile.
+let stationSetupAt = 0;
+const STATION_SETUP_HOLD_MS = 60000;
+// Why Change... can't run now ('' if it can). Only what is going on now blocks it: Setup already
+// starting, a relay delivery in progress (not one only queued), a file going, a call, a link.
 function stationChangeBlock() {
+  if (stationSetupAt && Date.now() - stationSetupAt < STATION_SETUP_HOLD_MS) return 'Station Setup is opening already: Ortoo stops in a moment.';
   if (relayJob) return `A queued delivery is in progress (${relayLabel(relayJob.item)} to ${relayJob.item.nextHop}): wait for it, or cancel it in Deliveries.`;
   if (state.transfers.length) return `A file is going (${state.transfers.map((t) => t.name).join(', ')}): wait for it, or Stop it.`;
   if (state.session === 'connecting') return `Ortoo is calling ${state.peer}: Cancel call first.`;
@@ -5367,21 +5372,45 @@ function stationInfo() {
     const v = st ? st[k] : null;
     saved[k] = v === undefined || v === null || v === '' ? (st && k in STATION_DEFAULTS ? STATION_DEFAULTS[k] : null) : v;
   }
-  const rs = run && run.station && typeof run.station === 'object' ? run.station : null;
+  // Only while the modem run.json names still runs (a crash or power cut leaves run.json behind).
+  const modemPid = run && run.modem && Number(run.modem.pid);
+  const rs = run && run.station && typeof run.station === 'object' && modemPid && pidAlive(modemPid) ? run.station : null;
   const started = rs ? Object.fromEntries(STATION_KEYS.map((k) => [k, rs[k] === undefined ? null : rs[k]])) : null;
   const why = stationChangeBlock();
   return { callsign: settings.callsign, saved, started, change: { ok: !why, why } };
 }
+function pidAlive(pid) {
+  try { process.kill(pid, 0); return true; } catch (err) { return err.code === 'EPERM'; }
+}
+// Starts Station Setup; resolves '' once it is started, else why not. A PowerShell started
+// detached (no console) exits at once without running anything, and one started as our child
+// is in our job object: so a short-lived hidden PowerShell starts it with Start-Process (its own
+// hidden console, as the Start menu shortcut's; out of our job; our console's Ctrl+C, from Stop,
+// does not reach it) and exits.
 function startStationSetup() {
   const ps1 = setupScript();
-  const args = ['-File', ps1, '-StopFirst'];
+  const env = { ...process.env, ORTOO_SETTINGS: path.resolve(SETTINGS_PATH) };
   const cmd = process.env.ORTOO_SETUP_CMD;
-  const exe = cmd ? process.execPath : path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
-  const argv = cmd ? [cmd, ...args] : ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', ...args];
-  const p = spawn(exe, argv, { detached: true, stdio: 'ignore', env: { ...process.env, ORTOO_SETTINGS: path.resolve(SETTINGS_PATH) } });
-  p.on('error', (err) => addLog('sys', `Station Setup did not start: ${err.message}`));
-  p.unref();
-  debug(`station setup: ${exe} ${argv.join(' ')}`);
+  const psExe = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+  let exe; let argv;
+  if (cmd) { exe = process.execPath; argv = [cmd, '-File', ps1, '-StopFirst']; } else {
+    const q = (s) => `'${String(s).replace(/'/g, "''")}'`;
+    const inner = `-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "${ps1}" -StopFirst`;
+    const script = `$ErrorActionPreference = 'Stop'; Start-Process -FilePath ${q(psExe)} -WindowStyle Hidden -ArgumentList ${q(inner)}`;
+    exe = psExe;
+    argv = ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', Buffer.from(script, 'utf16le').toString('base64')];
+    debug(`station setup: ${script}`);
+  }
+  debug(`station setup: ${exe} ${cmd ? argv.join(' ') : '(launcher)'}`);
+  return new Promise((resolve) => {
+    let done = false;
+    const end = (why) => { if (!done) { done = true; resolve(why); } };
+    const p = spawn(exe, argv, { stdio: 'ignore', windowsHide: true, env, ...(cmd ? { detached: true } : {}) });
+    p.once('error', (err) => end(err.message));
+    if (cmd) { p.once('spawn', () => { p.unref(); end(''); }); return; }
+    p.once('exit', (code) => end(code === 0 ? '' : `its launcher exited with code ${code}`));
+    setTimeout(() => end('its launcher did not finish within 20 s'), 20000).unref();
+  });
 }
 
 function sendJson(res, status, body) {
@@ -5428,10 +5457,17 @@ const routes = {
 
   // Settings > Station Setup... (see "Station Setup from the page").
   'GET /api/station': (req, res) => sendJson(res, 200, stationInfo()),
-  'POST /api/station-setup': (req, res) => {
+  'POST /api/station-setup': async (req, res) => {
     const why = stationChangeBlock();
     if (why) return sendJson(res, 409, { error: why });
-    try { startStationSetup(); } catch (err) { return sendJson(res, 500, { error: `Station Setup did not start: ${err.message}` }); }
+    stationSetupAt = Date.now();
+    let failed;
+    try { failed = await startStationSetup(); } catch (err) { failed = err.message; }
+    if (failed) {
+      stationSetupAt = 0;
+      addLog('sys', `Station Setup did not start: ${failed}`);
+      return sendJson(res, 500, { error: `Station Setup did not start: ${failed}` });
+    }
     addLog('sys', 'Station Setup: opening it; Ortoo and the modem stop now.');
     sendJson(res, 202, { ok: true });
   },

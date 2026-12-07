@@ -33,9 +33,15 @@ $ErrorActionPreference = 'Stop'
 function Say([string]$Line) { [Console]::Out.WriteLine($Line) }
 $Title = 'Ortoo Station Setup'
 
+# A box over the dialog when it is open; else on top of everything (an owner that is TopMost): Setup
+# started by Ortoo's Change... is started by a background process, and its box would open behind
+# the browser.
 function Show-Box([string]$Text, [string]$Buttons = 'OK', [string]$Icon = 'Warning') {
     Say $Text
-    [string][Windows.Forms.MessageBox]::Show($Text, $Title, $Buttons, $Icon)
+    if ($script:form -and $script:form.Visible) { return [string][Windows.Forms.MessageBox]::Show($script:form, $Text, $Title, $Buttons, $Icon) }
+    $owner = New-Object Windows.Forms.Form -Property @{ TopMost = $true; ShowInTaskbar = $false; Opacity = 0 }
+    $owner.Show()
+    try { [string][Windows.Forms.MessageBox]::Show($owner, $Text, $Title, $Buttons, $Icon) } finally { $owner.Dispose() }
 }
 
 # Runs Stop (ortoo-stop.ps1 -Quiet -ShowText). Returns Code (its exit code) and Report: what Stop's own
@@ -61,8 +67,11 @@ try {
     $paths = Get-OrtooPaths
     $running = @(Get-OrtooRunning $paths)
     $lines = { param($list) ($list | ForEach-Object { "  - $($_.What): $($_.Label)" }) -join "`r`n" }
+    # -StopFirst stops nothing while something Stop will not stop also runs: Setup would stay closed
+    # after all, with this station stopped for nothing.
+    $foreign = @($running | Where-Object { -not $_.Stop })
     if ($Check) {
-        if ($StopFirst -and @($running | Where-Object { $_.Stop }).Count) {
+        if ($StopFirst -and -not $foreign.Count -and @($running | Where-Object { $_.Stop }).Count) {
             $st = Invoke-SetupStop
             Say "Stop Ortoo: $($st.Report)"
             if ($st.Code -eq 2) { Say 'Stop Ortoo could not stop everything.'; exit 2 }
@@ -83,6 +92,10 @@ try {
 
     if ($running.Count) {
         $why = "Ortoo Station Setup can't open while these run:`r`n$(& $lines $running)`r`n`r`nThe sound card and PTT port are in use, and Ortoo would overwrite settings.json with its own copy."
+        if ($StopFirst -and $foreign.Count) {
+            $null = Show-Box "$why`r`n`r`nOrtoo was not stopped. Stop these with Ctrl+C in their windows, then use Change... again."
+            exit 2
+        }
         if (@($running | Where-Object { $_.Stop }).Count) {
             # -StopFirst: asked already (Ortoo's Change...).
             if (-not $StopFirst -and (Show-Box "$why`r`n`r`nStop Ortoo now?" 'YesNo' 'Question') -ne 'Yes') { exit 2 }
@@ -374,7 +387,8 @@ try {
     }
 
     Update-Buttons
-    $form.Add_Shown({ $form.Activate(); $call.Focus() })
+    # To the front (started by Ortoo's Change..., a background process, it would open behind the browser).
+    $form.Add_Shown({ $form.TopMost = $true; $form.Activate(); $form.TopMost = $false; $call.Focus() })
     [void]$form.ShowDialog()
     $timer.Dispose()
     exit $script:result
