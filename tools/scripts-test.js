@@ -2514,6 +2514,13 @@ $o.code = $t.Process.ExitCode
     r = await runInstall(bin, ['-Clean', '-App', app]);
     check(r.code === 0 && !fs.existsSync(path.join(app, 'app', 'only-in-old.js')) && !fs.existsSync(path.join(app, '.old')) && !fs.existsSync(path.join(app, '.swap-done')),
       `-Clean after a finished swap (.swap-done): nothing put back, .old and the mark removed (${r.code}) (review 3)`);
+    // A real power cut in phase 2 (a test-only fault: -Swap exits, no undo, after 7 of the 8 new files went in):
+    // its own .swap-in.txt lets -Clean give back exactly the old install.
+    fresh();
+    r = await runInstallEnv(bin, ['-Swap', '-App', app], { ORTOO_INSTALL_FAULT: 'swap-cut:7' });
+    check(r.code === 9 && fs.existsSync(path.join(app, '.swap-in.txt')) && (fs.existsSync(path.join(app, 'app', 'public', 'app.js')) || fs.existsSync(path.join(app, 'README.txt'))), `the cut swap: exit 9, .swap-in.txt there, a new-only file already in place (${r.code})`);
+    r = await runInstall(bin, ['-Clean', '-App', app]);
+    check(r.code === 0 && same(texts(), oldTexts) && !fs.existsSync(path.join(app, '.swap-in.txt')), `-Clean after the cut swap: exactly the old install (${r.code}; ${JSON.stringify(texts())}) (review 2)`);
     // A plain swap leaves no mark or list behind.
     fresh();
     r = await runInstall(bin, ['-Swap', '-App', app]);
