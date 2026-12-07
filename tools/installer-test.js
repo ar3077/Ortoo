@@ -1085,6 +1085,8 @@ async function issText() {
     check(starts.length === 1 && /\{code:PsArgs\|ortoo-start\.ps1\}/.test(s) && /\bpostinstall\b/.test(s) && /\bskipifsilent\b/.test(s) && /\bnowait\b/.test(s) &&
       !/\bunchecked\b/.test(s) && /Check: HasStation\s*$/.test(s),
       `[Run]: one "Start Ortoo now", ticked, Check: HasStation only (${starts.length} entries: ${starts.map((l) => (l.match(/Flags: [^;]*; Check: .*$/) || [l])[0]).join(' | ') || 'none'})`);
+    // orange2 7+12: the finish page's Start passes -NoPageBox (no "already open" box behind the wizard / browser).
+    check(/Parameters: "\{code:PsArgs\|ortoo-start\.ps1\} -NoPageBox"/.test(s), `[Run]: its Start runs with -NoPageBox (${(s.match(/Parameters: "[^"]*"/) || ['none'])[0]})`);
     // orange 3: Stop's boxes show its SUMMARY line and "Details: <data>\stop.log", not its whole output.
     const fn = (/^function StopText\(const Text: String\): String;[\s\S]*?^end;$/m.exec(iss) || [''])[0];
     check(/'SUMMARY: '/.test(fn) && /'Details: ' \+ DataDirValue \+ '\\stop\.log'/.test(fn) && /Result := Text/.test(fn) && /FileExists\(DataDirValue \+ '\\stop\.log'\)/.test(fn),

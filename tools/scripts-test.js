@@ -68,6 +68,8 @@
 //                  Start began): "A page is already open: no new tab." and the box text "Ortoo is
 //                  running. Its page is already open in your browser."; one that connects 8 s after:
 //                  too late, the browser would open.
+//                  -NoPageBox (orange2 7+12: Setup's "Start Ortoo now?", the installer's finish page):
+//                  a page connected: no new tab and no box ("(-NoPageBox: no box)").
 // start-half-modem / start-half-ortoo   one console gone: only that one started.
 // port-busy        Ortoo's port held: Start reports the next one (from port.txt).
 // refuse-other     a modem not in run.json on the station's command port, or an
@@ -547,7 +549,7 @@ async function endStarted(dir) {
 // installer that has it set, so Start must clear it for its consoles.
 // onRunning: called once, the moment Start prints "Ortoo is running:" (its page wait starts there);
 // r.runningAt is that time.
-function runStart(dir, { answer = 'no', timeout = 30, ps32 = false, ignoreCtrlC = false, onRunning = null } = {}) {
+function runStart(dir, { answer = 'no', timeout = 30, ps32 = false, ignoreCtrlC = false, onRunning = null, extra = [] } = {}) {
   if (!startedConsoles.has(dir)) {
     startedConsoles.set(dir, new Set());
     cleanups.push(() => endStarted(dir));
@@ -556,7 +558,7 @@ function runStart(dir, { answer = 'no', timeout = 30, ps32 = false, ignoreCtrlC 
     const at = Date.now();
     const exe = ps32 ? PS32 : 'powershell.exe';
     let argv = ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', START_PS1,
-      '-NoBrowser', '-Answer', answer, '-Timeout', String(timeout)];
+      '-NoBrowser', '-Answer', answer, '-Timeout', String(timeout), ...extra];
     if (ignoreCtrlC) {
       const q = (s) => `'${String(s).replace(/'/g, "''")}'`;
       const script = `Add-Type -Name H -Namespace OrtooTestIgn -MemberDefinition '[DllImport("kernel32.dll")] public static extern bool SetConsoleCtrlHandler(System.IntPtr h, bool add);'
@@ -1197,6 +1199,10 @@ async function run() {
     check(r.code === 0 && /A page is already open: no new tab\./.test(r.text) && /Ortoo is running\. Its page is already open in your browser\./.test(r.text) && !/opening the browser/.test(r.text),
       'a page connected: no new tab, and the box says the page is already open');
     check(r.ms < 6000, `no wait when a page is there (${(r.ms / 1000).toFixed(1)} s)`);
+    // orange2 7+12: -NoPageBox (Station Setup's "Start Ortoo now?", the installer's finish page): no box.
+    const rq = await runStart(dir, { extra: ['-NoPageBox'] });
+    check(rq.code === 0 && /A page is already open: no new tab\./.test(rq.text) && !/Its page is already open in your browser/.test(rq.text) && /\(-NoPageBox: no box\)/.test(rq.text) && !/opening the browser/.test(rq.text),
+      'a page connected, -NoPageBox: no new tab and no box ("(-NoPageBox: no box)") (orange2 7+12)');
     c.close();
     check(await waitFor(async () => (await pages()) === 0, 3000), `GET /api/pages: 0 when it goes (${await pages()})`);
     // An old tab that reconnects 2 s into Start's wait (after "Ortoo is running:"): found.
@@ -2025,6 +2031,7 @@ $o.missing2 = @(Compare-OrtooPorts $p ([pscustomobject]@{ cmdPort = 8302 }))
     check(/Add_Shown\(\{[^\n]*TopMost = \$true[^\n]*Activate\(\)[^\n]*TopMost = \$false/.test(src), 'the form comes to the front when shown (TopMost on, Activate, off) (review 2)');
     const sl = src.split('\n').find((l) => /Join-Path \$OrtooBin 'ortoo-start\.ps1'/.test(l)) || '';
     check(/Start-Process/.test(sl) && /-WindowStyle Hidden.*-WindowStyle Hidden/.test(sl), `Yes runs bin\\ortoo-start.ps1, hidden (${sl.trim() || 'not found'})`);
+    check(/'ortoo-start\.ps1'\)\) \+ ' -NoPageBox'/.test(sl), `... with -NoPageBox: no "already open" box behind other windows (orange2 7+12) (${sl.trim() || 'not found'})`);
   });
 
   await scenario('setup-tests', 'Test PTT (vardefm ptt-test, 2 s) and Test tone (vardefm tone, stopped early by Ctrl+C even from a caller that ignores Ctrl+C) on VB-Cable + the fake rigctld; vox refused by ptt-test', async () => {
