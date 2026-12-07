@@ -5130,6 +5130,13 @@ function paginate(text) {
 // ------------------------------------------------------------------- HTTP --
 
 const PUBLIC_DIR = path.join(__dirname, 'public');
+// The page's own version (orange2 10): its files' hash. A page that reconnects to an Ortoo with
+// another one (an update) reloads, or says to. ORTOO_TEST_PAGE_ID stands in for it in tests.
+const PAGE_ID = process.env.ORTOO_TEST_PAGE_ID || (() => {
+  const h = crypto.createHash('sha256').update(String(APP_VERSION));
+  for (const f of ['index.html', 'app.js', 'style.css']) { try { h.update(fs.readFileSync(path.join(PUBLIC_DIR, f))); } catch { /* none */ } }
+  return h.digest('hex').slice(0, 16);
+})();
 
 // -------------------------------------------------------- about, the guides --
 //
@@ -5494,7 +5501,7 @@ const routes = {
       'Cache-Control': 'no-cache',
       Connection: 'keep-alive',
     });
-    res.write(`event: init\ndata: ${JSON.stringify({ state, log, settings, appName: APP_NAME, deliveries: deliveries.list() })}\n\n`);
+    res.write(`event: init\ndata: ${JSON.stringify({ state, log, settings, appName: APP_NAME, deliveries: deliveries.list(), pageId: PAGE_ID })}\n\n`);
     clients.add(res);
     const ping = setInterval(() => res.write(': ping\n\n'), 25000);
     req.on('close', () => {
@@ -6005,7 +6012,8 @@ function serveStatic(req, res) {
   if (!file.startsWith(PUBLIC_DIR)) { res.writeHead(403); return res.end(); }
   fs.readFile(file, (err, buf) => {
     if (err) { res.writeHead(404); return res.end('Not found'); }
-    res.writeHead(200, { 'Content-Type': MIME[path.extname(file)] || 'application/octet-stream' });
+    // no-cache: a reload after an update always gets the new page.
+    res.writeHead(200, { 'Content-Type': MIME[path.extname(file)] || 'application/octet-stream', 'Cache-Control': 'no-cache' });
     res.end(buf);
   });
 }

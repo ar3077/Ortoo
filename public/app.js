@@ -996,11 +996,26 @@ $('form-colour').addEventListener('submit', (e) => {
 
 // ------------------------------------------------------------- events --
 
+// The page's version from the first init (orange2 10). An init with another (Ortoo was updated while
+// this page stayed open): reload, unless that would lose something (a dialog open, text typed); then
+// the banner says to.
+let pageId = null;
+function pageUpdated() {
+  if (!document.querySelector('dialog[open]') && !ui.message.value.trim()) { location.reload(); return true; }
+  $('update-banner').hidden = false;
+  return false;
+}
+$('update-reload').addEventListener('click', () => location.reload());
+
 function connectEvents() {
   const es = new EventSource('/api/events');
 
   es.addEventListener('init', (e) => {
     const data = JSON.parse(e.data);
+    if (data.pageId) {
+      if (pageId === null) pageId = data.pageId;
+      else if (data.pageId !== pageId && pageUpdated()) return;
+    }
     serverUp = true;
     state = data.state;
     settings = data.settings;
