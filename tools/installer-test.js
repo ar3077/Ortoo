@@ -655,6 +655,10 @@ async function run() {
     const r = await runSetup(IN.b.setup, setupArgs(log), { ORTOO_TEST_FAIL_COPY: '1' });
     const setupLog = readText(log) || '';
     check(r.code !== 0 && /test fault: the copy stopped/.test(setupLog), `Setup failed during the copy (exit ${r.code}; the fault in its log: ${/test fault/.test(setupLog)})`);
+    // Really during the copy: files had gone into {app}\.new before the fault.
+    const at = setupLog.indexOf('test fault: the copy stopped');
+    const copied = (setupLog.slice(0, at > 0 ? at : 0).match(/Dest filename: .*\\\.new\\/g) || []).length;
+    check(copied >= 10, `the fault came after files were copied into {app}\\.new (${copied} before it)`);
     const after = treeHashes(IN.app);
     const diff = Object.keys({ ...before, ...after }).filter((k) => before[k] !== after[k]);
     check(diff.length === 0, `{app} exactly as before (${diff.length ? JSON.stringify(diff.slice(0, 6)) : 'no difference'})`);
