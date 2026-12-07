@@ -5371,6 +5371,8 @@ function readRaw(req, limit) {
 
 const routes = {
   'GET /api/state': (req, res) => sendJson(res, 200, { state, log }),
+  // How many pages are open (each holds /api/events): Start opens a new tab only if none is.
+  'GET /api/pages': (req, res) => sendJson(res, 200, { pages: clients.size }),
 
   // Help > About Ortoo..., and the guides (see "about, the guides").
   'GET /api/about': (req, res) => sendJson(res, 200, aboutInfo()),

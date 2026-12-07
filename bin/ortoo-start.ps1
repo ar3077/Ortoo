@@ -1,6 +1,7 @@
 # ortoo-start.ps1 - "Start Ortoo": starts the modem and Ortoo for this station, each in a console
 # window of its own (conhost.exe, minimized; run-modem.ps1 / run-ortoo.ps1), then opens Ortoo in
-# the browser. The shortcut:
+# the browser, unless a page of Ortoo's is open already (GET /api/pages; an old tab gets 6 s to
+# reconnect): then a box says so, and no second tab opens. The shortcut:
 #
 #   powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "<bin>\ortoo-start.ps1"
 #
@@ -35,6 +36,14 @@ function Tell([string]$Text) {
     try {
         Add-Type -AssemblyName System.Windows.Forms
         [void][Windows.Forms.MessageBox]::Show($Text, 'Start Ortoo', 'OK', 'Warning')
+    } catch { }
+}
+function Inform([string]$Text) {
+    Say $Text
+    if ($Unattended) { return }
+    try {
+        Add-Type -AssemblyName System.Windows.Forms
+        [void][Windows.Forms.MessageBox]::Show($Text, 'Start Ortoo', 'OK', 'Information')
     } catch { }
 }
 function Ask([string]$Text) {
@@ -249,7 +258,15 @@ try {
     }
     $url = "http://localhost:$port/"
     Say "Ortoo is running: $url"
-    if ($NoBrowser) { Say '(-NoBrowser: the browser was not opened)' } else { Start-Process $url }
+    # A new tab only if no page is open. An old tab (after a restart, or Station Setup) reconnects
+    # by itself within about 3 s: 6 s for it, asked every 500 ms.
+    if (Wait-OrtooPage $port 6) {
+        Say 'A page is already open: no new tab.'
+        Inform 'Ortoo is running. Its page is already open in your browser.'
+    } else {
+        Say 'No page is open (waited 6 s): opening the browser.'
+        if ($NoBrowser) { Say '(-NoBrowser: the browser was not opened)' } else { Start-Process $url }
+    }
 } catch {
     Tell "Start Ortoo failed: $($_.Exception.Message)"
     $code = 2

@@ -18,6 +18,7 @@
 //   sendfile    the Send File dialog shows To / Via
 //   settings    Chat Setup has no Modem choice, and saving it works
 //   texts       index.html never names VARA FM
+//   pages       (orange 2) GET /api/pages: 1 with the page open, 0 when it navigates away, 1 again
 
 'use strict';
 
@@ -173,6 +174,20 @@ let ortoo; let edge;
       const html = await (await fetch(`http://127.0.0.1:${HTTP}/`)).text();
       const hits = html.split('\n').filter((l) => /VARA/.test(l)).map((l) => l.trim().slice(0, 80));
       check(hits.length === 0, `lines naming VARA: ${hits.length ? JSON.stringify(hits) : 'none'}`);
+    });
+
+    // Last: it navigates the page away and back.
+    await scenario('pages', 'GET /api/pages counts the open pages (Start opens no tab when one is open): the page, then none when it navigates away, then it again', async () => {
+      const pages = async () => { try { return (await (await fetch(`http://127.0.0.1:${HTTP}/api/pages`)).json()).pages; } catch (e) { return `error: ${e.message}`; } };
+      check(await pages() === 1, `this page open: 1 (${await pages()})`);
+      await send('Page.navigate', { url: 'about:blank' });
+      let ok = false;
+      for (let i = 0; i < 30 && !ok; i++) { ok = (await pages()) === 0; if (!ok) await sleep(100); }
+      check(ok, `navigated away: 0 (${await pages()})`);
+      await send('Page.navigate', { url: `http://127.0.0.1:${HTTP}/` });
+      ok = false;
+      for (let i = 0; i < 50 && !ok; i++) { ok = (await pages()) === 1; if (!ok) await sleep(100); }
+      check(ok, `back: 1 (${await pages()})`);
     });
   } catch (err) {
     out(`setup failed: ${err.stack || err.message}`);

@@ -223,7 +223,10 @@ Tips:
 Start:
 1. Click Start Ortoo (Start menu or desktop).
 2. Two small windows open, minimized: the modem and Ortoo. Leave them open.
-3. Your browser opens Ortoo.
+3. Your browser opens Ortoo. If Ortoo's page is already open, Start does not
+   open another tab. A box says "Ortoo is running. Its page is already open
+   in your browser." (Start waits up to 6 seconds for an open page to
+   reconnect, so the browser may take that long to open.)
 
 Stop:
 1. Click Stop Ortoo (Start menu).

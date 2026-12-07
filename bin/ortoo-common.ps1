@@ -551,6 +551,30 @@ function Stop-OrtooStartedConsole($R, [string]$Want) {
     $null
 }
 
+# How many of Ortoo's pages are open on this port (GET /api/pages: the clients of /api/events), or
+# -1 if it does not answer.
+function Get-OrtooPageCount([int]$Port) {
+    try {
+        $q = [Net.HttpWebRequest]::Create("http://127.0.0.1:$Port/api/pages")
+        $q.Proxy = $null
+        $q.Timeout = 3000
+        $resp = $q.GetResponse()
+        try { $body = (New-Object IO.StreamReader $resp.GetResponseStream()).ReadToEnd() } finally { $resp.Close() }
+        [int](($body | ConvertFrom-Json).pages)
+    } catch { -1 }
+}
+
+# $true once a page of Ortoo's is open on this port, asking every 500 ms for up to Seconds (an
+# old tab reconnects within about 3 s: Chromium retries its event stream that often).
+function Wait-OrtooPage([int]$Port, [int]$Seconds = 6) {
+    $end = (Get-Date).AddSeconds($Seconds)
+    while ($true) {
+        if ((Get-OrtooPageCount $Port) -gt 0) { return $true }
+        if ((Get-Date) -ge $end) { return $false }
+        Start-Sleep -Milliseconds 500
+    }
+}
+
 # Ortoo answers GET /api/state on this port (no proxy).
 function Test-OrtooHttp([int]$Port) {
     try {
