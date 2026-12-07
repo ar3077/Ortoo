@@ -30,7 +30,7 @@
 #   -Swap    -App <app>
 #            an install or update: the installer copies the new files into <app>\.new (the old install
 #            untouched while it copies, so a Cancel or a failed copy changes nothing), then runs this.
-#            File by file: every old file of <app> (not .new\, .old\, Inno's unins000.*) moved to
+#            File by file: every old file of <app> (not .new\, .old\, Inno's unins000.*, is-*.tmp) moved to
 #            <app>\.old\, then every new file from .new\ into its place; then .new and .old removed.
 #            A file that can't be moved (held open without delete sharing) is retried for about 2 s;
 #            then every move is undone (the old install as it was, .new as staged: Inno's rollback
@@ -164,7 +164,8 @@ try {
         if (Test-Path -LiteralPath $oldDir) { Say "$oldDir is there from an earlier update (-Clean first); nothing was moved."; exit 2 }
         $rel = { param($f, $root) $f.Substring($root.Length + 1) }
         $oldFiles = @(foreach ($top in @(Get-ChildItem -LiteralPath $App -Force)) {
-            if ($top.Name -match '^(\.new|\.old|unins\d{3}\.(exe|dat|msg))$') { continue }
+            # Inno's: its uninstaller and log, and its new uninstaller (is-*.tmp, renamed at the end).
+            if ($top.Name -match '^(\.new|\.old|unins\d{3}\.(exe|dat|msg)|is-[A-Za-z0-9]+\.tmp)$') { continue }
             if ($top.PSIsContainer) { Get-ChildItem -LiteralPath $top.FullName -Recurse -Force -File } else { $top }
         })
         $newFiles = @(Get-ChildItem -LiteralPath $newDir -Recurse -Force -File)

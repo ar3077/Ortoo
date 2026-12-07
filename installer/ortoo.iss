@@ -180,6 +180,7 @@ var
   BundleDirValue: String;
   IsUpdateInstall: Boolean;
   SwapFailedValue: Boolean;
+  CopyStarted: Boolean;
   SwapText: String;
 
 // The installer's children (Stop, ortoo-install.ps1, the Setup / Start run at the end) inherit it.
@@ -425,9 +426,10 @@ begin
 end;
 
 #ifdef OrtooTest
+// Only once the copy runs: Inno calls a [Files] Check at startup too.
 function TestFaultWanted: Boolean;
 begin
-  Result := GetEnv('ORTOO_TEST_FAIL_COPY') = '1';
+  Result := CopyStarted and (GetEnv('ORTOO_TEST_FAIL_COPY') = '1');
 end;
 
 function TestFaultDir(Param: String): String;
@@ -440,6 +442,7 @@ end;
 // Ignore in the swap guard's box: Setup goes on without the new files. Said plainly.
 procedure CurStepChanged(CurStep: TSetupStep);
 begin
+  if CurStep = ssInstall then CopyStarted := True;
   if (CurStep = ssPostInstall) and SwapFailedValue then
     SuppressibleMsgBox('Setup did not finish: the new files were not put in place, and the installed Ortoo is as it was.' + #13#10#13#10 +
       'Run Setup again (close what holds the file named before).', mbError, MB_OK, IDOK);
