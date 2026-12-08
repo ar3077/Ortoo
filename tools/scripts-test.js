@@ -62,6 +62,10 @@
 //                  from station.json (no --tx-gain without txGain).
 // start-again      a second Start starts nothing; the same pids; the URL.
 // page-wait        Wait-OrtooPage: "no-answer" apart from no page; the wait about its Seconds.
+// start-page-box   (orange3 J) a page connected: two Starts without -Answer, 1.5 s apart (their real boxes
+//                  show on the desktop; ORTOO_START_BOX_SECONDS=4 for the test): the first's box closes by
+//                  itself ("(the box closed by itself after 4 s)"), the second shows none ("(another
+//                  Start's box is open: no second box)"); the box's own time is 15 s.
 // start-page       (orange 2) a new tab only if no page holds /api/events: GET /api/pages counts
 //                  them (connect, disconnect); no page: Start waits 6 s for an old tab to reconnect,
 //                  then "would open" the browser (-NoBrowser); a page connected (before, or 2 s after
@@ -565,7 +569,8 @@ async function endStarted(dir) {
 // installer that has it set, so Start must clear it for its consoles.
 // onRunning: called once, the moment Start prints "Ortoo is running:" (its page wait starts there);
 // r.runningAt is that time.
-function runStart(dir, { answer = 'no', timeout = 30, ps32 = false, ignoreCtrlC = false, onRunning = null, extra = [] } = {}) {
+// answer: null runs it without -Answer (its real boxes); env: more environment; killAfterMs: ended then (a box that never closes).
+function runStart(dir, { answer = 'no', timeout = 30, ps32 = false, ignoreCtrlC = false, onRunning = null, extra = [], env = {}, killAfterMs = 0 } = {}) {
   if (!startedConsoles.has(dir)) {
     startedConsoles.set(dir, new Set());
     cleanups.push(() => endStarted(dir));
@@ -574,7 +579,7 @@ function runStart(dir, { answer = 'no', timeout = 30, ps32 = false, ignoreCtrlC 
     const at = Date.now();
     const exe = ps32 ? PS32 : 'powershell.exe';
     let argv = ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', START_PS1,
-      '-NoBrowser', '-Answer', answer, '-Timeout', String(timeout), ...extra];
+      '-NoBrowser', ...(answer === null ? [] : ['-Answer', answer]), '-Timeout', String(timeout), ...extra];
     if (ignoreCtrlC) {
       const q = (s) => `'${String(s).replace(/'/g, "''")}'`;
       const script = `Add-Type -Name H -Namespace OrtooTestIgn -MemberDefinition '[DllImport("kernel32.dll")] public static extern bool SetConsoleCtrlHandler(System.IntPtr h, bool add);'
@@ -584,9 +589,11 @@ exit $LASTEXITCODE`;
       argv = ['-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(script, 'utf16le').toString('base64')];
     }
     const p = spawn(ignoreCtrlC ? 'powershell.exe' : exe, argv, {
-      env: { ...process.env, ORTOO_SETTINGS: path.join(dir, 'settings.json'), ORTOO_VARDEFM: VARDEFM, ORTOO_NODE: process.execPath },
+      env: { ...process.env, ORTOO_SETTINGS: path.join(dir, 'settings.json'), ORTOO_VARDEFM: VARDEFM, ORTOO_NODE: process.execPath, ...env },
       stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true,
     });
+    let killed = false;
+    const killer = killAfterMs ? setTimeout(() => { killed = true; try { p.kill(); } catch { /* gone */ } }, killAfterMs) : null;
     let text = '';
     let runningAt = null;
     p.stdout.on('data', (d) => {
@@ -595,6 +602,8 @@ exit $LASTEXITCODE`;
     });
     p.stderr.on('data', (d) => { text += d; });
     p.on('exit', (code) => {
+      if (killer) clearTimeout(killer);
+      if (killed) text += `\r\n(ended by the test after ${killAfterMs} ms)`;
       fs.appendFileSync(path.join(dir, 'start-output.txt'), `${text}\r\n(exit ${code})\r\n\r\n`);
       for (const m of text.matchAll(/console (\d+)\)/g)) startedConsoles.get(dir).add(Number(m[1]));
       out(`   start: exit ${code} in ${((Date.now() - at) / 1000).toFixed(1)} s`);
@@ -1238,6 +1247,24 @@ async function run() {
     // Review 1: a Start in its page wait does not hold the station's lock: a second one at once is not delayed by it.
     const [a, b] = await Promise.all([runStart(dir), sleep(1000).then(() => runStart(dir))]);
     check(a.code === 0 && b.code === 0 && b.ms < 9500, `two Starts 1 s apart, no page: the second is not kept waiting by the first's page wait (${(a.ms / 1000).toFixed(1)} s, ${(b.ms / 1000).toFixed(1)} s)`);
+  });
+
+  await scenario('start-page-box', 'orange3 J: Start\'s "page already open" box: one at a time (a second Start shows none) and it closes by itself (15 s; 4 s here)', async () => {
+    const { dir, st } = scratchStation('start-page-box');
+    const r0 = await runStart(dir);
+    await checkStarted(dir, st, r0);
+    const pages = async () => { try { return JSON.parse(await httpGet(`http://127.0.0.1:${HTTP}/api/pages`)).pages; } catch (e) { return `error: ${e.message}`; } };
+    const c = sseClient(HTTP);
+    check(await waitFor(async () => (await pages()) === 1, 3000), 'a page connected');
+    // Two Starts with their real boxes (no -Answer), 1.5 s apart; the box's time 4 s (a test-only setting).
+    const opt = { answer: null, env: { ORTOO_START_BOX_SECONDS: '4' }, killAfterMs: 25000 };
+    const [a, b] = await Promise.all([runStart(dir, opt), sleep(1500).then(() => runStart(dir, opt))]);
+    c.close();
+    check(a.code === 0 && /Its page is already open in your browser\./.test(a.text) && /\(the box closed by itself after 4 s\)/.test(a.text) && a.ms < 15000,
+      `the first Start's box closed by itself after 4 s (exit ${a.code}, ${(a.ms / 1000).toFixed(1)} s)`);
+    check(b.code === 0 && /\(another Start's box is open: no second box\)/.test(b.text) && !/closed by itself/.test(b.text) && b.ms < 15000,
+      `the second Start, while that box is open: no second box (exit ${b.code}, ${(b.ms / 1000).toFixed(1)} s)`);
+    check(/\$seconds = 15\b/.test(readText(START_PS1) || ''), 'the box\'s own time: 15 s');
   });
 
   await scenario('page-wait', 'Wait-OrtooPage: no answer from /api/pages is told apart from "no page"; the wait is about its Seconds, a slow answer included (review 5, 6)', async () => {
