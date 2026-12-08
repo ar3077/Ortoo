@@ -1505,6 +1505,13 @@ async function issText() {
     check(/-Swap -App/.test(swap) && /SwapFailedValue := Code <> 0/.test(swap), `SwapIn runs ortoo-install.ps1 -Swap and keeps a failure for the guard (${swap ? 'found' : 'none'})`);
     const prep = (/^function PrepareToInstall[\s\S]*?^end;$/m.exec(iss) || [''])[0];
     check(/'-Clean -App '/.test(prep) && prep.indexOf('-Clean -App') < prep.indexOf('-Backup -App'), 'PrepareToInstall cleans a leftover .new / .old first (-Clean), before the backup');
+    // orange4 a (2C): Inno's check lists (Select Additional Tasks, the finish page) size the box from a legacy
+    // bitmap (stale or another monitor's DPI); a larger Offset by DPI keeps the box inside the list at 250 %.
+    const iw = (/^procedure InitializeWizard;[\s\S]*?^end;$/m.exec(iss) || [''])[0];
+    for (const list of ['TasksList', 'RunList']) {
+      check(new RegExp(`WizardForm\\.${list}\\.Offset := ScaleX\\(4\\) \\+ \\(ScaleX\\(13\\) - 13\\);`).test(iw),
+        `InitializeWizard: WizardForm.${list}.Offset := ScaleX(4) + (ScaleX(13) - 13) (4 at 100 %, 30 at 250 %) (${iw ? 'found' : 'no InitializeWizard'})`);
+    }
     // orange4 b (R2): the restart's line says what was left running.
     for (const t of ['Ortoo itself was started again; the modem was still running.',
       'Ortoo itself could not be started again; the modem was still running. Start Ortoo from the Start menu once the modem is stopped.',
