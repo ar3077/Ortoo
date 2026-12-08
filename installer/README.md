@@ -123,8 +123,21 @@ copies (Cancel, "Exit Setup?" or a failed copy leave it as it was: Inno removes 
 and after it `ortoo-install.ps1 -Swap` moves every old file of Ortoo's (never a user's own file there) to
 `{app}\.old` and every new file into its
 place, file by file (a file held without delete sharing is retried for about 2 s), then removes `.new`
-and `.old` (nothing removed upstream lingers). If a file can't be moved, every move is undone and Setup
-fails with the old install as it was. A `.new` / `.old` left by an update that broke off (a power cut) is
+and `.old` (nothing removed upstream lingers). If a file can't be moved, every move is undone, and
+Setup shows its own message, which names the file and the reason (`-Swap` prints "Failed file:" and
+"Reason:" lines): "Ortoo was not updated: the file <F> in <app> is in use by another program (...). The
+update was undone: the installed Ortoo is as it was. ... Close what holds it, then run Setup again."
+Then Setup rolls back with no further box (no Inno "Abort/Retry/Ignore", no Skip, no finish page; a
+silent Setup exits 5). If not every old file could be put back, the message says so: the next Setup
+does that first.
+
+If Setup stopped Ortoo (Stop ended something) and the install does not finish (Cancel, a refusal
+after the stop such as a failed backup or a still-running program, a failed swap), Setup starts the
+old Ortoo again by itself, once, with the old install's `ortoo-start.ps1` (`-NoBrowser -NoPageBox
+-Answer no` when silent; `-NoPageBox` only if that Start knows it), logs "Starting the old Ortoo again",
+and says "Ortoo was started again." or "Ortoo could not be started again: start it from the Start
+menu." A finished install writes `<data>\ortoo-data.txt`, which marks the data folder as Ortoo's (see
+the uninstall below). A `.new` / `.old` left by an update that broke off (a power cut) is
 cleaned up at the start of the next Setup (`-Clean`: the old install put back exactly). The
 uninstaller removes what the swap put in place (`[UninstallDelete]`). Shortcuts (Start menu folder "Ortoo"): Start Ortoo, Stop Ortoo, Ortoo Station
 Setup (each `powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File
@@ -138,9 +151,12 @@ The data folder is kept in the uninstall entry (`Inno Setup CodeFile: DataDir`).
 asks "Uninstall Ortoo? Ortoo and its modem are stopped first ..." (not when silent; Inno's own
 confirmation follows, so nothing is stopped for an uninstall that is cancelled at the first question),
 then runs the installed `ortoo-stop.ps1 -Quiet` (1 = something was ended by force: shown with Stop's summary, PTT warning included, and "Details: <data>\stop.log", and the uninstall goes on; 2 or worse = the uninstall is cancelled, with the
-summary), removes `{app}` and the shortcuts, and asks whether to delete the data folder too (default No; a
-silent uninstall keeps it). It is deleted only if it looks like one: `settings.json`, `station.json` or
-`backups\` in it, and not a drive root, the profile, AppData or Documents. Received files and the chat logs (`<downloadDir>\Logs`)
+summary), removes `{app}` and the shortcuts (an `{app}` left EMPTY because a program still has it as
+its current folder is retried for 2 s, then named: "<app> could not be removed: a program still uses
+it ... Ortoo is uninstalled. Delete that empty folder later."; an `{app}` with files of the user's in it
+is kept and not mentioned), and asks whether to delete the data folder too (default No; a
+silent uninstall keeps it). It is deleted only if it looks like one: `ortoo-data.txt` (written by a
+finished install), `settings.json`, `station.json` or `backups\` in it, and not a drive root, the profile, AppData or Documents. Received files and the chat logs (`<downloadDir>\Logs`)
 are not in it (unless settings.json's `downloadDir` was set inside it by hand), and the question says
 so: "Received files and chat logs are kept either way."
 
