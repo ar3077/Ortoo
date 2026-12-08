@@ -66,6 +66,9 @@
 //                killed); backups\app-<a> and data-<time>-before-<b>; settings kept; a file not in b gone
 //                ([InstallDelete]); the old "Ortoo README" shortcut gone ([InstallDelete]); a program that only has a file of {app} open is not closed and the
 //                file is replaced (CloseApplications=no: the installer never closes a program).
+// update-swap-stuck  (orange3 review 1) the swap fails and one undo move fails too (ORTOO_INSTALL_FAULT=undo-stuck:
+//                exit 3): the message says not all was put back; the half-swapped install is NOT started
+//                again; build b's -Clean then puts {app} back exactly.
 // update-backup-refused  (orange3 C+D) a file of {app} held with no sharing: -Backup fails, Setup exits 7
 //                with the reason said once ("did not go on" once), no backup left, {app} unchanged; the
 //                station Setup stopped is started again ("Ortoo was started again.").
@@ -733,7 +736,33 @@ async function run() {
     check(sameReal(), 'nothing of a real Ortoo touched');
   });
 
-  await scenario('update-backup-refused', 'orange3 C+D: a file of {app} held with no sharing at all: the backup fails, Setup refuses (exit 7) and says so once; no backup left; {app} unchanged; the station it stopped is started again', async () => {
+  await scenario('update-swap-stuck', 'orange3 review 1: the swap fails and not every old file can be put back (a test-only fault: exit 3): Setup says so, and does NOT start the half-swapped install; the next -Clean puts it back exactly', async () => {
+    if (!IN.installed || !IN.b) throw new Skip('nothing installed, or no build b (install / update did not run)');
+    const st = await stationBefore();
+    const before = treeHashes(IN.app);
+    const lock = await lockNoShare(path.join(IN.app, 'bin', 'ortoo-start.ps1'));
+    const log = path.join(IN.root, 'setup-swap-stuck.log');
+    let r;
+    try { r = await runSetup(IN.b.setup, setupArgs(log), { ORTOO_INSTALL_FAULT: 'undo-stuck' }); } finally { await lock.release(); }
+    const setupLog = readText(log) || '';
+    const box = swapBox(setupLog) || '';
+    check(r.code !== 0 && /Moving back failed too/.test(setupLog), `Setup failed, -Swap exit 3 (not all put back) (exit ${r.code})`);
+    check(/Not every old file could be put back: the next Setup does that first\./.test(box) && (!st || /Setup stopped Ortoo: start it from the Start menu after that\./.test(box)),
+      `the message says not all was put back${st ? ', and to start Ortoo from the Start menu after that' : ''} (${JSON.stringify(box.slice(0, 240))})`);
+    check(!/Starting the old Ortoo again/.test(setupLog), 'the half-swapped install is NOT started (not at the swap, not when Setup ends)');
+    if (st) {
+      check(!(await getJson(HTTP, '/api/state')), 'no Ortoo answers after Setup');
+      st.rig && st.rig.close();
+    }
+    // The next Setup's first step (build b's -Clean) puts the old install back exactly.
+    const c = await runPs1(path.join(IN.b.payload, 'bin', 'ortoo-install.ps1'), ['-Clean', '-App', IN.app]);
+    const after = treeHashes(IN.app);
+    const diff = Object.keys({ ...before, ...after }).filter((k) => before[k] !== after[k]);
+    check(c.code === 0 && diff.length === 0 && noStage(), `-Clean: {app} exactly as before, no .new / .old (exit ${c.code}; ${diff.length ? JSON.stringify(diff.slice(0, 6)) : 'no difference'})`);
+    check(sameReal(), 'nothing of a real Ortoo touched');
+  });
+
+  await scenario('update-backup-refused','orange3 C+D: a file of {app} held with no sharing at all: the backup fails, Setup refuses (exit 7) and says so once; no backup left; {app} unchanged; the station it stopped is started again', async () => {
     if (!IN.installed || !IN.b) throw new Skip('nothing installed, or no build b (install / update did not run)');
     const st = await stationBefore();
     const before = treeHashes(IN.app);
@@ -1397,6 +1426,8 @@ async function issText() {
     check(/-Swap -App/.test(swap) && /SwapFailedValue := Code <> 0/.test(swap), `SwapIn runs ortoo-install.ps1 -Swap and keeps a failure for the guard (${swap ? 'found' : 'none'})`);
     const prep = (/^function PrepareToInstall[\s\S]*?^end;$/m.exec(iss) || [''])[0];
     check(/'-Clean -App '/.test(prep) && prep.indexOf('-Clean -App') < prep.indexOf('-Backup -App'), 'PrepareToInstall cleans a leftover .new / .old first (-Clean), before the backup');
+    // Back from a refusal, then Install: PrepareToInstall runs again; what this Stop stops is started again too (orange3 review 3).
+    check(/StoppedOrtoo := StopStoppedSomething\(Text\);\s*Restarted := False;/.test(prep), 'PrepareToInstall: each Stop resets Restarted (Back, then Install again, starts again what that Stop stopped)');
     // Exiting during the copy: the installed Ortoo stays as it was, but Setup may have stopped it (and made
     // backups): never "nothing is changed" (review 7).
     const exitMsg = (iss.match(/^ExitSetupMessage=.*$/m) || ['none'])[0];
@@ -1424,7 +1455,7 @@ async function main() {
   try {
     await issText();
     if (!fs.existsSync(ISCC)) {
-      for (const n of ['build', 'build-refused', 'build-tag', 'install-refused', 'install', 'run-installed', 'update', 'update-cancelled', 'update-swap-fails', 'update-backup-refused', 'update-swap-interactive', 'update-refused', 'update-check-refused', 'update-forced', 'uninstall-refused', 'uninstall', 'uninstall-forced', 'uninstall-fresh-delete', 'uninstall-app-held']) if (!only || only.includes(n)) results.push({ name: n, title: '', skipped: `no ISCC.exe at ${ISCC} (set ORTOO_ISCC)`, ok: false });
+      for (const n of ['build', 'build-refused', 'build-tag', 'install-refused', 'install', 'run-installed', 'update', 'update-cancelled', 'update-swap-fails', 'update-swap-stuck', 'update-backup-refused', 'update-swap-interactive', 'update-refused', 'update-check-refused', 'update-forced', 'uninstall-refused', 'uninstall', 'uninstall-forced', 'uninstall-fresh-delete', 'uninstall-app-held']) if (!only || only.includes(n)) results.push({ name: n, title: '', skipped: `no ISCC.exe at ${ISCC} (set ORTOO_ISCC)`, ok: false });
     } else {
       if (!fs.existsSync(FORK_VARDEFM)) throw new Error(`vardefm.exe not found at ${FORK_VARDEFM}`);
       REAL_BEFORE = realState();

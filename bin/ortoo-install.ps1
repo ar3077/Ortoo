@@ -39,7 +39,9 @@
 #            old install as it was, .new as staged: Inno's rollback removes it). Exit 0 done, 2 failed
 #            and put back (the file named), 3 not all put back (the next Setup's -Clean does). On a
 #            failure, for Setup's own message: "Failed file: <path in app>" and "Reason: <why>" (no
-#            final "."), each on a line of its own, when a file could not be moved.
+#            final "."), each on a line of its own, when a file could not be moved. Tests only:
+#            ORTOO_INSTALL_FAULT=swap-cut:<n> (a power cut after n new files), =undo-stuck (the
+#            last move's undo fails: exit 3).
 #   -Clean   -App <app>
 #            what an update that broke off (a power cut in -Swap) left: unless .swap-done says the
 #            swap had finished, the new files listed in .swap-in.txt taken out and every file in .old\
@@ -225,6 +227,8 @@ try {
             $stuck = @()
             for ($i = $moves.Count - 1; $i -ge 0; $i--) {
                 $m = $moves[$i]
+                # Tests only: the last move's undo fails (exit 3).
+                if ($env:ORTOO_INSTALL_FAULT -eq 'undo-stuck' -and $i -eq $moves.Count - 1) { $stuck += $m[2]; continue }
                 try { Move-OrtooFileRetry $m[1] $m[0] $m[2] } catch { $stuck += $m[2] }
             }
             for ($i = $made.Count - 1; $i -ge 0; $i--) { try { [IO.Directory]::Delete($made[$i]) } catch { } }
