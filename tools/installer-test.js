@@ -638,6 +638,7 @@ async function run() {
     check(regValues(TEST_KEY).DisplayVersion === IN.b.version, 'the uninstall entry says build b');
     check(!fs.existsSync(path.join(IN.data, 'run.json')), 'no run.json left');
     check(!/-Migrate\b/.test(setupLog), 'no migration on an update');
+    check(!/Starting the old Ortoo again/.test(setupLog), 'a finished update does not start the old Ortoo again (orange3 D)');
     check(sameReal(), 'nothing of a real Ortoo touched');
     if (noStation && checks.every(Boolean)) throw new Skip('the rest passed, but without VB-Cable no station ran, so the old Stop stopping it was not tested');
   });
@@ -652,13 +653,36 @@ async function run() {
     st.rig && st.rig.close();
   };
   const noStage = () => !fs.existsSync(path.join(IN.app, '.new')) && !fs.existsSync(path.join(IN.app, '.old'));
+  // orange3 D: the test station running before an update that then does not finish (null without VB-Cable).
+  const stationBefore = async () => {
+    try {
+      const st = await startInstalled();
+      check(st.started, `the test station runs before the update (${st.why || 'ok'})`);
+      return st.started ? st : null;
+    } catch (err) { if (!(err instanceof Skip)) throw err; out(`   (no station: ${err.message})`); return null; }
+  };
+  // ... Setup stopped it and started the OLD one again (silent: no browser, no box, no question), then it stops.
+  const restartedAfter = async (label, st, setupLog) => {
+    if (!st) return;
+    const state = await getJson(HTTP, '/api/state');
+    let run = null;
+    try { run = JSON.parse(readText(path.join(IN.data, 'run.json'))); } catch { /* none */ }
+    const pid = run && run.ortoo && run.ortoo.pid;
+    check(state && pid && pid !== st.ortooPid && /Starting the old Ortoo again/.test(setupLog) && /ortoo-start\.ps1 -NoBrowser -NoPageBox -Answer no/.test(setupLog),
+      `${label}: Setup started the old Ortoo again (ortoo-start.ps1 -NoBrowser -NoPageBox -Answer no) (answers: ${!!state}; ortoo pid ${st.ortooPid} -> ${pid})`);
+    const r = await runPs1(path.join(IN.app, 'bin', 'ortoo-stop.ps1'), ['-Quiet'], { ORTOO_SETTINGS: path.join(IN.data, 'settings.json') });
+    check(r.code === 0, `${label}: it stops again (exit ${r.code})`);
+    st.rig && st.rig.close();
+  };
 
   await scenario('update-cancelled', 'an update stopped during the copy (a test-only fault, as Cancel there): Setup fails, {app} exactly as before (old version.txt), no .new / .old, the old install still starts and stops (orange2 9)', async () => {
     if (!IN.installed || !IN.b) throw new Skip('nothing installed, or no build b (install / update did not run)');
+    const st = await stationBefore();
     const before = treeHashes(IN.app);
     const log = path.join(IN.root, 'setup-cancelled.log');
     const r = await runSetup(IN.b.setup, setupArgs(log), { ORTOO_TEST_FAIL_COPY: '1' });
     const setupLog = readText(log) || '';
+    await restartedAfter('after the stopped update', st, setupLog);
     check(r.code !== 0 && /test fault: the copy stopped/.test(setupLog), `Setup failed during the copy (exit ${r.code}; the fault in its log: ${/test fault/.test(setupLog)})`);
     // Really during the copy: files had gone into {app}\.new before the fault.
     const at = setupLog.indexOf('test fault: the copy stopped');
@@ -675,12 +699,16 @@ async function run() {
 
   await scenario('update-swap-fails', 'a file of {app} held without delete sharing all through the update: the swap retries, then puts everything back; Setup fails with why; {app} as before; the old install still starts and stops (orange2 9)', async () => {
     if (!IN.installed || !IN.b) throw new Skip('nothing installed, or no build b (install / update did not run)');
+    const st = await stationBefore();
     const before = treeHashes(IN.app);
     const lock = await lockNoShare(path.join(IN.app, 'bin', 'ortoo-start.ps1'));
     const log = path.join(IN.root, 'setup-swap-fails.log');
     const r = await runSetup(IN.b.setup, setupArgs(log));
     await lock.release();
     const setupLog = readText(log) || '';
+    await restartedAfter('after the failed swap', st, setupLog);
+    // ... and its message says so (orange3 D).
+    if (st) check(/The update was undone: the installed Ortoo is as it was\. Ortoo was started again\./.test(swapBox(setupLog) || ''), `the message says "Ortoo was started again." (${JSON.stringify(swapBox(setupLog))})`);
     check(r.code !== 0 && /old install is back/i.test(setupLog) && /ortoo-start\.ps1/.test(setupLog), `Setup failed, its log says why and that the old install is back (exit ${r.code})`);
     // orange3 G/E/F: Setup's own message (logged, suppressed here), then a silent rollback: no Inno box.
     const box = swapBox(setupLog);
@@ -1275,7 +1303,7 @@ async function issText() {
     // Exiting during the copy: the installed Ortoo stays as it was, but Setup may have stopped it (and made
     // backups): never "nothing is changed" (review 7).
     const exitMsg = (iss.match(/^ExitSetupMessage=.*$/m) || ['none'])[0];
-    check(/stays as it was/.test(exitMsg) && /start it again/i.test(exitMsg) && !/nothing is changed/.test(exitMsg), `[Messages] ExitSetupMessage: the old install stays, start it again if stopped (${exitMsg})`);
+    check(/stays as it was/.test(exitMsg) && /if Setup stopped it, Setup starts it again/.test(exitMsg) && !/nothing is changed/.test(exitMsg), `[Messages] ExitSetupMessage: the old install stays; if Setup stopped it, Setup starts it again (orange3 D) (${exitMsg})`);
     // Ignore in the swap guard's box: nothing offered on the finish page (it would run the OLD scripts,
     // e.g. the old ortoo-start.ps1 without -NoPageBox) (review 6).
     for (const fn of ['NoStation', 'HasStation']) {
