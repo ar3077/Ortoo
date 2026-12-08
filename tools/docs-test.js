@@ -206,7 +206,7 @@ scenario('orange4', 'orange4 d: the SmartScreen sentence, section 9 after a stop
   check(/Setup puts the old program back, and if Setup had stopped Ortoo, it starts it again\./.test(s9) && /not every old file could be put back, run Setup again before you start Ortoo/.test(s9),
     `Full Guide, 9: a stopped update puts the old program back and starts Ortoo again; "not every old file" -> run Setup again first (${(s9.match(/If an update stops half-way[^]*?\.\s[^.]*\./) || ['none'])[0]})`);
   const rd = flat(readText(path.join(REPO, 'installer', 'README.md')));
-  check(/\/VERYSILENT \/SUPPRESSMSGBOXES/.test(rd) && /\b0\b[^.]*installed/.test(rd) && /\b7\b[^.]*refused/.test(rd) && /\b5\b[^.]*undone/.test(rd) && /\/VERYSILENT alone/.test(rd),
+  check(/\/VERYSILENT \/SUPPRESSMSGBOXES/.test(rd) && /\b0\b[^.]*installed/.test(rd) && /\b7\b[^.]*refused/.test(rd) && /\b5\b[^.]*undone/.test(rd) && /\/VERYSILENT`? alone/.test(rd),
     'installer\\README.md: unattended = /VERYSILENT /SUPPRESSMSGBOXES; exit 0 installed, 7 refused, 5 undone; /VERYSILENT alone still shows a box');
 });
 
