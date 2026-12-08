@@ -89,6 +89,10 @@
 // uninstall-forced  build b installed again, then uninstalled with a "modem" that ignores Ctrl+C: Stop exit 1,
 //                the uninstall goes on, "Stop Ortoo had to end something by force" and the PTT warning logged
 //                (a box when not silent).
+// uninstall-fresh-delete  (orange3 K) build b installed fresh with a new data folder and no bundle, never
+//                started; the uninstaller run interactively through UI Automation (PowerShell 7), "Also
+//                delete ...?" answered Yes: the data folder (only Setup's marker and the uninstall's stop.log
+//                in it) is deleted; no "does not look like an Ortoo data folder" box.
 
 'use strict';
 
@@ -910,6 +914,33 @@ async function run() {
     IN.installed = false;
     check(sameReal(), 'nothing of a real Ortoo touched');
   });
+
+  await scenario('uninstall-fresh-delete', 'orange3 K: a fresh install never started (no bundle), then an interactive uninstall (UI Automation) with "Also delete ...?" Yes: the data folder is deleted, no "does not look like an Ortoo data folder" box', async () => {
+    if (!IN.b) throw new Skip('no build b (update did not run)');
+    const data = path.join(IN.root, 'data-fresh');
+    const noBundle = path.join(IN.root, 'no-bundle');
+    fs.mkdirSync(noBundle, { recursive: true });
+    // A first install, not an update (an update's backup would make backups\ in the new data folder).
+    if (IN.installed) { await uninstallTest(IN.app, null); IN.installed = false; }
+    check(!fs.existsSync(path.join(IN.app, 'unins000.exe')) && Object.keys(regValues(TEST_KEY)).length === 0, 'no test install before the fresh one');
+    const r0 = await runSetup(IN.b.setup, ['/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', `/DIR=${IN.app}`, `/DATADIR=${data}`, `/BUNDLE=${noBundle}`, `/LOG=${path.join(IN.root, 'setup-fresh.log')}`]);
+    IN.installed = fs.existsSync(path.join(IN.app, 'unins000.exe'));
+    check(r0.code === 0 && IN.installed && fs.existsSync(data) && !fs.existsSync(path.join(data, 'settings.json')) && !fs.existsSync(path.join(data, 'station.json')),
+      `installed, never started: the data folder has no settings.json / station.json (${r0.code}; ${fs.existsSync(data) ? JSON.stringify(fs.readdirSync(data)) : 'none'})`);
+    if (!IN.installed) return;
+    const u = await uiaDrive(path.join(IN.app, 'unins000.exe'), [`/LOG=${path.join(IN.root, 'uninstall-fresh.log')}`], [
+      { re: 'Uninstall Ortoo Test\\?', click: 'Yes' },
+      { re: 'completely remove', click: 'Yes' },
+      { re: 'Also delete your Ortoo settings', click: 'Yes' },
+      { re: 'does not look like an Ortoo data folder', click: 'OK' },
+      { re: 'successfully removed', click: 'OK' },
+    ], { procRe: '^_iu' });
+    IN.installed = fs.existsSync(path.join(IN.app, 'unins000.exe'));
+    check(!u.timedOut && u.clicks.includes('Yes') && Object.keys(regValues(TEST_KEY)).length === 0, `uninstalled (the entry gone; clicked ${JSON.stringify(u.clicks)})`);
+    check(!u.seen.some((t) => /does not look like an Ortoo data folder/.test(t)), 'no "does not look like an Ortoo data folder" box');
+    check(!fs.existsSync(data), `the data folder deleted (${fs.existsSync(data) ? JSON.stringify(fs.readdirSync(data)) : 'gone'})`);
+    check(sameReal(), 'nothing of a real Ortoo touched');
+  });
 }
 
 // ------------------------------------------------------------------ installer helpers --
@@ -1289,6 +1320,11 @@ async function issText() {
     check(/relay queue, backups and debug logs\?'/.test(q), `the question deletes "backups and debug logs" (not "logs": the chat logs are kept) (${(q.match(/'Also delete[^']*'/) || ['none'])[0]})`);
     check(/'Received files and chat logs are kept either way\.'/.test(q),
       `the delete-the-data-folder question: "Received files and chat logs are kept either way." (${(q.match(/'Received[^']*'/) || ['none'])[0]})`);
+    // orange3 K: Setup marks the data folder it uses (ortoo-data.txt), and the delete accepts the mark.
+    const deletable = (/^function DataDirDeletable[\s\S]*?^end;$/m.exec(iss) || [''])[0];
+    const steps = (/^procedure CurStepChanged[\s\S]*?^end;$/m.exec(iss) || [''])[0];
+    check(/FileExists\(Dir \+ '\\ortoo-data\.txt'\)/.test(deletable) && /SaveStringToFile\(DataDirValue \+ '\\ortoo-data\.txt'/.test(steps),
+      `the data folder's mark: written at ssPostInstall (CurStepChanged), accepted by DataDirDeletable (${deletable ? 'found' : 'none'})`);
     const runSection = (iss.split(/^\[Run\]\s*$/m)[1] || '').split(/^\[/m)[0];
     const starts = runSection.split('\n').filter((l) => /^Filename:/.test(l) && /Description: "Start Ortoo now"/.test(l));
     const s = starts[0] || '';
@@ -1352,7 +1388,7 @@ async function main() {
   try {
     await issText();
     if (!fs.existsSync(ISCC)) {
-      for (const n of ['build', 'build-refused', 'build-tag', 'install-refused', 'install', 'run-installed', 'update', 'update-cancelled', 'update-swap-fails', 'update-backup-refused', 'update-swap-interactive', 'update-refused', 'update-check-refused', 'update-forced', 'uninstall-refused', 'uninstall', 'uninstall-forced']) if (!only || only.includes(n)) results.push({ name: n, title: '', skipped: `no ISCC.exe at ${ISCC} (set ORTOO_ISCC)`, ok: false });
+      for (const n of ['build', 'build-refused', 'build-tag', 'install-refused', 'install', 'run-installed', 'update', 'update-cancelled', 'update-swap-fails', 'update-backup-refused', 'update-swap-interactive', 'update-refused', 'update-check-refused', 'update-forced', 'uninstall-refused', 'uninstall', 'uninstall-forced', 'uninstall-fresh-delete']) if (!only || only.includes(n)) results.push({ name: n, title: '', skipped: `no ISCC.exe at ${ISCC} (set ORTOO_ISCC)`, ok: false });
     } else {
       if (!fs.existsSync(FORK_VARDEFM)) throw new Error(`vardefm.exe not found at ${FORK_VARDEFM}`);
       REAL_BEFORE = realState();
