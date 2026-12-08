@@ -66,6 +66,11 @@
 //                killed); backups\app-<a> and data-<time>-before-<b>; settings kept; a file not in b gone
 //                ([InstallDelete]); the old "Ortoo README" shortcut gone ([InstallDelete]); a program that only has a file of {app} open is not closed and the
 //                file is replaced (CloseApplications=no: the installer never closes a program).
+// update-swap-interactive  (orange3 G/E/F) the swap failing, interactive, driven through UI Automation
+//                (tools\uia-drive.ps1, PowerShell 7; SKIPPED without pwsh.exe): Setup's own "Ortoo was not
+//                updated: the file ... Close what holds it, then run Setup again." box, then Setup ends with
+//                Inno's rollback: no Try again / Skip box, no finish page; {app} as before. Opens Setup's
+//                windows on the desktop for about half a minute (no console).
 // update-refused a "modem" in run.json the Ctrl+C can't reach (no console): the installed Stop exits 2,
 //                Setup exits 7 with "Refused: Ortoo could not be stopped" and Stop's report; {app}
 //                unchanged, no backup, the modem left running.
@@ -677,11 +682,42 @@ async function run() {
     await lock.release();
     const setupLog = readText(log) || '';
     check(r.code !== 0 && /old install is back/i.test(setupLog) && /ortoo-start\.ps1/.test(setupLog), `Setup failed, its log says why and that the old install is back (exit ${r.code})`);
+    // orange3 G/E/F: Setup's own message (logged, suppressed here), then a silent rollback: no Inno box.
+    const box = swapBox(setupLog);
+    check(box && /^Ortoo was not updated: the file bin\\ortoo-start\.ps1 /.test(box) && /Close what holds it, then run Setup again\.$/.test(box) && !/retrying|\.\.|Abort/.test(box),
+      `Setup's own message: the file named, "Close what holds it, then run Setup again.", no retry lines, no "..", no "Abort" (${box ? JSON.stringify(box.slice(0, 160)) : 'none'})`);
+    check(!/Runtime error|Choose Abort/.test(setupLog), 'no Inno error box ("Runtime error", "Choose Abort") in the log');
     const after = treeHashes(IN.app);
     const diff = Object.keys({ ...before, ...after }).filter((k) => before[k] !== after[k]);
     check(diff.length === 0, `{app} exactly as before (${diff.length ? JSON.stringify(diff.slice(0, 6)) : 'no difference'})`);
     check(noStage(), 'no .new or .old left');
     await oldStillRuns('after the failed swap');
+    check(sameReal(), 'nothing of a real Ortoo touched');
+  });
+
+  await scenario('update-swap-interactive', 'orange3 G/E/F: the same, interactive (UI Automation): Setup\'s own message names the file, then Setup ends: no Inno "Try again / Skip this file" box, no finish page; {app} exactly as before', async () => {
+    if (!IN.installed || !IN.b) throw new Skip('nothing installed, or no build b (install / update did not run)');
+    const before = treeHashes(IN.app);
+    const lock = await lockNoShare(path.join(IN.app, 'bin', 'ortoo-start.ps1'));
+    const log = path.join(IN.root, 'setup-swap-interactive.log');
+    let u;
+    try {
+      u = await uiaDrive(IN.b.setup, [`/DIR=${IN.app}`, `/DATADIR=${IN.data}`, `/BUNDLE=${IN.bundle}`, `/LOG=${log}`], [
+        { re: 'Ortoo was not updated', click: 'OK' },
+        // Inno's own box (before orange3): taken down with Cancel installation, so the run ends.
+        { re: 'Skip this file', click: 'Cancel installation' },
+        { re: 'Click Finish to exit', click: 'Finish' },
+        ...WIZARD_RULES,
+      ]);
+    } finally { await lock.release(); }
+    const msg = u.seen.find((t) => /Ortoo was not updated: the file bin\\ortoo-start\.ps1 /.test(t)) || '';
+    check(!u.timedOut && msg && /Close what holds it, then run Setup again\./.test(msg) && !/retrying|\.\./.test(msg), `Setup's own message seen, naming the file (${msg ? JSON.stringify(msg.slice(0, 200)) : 'none'})`);
+    check(!u.seen.some((t) => /Skip this file|Try again|Runtime error/.test(t)), 'no Inno "Try again / Skip this file / Cancel installation" box (no Skip path)');
+    check(!u.seen.some((t) => /Completing the|Click Finish to exit/.test(t)), 'no finish page after the failed update');
+    const after = treeHashes(IN.app);
+    const diff = Object.keys({ ...before, ...after }).filter((k) => before[k] !== after[k]);
+    check(diff.length === 0, `{app} exactly as before (${diff.length ? JSON.stringify(diff.slice(0, 6)) : 'no difference'})`);
+    check(noStage(), 'no .new or .old left');
     check(sameReal(), 'nothing of a real Ortoo touched');
   });
 
@@ -831,6 +867,19 @@ function stopBoxLogged(log) {
   return lines.some((l, i) => /^Details: .*\\stop\.log$/.test(l) && i >= 2 && lines[i - 1] === '' &&
     /modem had to be ended by force/.test(lines[i - 2]) && !/^\s*\|/.test(lines[i - 2]));
 }
+// orange3 F: the text of Setup's own "Ortoo was not updated" box in a Setup log (a suppressed box is
+// logged: its first line after the time, the later ones indented), its lines joined by spaces; or null.
+function swapBox(log) {
+  const lines = log.split(/\r?\n/).map((l) => l.replace(/^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d\.\d+\s+/, '').trim());
+  const i = lines.findIndex((l) => /^(Message box[^:]*: )?Ortoo was not updated:/.test(l));
+  if (i < 0) return null;
+  const box = [];
+  for (let j = i; j < lines.length && box.length < 12; j++) {
+    box.push(lines[j].replace(/^Message box[^:]*: /, ''));
+    if (/run Setup again\.$/.test(lines[j])) break;
+  }
+  return box.filter(Boolean).join(' ');
+}
 const HTTP = 3551;
 const CMD = 8351;
 const KISS = 8153;
@@ -937,6 +986,42 @@ async function runSetup(exe, argv, extraEnv = {}) {
   out(`   ${path.basename(exe)} ${argv.filter((a) => /^\/(VERY|DIR|DATA|BUNDLE)/.test(a)).join(' ')}: exit ${r.code}`);
   return { code: r.code };
 }
+
+// orange3: an interactive Setup / uninstaller driven through UI Automation (tools\uia-drive.ps1, under
+// PowerShell 7: see its header). rules: [{ re, click }]. Returns { seen: [window texts], clicks: [names],
+// exit, timedOut }. Its windows show on the desktop for the while (no console).
+const UIA_PS1 = path.join(REPO, 'tools', 'uia-drive.ps1');
+const PWSH = (() => { const r = spawnSync('pwsh.exe', ['-NoProfile', '-Command', '$PSVersionTable.PSVersion.Major'], { encoding: 'utf8', windowsHide: true }); return r.status === 0 && Number(String(r.stdout).trim()) >= 7 ? 'pwsh.exe' : null; })();
+function uiaDrive(exe, argv, rules, { procRe = '', timeoutS = 300 } = {}) {
+  if (!PWSH) throw new Skip('no PowerShell 7 (pwsh.exe): the interactive installer is driven through it (tools\\uia-drive.ps1)');
+  return new Promise((resolve) => {
+    const p = spawn(PWSH, ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', UIA_PS1, '-Exe', exe, '-ProcRe', procRe || '', '-TimeoutS', String(timeoutS)],
+      { env: { ...process.env, OT_UIA_RULES: JSON.stringify(rules), OT_UIA_ARGS: JSON.stringify(argv) }, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
+    cleanups.push(async () => { try { p.kill(); } catch { /* gone */ } });
+    let buf = '';
+    p.stdout.on('data', (d) => { buf += d; });
+    p.stderr.on('data', (d) => { buf += d; });
+    p.on('exit', () => {
+      const res = { seen: [], clicks: [], errors: [], exit: null, timedOut: true };
+      for (const l of buf.split(/\r?\n/)) {
+        let o = null;
+        try { o = JSON.parse(l); } catch { if (l.trim()) res.errors.push(l.trim()); continue; }
+        if (o.seen !== undefined) res.seen.push(String(o.seen).replace(/\r/g, ''));
+        else if (o.click !== undefined) res.clicks.push(o.click);
+        else if (o.error !== undefined) res.errors.push(o.error);
+        else if (o.done) { res.exit = o.exit; res.timedOut = o.timedOut; }
+      }
+      out(`   uia-drive ${path.basename(exe)}: ${res.seen.length} windows seen, clicked ${JSON.stringify(res.clicks)}, exit ${res.exit}${res.timedOut ? ', TIMED OUT' : ''}`);
+      resolve(res);
+    });
+  });
+}
+// The wizard's pages up to Install (the licence accepted; any page with Next).
+const WIZARD_RULES = [
+  { re: 'I do not accept the agreement', click: ['I accept the agreement', 'Next'] },
+  { re: 'Ready to Install', click: 'Install' },
+  { re: '^Setup - Ortoo Test', click: 'Next' },
+];
 
 // The uninstaller (it copies itself to %TEMP% and returns at once): run, then wait until the entry is gone.
 async function uninstallTest(app, log) {
@@ -1171,7 +1256,10 @@ async function issText() {
     // guard entry after it that fails (Inno's rollback, exit 5).
     check(/DestDir: "\{code:SwapFailedDir\}"/.test(guard) && /Check: SwapFailed$/.test(guard), `[Files]: the swap's guard entry last (${guard})`);
     const guardDir = (/^function SwapFailedDir[\s\S]*?^end;$/m.exec(iss) || [''])[0];
-    check(/RaiseException\(/.test(guardDir) && /SwapText/.test(guardDir), 'the guard raises with what -Swap said');
+    // orange3 G/E/F: Abort in the guard's DestDir rolls back with no Inno box (no Try again / Skip);
+    // SwapIn shows Setup's own message first.
+    check(/^\s*Abort;/m.test(guardDir) && !/RaiseException/.test(guardDir), `the guard calls Abort (a silent rollback), it does not raise (${guardDir ? 'found' : 'none'})`);
+    check(!/Choose Abort/.test(iss), 'no "Choose Abort" text (Inno\'s box is gone) (orange3 E)');
     const del = (iss.split(/^\[InstallDelete\]\s*$/m)[1] || '').split(/^\[/m)[0];
     check(!/\{app\}\\(app|bin|modem|node)"/.test(del), '[InstallDelete]: the old install is no longer deleted before the copy');
     const un = (iss.split(/^\[UninstallDelete\]\s*$/m)[1] || '').split(/^\[/m)[0];
@@ -1209,7 +1297,7 @@ async function main() {
   try {
     await issText();
     if (!fs.existsSync(ISCC)) {
-      for (const n of ['build', 'build-refused', 'build-tag', 'install-refused', 'install', 'run-installed', 'update', 'update-cancelled', 'update-swap-fails', 'update-refused', 'update-check-refused', 'update-forced', 'uninstall-refused', 'uninstall', 'uninstall-forced']) if (!only || only.includes(n)) results.push({ name: n, title: '', skipped: `no ISCC.exe at ${ISCC} (set ORTOO_ISCC)`, ok: false });
+      for (const n of ['build', 'build-refused', 'build-tag', 'install-refused', 'install', 'run-installed', 'update', 'update-cancelled', 'update-swap-fails', 'update-swap-interactive', 'update-refused', 'update-check-refused', 'update-forced', 'uninstall-refused', 'uninstall', 'uninstall-forced']) if (!only || only.includes(n)) results.push({ name: n, title: '', skipped: `no ISCC.exe at ${ISCC} (set ORTOO_ISCC)`, ok: false });
     } else {
       if (!fs.existsSync(FORK_VARDEFM)) throw new Error(`vardefm.exe not found at ${FORK_VARDEFM}`);
       REAL_BEFORE = realState();

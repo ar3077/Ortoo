@@ -2466,6 +2466,9 @@ $o.code = $t.Process.ExitCode
     r = await runInstall(bin, ['-Swap', '-App', app]);
     await lock.release();
     check(r.code === 2 && /ortoo-start\.ps1/.test(r.text) && /old install is back/i.test(r.text), `held all along: exit 2, the file named, "the old install is back" (${r.code})`);
+    // orange3 F: for Setup's own message: the file and the reason on lines of their own; no "..".
+    check(/^Failed file: bin\\ortoo-start\.ps1\r?$/m.test(r.text) && /^Reason: \S[^\r\n]*[^.\r\n]\r?$/m.test(r.text) && !/\.\./.test(r.text),
+      `held all along: "Failed file: bin\\ortoo-start.ps1" and "Reason: <why>" (no final "."), no ".." anywhere (orange3 F) (${(r.text.match(/^(Failed file|Reason): .*$/gm) || ['none']).join(' | ')})`);
     check(JSON.stringify(treeHashes(app)) === JSON.stringify(before), '{app} exactly as before the swap (old files, and .new as staged)');
     // a new file held: the same
     const before2 = treeHashes(app);
