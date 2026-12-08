@@ -23,6 +23,9 @@
 ;                     entry after version.txt calls Abort (silent: exit 5): Inno rolls the copy back with
 ;                     no box of its own (no Try again / Skip), and the old install is as it was. Inno's uninstall log names the .new paths:
 ;                     [UninstallDelete] lists what the swap put in place.
+;   An update whose Stop stopped something (its report) and that then does not finish (a refusal after
+;                     Stop, a failed swap, Cancel or a failure during the copy) starts the OLD Ortoo again
+;                     (RestartOld; silent: -NoBrowser -NoPageBox -Answer no), and its message says so.
 ;   The installer never closes or kills a program: CloseApplications=no (Inno's Restart Manager would
 ;   close a modem, and a modem ended that way can leave the radio transmitting).
 ;   InitializeUninstall  the installed Stop (-Quiet) first; exit 2 (or worse) cancels the uninstall; exit 1
@@ -127,7 +130,7 @@ Type: files; Name: "{app}\ortoo.ico"
 Type: files; Name: "{app}\version.txt"
 
 [Messages]
-ExitSetupMessage=Setup is not complete. If you exit now, Ortoo is not installed or updated: an Ortoo that was installed stays as it was (if Setup stopped it, start it again from the Start menu).%n%nYou can run Setup again later to finish.%n%nExit Setup?
+ExitSetupMessage=Setup is not complete. If you exit now, Ortoo is not installed or updated: an Ortoo that was installed stays as it was, and if Setup stopped it, Setup starts it again.%n%nYou can run Setup again later to finish.%n%nExit Setup?
 
 [Dirs]
 Name: "{code:GetDataDir}"; Flags: uninsneveruninstall
@@ -180,6 +183,10 @@ var
   DataDirValue: String;
   BundleDirValue: String;
   IsUpdateInstall: Boolean;
+  AppDirValue: String;
+  StoppedOrtoo: Boolean;
+  Restarted: Boolean;
+  InstallDone: Boolean;
   SwapFailedValue: Boolean;
   CopyStarted: Boolean;
   SwapText: String;
@@ -316,6 +323,68 @@ begin
   Result := Why;
 end;
 
+// Whether Stop's report says it stopped something: a line "ortoo pid N (...): ...; exited ..." or
+// "...: killed" (the same words in every Stop since orange 1; "left running" stops nothing).
+function StopStoppedSomething(const Text: String): Boolean;
+var
+  T, L: String;
+  I: Integer;
+begin
+  Result := False;
+  T := Text;
+  StringChangeEx(T, #13#10, #10, True);
+  T := T + #10;
+  while T <> '' do
+  begin
+    I := Pos(#10, T);
+    L := Copy(T, 1, I - 1);
+    T := Copy(T, I + 1, MaxInt);
+    if ((Pos('ortoo pid ', L) = 1) or (Pos('modem pid ', L) = 1)) and ((Pos('; exited', L) > 0) or (Pos(': killed', L) > 0)) then
+    begin
+      Result := True;
+      exit;
+    end;
+  end;
+end;
+
+// orange3 D: an update that stopped Ortoo and then did not finish starts the OLD one again (its own
+// ortoo-start.ps1: the old install is as it was), once: silent with -NoBrowser -NoPageBox -Answer no
+// (no browser, no box, no question), else with -NoPageBox (the page reconnects by itself). -NoPageBox
+// only if that Start has it. Returns what to tell the user, or '' when Setup stopped nothing.
+function RestartOld: String;
+var
+  StartPs, Args, Text: String;
+  Script: AnsiString;
+begin
+  Result := '';
+  if (not StoppedOrtoo) or Restarted then exit;
+  Restarted := True;
+  StartPs := AppDirValue + '\bin\ortoo-start.ps1';
+  Log('Starting the old Ortoo again (Setup stopped it, and the update did not finish).');
+  if not LoadStringFromFile(StartPs, Script) then Script := '';
+  Args := '';
+  if WizardSilent then Args := Args + ' -NoBrowser';
+  if Pos('NoPageBox', Script) > 0 then Args := Args + ' -NoPageBox';
+  if WizardSilent then Args := Args + ' -Answer no';
+  if RunPs(StartPs, Trim(Args), Text) = 0 then
+    Result := 'Ortoo was started again.'
+  else
+    Result := 'Ortoo could not be started again: start it from the Start menu.';
+  Log(Result);
+end;
+
+// A refusal after Stop: Ortoo started again first, and the text says so.
+function RefuseAfterStop(const Why: String): String;
+var
+  S: String;
+begin
+  S := RestartOld;
+  if S <> '' then
+    Result := Refuse(Why + #13#10#13#10 + S)
+  else
+    Result := Refuse(Why);
+end;
+
 function InitializeSetup: Boolean;
 begin
   InitDirs;
@@ -346,6 +415,7 @@ begin
       exit;
     end;
   end;
+  AppDirValue := AppDir;
   StopPs := AppDir + '\bin\ortoo-stop.ps1';
   IsUpdateInstall := FileExists(StopPs);
 
@@ -353,18 +423,19 @@ begin
   if IsUpdateInstall then
   begin
     Code := RunPs(StopPs, '-Quiet', Text);
+    StoppedOrtoo := StopStoppedSomething(Text);
     if Code = 1 then
     begin
       if SuppressibleMsgBox('Stop Ortoo had to end something by force:' + #13#10#13#10 + StopText(Text) + #13#10 + 'Continue with the update?',
           mbConfirmation, MB_YESNO, IDYES) <> IDYES then
       begin
-        Result := Refuse('Update cancelled. Nothing was changed.');
+        Result := RefuseAfterStop('Update cancelled. Nothing was changed.');
         exit;
       end;
     end
     else if Code <> 0 then
     begin
-      Result := Refuse('Ortoo could not be stopped:' + #13#10#13#10 + StopText(Text) + #13#10 + 'Stop it with Ctrl+C in its window, then run Setup again. Nothing was changed.');
+      Result := RefuseAfterStop('Ortoo could not be stopped:' + #13#10#13#10 + StopText(Text) + #13#10 + 'Stop it with Ctrl+C in its window, then run Setup again. Nothing was changed.');
       exit;
     end;
   end;
@@ -376,7 +447,7 @@ begin
   Code := RunPs(InstallPs, Args, Text);
   if Code <> 0 then
   begin
-    Result := Refuse('Ortoo is still running:' + #13#10#13#10 + Text + #13#10 +
+    Result := RefuseAfterStop('Ortoo is still running:' + #13#10#13#10 + Text + #13#10 +
       'Stop it with Ctrl+C in its window (the USB-stick bundle: in both of its windows), then run Setup again. Nothing was changed.');
     exit;
   end;
@@ -386,7 +457,7 @@ begin
     Code := RunPs(InstallPs, '-Backup -App ' + Q(AppDir) + ' -Data ' + Q(DataDirValue) + ' -NewVersion "{#AppVersion}"', Text);
     if Code <> 0 then
     begin
-      Result := Refuse('The backup before the update failed, so the update did not go on:' + #13#10#13#10 + Text);
+      Result := RefuseAfterStop('The backup before the update failed, so the update did not go on:' + #13#10#13#10 + Text);
       exit;
     end;
   end
@@ -441,7 +512,7 @@ end;
 procedure SwapIn;
 var
   Code: Integer;
-  Msg, FailedFile: String;
+  Msg, FailedFile, S: String;
 begin
   Code := RunPs(ExpandConstant('{tmp}\ortoo-install.ps1'), '-Swap -App ' + Q(ExpandConstant('{app}')), SwapText);
   SwapFailedValue := Code <> 0;
@@ -453,9 +524,16 @@ begin
   else
     Msg := 'Ortoo was not updated: ' + LastLine(SwapText);
   if Code = 3 then
-    Msg := Msg + #13#10#13#10 + 'Not every old file could be put back: the next Setup does that first.'
+  begin
+    Msg := Msg + #13#10#13#10 + 'Not every old file could be put back: the next Setup does that first.';
+    if StoppedOrtoo then Msg := Msg + ' Setup stopped Ortoo: start it from the Start menu after that.';
+  end
   else
+  begin
     Msg := Msg + #13#10#13#10 + 'The update was undone: the installed Ortoo is as it was.';
+    S := RestartOld;
+    if S <> '' then Msg := Msg + ' ' + S;
+  end;
   Msg := Msg + #13#10#13#10 + 'Close what holds it, then run Setup again.';
   SuppressibleMsgBox(Msg, mbError, MB_OK, IDOK);
 end;
@@ -492,9 +570,17 @@ end;
 procedure CurStepChanged(CurStep: TSetupStep);
 begin
   if CurStep = ssInstall then CopyStarted := True;
+  if (CurStep = ssPostInstall) and not SwapFailedValue then InstallDone := True;
   if (CurStep = ssPostInstall) and SwapFailedValue then
     SuppressibleMsgBox('Setup did not finish: the new files were not put in place, and the installed Ortoo is as it was.' + #13#10#13#10 +
       'Run Setup again (close what holds the file named before).', mbError, MB_OK, IDOK);
+end;
+
+// Setup ends: an update that stopped Ortoo and did not finish (Cancel or a failure during the copy;
+// a refusal and a failed swap have done it already) starts the old one again (orange3 D).
+procedure DeinitializeSetup;
+begin
+  if StoppedOrtoo and not InstallDone then RestartOld;
 end;
 
 procedure RegisterPreviousData(PreviousDataKey: Integer);
