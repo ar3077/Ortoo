@@ -1043,12 +1043,12 @@ function stopBoxLogged(log) {
 // logged: its first line after the time, the later ones indented), its lines joined by spaces; or null.
 function swapBox(log) {
   const lines = log.split(/\r?\n/).map((l) => l.replace(/^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d\.\d+\s+/, '').trim());
-  const i = lines.findIndex((l) => /^(Message box[^:]*: )?Ortoo was not updated:/.test(l));
+  const i = lines.findIndex((l) => /^(Message box[^:]*: )?Ortoo was not updated[:.] /.test(l));   // (".": no file named, orange4 c)
   if (i < 0) return null;
   const box = [];
   for (let j = i; j < lines.length && box.length < 12; j++) {
     box.push(lines[j].replace(/^Message box[^:]*: /, ''));
-    if (/run Setup again\.$/.test(lines[j])) break;
+    if (/[Rr]un Setup again\.$/.test(lines[j])) break;
   }
   return box.filter(Boolean).join(' ');
 }
