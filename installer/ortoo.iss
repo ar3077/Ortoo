@@ -385,8 +385,9 @@ begin
     Result := Refuse(Why);
 end;
 
-// Whether Stop's report has a "<Role> pid N ..." line that says neither exited nor killed: that one
-// was left running (orange4 b).
+// Whether Stop's report says a "<Role> pid N ..." was left running (orange4 b): "...; left running."
+// (a modem Ctrl+C could not reach) or "...: could NOT be ended". Not "...; left alone" (a stale run.json
+// entry: not running, or its pid is another process now) (orange4 review 1).
 function StopLeftRunning(const Text, Role: String): Boolean;
 var
   T, L: String;
@@ -401,7 +402,7 @@ begin
     I := Pos(#10, T);
     L := Copy(T, 1, I - 1);
     T := Copy(T, I + 1, MaxInt);
-    if (Pos(Role + ' pid ', L) = 1) and (Pos('; exited', L) = 0) and (Pos(': killed', L) = 0) then
+    if (Pos(Role + ' pid ', L) = 1) and ((Pos('left running', L) > 0) or (Pos('could NOT be ended', L) > 0)) then
     begin
       Result := True;
       exit;
@@ -620,7 +621,8 @@ begin
   end
   else
   begin
-    if FailedFile <> '' then
+    // (No file named: -Swap's own line says it when its undo ran; not its outer catch's "failed: ..." line.)
+    if (FailedFile <> '') or ((Pos('back as it was', SwapText) = 0) and (Pos('nothing was moved', SwapText) = 0)) then
       Msg := Msg + #13#10#13#10 + 'The update was undone: the installed Ortoo is as it was.';
     S := RestartOld;
     if S <> '' then Msg := Msg + ' ' + S;

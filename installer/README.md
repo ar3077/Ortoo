@@ -112,9 +112,12 @@ exit code 7 in a silent install, and the Setup log has a `Refused:` line):
 Unattended (a script, many PCs): `Setup.exe /VERYSILENT /SUPPRESSMSGBOXES` (add `/LOG=<file>` for the
 Setup log). Exit codes: 0 installed; 7 refused before anything was copied (Ortoo or the modem could
 not be stopped, something still running, the backup failed); 5 the update was undone (a failed swap,
-a stop during the copy). With `/VERYSILENT` alone a refusal or Setup's own message still shows a box
-and waits for OK (Inno shows those unless they are suppressed). If Setup stopped Ortoo, it starts it
-again with no page and no box.
+a stop during the copy; rarely not every old file could be put back: the next Setup does that first).
+With `/VERYSILENT` alone a refusal or Setup's own message still shows a box and waits for OK (Inno
+shows those unless they are suppressed). `/SUPPRESSMSGBOXES` answers "Continue with the update?"
+(after Stop had to end something by force) with Yes. If Setup stopped Ortoo and the update does not
+finish, it starts it again with no page and no box (not when not every old file could be put back,
+and not when Ortoo itself was still running).
 
 Paths go to PowerShell quoted and never with a trailing backslash. Every PowerShell runs as the real
 64-bit `powershell.exe` (x64 install mode), hidden, its output in the Setup log (Stop and
