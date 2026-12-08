@@ -71,7 +71,9 @@ Setup stops the installed Ortoo itself: section 9.)
 1. Double-click Ortoo-<version>-Setup.exe.
 2. Windows may show "Windows protected your PC". This is normal: the file is
    not signed. Click "More info", then "Run anyway". (It may not appear at
-   all, for example after Edge's Keep anyway.)
+   all, for example after Edge's Keep anyway.) It may show on one PC and not
+   on another, or only from some day on: Windows decides by the file's
+   download history.
 3. Read the licence (GNU GPL). Choose "I accept the agreement", then Next.
 4. Leave "Desktop shortcut "Start Ortoo"" ticked if you want one. Click Next,
    then Install.
@@ -293,9 +295,11 @@ Update:
 Roll back: run the OLDER Setup.exe the same way. Keep the Setup.exe of each
 version you install, for this.
 
-If an update stops half-way (you cancel it, or an antivirus holds a file and
-you click Cancel), Ortoo will not start. Run the same Setup.exe again. Your
-data is kept. The old program is in %LOCALAPPDATA%\Ortoo\backups.
+If an update stops half-way (you cancel it, or a file is held by another
+program), Setup puts the old program back, and if Setup had stopped Ortoo, it
+starts it again. Run Setup again later. If Setup says not every old file could
+be put back, run Setup again before you start Ortoo: it puts them back first.
+Your data is kept. The old program is also in %LOCALAPPDATA%\Ortoo\backups.
 
 
 10. UNINSTALL

@@ -109,6 +109,13 @@ exit code 7 in a silent install, and the Setup log has a `Refused:` line):
    = refused. A first install with no `<data>\settings.json` and a `C:\OrtooBundle\Ortoo\settings.json`:
    `-Migrate` (copies the bundle's data; node from `{tmp}`); any exit but 0 = refused, nothing installed (1 too: the .iss has checked both conditions, so a 1 means the script failed before its own checks).
 
+Unattended (a script, many PCs): `Setup.exe /VERYSILENT /SUPPRESSMSGBOXES` (add `/LOG=<file>` for the
+Setup log). Exit codes: 0 installed; 7 refused before anything was copied (Ortoo or the modem could
+not be stopped, something still running, the backup failed); 5 the update was undone (a failed swap,
+a stop during the copy). With `/VERYSILENT` alone a refusal or Setup's own message still shows a box
+and waits for OK (Inno shows those unless they are suppressed). If Setup stopped Ortoo, it starts it
+again with no page and no box.
+
 Paths go to PowerShell quoted and never with a trailing backslash. Every PowerShell runs as the real
 64-bit `powershell.exe` (x64 install mode), hidden, its output in the Setup log (Stop and
 `ortoo-install.ps1` write UTF-8 when their output is redirected, so a non-ASCII path reads right). Setup's own
