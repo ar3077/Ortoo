@@ -424,6 +424,7 @@ begin
   begin
     Code := RunPs(StopPs, '-Quiet', Text);
     StoppedOrtoo := StopStoppedSomething(Text);
+    Restarted := False;   // Back after a refusal, then Install: what THIS Stop stopped is started again (review 3)
     if Code = 1 then
     begin
       if SuppressibleMsgBox('Stop Ortoo had to end something by force:' + #13#10#13#10 + StopText(Text) + #13#10 + 'Continue with the update?',
@@ -528,6 +529,8 @@ begin
   begin
     Msg := Msg + #13#10#13#10 + 'Not every old file could be put back: the next Setup does that first.';
     if StoppedOrtoo then Msg := Msg + ' Setup stopped Ortoo: start it from the Start menu after that.';
+    // Half old, half new: never started, not even when Setup ends (orange3 review 1).
+    Restarted := True;
   end
   else
   begin
@@ -586,7 +589,8 @@ begin
 end;
 
 // Setup ends: an update that stopped Ortoo and did not finish (Cancel or a failure during the copy;
-// a refusal and a failed swap have done it already) starts the old one again (orange3 D).
+// a refusal and a failed swap have done it already; a swap not all put back: never) starts the old
+// one again (orange3 D).
 procedure DeinitializeSetup;
 begin
   if StoppedOrtoo and not InstallDone then RestartOld;
