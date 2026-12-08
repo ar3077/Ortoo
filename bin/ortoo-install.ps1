@@ -41,7 +41,7 @@
 #            failure, for Setup's own message: "Failed file: <path in app>" and "Reason: <why>" (no
 #            final "."), each on a line of its own, when a file could not be moved. Tests only:
 #            ORTOO_INSTALL_FAULT=swap-cut:<n> (a power cut after n new files), =undo-stuck (the
-#            last move's undo fails: exit 3).
+#            last move's undo fails: exit 3), =swap-nofile (fails before any file is moved).
 #   -Clean   -App <app>
 #            what an update that broke off (a power cut in -Swap) left: unless .swap-done says the
 #            swap had finished, the new files listed in .swap-in.txt taken out and every file in .old\
@@ -201,6 +201,8 @@ try {
         $moves = New-Object Collections.Generic.List[object]
         $made = New-Object Collections.Generic.List[string]
         try {
+            # Tests only: -Swap fails before any file is moved (no "Failed file:" line).
+            if ($env:ORTOO_INSTALL_FAULT -eq 'swap-nofile') { throw 'test fault: no file moved' }
             foreach ($f in $oldFiles) {
                 $r = & $rel $f.FullName $App
                 $to = Join-Path $oldDir $r

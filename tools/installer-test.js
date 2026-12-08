@@ -69,6 +69,9 @@
 // update-swap-stuck  (orange3 review 1) the swap fails and one undo move fails too (ORTOO_INSTALL_FAULT=undo-stuck:
 //                exit 3): the message says not all was put back; the half-swapped install is NOT started
 //                again; build b's -Clean then puts {app} back exactly.
+// update-swap-nofile  (orange4 c) -Swap fails before any file is moved (ORTOO_INSTALL_FAULT=swap-nofile):
+//                Setup's message is -Swap's own line ("back as it was" once), no "Close what holds it",
+//                ends "Run Setup again."; exit 5; {app} as before; the stopped station started again.
 // update-backup-refused  (orange3 C+D) a file of {app} held with no sharing: -Backup fails, Setup exits 7
 //                with the reason said once ("did not go on" once), no backup left, {app} unchanged; the
 //                station Setup stopped is started again ("Ortoo was started again.").
@@ -725,8 +728,8 @@ async function run() {
     check(r.code !== 0 && /old install is back/i.test(setupLog) && /ortoo-start\.ps1/.test(setupLog), `Setup failed, its log says why and that the old install is back (exit ${r.code})`);
     // orange3 G/E/F: Setup's own message (logged, suppressed here), then a silent rollback: no Inno box.
     const box = swapBox(setupLog);
-    check(box && /^Ortoo was not updated: the file bin\\ortoo-start\.ps1 /.test(box) && /Close what holds it, then run Setup again\.$/.test(box) && !/retrying|\.\.|Abort/.test(box),
-      `Setup's own message: the file named, "Close what holds it, then run Setup again.", no retry lines, no "..", no "Abort" (${box ? JSON.stringify(box.slice(0, 160)) : 'none'})`);
+    check(box && /^Ortoo was not updated: the file bin\\ortoo-start\.ps1 in .* is open in another program\. /.test(box) && !/\(The process|in-use/.test(box) && /Close what holds it, then run Setup again\.$/.test(box) && !/retrying|\.\.|Abort/.test(box),
+      `Setup's own message: the file named, "is open in another program" (no Windows text, orange4 c), "Close what holds it, then run Setup again.", no retry lines, no "..", no "Abort" (${box ? JSON.stringify(box.slice(0, 200)) : 'none'})`);
     check(!/Runtime error|Choose Abort/.test(setupLog), 'no Inno error box ("Runtime error", "Choose Abort") in the log');
     const after = treeHashes(IN.app);
     const diff = Object.keys({ ...before, ...after }).filter((k) => before[k] !== after[k]);
@@ -759,6 +762,25 @@ async function run() {
     const after = treeHashes(IN.app);
     const diff = Object.keys({ ...before, ...after }).filter((k) => before[k] !== after[k]);
     check(c.code === 0 && diff.length === 0 && noStage(), `-Clean: {app} exactly as before, no .new / .old (exit ${c.code}; ${diff.length ? JSON.stringify(diff.slice(0, 6)) : 'no difference'})`);
+    check(sameReal(), 'nothing of a real Ortoo touched');
+  });
+
+  await scenario('update-swap-nofile', 'orange4 c (R4): the swap fails before any file is moved (a test-only fault): Setup\'s message is -Swap\'s own line, "back as it was" once, no "Close what holds it" (no file named), ends "Run Setup again."; the station Setup stopped is started again', async () => {
+    if (!IN.installed || !IN.b) throw new Skip('nothing installed, or no build b (install / update did not run)');
+    const st = await stationBefore();
+    const before = treeHashes(IN.app);
+    const log = path.join(IN.root, 'setup-swap-nofile.log');
+    const r = await runSetup(IN.b.setup, setupArgs(log), { ORTOO_INSTALL_FAULT: 'swap-nofile' });
+    const setupLog = readText(log) || '';
+    const box = swapBox(setupLog) || '';
+    await restartedAfter('after the failed swap (no file)', st, setupLog);
+    check(r.code === 5 && /test fault: no file moved/.test(setupLog), `Setup exit 5, -Swap failed by the fault (exit ${r.code})`);
+    check(/^Ortoo was not updated\. The new files could not be put in place: /.test(box) && (box.match(/back as it was/g) || []).length === 1 && !/The update was undone/.test(box) &&
+      !/Close what holds it/.test(box) && /Run Setup again\.$/.test(box) && (!st || /Ortoo was started again\./.test(box)),
+      `the message: -Swap's own line once ("back as it was" once), no "Close what holds it", ends "Run Setup again."${st ? ', "Ortoo was started again."' : ''} (${JSON.stringify(box.slice(0, 260))})`);
+    const after = treeHashes(IN.app);
+    const diff = Object.keys({ ...before, ...after }).filter((k) => before[k] !== after[k]);
+    check(diff.length === 0 && noStage(), `{app} exactly as before, no .new / .old (${diff.length ? JSON.stringify(diff.slice(0, 6)) : 'no difference'})`);
     check(sameReal(), 'nothing of a real Ortoo touched');
   });
 
@@ -801,7 +823,7 @@ async function run() {
     // (UI Automation shows the box inside the wizard's window: the box's text only, first line to last.)
     const seenMsg = u.seen.find((t) => /Ortoo was not updated: the file bin\\ortoo-start\.ps1 /.test(t)) || '';
     const msg = (/Ortoo was not updated:[\s\S]*?run Setup again\./.exec(seenMsg) || [''])[0];
-    check(!u.timedOut && msg && !/retrying|\.\./.test(msg), `Setup's own message seen, naming the file, ending "Close what holds it, then run Setup again." (${JSON.stringify(msg || seenMsg || 'none')})`);
+    check(!u.timedOut && msg && /is open in another program\./.test(msg) && !/\(The process|retrying|\.\./.test(msg), `Setup's own message seen ("is open in another program"), naming the file, ending "Close what holds it, then run Setup again." (${JSON.stringify(msg || seenMsg || 'none')})`);
     check(!u.seen.some((t) => /Skip this file|Try again|Runtime error/.test(t)), 'no Inno "Try again / Skip this file / Cancel installation" box (no Skip path)');
     check(!u.seen.some((t) => /Completing the|Click Finish to exit/.test(t)), 'no finish page after the failed update');
     const after = treeHashes(IN.app);
@@ -1455,7 +1477,7 @@ async function main() {
   try {
     await issText();
     if (!fs.existsSync(ISCC)) {
-      for (const n of ['build', 'build-refused', 'build-tag', 'install-refused', 'install', 'run-installed', 'update', 'update-cancelled', 'update-swap-fails', 'update-swap-stuck', 'update-backup-refused', 'update-swap-interactive', 'update-refused', 'update-check-refused', 'update-forced', 'uninstall-refused', 'uninstall', 'uninstall-forced', 'uninstall-fresh-delete', 'uninstall-app-held']) if (!only || only.includes(n)) results.push({ name: n, title: '', skipped: `no ISCC.exe at ${ISCC} (set ORTOO_ISCC)`, ok: false });
+      for (const n of ['build', 'build-refused', 'build-tag', 'install-refused', 'install', 'run-installed', 'update', 'update-cancelled', 'update-swap-fails', 'update-swap-stuck', 'update-swap-nofile', 'update-backup-refused', 'update-swap-interactive', 'update-refused', 'update-check-refused', 'update-forced', 'uninstall-refused', 'uninstall', 'uninstall-forced', 'uninstall-fresh-delete', 'uninstall-app-held']) if (!only || only.includes(n)) results.push({ name: n, title: '', skipped: `no ISCC.exe at ${ISCC} (set ORTOO_ISCC)`, ok: false });
     } else {
       if (!fs.existsSync(FORK_VARDEFM)) throw new Error(`vardefm.exe not found at ${FORK_VARDEFM}`);
       REAL_BEFORE = realState();

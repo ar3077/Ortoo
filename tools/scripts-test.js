@@ -179,6 +179,8 @@
 //                  retried, then all moved back (old install and .new as before), exit 2; held with
 //                  delete sharing (node): no obstacle; -Clean puts back what a broken swap left in .old
 //                  and removes .new / .old; -Swap with nothing staged refused.
+// install-swap-denied  (orange4 c) an old file whose delete is denied to this user (icacls /deny):
+//                  -Swap exit 2, "Reason: access-denied", {app} as before; the deny removed again.
 // install-backup   -Backup: backups\app-<old version> (no node\), backups\data-<time>-before-<new>
 //                  (no logs); the last 2 / last 5 kept; a locked file = exit 2, nothing half-made.
 // install-migrate  -Migrate from a fake stick bundle: settings (downloadDir kept where it was),
@@ -2494,8 +2496,9 @@ $o.code = $t.Process.ExitCode
     await lock.release();
     check(r.code === 2 && /ortoo-start\.ps1/.test(r.text) && /old install is back/i.test(r.text), `held all along: exit 2, the file named, "the old install is back" (${r.code})`);
     // orange3 F: for Setup's own message: the file and the reason on lines of their own; no "..".
-    check(/^Failed file: bin\\ortoo-start\.ps1\r?$/m.test(r.text) && /^Reason: \S[^\r\n]*[^.\r\n]\r?$/m.test(r.text) && !/\.\./.test(r.text),
-      `held all along: "Failed file: bin\\ortoo-start.ps1" and "Reason: <why>" (no final "."), no ".." anywhere (orange3 F) (${(r.text.match(/^(Failed file|Reason): .*$/gm) || ['none']).join(' | ')})`);
+    // orange4 c: the reason by its Windows error code (32/33: in-use), not by its text (Windows' language).
+    check(/^Failed file: bin\\ortoo-start\.ps1\r?$/m.test(r.text) && /^Reason: in-use\r?$/m.test(r.text) && !/\.\./.test(r.text),
+      `held all along: "Failed file: bin\\ortoo-start.ps1" and "Reason: in-use", no ".." anywhere (orange3 F, orange4 c) (${(r.text.match(/^(Failed file|Reason): .*$/gm) || ['none']).join(' | ')})`);
     check(JSON.stringify(treeHashes(app)) === JSON.stringify(before), '{app} exactly as before the swap (old files, and .new as staged)');
     // a new file held: the same
     const before2 = treeHashes(app);
@@ -2560,6 +2563,28 @@ $o.code = $t.Process.ExitCode
     const before3 = treeHashes(app);
     r = await runInstall(bin, ['-Swap', '-App', app]);
     check(r.code === 2 && JSON.stringify(treeHashes(app)) === JSON.stringify(before3), `-Swap with no .new: exit 2, nothing moved (${r.code})`);
+  });
+
+  await scenario('install-swap-denied', 'orange4 c: an old file of {app} whose delete is denied to this user (a security program, the file\'s permissions): -Swap exit 2, "Reason: access-denied" (by the Windows error code, not its text), {app} as before', async () => {
+    const dir = freshDataDir('install-swap-denied');
+    const bin = tmpInstallBin(dir);
+    const app = path.join(dir, 'app');
+    const put = (rel, text) => { const f = path.join(app, rel); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, text); };
+    put('bin/ortoo-start.ps1', 'old start'); put('version.txt', 'Ortoo 1.0.0 (aaa)');
+    put('.new/bin/ortoo-start.ps1', 'new start'); put('.new/version.txt', 'Ortoo 2.0.0 (bbb)');
+    const held = path.join(app, 'bin', 'ortoo-start.ps1');
+    const sid = (/S-1-[0-9-]+/.exec(spawnSync('whoami', ['/user'], { encoding: 'utf8' }).stdout || '') || [''])[0];
+    if (!sid) throw new Error('no SID from whoami /user');
+    const undeny = () => spawnSync('icacls', [held, '/remove:d', `*${sid}`], { encoding: 'utf8', windowsHide: true });
+    cleanups.push(async () => { undeny(); });
+    const d = spawnSync('icacls', [held, '/deny', `*${sid}:(D)`], { encoding: 'utf8', windowsHide: true });
+    check(d.status === 0, `icacls /deny delete on bin\\ortoo-start.ps1 (${d.status})`);
+    const before = treeHashes(app);
+    let r;
+    try { r = await runInstall(bin, ['-Swap', '-App', app]); } finally { undeny(); }
+    check(r.code === 2 && /^Failed file: bin\\ortoo-start\.ps1\r?$/m.test(r.text) && /^Reason: access-denied\r?$/m.test(r.text),
+      `exit 2, "Failed file: bin\\ortoo-start.ps1", "Reason: access-denied" (${r.code}; ${(r.text.match(/^(Failed file|Reason): .*$/gm) || ['none']).join(' | ')})`);
+    check(JSON.stringify(treeHashes(app)) === JSON.stringify(before), '{app} exactly as before (old files, .new as staged)');
   });
 
   await scenario('install-backup', 'ortoo-install.ps1 -Backup: app-<old version> (app, bin, modem, version.txt; no node\\) and data-<time>-before-<new> (settings, station, deliveries, relay queue, forms; no logs); last 2 / last 5 kept; a locked file = exit 2, nothing half-made', async () => {
