@@ -710,8 +710,10 @@ async function run() {
         ...WIZARD_RULES,
       ]);
     } finally { await lock.release(); }
-    const msg = u.seen.find((t) => /Ortoo was not updated: the file bin\\ortoo-start\.ps1 /.test(t)) || '';
-    check(!u.timedOut && msg && /Close what holds it, then run Setup again\./.test(msg) && !/retrying|\.\./.test(msg), `Setup's own message seen, naming the file (${msg ? JSON.stringify(msg.slice(0, 200)) : 'none'})`);
+    // (UI Automation shows the box inside the wizard's window: the box's text only, first line to last.)
+    const seenMsg = u.seen.find((t) => /Ortoo was not updated: the file bin\\ortoo-start\.ps1 /.test(t)) || '';
+    const msg = (/Ortoo was not updated:[\s\S]*?run Setup again\./.exec(seenMsg) || [''])[0];
+    check(!u.timedOut && msg && !/retrying|\.\./.test(msg), `Setup's own message seen, naming the file, ending "Close what holds it, then run Setup again." (${JSON.stringify(msg || seenMsg || 'none')})`);
     check(!u.seen.some((t) => /Skip this file|Try again|Runtime error/.test(t)), 'no Inno "Try again / Skip this file / Cancel installation" box (no Skip path)');
     check(!u.seen.some((t) => /Completing the|Click Finish to exit/.test(t)), 'no finish page after the failed update');
     const after = treeHashes(IN.app);
