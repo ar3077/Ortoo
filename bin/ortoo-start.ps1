@@ -1,7 +1,8 @@
 # ortoo-start.ps1 - "Start Ortoo": starts the modem and Ortoo for this station, each in a console
 # window of its own (conhost.exe, minimized; run-modem.ps1 / run-ortoo.ps1), then opens Ortoo in
 # the browser, unless a page of Ortoo's is open already (GET /api/pages; an old tab gets 6 s to
-# reconnect): then a box says so, and no second tab opens. The shortcut:
+# reconnect): then a box says so (one at a time; it closes by itself after 15 s), and no second tab
+# opens. The shortcut:
 #
 #   powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "<bin>\ortoo-start.ps1"
 #
@@ -41,16 +42,33 @@ function Tell([string]$Text) {
         [void][Windows.Forms.MessageBox]::Show($Text, 'Start Ortoo', 'OK', 'Warning')
     } catch { }
 }
+# An information box (orange3 J): one at a time (a named mutex: a Start while another Start's box is
+# open shows none), and it closes by itself after 15 s (MessageBoxTimeout). ORTOO_START_BOX_SECONDS
+# sets that time, for tests only.
 function Inform([string]$Text) {
     Say $Text
     if ($Unattended) { return }
+    $boxLock = New-Object Threading.Mutex($false, 'Local\OrtooStartBox')
+    $mine = $false
+    try { $mine = $boxLock.WaitOne(0) } catch [Threading.AbandonedMutexException] { $mine = $true }
+    if (-not $mine) { Say "(another Start's box is open: no second box)"; $boxLock.Dispose(); return }
     try {
+        $seconds = 15
+        if ($env:ORTOO_START_BOX_SECONDS -match '^\d+$') { $seconds = [int]$env:ORTOO_START_BOX_SECONDS }
         Add-Type -AssemblyName System.Windows.Forms
+        Add-Type -Name Box -Namespace OrtooStart -MemberDefinition '[DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int MessageBoxTimeoutW(System.IntPtr owner, string text, string caption, uint type, ushort lang, uint ms);'
         # On top (an owner that is): a box behind the browser looks like nothing happened.
         $owner = New-Object Windows.Forms.Form -Property @{ TopMost = $true; ShowInTaskbar = $false; Opacity = 0 }
         $owner.Show()
-        try { [void][Windows.Forms.MessageBox]::Show($owner, $Text, 'Start Ortoo', 'OK', 'Information') } finally { $owner.Dispose() }
-    } catch { }
+        # MB_OK | MB_ICONINFORMATION. An OK-only box that times out returns IDOK too (not 32000, as
+        # documented elsewhere): open for its whole time = closed by itself.
+        $watch = [Diagnostics.Stopwatch]::StartNew()
+        try { $null = [OrtooStart.Box]::MessageBoxTimeoutW($owner.Handle, $Text, 'Start Ortoo', 0x40, 0, [uint32]($seconds * 1000)) } finally { $owner.Dispose() }
+        if ($watch.ElapsedMilliseconds -ge ($seconds * 1000 - 250)) { Say "(the box closed by itself after $seconds s)" }
+    } catch { } finally {
+        try { $boxLock.ReleaseMutex() } catch { }
+        $boxLock.Dispose()
+    }
 }
 function Ask([string]$Text) {
     if ($Unattended) { Say "$Text`r`n(answer: $Answer)"; return ($Answer -eq 'yes') }
