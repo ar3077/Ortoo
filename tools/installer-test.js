@@ -83,11 +83,11 @@
 // update-refused a "modem" in run.json the Ctrl+C can't reach (no console): the installed Stop exits 2,
 //                Setup exits 7 with "Refused: Ortoo could not be stopped" and Stop's report; {app}
 //                unchanged, no backup, the modem left running.
-// update-refused-restart  (orange4 b) the station runs; run.json's modem (then its Ortoo) replaced by a
+// update-refused-restart  (orange4 b) the station runs; run.json's modem replaced by a
 //                stand-in the Ctrl+C cannot reach: Setup exit 7. The modem left: Ortoo itself started again,
 //                "Ortoo itself was started again; the modem was still running." (or "could not be ...").
-//                Ortoo itself left: nothing started, "Ortoo itself was still running; Setup started nothing
-//                again." Opens the station's minimized consoles twice. SKIPPED without VB-Cable.
+//                (Ortoo itself left: Stop ends it by force, so only iss-text has that text.) SKIPPED without
+//                VB-Cable.
 // update-check-refused  the fake bundle's node.exe runs (Stop only reports a bundle: exit 0): -Check exit 2,
 //                Setup exit 7 ("Ortoo is still running"), {app} unchanged, no backup, it is left running.
 // update-forced  a "modem" in run.json in a console of its own that ignores Ctrl+C: Stop ends it by force after
@@ -864,11 +864,11 @@ async function run() {
     fs.rmSync(path.join(IN.data, 'run.json'), { force: true });
   });
 
-  await scenario('update-refused-restart', 'orange4 b (R2): Stop stops one part and not the other (a stand-in in run.json the Ctrl+C cannot reach): the modem left -> Setup starts Ortoo itself again and says "Ortoo itself was started again; the modem was still running." (or that it could not); Ortoo itself left -> Setup starts nothing and says "Ortoo itself was still running; Setup started nothing again."', async () => {
+  await scenario('update-refused-restart', 'orange4 b (R2): Stop stops one part and not the other (a stand-in in run.json the Ctrl+C cannot reach): the modem left -> Setup starts Ortoo itself again and says "Ortoo itself was started again; the modem was still running." (or that it could not) (Ortoo itself left running: by text only, iss-text)', async () => {
     if (!IN.installed || !IN.b) throw new Skip('nothing installed, or no build b (install / update did not run)');
     const runFile = path.join(IN.data, 'run.json');
     const startOf = (pid) => runPs1Text(`(Get-Process -Id ${pid}).StartTime.ToUniversalTime().ToString('o')`).trim();
-    const refusalOf = (setupLog) => (/Refused: [\s\S]*?(?=PrepareToInstall failed)/.exec(setupLog) || [''])[0].replace(/\s+/g, ' ');
+    const refusalOf = (setupLog) => (/Refused: [\s\S]*?(?=PrepareToInstall failed)/.exec(setupLog) || [''])[0].replace(/\s+/g, ' ').replace(/\s*\d{4}-\d\d-\d\d \d\d:\d\d:\d\d\.\d+\s*$/, '');
     const stopAll = async () => { await runPs1(path.join(IN.app, 'bin', 'ortoo-stop.ps1'), ['-Quiet'], { ORTOO_SETTINGS: path.join(IN.data, 'settings.json') }); };
 
     // 1. The modem left: the real modem ended (test rig only), a stand-in in its place in run.json.
@@ -899,28 +899,8 @@ async function run() {
     st.rig && st.rig.close();
     await sleep(1000);
 
-    // 2. Ortoo itself left (orange4 Q4): the real Ortoo ended, a stand-in in its place; the modem stops.
-    st = await stationBefore();
-    if (!st) throw new Skip('no station the second time');
-    run = JSON.parse(readText(runFile));
-    spawnSync('taskkill', ['/PID', String(run.ortoo.pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true });
-    await sleep(500);
-    const uo = launchUnreachable('refused-restart-ortoo');
-    await sleep(500);
-    run.ortoo = { pid: uo.pid, started: startOf(uo.pid), exe: process.execPath };
-    fs.writeFileSync(runFile, JSON.stringify(run));
-    log = path.join(IN.root, 'setup-refused-restart-ortoo.log');
-    r = await runSetup(IN.b.setup, setupArgs(log));
-    setupLog = readText(log) || '';
-    refusal = refusalOf(setupLog);
-    check(r.code === 7 && /Ortoo could not be stopped/.test(refusal) && /modem pid \d+[^\r\n]*exited/.test(setupLog), `Ortoo itself left: Setup exit 7, the modem stopped (${r.code})`);
-    check(/Ortoo itself was still running; Setup started nothing again\.$/.test(refusal.trim()) && !/Starting the old Ortoo again/.test(setupLog),
-      `Ortoo itself left: nothing started again, and the refusal says so (${JSON.stringify(refusal.slice(-120))})`);
-    try { process.kill(uo.pid); } catch { /* gone */ }
-    await sleep(300);
-    fs.rmSync(runFile, { force: true });
-    killUnder(IN.app);
-    st.rig && st.rig.close();
+    // (Ortoo itself left running, orange4 Q4: Stop ends an Ortoo it cannot reach by force after 5 s, so this
+    // needs a process Stop cannot end at all (another user's, an elevated one): iss-text has its text.)
     check(sameReal(), 'nothing of a real Ortoo touched');
   });
 
@@ -940,7 +920,7 @@ async function run() {
     const r = await runSetup(IN.b.setup, setupArgs(log));
     const setupLog = readText(log) || '';
     if (st) {
-      const refusal = (/Refused: [\s\S]*?(?=PrepareToInstall failed)/.exec(setupLog) || [''])[0].replace(/\s+/g, ' ').trim();
+      const refusal = (/Refused: [\s\S]*?(?=PrepareToInstall failed)/.exec(setupLog) || [''])[0].replace(/\s+/g, ' ').replace(/\s*\d{4}-\d\d-\d\d \d\d:\d\d:\d\d\.\d+\s*$/, '').trim();
       const answers = !!(await getJson(HTTP, '/api/state'));
       check(answers ? /Ortoo itself was started again; what is named above was still running\.$/.test(refusal)
         : /Ortoo itself could not be started again; what is named above was still running\. Start Ortoo from the Start menu once it is stopped\.$/.test(refusal),
