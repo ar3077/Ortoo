@@ -37,7 +37,9 @@
 #            .old, .new, .swap-in.txt and last .swap-done removed. A file that can't be moved (held
 #            open without delete sharing) is retried for about 2 s; then every move is undone (the
 #            old install as it was, .new as staged: Inno's rollback removes it). Exit 0 done, 2 failed
-#            and put back (the file named), 3 not all put back (the next Setup's -Clean does).
+#            and put back (the file named), 3 not all put back (the next Setup's -Clean does). On a
+#            failure, for Setup's own message: "Failed file: <path in app>" and "Reason: <why>" (no
+#            final "."), each on a line of its own, when a file could not be moved.
 #   -Clean   -App <app>
 #            what an update that broke off (a power cut in -Swap) left: unless .swap-done says the
 #            swap had finished, the new files listed in .swap-in.txt taken out and every file in .old\
@@ -127,7 +129,11 @@ function Move-OrtooFileRetry([string]$From, [string]$To, [string]$Rel) {
         try { [IO.File]::Move($From, $To); return }
         catch {
             $m = if ($_.Exception.InnerException) { $_.Exception.InnerException.Message } else { $_.Exception.Message }
-            if ($i -ge 8) { throw "$Rel`: $m" }
+            if ($i -ge 8) {
+                $script:moveFailRel = $Rel
+                $script:moveFailWhy = $m.Trim().TrimEnd('.')
+                throw "$Rel`: $($script:moveFailWhy)"
+            }
             Say "  $Rel can not be moved yet ($m); retrying."
             Start-Sleep -Milliseconds 250
         }
@@ -212,13 +218,17 @@ try {
                 $moves.Add(@($f.FullName, $to, $r))
             }
         } catch {
-            $why = $_.Exception.Message
+            $why = ([string]$_.Exception.Message).Trim().TrimEnd('.')
+            # Which file and why, before the undo's own moves (which can fail too) are tried.
+            $failRel = $script:moveFailRel
+            $failWhy = $script:moveFailWhy
             $stuck = @()
             for ($i = $moves.Count - 1; $i -ge 0; $i--) {
                 $m = $moves[$i]
                 try { Move-OrtooFileRetry $m[1] $m[0] $m[2] } catch { $stuck += $m[2] }
             }
             for ($i = $made.Count - 1; $i -ge 0; $i--) { try { [IO.Directory]::Delete($made[$i]) } catch { } }
+            if ($failRel) { Say "Failed file: $failRel"; Say "Reason: $failWhy" }
             if ($stuck.Count) {
                 Say "The new files could not be put in place: $why. Moving back failed too for: $($stuck -join ', ') (the old ones are in $oldDir, the new ones in $newDir; the next Setup puts the old ones back). Run Setup again."
                 exit 3

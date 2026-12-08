@@ -18,9 +18,10 @@
 ;   The copy          stage and swap: the payload goes into {app}\.new, the old install untouched (a
 ;                     Cancel or a failed copy leaves it as it was: Inno removes .new); version.txt last,
 ;                     and after it SwapIn (ortoo-install.ps1 -Swap) puts the new files in place file by
-;                     file. If a file can't be moved it puts everything back, and the guard entry after
-;                     version.txt fails (its box says why; silent: exit 5), so Inno rolls the copy back
-;                     and the old install is as it was. Inno's uninstall log names the .new paths:
+;                     file. If a file can't be moved it puts everything back; Setup says so in a box of
+;                     its own (the file, "Close what holds it, then run Setup again."), and the guard
+;                     entry after version.txt calls Abort (silent: exit 5): Inno rolls the copy back with
+;                     no box of its own (no Try again / Skip), and the old install is as it was. Inno's uninstall log names the .new paths:
 ;                     [UninstallDelete] lists what the swap put in place.
 ;   The installer never closes or kills a program: CloseApplications=no (Inno's Restart Manager would
 ;   close a modem, and a modem ended that way can leave the radio transmitting).
@@ -403,15 +404,60 @@ begin
   end;
 end;
 
+// The rest of the line of Text that starts with Prefix, or ''.
+function LineValue(const Text, Prefix: String): String;
+var
+  I: Integer;
+  T: String;
+begin
+  Result := '';
+  T := #10 + Text;
+  I := Pos(#10 + Prefix, T);
+  if I = 0 then exit;
+  T := Copy(T, I + 1 + Length(Prefix), MaxInt);
+  I := Pos(#13, T);
+  if I = 0 then I := Pos(#10, T);
+  if I > 0 then T := Copy(T, 1, I - 1);
+  Result := Trim(T);
+end;
+
+// The last line of Text that is not empty.
+function LastLine(const Text: String): String;
+var
+  T: String;
+  I: Integer;
+begin
+  T := TrimRight(Text);
+  StringChangeEx(T, #13#10, #10, True);
+  I := Length(T);
+  while (I > 0) and (T[I] <> #10) do I := I - 1;
+  Result := Trim(Copy(T, I + 1, MaxInt));
+end;
+
 // After the last file (version.txt) went into {app}\.new: the new files put in place. A failure
-// (everything put back by -Swap) is kept for the guard entry after it, which fails, so Setup stops
-// (silent: exit 5) and Inno removes .new.
+// (everything put back by -Swap): Setup's own message (the file -Swap names; not its retry lines),
+// then the guard entry after it calls Abort, so Setup stops with Inno's rollback (silent: exit 5)
+// and no box of Inno's (orange3 G/E/F).
 procedure SwapIn;
 var
   Code: Integer;
+  Msg, FailedFile: String;
 begin
   Code := RunPs(ExpandConstant('{tmp}\ortoo-install.ps1'), '-Swap -App ' + Q(ExpandConstant('{app}')), SwapText);
   SwapFailedValue := Code <> 0;
+  if not SwapFailedValue then exit;
+  FailedFile := LineValue(SwapText, 'Failed file: ');
+  if FailedFile <> '' then
+    Msg := 'Ortoo was not updated: the file ' + FailedFile + ' in ' + RemoveBackslash(ExpandConstant('{app}')) +
+      ' is in use by another program (' + LineValue(SwapText, 'Reason: ') + ').'
+  else
+    Msg := 'Ortoo was not updated: ' + LastLine(SwapText);
+  if Code = 3 then
+    Msg := Msg + #13#10#13#10 + 'Not every old file could be put back: the next Setup does that first.'
+  else
+    Msg := Msg + #13#10#13#10 + 'The update was undone: the installed Ortoo is as it was.';
+  Msg := Msg + #13#10#13#10 + 'Close what holds it, then run Setup again.';
+  SuppressibleMsgBox(Msg, mbError, MB_OK, IDOK);
 end;
 
 function SwapFailed: Boolean;
@@ -419,12 +465,13 @@ begin
   Result := SwapFailedValue;
 end;
 
-// The guard's DestDir: the box Inno shows (Abort / Retry / Ignore) says why; Abort is the default.
+// The guard's DestDir: Abort stops Setup with Inno's rollback and no box (an exception would show
+// Inno's Try again / Skip this file / Cancel installation box; Skip went on to a finish page).
 function SwapFailedDir(Param: String): String;
 begin
+  Result := '';
   Log('The swap failed: the copy is undone.');
-  RaiseException('The new files could not be put in place:' + #13#10#13#10 + SwapText + #13#10 +
-    'Choose Abort: Setup stops, the copy is undone, and the installed Ortoo stays as it was.');
+  Abort;
 end;
 
 #ifdef OrtooTest
