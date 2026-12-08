@@ -38,8 +38,10 @@
 #            open without delete sharing) is retried for about 2 s; then every move is undone (the
 #            old install as it was, .new as staged: Inno's rollback removes it). Exit 0 done, 2 failed
 #            and put back (the file named), 3 not all put back (the next Setup's -Clean does). On a
-#            failure, for Setup's own message: "Failed file: <path in app>" and "Reason: <why>" (no
-#            final "."), each on a line of its own, when a file could not be moved. Tests only:
+#            failure, for Setup's own message: "Failed file: <path in app>" and "Reason: <why>", each
+#            on a line of its own, when a file could not be moved. <why> by the Windows error code, not
+#            its text (Windows' language): in-use (32, 33), access-denied (5), else "other: <the
+#            message, first letter in lower case, no final '.'>". Tests only:
 #            ORTOO_INSTALL_FAULT=swap-cut:<n> (a power cut after n new files), =undo-stuck (the
 #            last move's undo fails: exit 3), =swap-nofile (fails before any file is moved).
 #   -Clean   -App <app>
@@ -125,16 +127,28 @@ function Get-OrtooInstallBusy([string]$BundlePath, [string]$AppPath) {
     }
 }
 
+# Why a move failed, for Setup's message (orange4 c): by the Windows error code (the HRESULT's low
+# 16 bits), so it reads the same in every Windows language.
+function Get-OrtooMoveReason($Ex) {
+    $code = $Ex.HResult -band 0xFFFF
+    if ($code -eq 32 -or $code -eq 33) { return 'in-use' }
+    if ($code -eq 5) { return 'access-denied' }
+    $t = ([string]$Ex.Message).Trim().TrimEnd('.')
+    if ($t.Length -gt 0) { $t = $t.Substring(0, 1).ToLowerInvariant() + $t.Substring(1) }
+    return "other: $t"
+}
+
 # A file moved, retried while something holds it without delete sharing (a scanner, an editor).
 function Move-OrtooFileRetry([string]$From, [string]$To, [string]$Rel) {
     for ($i = 1; ; $i++) {
         try { [IO.File]::Move($From, $To); return }
         catch {
-            $m = if ($_.Exception.InnerException) { $_.Exception.InnerException.Message } else { $_.Exception.Message }
+            $ex = if ($_.Exception.InnerException) { $_.Exception.InnerException } else { $_.Exception }
+            $m = [string]$ex.Message
             if ($i -ge 8) {
                 $script:moveFailRel = $Rel
-                $script:moveFailWhy = $m.Trim().TrimEnd('.')
-                throw "$Rel`: $($script:moveFailWhy)"
+                $script:moveFailWhy = Get-OrtooMoveReason $ex
+                throw "$Rel`: $($m.Trim().TrimEnd('.'))"
             }
             Say "  $Rel can not be moved yet ($m); retrying."
             Start-Sleep -Milliseconds 250

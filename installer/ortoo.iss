@@ -514,17 +514,34 @@ end;
 procedure SwapIn;
 var
   Code: Integer;
-  Msg, FailedFile, S: String;
+  Msg, FailedFile, Reason, Where, Last, S: String;
 begin
   Code := RunPs(ExpandConstant('{tmp}\ortoo-install.ps1'), '-Swap -App ' + Q(ExpandConstant('{app}')), SwapText);
   SwapFailedValue := Code <> 0;
   if not SwapFailedValue then exit;
   FailedFile := LineValue(SwapText, 'Failed file: ');
-  if FailedFile <> '' then
-    Msg := 'Ortoo was not updated: the file ' + FailedFile + ' in ' + RemoveBackslash(ExpandConstant('{app}')) +
-      ' is in use by another program (' + LineValue(SwapText, 'Reason: ') + ').'
+  // -Swap's reason by the Windows error code (orange4 c): in-use, access-denied, or "other: <text>".
+  Reason := LineValue(SwapText, 'Reason: ');
+  Where := FailedFile + ' in ' + RemoveBackslash(ExpandConstant('{app}'));
+  Last := 'Run Setup again.';
+  if FailedFile = '' then
+    // No file named (-Swap failed before a move): its own line, which says the old install is back.
+    Msg := 'Ortoo was not updated. ' + LastLine(SwapText)
+  else if Reason = 'in-use' then
+  begin
+    Msg := 'Ortoo was not updated: the file ' + Where + ' is open in another program.';
+    Last := 'Close what holds it, then run Setup again.';
+  end
+  else if Reason = 'access-denied' then
+  begin
+    Msg := 'Ortoo was not updated: the file ' + Where + ' could not be replaced: access was denied (a security program, or the file''s permissions).';
+    Last := 'Allow it, then run Setup again.';
+  end
   else
-    Msg := 'Ortoo was not updated: ' + LastLine(SwapText);
+  begin
+    if Pos('other: ', Reason) = 1 then Reason := Copy(Reason, 8, MaxInt);
+    Msg := 'Ortoo was not updated: the file ' + Where + ' could not be replaced (' + Reason + ').';
+  end;
   if Code = 3 then
   begin
     Msg := Msg + #13#10#13#10 + 'Not every old file could be put back: the next Setup does that first.';
@@ -534,11 +551,12 @@ begin
   end
   else
   begin
-    Msg := Msg + #13#10#13#10 + 'The update was undone: the installed Ortoo is as it was.';
+    if FailedFile <> '' then
+      Msg := Msg + #13#10#13#10 + 'The update was undone: the installed Ortoo is as it was.';
     S := RestartOld;
     if S <> '' then Msg := Msg + ' ' + S;
   end;
-  Msg := Msg + #13#10#13#10 + 'Close what holds it, then run Setup again.';
+  Msg := Msg + #13#10#13#10 + Last;
   SuppressibleMsgBox(Msg, mbError, MB_OK, IDOK);
 end;
 

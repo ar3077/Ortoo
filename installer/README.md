@@ -125,8 +125,13 @@ and after it `ortoo-install.ps1 -Swap` moves every old file of Ortoo's (never a 
 place, file by file (a file held without delete sharing is retried for about 2 s), then removes `.new`
 and `.old` (nothing removed upstream lingers). If a file can't be moved, every move is undone, and
 Setup shows its own message, which names the file and the reason (`-Swap` prints "Failed file:" and
-"Reason:" lines): "Ortoo was not updated: the file <F> in <app> is in use by another program (...). The
-update was undone: the installed Ortoo is as it was. ... Close what holds it, then run Setup again."
+"Reason:" lines; the reason by the Windows error code, so the same in every Windows language:
+`in-use`, `access-denied`, else `other: <text>`): "Ortoo was not updated: the file <F> in <app> is
+open in another program. The update was undone: the installed Ortoo is as it was. ... Close what holds
+it, then run Setup again." (access denied: "... could not be replaced: access was denied (a security
+program, or the file's permissions) ... Allow it, then run Setup again."; else "... could not be
+replaced (<text>) ... Run Setup again."). If -Swap failed before moving any file, the message is its
+own line ("... The old install is back as it was.") and ends "Run Setup again."
 Then Setup rolls back with no further box (no Inno "Abort/Retry/Ignore", no Skip, no finish page; a
 silent Setup exits 5). If not every old file could be put back, the message says so: the next Setup
 does that first.
