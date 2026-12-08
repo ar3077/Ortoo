@@ -30,6 +30,10 @@
 //             open, and its box says "Its page is already open in your browser."
 // reload-keys (orange2 11) a reload is written "Ctrl+R (or Ctrl+F5)" in docs\, bundle\, public\ and
 //             bin\: F5 needs Fn on a Surface keyboard.
+// orange4     (orange4 d) the Full Guide's SmartScreen step says why it may show only on some PCs or from
+//             some day on; its section 9 says a stopped update puts the old program back and starts
+//             Ortoo again (no "Ortoo will not start"); installer\README.md's unattended line
+//             (/VERYSILENT /SUPPRESSMSGBOXES, exit 0 / 7 / 5; /VERYSILENT alone still shows a box).
 // width       no line of either guide is over 80 columns, but a command line (indented 5 or more).
 
 'use strict';
@@ -190,6 +194,20 @@ scenario('reload-keys', 'a reload is "Ctrl+R (or Ctrl+F5)": no bare Ctrl+F5 (F5 
     });
   }
   check(!bare.length, `every Ctrl+F5 reads "Ctrl+R (or Ctrl+F5)" (${seen} found${bare.length ? `; bare: ${bare.join(' | ')}` : ''})`);
+});
+
+scenario('orange4', 'orange4 d: the SmartScreen sentence, section 9 after a stopped update, installer\\README.md\'s unattended install', () => {
+  const g = readText(GUIDE);
+  const s2 = flat(section(g, 2));
+  check(/may show on one PC and not on another, or only from some day on: Windows decides by the file's download history\./.test(s2),
+    `Full Guide, 2: SmartScreen may show on one PC and not another, or from some day on (download history) (${(s2.match(/[^.]*download history[^.]*\./) || ['none'])[0].trim()})`);
+  const s9 = flat(section(g, 9));
+  check(!/Ortoo will not start/.test(s9), 'Full Guide, 9: no "Ortoo will not start" (Setup starts it again since orange3 D)');
+  check(/Setup puts the old program back, and if Setup had stopped Ortoo, it starts it again\./.test(s9) && /not every old file could be put back, run Setup again before you start Ortoo/.test(s9),
+    `Full Guide, 9: a stopped update puts the old program back and starts Ortoo again; "not every old file" -> run Setup again first (${(s9.match(/If an update stops half-way[^]*?\.\s[^.]*\./) || ['none'])[0]})`);
+  const rd = flat(readText(path.join(REPO, 'installer', 'README.md')));
+  check(/\/VERYSILENT \/SUPPRESSMSGBOXES/.test(rd) && /\b0\b[^.]*installed/.test(rd) && /\b7\b[^.]*refused/.test(rd) && /\b5\b[^.]*undone/.test(rd) && /\/VERYSILENT alone/.test(rd),
+    'installer\\README.md: unattended = /VERYSILENT /SUPPRESSMSGBOXES; exit 0 installed, 7 refused, 5 undone; /VERYSILENT alone still shows a box');
 });
 
 scenario('width','no line of either guide over 80 columns (command lines, indented 5 or more, excepted)', () => {
