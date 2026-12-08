@@ -440,6 +440,16 @@ begin
   Result := True;
 end;
 
+// orange4 a (2C): Inno 6's check lists (Select Additional Tasks, the finish page) place the box by the
+// size of a legacy bitmap, which can be stale (scaling changed without a sign-out) or another monitor's.
+// At 250 % the themed box is wider than that and was cut off at the left. A larger Offset by DPI keeps
+// it inside: 4 at 100 % (as before), 13 at 150 %, 30 at 250 %. (Inno 7.2 fixes this itself.)
+procedure InitializeWizard;
+begin
+  WizardForm.TasksList.Offset := ScaleX(4) + (ScaleX(13) - 13);
+  WizardForm.RunList.Offset := ScaleX(4) + (ScaleX(13) - 13);
+end;
+
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 var
   AppDir, StopPs, InstallPs, Args, Text, S: String;
