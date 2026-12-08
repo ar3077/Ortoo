@@ -907,10 +907,16 @@ async function run() {
     if (!IN.installed) return;
     const s = launchIgnoringConsole('forced-uninstall');
     writeRunJsonModem(s.pid, s.exe, s.started);
+    // orange3 I: a file of the user's in {app} (Setup /DIR= into a folder of theirs): kept, and the folder
+    // kept with it is not reported as one that could not be removed.
+    fs.writeFileSync(path.join(IN.app, 'my-notes.txt'), 'mine');
     const log = path.join(IN.root, 'uninstall-forced.log');
     const done = await uninstallTest(IN.app, log);
+    for (let i = 0; i < 60 && !/Log closed\./.test(readText(log) || ''); i++) await sleep(500);
     const ulog = readText(log) || '';
     check(done && Object.keys(regValues(TEST_KEY)).length === 0, 'the uninstall went on: the entry gone');
+    check(fs.existsSync(path.join(IN.app, 'my-notes.txt')) && !/could not be removed/.test(ulog), `a file of the user's in {app} kept, and nothing said about the folder (orange3 I) (${(ulog.match(/^.*could not be removed.*$/m) || ['nothing said'])[0].trim()})`);
+    fs.rmSync(path.join(IN.app, 'my-notes.txt'), { force: true });
     check(/ortoo-stop\.ps1 -Quiet: exit 1/.test(ulog) && Number(readText(s.mark)) > 0 && !alive(s.pid), 'Stop exit 1: the "modem" got the Ctrl+C, ignored it, and was ended by force');
     check(/^.*Stop Ortoo had to end something by force/m.test(ulog) && /PTT/.test(ulog), 'uninstall log: "Stop Ortoo had to end something by force", with Stop\'s PTT warning (shown in a box when not silent)');
     check(stopBoxLogged(ulog), 'uninstall log: the "goes on" box (suppressed, logged) shows Stop\'s summary and "Details: <data>\\stop.log" (StopText)');
