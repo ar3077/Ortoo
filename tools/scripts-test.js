@@ -2573,13 +2573,15 @@ $o.code = $t.Process.ExitCode
     put('bin/ortoo-start.ps1', 'old start'); put('version.txt', 'Ortoo 1.0.0 (aaa)');
     put('.new/bin/ortoo-start.ps1', 'new start'); put('.new/version.txt', 'Ortoo 2.0.0 (bbb)');
     const held = path.join(app, 'bin', 'ortoo-start.ps1');
-    const sid = (/S-1-[0-9-]+/.exec(spawnSync('whoami', ['/user'], { encoding: 'utf8' }).stdout || '') || [''])[0];
+    // (Windows' own tools: under Git Bash, whoami on PATH is another program.)
+    const SYS32 = (n) => path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', n);
+    const sid = (/S-1-[0-9-]+/.exec(spawnSync(SYS32('whoami.exe'), ['/user'], { encoding: 'utf8' }).stdout || '') || [''])[0];
     if (!sid) throw new Error('no SID from whoami /user');
-    const undeny = () => spawnSync('icacls', [held, '/remove:d', `*${sid}`], { encoding: 'utf8', windowsHide: true });
+    const undeny = () => spawnSync(SYS32('icacls.exe'), [held, '/remove:d', `*${sid}`], { encoding: 'utf8', windowsHide: true });
     cleanups.push(async () => { undeny(); });
-    const d = spawnSync('icacls', [held, '/deny', `*${sid}:(D)`], { encoding: 'utf8', windowsHide: true });
+    const before = treeHashes(app);   // (before the deny: the file cannot be read while it holds)
+    const d = spawnSync(SYS32('icacls.exe'), [held, '/deny', `*${sid}:(D)`], { encoding: 'utf8', windowsHide: true });
     check(d.status === 0, `icacls /deny delete on bin\\ortoo-start.ps1 (${d.status})`);
-    const before = treeHashes(app);
     let r;
     try { r = await runInstall(bin, ['-Swap', '-App', app]); } finally { undeny(); }
     check(r.code === 2 && /^Failed file: bin\\ortoo-start\.ps1\r?$/m.test(r.text) && /^Reason: access-denied\r?$/m.test(r.text),
