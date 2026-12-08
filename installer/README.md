@@ -141,7 +141,11 @@ after the stop such as a failed backup or a still-running program, a failed swap
 old Ortoo again by itself, once, with the old install's `ortoo-start.ps1` (`-NoBrowser -NoPageBox
 -Answer no` when silent; `-NoPageBox` only if that Start knows it), logs "Starting the old Ortoo again",
 and says "Ortoo was started again." or "Ortoo could not be started again: start it from the Start
-menu." A finished install writes `<data>\ortoo-data.txt`, which marks the data folder as Ortoo's (see
+menu." When Stop stopped Ortoo but not the modem, the line says so: "Ortoo itself was started again;
+the modem was still running." (or "... could not be started again; ... Start Ortoo from the Start menu
+once the modem is stopped."); after an "Ortoo is still running" refusal: "... what is named above was
+still running."; and if Ortoo itself was still running (Stop could not even end it), nothing is
+started: "Ortoo itself was still running; Setup started nothing again." A finished install writes `<data>\ortoo-data.txt`, which marks the data folder as Ortoo's (see
 the uninstall below). A `.new` / `.old` left by an update that broke off (a power cut) is
 cleaned up at the start of the next Setup (`-Clean`: the old install put back exactly). The
 uninstaller removes what the swap put in place (`[UninstallDelete]`). Shortcuts (Start menu folder "Ortoo"): Start Ortoo, Stop Ortoo, Ortoo Station

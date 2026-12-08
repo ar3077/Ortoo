@@ -385,6 +385,55 @@ begin
     Result := Refuse(Why);
 end;
 
+// Whether Stop's report has a "<Role> pid N ..." line that says neither exited nor killed: that one
+// was left running (orange4 b).
+function StopLeftRunning(const Text, Role: String): Boolean;
+var
+  T, L: String;
+  I: Integer;
+begin
+  Result := False;
+  T := Text;
+  StringChangeEx(T, #13#10, #10, True);
+  T := T + #10;
+  while T <> '' do
+  begin
+    I := Pos(#10, T);
+    L := Copy(T, 1, I - 1);
+    T := Copy(T, I + 1, MaxInt);
+    if (Pos(Role + ' pid ', L) = 1) and (Pos('; exited', L) = 0) and (Pos(': killed', L) = 0) then
+    begin
+      Result := True;
+      exit;
+    end;
+  end;
+end;
+
+// A refusal after Stop stopped one part and not the other (orange4 b, R2): the restart's line says
+// what was left running. Kind 'modem': Stop could not stop the modem; 'named': -Check named what runs.
+function RefuseAfterStopLeft(const Why, Kind: String): String;
+var
+  S: String;
+  Started: Boolean;
+begin
+  S := RestartOld;
+  if S = '' then
+  begin
+    Result := Refuse(Why);
+    exit;
+  end;
+  Started := S = 'Ortoo was started again.';
+  if (Kind = 'modem') and Started then
+    S := 'Ortoo itself was started again; the modem was still running.'
+  else if Kind = 'modem' then
+    S := 'Ortoo itself could not be started again; the modem was still running. Start Ortoo from the Start menu once the modem is stopped.'
+  else if Started then
+    S := 'Ortoo itself was started again; what is named above was still running.'
+  else
+    S := 'Ortoo itself could not be started again; what is named above was still running. Start Ortoo from the Start menu once it is stopped.';
+  Result := Refuse(Why + #13#10#13#10 + S);
+end;
+
 function InitializeSetup: Boolean;
 begin
   InitDirs;
@@ -393,7 +442,7 @@ end;
 
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 var
-  AppDir, StopPs, InstallPs, Args, Text: String;
+  AppDir, StopPs, InstallPs, Args, Text, S: String;
   Code: Integer;
 begin
   Result := '';
@@ -436,7 +485,17 @@ begin
     end
     else if Code <> 0 then
     begin
-      Result := RefuseAfterStop('Ortoo could not be stopped:' + #13#10#13#10 + StopText(Text) + #13#10 + 'Stop it with Ctrl+C in its window, then run Setup again. Nothing was changed.');
+      S := 'Ortoo could not be stopped:' + #13#10#13#10 + StopText(Text) + #13#10 + 'Stop it with Ctrl+C in its window, then run Setup again. Nothing was changed.';
+      if StoppedOrtoo and StopLeftRunning(Text, 'ortoo') then
+      begin
+        // Ortoo itself still runs (Stop could not even end it): nothing is started again (orange4 Q4).
+        Restarted := True;
+        Result := Refuse(S + #13#10#13#10 + 'Ortoo itself was still running; Setup started nothing again.');
+      end
+      else if StoppedOrtoo and StopLeftRunning(Text, 'modem') then
+        Result := RefuseAfterStopLeft(S, 'modem')
+      else
+        Result := RefuseAfterStop(S);
       exit;
     end;
   end;
@@ -448,8 +507,8 @@ begin
   Code := RunPs(InstallPs, Args, Text);
   if Code <> 0 then
   begin
-    Result := RefuseAfterStop('Ortoo is still running:' + #13#10#13#10 + Text + #13#10 +
-      'Stop it with Ctrl+C in its window (the USB-stick bundle: in both of its windows), then run Setup again. Nothing was changed.');
+    Result := RefuseAfterStopLeft('Ortoo is still running:' + #13#10#13#10 + Text + #13#10 +
+      'Stop it with Ctrl+C in its window (the USB-stick bundle: in both of its windows), then run Setup again. Nothing was changed.', 'named');
     exit;
   end;
 
