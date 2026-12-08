@@ -657,8 +657,51 @@ begin
     (FileExists(Dir + '\ortoo-data.txt') or FileExists(Dir + '\settings.json') or FileExists(Dir + '\station.json') or DirExists(Dir + '\backups'));
 end;
 
+// Whether a folder has nothing in it.
+function DirIsEmpty(const Dir: String): Boolean;
+var
+  F: TFindRec;
+begin
+  Result := True;
+  if FindFirst(Dir + '\*', F) then
+  begin
+    try
+      repeat
+        if (F.Name <> '.') and (F.Name <> '..') then
+        begin
+          Result := False;
+          exit;
+        end;
+      until not FindNext(F);
+    finally
+      FindClose(F);
+    end;
+  end;
+end;
+
+// orange3 I: {app} left EMPTY after the uninstall: a program still has it as its current folder (a
+// window open in it). Retried for 2 s; then the folder is named. A {app} with files of the user's in it
+// (Setup /DIR= into a folder of theirs) is kept on purpose and not mentioned.
+procedure AppDirLeft;
+var
+  AppDir: String;
+  I: Integer;
+begin
+  AppDir := RemoveBackslash(ExpandConstant('{app}'));
+  if not DirExists(AppDir) or not DirIsEmpty(AppDir) then exit;
+  for I := 1 to 8 do
+  begin
+    if RemoveDir(AppDir) then exit;
+    Sleep(250);
+  end;
+  Log(AppDir + ' could not be removed: a program still uses it (a window open in it, for example). Delete the empty folder later.');
+  SuppressibleMsgBox(AppDir + ' could not be removed: a program still uses it (a window open in it, for example).' + #13#10#13#10 +
+    'Ortoo is uninstalled. Delete that empty folder later.', mbInformation, MB_OK, IDOK);
+end;
+
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 begin
+  if CurUninstallStep = usPostUninstall then AppDirLeft;
   if (CurUninstallStep = usPostUninstall) and (not UninstallSilent) and DirExists(DataDirValue) then
   begin
     if MsgBox('Also delete your Ortoo settings, station setup, Deliveries, relay queue, backups and debug logs?' + #13#10#13#10 +
