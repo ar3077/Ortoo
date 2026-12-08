@@ -83,6 +83,11 @@
 // update-refused a "modem" in run.json the Ctrl+C can't reach (no console): the installed Stop exits 2,
 //                Setup exits 7 with "Refused: Ortoo could not be stopped" and Stop's report; {app}
 //                unchanged, no backup, the modem left running.
+// update-refused-restart  (orange4 b) the station runs; run.json's modem (then its Ortoo) replaced by a
+//                stand-in the Ctrl+C cannot reach: Setup exit 7. The modem left: Ortoo itself started again,
+//                "Ortoo itself was started again; the modem was still running." (or "could not be ...").
+//                Ortoo itself left: nothing started, "Ortoo itself was still running; Setup started nothing
+//                again." Opens the station's minimized consoles twice. SKIPPED without VB-Cable.
 // update-check-refused  the fake bundle's node.exe runs (Stop only reports a bundle: exit 0): -Check exit 2,
 //                Setup exit 7 ("Ortoo is still running"), {app} unchanged, no backup, it is left running.
 // update-forced  a "modem" in run.json in a console of its own that ignores Ctrl+C: Stop ends it by force after
@@ -859,11 +864,73 @@ async function run() {
     fs.rmSync(path.join(IN.data, 'run.json'), { force: true });
   });
 
+  await scenario('update-refused-restart', 'orange4 b (R2): Stop stops one part and not the other (a stand-in in run.json the Ctrl+C cannot reach): the modem left -> Setup starts Ortoo itself again and says "Ortoo itself was started again; the modem was still running." (or that it could not); Ortoo itself left -> Setup starts nothing and says "Ortoo itself was still running; Setup started nothing again."', async () => {
+    if (!IN.installed || !IN.b) throw new Skip('nothing installed, or no build b (install / update did not run)');
+    const runFile = path.join(IN.data, 'run.json');
+    const startOf = (pid) => runPs1Text(`(Get-Process -Id ${pid}).StartTime.ToUniversalTime().ToString('o')`).trim();
+    const refusalOf = (setupLog) => (/Refused: [\s\S]*?(?=PrepareToInstall failed)/.exec(setupLog) || [''])[0].replace(/\s+/g, ' ');
+    const stopAll = async () => { await runPs1(path.join(IN.app, 'bin', 'ortoo-stop.ps1'), ['-Quiet'], { ORTOO_SETTINGS: path.join(IN.data, 'settings.json') }); };
+
+    // 1. The modem left: the real modem ended (test rig only), a stand-in in its place in run.json.
+    let st = await stationBefore();
+    if (!st) throw new Skip('no station (VB-Cable): the restart cannot be tested');
+    let run = JSON.parse(readText(runFile));
+    spawnSync('taskkill', ['/PID', String(run.modem.pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true });
+    await sleep(500);
+    const um = launchUnreachable('refused-restart-modem');
+    await sleep(500);
+    run.modem = { pid: um.pid, started: startOf(um.pid), exe: process.execPath };
+    fs.writeFileSync(runFile, JSON.stringify(run));
+    let log = path.join(IN.root, 'setup-refused-restart-modem.log');
+    let r = await runSetup(IN.b.setup, setupArgs(log));
+    let setupLog = readText(log) || '';
+    let refusal = refusalOf(setupLog);
+    const answers = !!(await getJson(HTTP, '/api/state'));
+    check(r.code === 7 && /Ortoo could not be stopped/.test(refusal) && /Starting the old Ortoo again/.test(setupLog), `the modem left: Setup exit 7, "could not be stopped", Ortoo started again (${r.code})`);
+    check(answers ? /Ortoo itself was started again; the modem was still running\.$/.test(refusal.trim())
+      : /Ortoo itself could not be started again; the modem was still running\. Start Ortoo from the Start menu once the modem is stopped\.$/.test(refusal.trim()),
+      `the refusal's last line says Ortoo itself was ${answers ? '' : 'NOT '}started again and the modem was still running (Ortoo answers: ${answers}) (${JSON.stringify(refusal.slice(-160))})`);
+    check(!/Ortoo was started again\./.test(refusal), 'not the plain "Ortoo was started again."');
+    try { process.kill(um.pid); } catch { /* gone */ }
+    await sleep(300);
+    await stopAll();
+    fs.rmSync(runFile, { force: true });
+    killUnder(IN.app);
+    st.rig && st.rig.close();
+    await sleep(1000);
+
+    // 2. Ortoo itself left (orange4 Q4): the real Ortoo ended, a stand-in in its place; the modem stops.
+    st = await stationBefore();
+    if (!st) throw new Skip('no station the second time');
+    run = JSON.parse(readText(runFile));
+    spawnSync('taskkill', ['/PID', String(run.ortoo.pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true });
+    await sleep(500);
+    const uo = launchUnreachable('refused-restart-ortoo');
+    await sleep(500);
+    run.ortoo = { pid: uo.pid, started: startOf(uo.pid), exe: process.execPath };
+    fs.writeFileSync(runFile, JSON.stringify(run));
+    log = path.join(IN.root, 'setup-refused-restart-ortoo.log');
+    r = await runSetup(IN.b.setup, setupArgs(log));
+    setupLog = readText(log) || '';
+    refusal = refusalOf(setupLog);
+    check(r.code === 7 && /Ortoo could not be stopped/.test(refusal) && /modem pid \d+[^\r\n]*exited/.test(setupLog), `Ortoo itself left: Setup exit 7, the modem stopped (${r.code})`);
+    check(/Ortoo itself was still running; Setup started nothing again\.$/.test(refusal.trim()) && !/Starting the old Ortoo again/.test(setupLog),
+      `Ortoo itself left: nothing started again, and the refusal says so (${JSON.stringify(refusal.slice(-120))})`);
+    try { process.kill(uo.pid); } catch { /* gone */ }
+    await sleep(300);
+    fs.rmSync(runFile, { force: true });
+    killUnder(IN.app);
+    st.rig && st.rig.close();
+    check(sameReal(), 'nothing of a real Ortoo touched');
+  });
+
   await scenario('update-check-refused', 'the stick bundle\'s Ortoo runs (Stop only reports the bundle, exit 0): ortoo-install.ps1 -Check exits 2 and Setup refuses (exit 7, "Ortoo is still running"); {app} unchanged, no backup, the bundle\'s program left running', async () => {
     if (!IN.installed || !IN.b) throw new Skip('nothing installed, or no build b (install / update did not run)');
     // a node.exe of the fake bundle (hard link, as scripts-test's stop-bundle): Stop does not stop it, -Check counts it
     const bnode = path.join(IN.bundle, 'node.exe');
     try { fs.linkSync(process.execPath, bnode); } catch { fs.copyFileSync(process.execPath, bnode); }
+    // orange4 b: the test station runs too: Stop stops it, then -Check refuses (the bundle).
+    const st = await stationBefore();
     const p = spawn(bnode, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore', windowsHide: true });
     cleanups.push(async () => { try { p.kill(); } catch { /* gone */ } });
     await sleep(800);
@@ -872,6 +939,16 @@ async function run() {
     const log = path.join(IN.root, 'setup-check-refused.log');
     const r = await runSetup(IN.b.setup, setupArgs(log));
     const setupLog = readText(log) || '';
+    if (st) {
+      const refusal = (/Refused: [\s\S]*?(?=PrepareToInstall failed)/.exec(setupLog) || [''])[0].replace(/\s+/g, ' ').trim();
+      const answers = !!(await getJson(HTTP, '/api/state'));
+      check(answers ? /Ortoo itself was started again; what is named above was still running\.$/.test(refusal)
+        : /Ortoo itself could not be started again; what is named above was still running\. Start Ortoo from the Start menu once it is stopped\.$/.test(refusal),
+        `the refusal's last line (orange4 b): Ortoo itself ${answers ? 'was' : 'could not be'} started again; what is named above was still running (${JSON.stringify(refusal.slice(-170))})`);
+      await runPs1(path.join(IN.app, 'bin', 'ortoo-stop.ps1'), ['-Quiet'], { ORTOO_SETTINGS: path.join(IN.data, 'settings.json') });
+      killUnder(IN.app);
+      st.rig && st.rig.close();
+    }
     check(r.code === 7, `Setup exit 7, refused before installing (${r.code})`);
     check(/ortoo-stop\.ps1 -Quiet: exit 0/.test(setupLog) && /ortoo-install\.ps1 -Check\b[^\r\n]*: exit 2/.test(setupLog) && /^.*Refused: Ortoo is still running/m.test(setupLog), 'Setup log: Stop exit 0, then -Check exit 2, refused with "Ortoo is still running"');
     check(JSON.stringify(treeHashes(IN.app)) === JSON.stringify(appBefore), '{app} unchanged');
@@ -1448,6 +1525,12 @@ async function issText() {
     check(/-Swap -App/.test(swap) && /SwapFailedValue := Code <> 0/.test(swap), `SwapIn runs ortoo-install.ps1 -Swap and keeps a failure for the guard (${swap ? 'found' : 'none'})`);
     const prep = (/^function PrepareToInstall[\s\S]*?^end;$/m.exec(iss) || [''])[0];
     check(/'-Clean -App '/.test(prep) && prep.indexOf('-Clean -App') < prep.indexOf('-Backup -App'), 'PrepareToInstall cleans a leftover .new / .old first (-Clean), before the backup');
+    // orange4 b (R2): the restart's line says what was left running.
+    for (const t of ['Ortoo itself was started again; the modem was still running.',
+      'Ortoo itself could not be started again; the modem was still running. Start Ortoo from the Start menu once the modem is stopped.',
+      'Ortoo itself was started again; what is named above was still running.',
+      'Ortoo itself could not be started again; what is named above was still running. Start Ortoo from the Start menu once it is stopped.',
+      'Ortoo itself was still running; Setup started nothing again.']) check(iss.includes(t), `the .iss has "${t}"`);
     // Back from a refusal, then Install: PrepareToInstall runs again; what this Stop stops is started again too (orange3 review 3).
     check(/StoppedOrtoo := StopStoppedSomething\(Text\);\s*Restarted := False;/.test(prep), 'PrepareToInstall: each Stop resets Restarted (Back, then Install again, starts again what that Stop stopped)');
     // Exiting during the copy: the installed Ortoo stays as it was, but Setup may have stopped it (and made
@@ -1477,7 +1560,7 @@ async function main() {
   try {
     await issText();
     if (!fs.existsSync(ISCC)) {
-      for (const n of ['build', 'build-refused', 'build-tag', 'install-refused', 'install', 'run-installed', 'update', 'update-cancelled', 'update-swap-fails', 'update-swap-stuck', 'update-swap-nofile', 'update-backup-refused', 'update-swap-interactive', 'update-refused', 'update-check-refused', 'update-forced', 'uninstall-refused', 'uninstall', 'uninstall-forced', 'uninstall-fresh-delete', 'uninstall-app-held']) if (!only || only.includes(n)) results.push({ name: n, title: '', skipped: `no ISCC.exe at ${ISCC} (set ORTOO_ISCC)`, ok: false });
+      for (const n of ['build', 'build-refused', 'build-tag', 'install-refused', 'install', 'run-installed', 'update', 'update-cancelled', 'update-swap-fails', 'update-swap-stuck', 'update-swap-nofile', 'update-backup-refused', 'update-swap-interactive', 'update-refused', 'update-refused-restart', 'update-check-refused', 'update-forced', 'uninstall-refused', 'uninstall', 'uninstall-forced', 'uninstall-fresh-delete', 'uninstall-app-held']) if (!only || only.includes(n)) results.push({ name: n, title: '', skipped: `no ISCC.exe at ${ISCC} (set ORTOO_ISCC)`, ok: false });
     } else {
       if (!fs.existsSync(FORK_VARDEFM)) throw new Error(`vardefm.exe not found at ${FORK_VARDEFM}`);
       REAL_BEFORE = realState();
