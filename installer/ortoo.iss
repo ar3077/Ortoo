@@ -567,11 +567,19 @@ begin
 end;
 #endif
 
-// Ignore in the swap guard's box: Setup goes on without the new files. Said plainly.
+// ssPostInstall: the install finished (orange3 D), and the data folder is marked as Ortoo's, so the
+// uninstaller may delete it even before Ortoo ever wrote to it (orange3 K: only stop.log then).
+// A failed swap there (no longer reachable: the guard aborts) is said plainly.
 procedure CurStepChanged(CurStep: TSetupStep);
 begin
   if CurStep = ssInstall then CopyStarted := True;
-  if (CurStep = ssPostInstall) and not SwapFailedValue then InstallDone := True;
+  if (CurStep = ssPostInstall) and not SwapFailedValue then
+  begin
+    InstallDone := True;
+    if not SaveStringToFile(DataDirValue + '\ortoo-data.txt', 'This folder holds Ortoo''s data: settings, station setup, Deliveries, relay queue, backups and logs.' + #13#10 +
+        'Ortoo''s uninstaller deletes it only if you say so.' + #13#10, False) then
+      Log('The data folder''s mark could not be written: ' + DataDirValue + '\ortoo-data.txt');
+  end;
   if (CurStep = ssPostInstall) and SwapFailedValue then
     SuppressibleMsgBox('Setup did not finish: the new files were not put in place, and the installed Ortoo is as it was.' + #13#10#13#10 +
       'Run Setup again (close what holds the file named before).', mbError, MB_OK, IDOK);
@@ -634,7 +642,8 @@ begin
   end;
 end;
 
-// The data folder may be deleted only if it is one: Ortoo's files in it, not a drive root or a profile folder.
+// The data folder may be deleted only if it is one: Ortoo's files in it (Setup's mark ortoo-data.txt, or
+// what Ortoo writes), not a drive root or a profile folder.
 function DataDirDeletable(const Dir: String): Boolean;
 var
   D: String;
@@ -645,7 +654,7 @@ begin
     (D <> Lowercase(RemoveBackslash(ExpandConstant('{userappdata}')))) and
     (D <> Lowercase(RemoveBackslash(ExpandConstant('{%USERPROFILE}')))) and
     (D <> Lowercase(RemoveBackslash(ExpandConstant('{userdocs}')))) and
-    (FileExists(Dir + '\settings.json') or FileExists(Dir + '\station.json') or DirExists(Dir + '\backups'));
+    (FileExists(Dir + '\ortoo-data.txt') or FileExists(Dir + '\settings.json') or FileExists(Dir + '\station.json') or DirExists(Dir + '\backups'));
 end;
 
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
