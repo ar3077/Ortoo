@@ -43,7 +43,7 @@
 #            its text (Windows' language): in-use (32, 33), access-denied (5), else "other: <the
 #            message, first letter in lower case, no final '.'>". Tests only:
 #            ORTOO_INSTALL_FAULT=swap-cut:<n> (a power cut after n new files), =undo-stuck (the
-#            last move's undo fails: exit 3), =swap-nofile (fails before any file is moved).
+#            last move's undo fails: exit 3), =swap-nofile (fails before any file is moved), =swap-early (fails before -Swap's own try).
 #   -Clean   -App <app>
 #            what an update that broke off (a power cut in -Swap) left: unless .swap-done says the
 #            swap had finished, the new files listed in .swap-in.txt taken out and every file in .old\
@@ -201,6 +201,8 @@ try {
         }
     }
     if ($Swap) {
+        # Tests only: -Swap fails before it looks at anything (the outer catch's line, nothing moved).
+        if ($env:ORTOO_INSTALL_FAULT -eq 'swap-early') { throw 'test fault: before the swap' }
         if (-not (Test-Path -LiteralPath $newDir -PathType Container)) { Say "Nothing staged: $newDir is not there; nothing was moved."; exit 2 }
         foreach ($x in $oldDir, $swapIn, $doneMark) { if (Test-Path -LiteralPath $x) { Say "$x is there from an earlier update (-Clean first); nothing was moved."; exit 2 } }
         $rel = { param($f, $root) $f.Substring($root.Length + 1) }

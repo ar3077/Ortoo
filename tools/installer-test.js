@@ -786,6 +786,16 @@ async function run() {
     const after = treeHashes(IN.app);
     const diff = Object.keys({ ...before, ...after }).filter((k) => before[k] !== after[k]);
     check(diff.length === 0 && noStage(), `{app} exactly as before, no .new / .old (${diff.length ? JSON.stringify(diff.slice(0, 6)) : 'no difference'})`);
+    // (orange4 review 2) -Swap failing before its own try (the outer catch's "ortoo-install.ps1 failed: ..."):
+    // that line does not say the old install is back, so the box does.
+    const log2 = path.join(IN.root, 'setup-swap-early.log');
+    const r2 = await runSetup(IN.b.setup, setupArgs(log2), { ORTOO_INSTALL_FAULT: 'swap-early' });
+    const box2 = swapBox(readText(log2) || '') || '';
+    check(r2.code === 5 && /^Ortoo was not updated\. ortoo-install\.ps1 failed: test fault: before the swap/.test(box2) &&
+      (box2.match(/The update was undone: the installed Ortoo is as it was\./g) || []).length === 1 && /Run Setup again\.$/.test(box2),
+      `-Swap failed outside its try: the box says once that the update was undone, ends "Run Setup again." (exit ${r2.code}) (${JSON.stringify(box2.slice(0, 220))})`);
+    const after2 = treeHashes(IN.app);
+    check(Object.keys({ ...before, ...after2 }).every((k) => before[k] === after2[k]) && noStage(), '{app} exactly as before after that too');
     check(sameReal(), 'nothing of a real Ortoo touched');
   });
 
@@ -887,11 +897,41 @@ async function run() {
     let refusal = refusalOf(setupLog);
     const answers = !!(await getJson(HTTP, '/api/state'));
     check(r.code === 7 && /Ortoo could not be stopped/.test(refusal) && /Starting the old Ortoo again/.test(setupLog), `the modem left: Setup exit 7, "could not be stopped", Ortoo started again (${r.code})`);
-    check(answers ? /Ortoo itself was started again; the modem was still running\.$/.test(refusal.trim())
-      : /Ortoo itself could not be started again; the modem was still running\. Start Ortoo from the Start menu once the modem is stopped\.$/.test(refusal.trim()),
-      `the refusal's last line says Ortoo itself was ${answers ? '' : 'NOT '}started again and the modem was still running (Ortoo answers: ${answers}) (${JSON.stringify(refusal.slice(-160))})`);
+    check(answers && /Ortoo itself was started again; the modem was still running\.$/.test(refusal.trim()),
+      `Ortoo answers again, and the refusal's last line: "Ortoo itself was started again; the modem was still running." (answers: ${answers}) (${JSON.stringify(refusal.slice(-160))})`);
     check(!/Ortoo was started again\./.test(refusal), 'not the plain "Ortoo was started again."');
     try { process.kill(um.pid); } catch { /* gone */ }
+    await sleep(300);
+    await stopAll();
+    fs.rmSync(runFile, { force: true });
+    killUnder(IN.app);
+    st.rig && st.rig.close();
+    await sleep(1000);
+
+    // 2. (orange4 review 1) run.json's Ortoo entry stale (a pid no longer running): Stop says "left alone",
+    // finds the live Ortoo by port.txt and stops it; the modem is the stand-in. Ortoo itself was NOT left
+    // running: it is started again, with the modem line.
+    st = await stationBefore();
+    if (!st) throw new Skip('no station the second time');
+    run = JSON.parse(readText(runFile));
+    spawnSync('taskkill', ['/PID', String(run.modem.pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true });
+    await sleep(500);
+    const um2 = launchUnreachable('refused-restart-stale');
+    await sleep(500);
+    const dead = spawnSync(process.execPath, ['-e', '0'], { windowsHide: true }).pid;
+    run.modem = { pid: um2.pid, started: startOf(um2.pid), exe: process.execPath };
+    run.ortoo = { ...run.ortoo, pid: dead };
+    fs.writeFileSync(runFile, JSON.stringify(run));
+    log = path.join(IN.root, 'setup-refused-restart-stale.log');
+    r = await runSetup(IN.b.setup, setupArgs(log));
+    setupLog = readText(log) || '';
+    refusal = refusalOf(setupLog);
+    const answers2 = !!(await getJson(HTTP, '/api/state'));
+    check(r.code === 7 && /ortoo pid \d+ \(run\.json\): [^\r\n]*left alone/.test(setupLog) && /ortoo pid \d+ \(port\.txt\): [^\r\n]*exited/.test(setupLog),
+      `a stale Ortoo entry: Stop says "left alone", stops the live Ortoo found by port.txt; Setup exit 7 (${r.code})`);
+    check(answers2 && /Starting the old Ortoo again/.test(setupLog) && /Ortoo itself was started again; the modem was still running\.$/.test(refusal.trim()),
+      `a stale entry is not "left running": Ortoo started again, "Ortoo itself was started again; the modem was still running." (answers: ${answers2}) (${JSON.stringify(refusal.slice(-160))})`);
+    try { process.kill(um2.pid); } catch { /* gone */ }
     await sleep(300);
     await stopAll();
     fs.rmSync(runFile, { force: true });
@@ -911,6 +951,7 @@ async function run() {
     try { fs.linkSync(process.execPath, bnode); } catch { fs.copyFileSync(process.execPath, bnode); }
     // orange4 b: the test station runs too: Stop stops it, then -Check refuses (the bundle).
     const st = await stationBefore();
+    if (st) cleanups.push(async () => { await runPs1(path.join(IN.app, 'bin', 'ortoo-stop.ps1'), ['-Quiet'], { ORTOO_SETTINGS: path.join(IN.data, 'settings.json') }); killUnder(IN.app); });
     const p = spawn(bnode, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore', windowsHide: true });
     cleanups.push(async () => { try { p.kill(); } catch { /* gone */ } });
     await sleep(800);
@@ -922,9 +963,8 @@ async function run() {
     if (st) {
       const refusal = (/Refused: [\s\S]*?(?=PrepareToInstall failed)/.exec(setupLog) || [''])[0].replace(/\s+/g, ' ').replace(/\s*\d{4}-\d\d-\d\d \d\d:\d\d:\d\d\.\d+\s*$/, '').trim();
       const answers = !!(await getJson(HTTP, '/api/state'));
-      check(answers ? /Ortoo itself was started again; what is named above was still running\.$/.test(refusal)
-        : /Ortoo itself could not be started again; what is named above was still running\. Start Ortoo from the Start menu once it is stopped\.$/.test(refusal),
-        `the refusal's last line (orange4 b): Ortoo itself ${answers ? 'was' : 'could not be'} started again; what is named above was still running (${JSON.stringify(refusal.slice(-170))})`);
+      check(answers && /Ortoo itself was started again; what is named above was still running\.$/.test(refusal),
+        `Ortoo answers again, and the refusal's last line (orange4 b): "Ortoo itself was started again; what is named above was still running." (answers: ${answers}) (${JSON.stringify(refusal.slice(-170))})`);
       await runPs1(path.join(IN.app, 'bin', 'ortoo-stop.ps1'), ['-Quiet'], { ORTOO_SETTINGS: path.join(IN.data, 'settings.json') });
       killUnder(IN.app);
       st.rig && st.rig.close();
