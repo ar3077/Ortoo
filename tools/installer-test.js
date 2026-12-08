@@ -66,6 +66,9 @@
 //                killed); backups\app-<a> and data-<time>-before-<b>; settings kept; a file not in b gone
 //                ([InstallDelete]); the old "Ortoo README" shortcut gone ([InstallDelete]); a program that only has a file of {app} open is not closed and the
 //                file is replaced (CloseApplications=no: the installer never closes a program).
+// update-backup-refused  (orange3 C+D) a file of {app} held with no sharing: -Backup fails, Setup exits 7
+//                with the reason said once ("did not go on" once), no backup left, {app} unchanged; the
+//                station Setup stopped is started again ("Ortoo was started again.").
 // update-swap-interactive  (orange3 G/E/F) the swap failing, interactive, driven through UI Automation
 //                (tools\uia-drive.ps1, PowerShell 7; SKIPPED without pwsh.exe): Setup's own "Ortoo was not
 //                updated: the file ... Close what holds it, then run Setup again." box, then Setup ends with
@@ -723,6 +726,27 @@ async function run() {
     check(sameReal(), 'nothing of a real Ortoo touched');
   });
 
+  await scenario('update-backup-refused', 'orange3 C+D: a file of {app} held with no sharing at all: the backup fails, Setup refuses (exit 7) and says so once; no backup left; {app} unchanged; the station it stopped is started again', async () => {
+    if (!IN.installed || !IN.b) throw new Skip('nothing installed, or no build b (install / update did not run)');
+    const st = await stationBefore();
+    const before = treeHashes(IN.app);
+    const bkBefore = fs.readdirSync(path.join(IN.data, 'backups')).sort();
+    const lock = await lockNoShare(path.join(IN.app, 'app', 'LICENSE'), 'None');
+    const log = path.join(IN.root, 'setup-backup-refused.log');
+    let r;
+    try { r = await runSetup(IN.b.setup, setupArgs(log)); } finally { await lock.release(); }
+    const setupLog = readText(log) || '';
+    await restartedAfter('after the refused backup', st, setupLog);
+    // The refusal as logged (Refuse's "Refused: ..." up to Inno's own "PrepareToInstall failed").
+    const refusal = (/Refused: [\s\S]*?(?=PrepareToInstall failed)/.exec(setupLog) || [''])[0];
+    check(r.code === 7 && /LICENSE/.test(refusal), `Setup exit 7, refused with the file named (${r.code})`);
+    check((refusal.match(/did not go on/g) || []).length === 1, `the refusal says "did not go on" once, not twice (orange3 C) (${JSON.stringify(refusal.replace(/\s+/g, ' ').slice(0, 220))})`);
+    if (st) check(/Ortoo was started again\./.test(refusal), 'the refusal says "Ortoo was started again." (orange3 D)');
+    check(JSON.stringify(treeHashes(IN.app)) === JSON.stringify(before), '{app} unchanged');
+    check(JSON.stringify(fs.readdirSync(path.join(IN.data, 'backups')).sort()) === JSON.stringify(bkBefore), 'no backup left (the partial one removed)');
+    check(sameReal(), 'nothing of a real Ortoo touched');
+  });
+
   await scenario('update-swap-interactive', 'orange3 G/E/F: the same, interactive (UI Automation): Setup\'s own message names the file, then Setup ends: no Inno "Try again / Skip this file" box, no finish page; {app} exactly as before', async () => {
     if (!IN.installed || !IN.b) throw new Skip('nothing installed, or no build b (install / update did not run)');
     const before = treeHashes(IN.app);
@@ -1108,11 +1132,12 @@ function holdOpen(file) {
 
 // A file held open with NO sharing by another process (a program or scanner that does not share
 // delete): it can't be moved while held. The path goes in the environment.
-function lockNoShare(file) {
+// share 'None' (orange3 C): not even read (the backup's copy fails).
+function lockNoShare(file, share = 'Read') {
   return new Promise((resolve) => {
     const p = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command',
-      "$f = [IO.File]::Open($env:OT_LOCK, 'Open', 'Read', 'Read'); 'locked'; [Console]::In.ReadLine() | Out-Null; $f.Close()"],
-    { env: { ...process.env, OT_LOCK: file }, stdio: ['pipe', 'pipe', 'ignore'], windowsHide: true });
+      "$f = [IO.File]::Open($env:OT_LOCK, 'Open', 'Read', $env:OT_SHARE); 'locked'; [Console]::In.ReadLine() | Out-Null; $f.Close()"],
+    { env: { ...process.env, OT_LOCK: file, OT_SHARE: share }, stdio: ['pipe', 'pipe', 'ignore'], windowsHide: true });
     let t = '';
     const release = () => new Promise((r) => { p.on('exit', r); try { p.stdin.end('\n'); } catch { r(); } setTimeout(() => { try { p.kill(); } catch { /* gone */ } r(); }, 3000); });
     cleanups.push(async () => { try { p.kill(); } catch { /* gone */ } });
@@ -1327,7 +1352,7 @@ async function main() {
   try {
     await issText();
     if (!fs.existsSync(ISCC)) {
-      for (const n of ['build', 'build-refused', 'build-tag', 'install-refused', 'install', 'run-installed', 'update', 'update-cancelled', 'update-swap-fails', 'update-swap-interactive', 'update-refused', 'update-check-refused', 'update-forced', 'uninstall-refused', 'uninstall', 'uninstall-forced']) if (!only || only.includes(n)) results.push({ name: n, title: '', skipped: `no ISCC.exe at ${ISCC} (set ORTOO_ISCC)`, ok: false });
+      for (const n of ['build', 'build-refused', 'build-tag', 'install-refused', 'install', 'run-installed', 'update', 'update-cancelled', 'update-swap-fails', 'update-backup-refused', 'update-swap-interactive', 'update-refused', 'update-check-refused', 'update-forced', 'uninstall-refused', 'uninstall', 'uninstall-forced']) if (!only || only.includes(n)) results.push({ name: n, title: '', skipped: `no ISCC.exe at ${ISCC} (set ORTOO_ISCC)`, ok: false });
     } else {
       if (!fs.existsSync(FORK_VARDEFM)) throw new Error(`vardefm.exe not found at ${FORK_VARDEFM}`);
       REAL_BEFORE = realState();
