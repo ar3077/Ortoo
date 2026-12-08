@@ -958,6 +958,8 @@ async function run() {
     const log = path.join(IN.root, 'uninstall-held.log');
     const done = await uninstallTest(IN.app, log);
     IN.installed = false;
+    // unins000.exe is gone before usPostUninstall runs: wait for the uninstaller's last log line.
+    for (let i = 0; i < 60 && !/Log closed\./.test(readText(log) || ''); i++) await sleep(500);
     const ulog = readText(log) || '';
     const left = fs.existsSync(IN.app) ? fs.readdirSync(IN.app) : null;
     check(done && left && left.length === 0, `uninstalled; {app} left, empty (${JSON.stringify(left)})`);
