@@ -457,7 +457,8 @@ begin
     Code := RunPs(InstallPs, '-Backup -App ' + Q(AppDir) + ' -Data ' + Q(DataDirValue) + ' -NewVersion "{#AppVersion}"', Text);
     if Code <> 0 then
     begin
-      Result := RefuseAfterStop('The backup before the update failed, so the update did not go on:' + #13#10#13#10 + Text);
+      // The script's own line says it ("The backup failed, so the update did not go on: <why>"): once (orange3 C).
+      Result := RefuseAfterStop(TrimRight(Text));
       exit;
     end;
   end
