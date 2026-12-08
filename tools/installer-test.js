@@ -1316,7 +1316,7 @@ async function issText() {
       `StopText: the SUMMARY line + "Details: " + DataDirValue + "\\stop.log"; the whole output from a Stop without one (an older install's); "Details:" only when stop.log is there (review 9) (${fn ? 'found' : 'no function StopText'})`);
     const uses = iss.split('\n').filter((l) => /StopText\(Text\)/.test(l));
     check(uses.length === 4 && !/(by force|could not be stopped[^']*):' \+ #13#10#13#10 \+ Text \+/.test(iss), `the update's "Continue?" box and refusal, the uninstall's "goes on" and "not uninstalled" boxes use StopText(Text), none shows Stop's Text itself (${uses.length} uses)`);
-    check(/'Stop Ortoo had to end something by force/.test(iss) && /Refuse\('Ortoo could not be stopped:/.test(iss) && /Log\('Stop Ortoo had to end something by force; the uninstall goes on\.'\)/.test(iss),
+    check(/'Stop Ortoo had to end something by force/.test(iss) && /Refuse(AfterStop)?\('Ortoo could not be stopped:/.test(iss) && /Log\('Stop Ortoo had to end something by force; the uninstall goes on\.'\)/.test(iss),
       'the texts the Setup / uninstall logs are checked for are kept');
   });
 }
