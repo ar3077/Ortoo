@@ -93,6 +93,9 @@
 //                started; the uninstaller run interactively through UI Automation (PowerShell 7), "Also
 //                delete ...?" answered Yes: the data folder (only Setup's marker and the uninstall's stop.log
 //                in it) is deleted; no "does not look like an Ortoo data folder" box.
+// uninstall-app-held  (orange3 I) build b installed again; a program whose current folder is {app} while it
+//                is uninstalled: {app} is left empty; the uninstaller retries, then logs and says (a box when
+//                not silent) "<app> could not be removed: a program still uses it ..."; removable afterwards.
 
 'use strict';
 
@@ -941,6 +944,31 @@ async function run() {
     check(!fs.existsSync(data), `the data folder deleted (${fs.existsSync(data) ? JSON.stringify(fs.readdirSync(data)) : 'gone'})`);
     check(sameReal(), 'nothing of a real Ortoo touched');
   });
+
+  await scenario('uninstall-app-held', 'orange3 I: a program whose current folder is {app} (a window open in it) while uninstalling: {app} is left empty; the uninstaller retries, then names the folder it could not remove', async () => {
+    if (!IN.b) throw new Skip('no build b (update did not run)');
+    if (IN.installed) { await uninstallTest(IN.app, null); IN.installed = false; }
+    const r0 = await runSetup(IN.b.setup, setupArgs(path.join(IN.root, 'setup-held.log')));
+    IN.installed = fs.existsSync(path.join(IN.app, 'unins000.exe'));
+    check(r0.code === 0 && IN.installed, `installed (${r0.code})`);
+    if (!IN.installed) return;
+    const holder = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { cwd: IN.app, stdio: 'ignore', windowsHide: true });
+    cleanups.push(async () => { try { holder.kill(); } catch { /* gone */ } });
+    await sleep(500);
+    const log = path.join(IN.root, 'uninstall-held.log');
+    const done = await uninstallTest(IN.app, log);
+    IN.installed = false;
+    const ulog = readText(log) || '';
+    const left = fs.existsSync(IN.app) ? fs.readdirSync(IN.app) : null;
+    check(done && left && left.length === 0, `uninstalled; {app} left, empty (${JSON.stringify(left)})`);
+    const said = ulog.split(/\r?\n/).find((l) => /could not be removed/.test(l)) || '';
+    check(said.includes(IN.app) && /still uses it/.test(said), `the uninstaller names the folder it could not remove (${said.trim() || 'nothing said'})`);
+    try { holder.kill(); } catch { /* gone */ }
+    await sleep(800);
+    try { fs.rmdirSync(IN.app); } catch { /* checked below */ }
+    check(!fs.existsSync(IN.app), '{app} removable once the program is gone');
+    check(sameReal(), 'nothing of a real Ortoo touched');
+  });
 }
 
 // ------------------------------------------------------------------ installer helpers --
@@ -1388,7 +1416,7 @@ async function main() {
   try {
     await issText();
     if (!fs.existsSync(ISCC)) {
-      for (const n of ['build', 'build-refused', 'build-tag', 'install-refused', 'install', 'run-installed', 'update', 'update-cancelled', 'update-swap-fails', 'update-backup-refused', 'update-swap-interactive', 'update-refused', 'update-check-refused', 'update-forced', 'uninstall-refused', 'uninstall', 'uninstall-forced', 'uninstall-fresh-delete']) if (!only || only.includes(n)) results.push({ name: n, title: '', skipped: `no ISCC.exe at ${ISCC} (set ORTOO_ISCC)`, ok: false });
+      for (const n of ['build', 'build-refused', 'build-tag', 'install-refused', 'install', 'run-installed', 'update', 'update-cancelled', 'update-swap-fails', 'update-backup-refused', 'update-swap-interactive', 'update-refused', 'update-check-refused', 'update-forced', 'uninstall-refused', 'uninstall', 'uninstall-forced', 'uninstall-fresh-delete', 'uninstall-app-held']) if (!only || only.includes(n)) results.push({ name: n, title: '', skipped: `no ISCC.exe at ${ISCC} (set ORTOO_ISCC)`, ok: false });
     } else {
       if (!fs.existsSync(FORK_VARDEFM)) throw new Error(`vardefm.exe not found at ${FORK_VARDEFM}`);
       REAL_BEFORE = realState();
