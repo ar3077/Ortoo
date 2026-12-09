@@ -68,6 +68,10 @@ an older Setup.exe next to its log.
 6. The fork at the modem's tag: `LICENSE-MIT`, `LICENSE-APACHE`, and cargo-about's
    `THIRD-PARTY-LICENSES.html`; then `THIRD-PARTY-NOTICES.txt` (every placeholder filled, ASCII) and
    `version.txt`: `Ortoo <version> (<commit>), VardeFM <version>, Node <version>, built <UTC>`.
+   Then the text files a user may open in Notepad (`QUICK-START.txt`, `README.txt`, `LICENSE` and
+   `app\LICENSE`, `THIRD-PARTY-NOTICES.txt`, `modem\LICENSE-MIT` / `-APACHE`, `node\LICENSE`,
+   `version.txt`) get CRLF line ends, whatever git's `core.autocrlf` gave; the build stops if one is
+   not pure CRLF. `.html`, `.js`, `.json` and `.ps1` files are left as they are.
 7. ISCC compiles into `output\.building`; the Setup.exe is moved into `output\` only when it is
    complete, with its `.sha256` (`<sha256>  <file name>`). ISCC must be Inno Setup 6.3 or later.
 

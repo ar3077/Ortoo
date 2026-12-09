@@ -22,8 +22,9 @@
 # pinned hash AND nodejs.org's SHASUMS256.txt; node.exe + LICENSE only); the Ortoo files from git archive
 # (bin\ all, ASCII only; app\ the allowlist; the LAXNORTHEAST forms stripped, refused if one remains);
 # the fork's licences and cargo-about's THIRD-PARTY-LICENSES.html; THIRD-PARTY-NOTICES.txt and
-# version.txt; ISCC. Output: <WorkDir>\output\Ortoo-<version>-Setup.exe, its .sha256 and build.log (every
-# input and payload file with its SHA256). Exit 0 built, 1 refused or failed (build.log says why; nothing
+# version.txt; the text files a user may open in Notepad made CRLF (refused if one is not); ISCC.
+# Output: <WorkDir>\output\Ortoo-<version>-Setup.exe, its .sha256 and build.log (every input and
+# payload file with its SHA256). Exit 0 built, 1 refused or failed (build.log says why; nothing
 # but build.log is written to output\ then).
 
 param(
@@ -84,6 +85,15 @@ function Expand-Tar([string]$Tar, [string]$Dest) {
 }
 
 function Test-Ascii([string]$File) { -not (@([IO.File]::ReadAllBytes($File) | Where-Object { $_ -ge 0x80 }).Count) }
+
+# Latin-1 maps each byte to one char and back: text is changed only where a regex says so.
+$Latin1 = [Text.Encoding]::GetEncoding(28591)
+# Pure CRLF: at least one CRLF, no bare LF, no bare CR (a missing file is not).
+function Test-Crlf([string]$File) {
+    if (-not (Test-Path -LiteralPath $File)) { return $false }
+    $t = $Latin1.GetString([IO.File]::ReadAllBytes($File))
+    $t.Contains("`r`n") -and -not [regex]::IsMatch($t, '(?<!\r)\n|\r(?!\n)')
+}
 
 # "<exe> --version", stdin closed, at most 30 s: a wrong exe that waits for input or opens a window
 # does not hang the build.
@@ -325,6 +335,22 @@ console.log(before - j.forms.length);
     if (-not (Test-Ascii (Join-Path $files 'THIRD-PARTY-NOTICES.txt')) -or $t -match '[^\x00-\x7F]') { Stop-Build 'THIRD-PARTY-NOTICES.txt must be ASCII.' }
     $built = [DateTime]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ssZ', [Globalization.CultureInfo]::InvariantCulture)
     [IO.File]::WriteAllText((Join-Path $files 'version.txt'), "Ortoo $version ($commitId), VardeFM $VardefmVersion, Node $NodeVersion, built $built`r`n", (New-Object Text.ASCIIEncoding))
+
+    # 8b. The text files a user may open in Notepad: CRLF whatever git archive gave (it follows the build
+    # PC's core.autocrlf; Notepad before Windows 10 1809 shows an LF-only file as one line). Only a bare LF
+    # becomes CRLF; every other byte stays (read and written as Latin-1, byte for byte). .html, .js,
+    # .json and .ps1 are left as they are. Then each must be pure CRLF, or the build stops naming it.
+    $crlfFiles = @('LICENSE', 'app\LICENSE', 'THIRD-PARTY-NOTICES.txt', 'modem\LICENSE-MIT', 'modem\LICENSE-APACHE', 'node\LICENSE', 'version.txt', 'QUICK-START.txt', 'README.txt')
+    $crlfFiles = @($crlfFiles | Where-Object { ($_ -notin 'QUICK-START.txt', 'README.txt') -or (Test-Path -LiteralPath (Join-Path $files $_)) })   # a test build may have no guides
+    foreach ($n in $crlfFiles) {
+        $p = Join-Path $files $n
+        if (-not (Test-Path -LiteralPath $p)) { continue }   # named by the check below
+        $text = $Latin1.GetString([IO.File]::ReadAllBytes($p))
+        $fixed = [regex]::Replace($text, '(?<!\r)\n', "`r`n")
+        if ($fixed -cne $text) { [IO.File]::WriteAllBytes($p, $Latin1.GetBytes($fixed)) }
+    }
+    $notCrlf = @($crlfFiles | Where-Object { -not (Test-Crlf (Join-Path $files $_)) })
+    if ($notCrlf.Count) { Stop-Build "These files must have CRLF line ends only (they open in Notepad): $($notCrlf -join ', ')." }
 
     # 9. The payload, every file with its SHA256.
     $left = @(Get-ChildItem -LiteralPath $payload -Force | Where-Object { -not (Test-SamePath $_.FullName $files) -and -not (Test-SamePath $_.FullName $Cache) } | ForEach-Object Name)
