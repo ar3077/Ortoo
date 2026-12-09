@@ -56,6 +56,9 @@
 //               that started it, killed meanwhile (review 3)
 //   default     without ORTOO_SETUP_PS1 the server finds <repo>\bin\ortoo-setup.ps1 (the dev layout)
 //               and hands it to the stub
+//   digi        (digi) the "Digipeater" row: station.json's digi with the call sign ("on (N3LO)" / "off"),
+//               or extraArgs' own --digi; the second column from run.json's "digi" / "digiCall"; a
+//               difference marked; a run.json station block without "digi": "unknown", not marked
 
 'use strict';
 
@@ -265,7 +268,7 @@ let edge; let fv;
     await scenario('rows', 'the dialog: station.json and the call sign; "The modem was started with" from run.json; the changed row marked', async () => {
       const d = await openDialog();
       const by = Object.fromEntries(d.rows.map((r) => [r.key, r]));
-      check(JSON.stringify(d.rows.map((r) => r.key)) === JSON.stringify(['callsign', 'audioIn', 'audioOut', 'ptt', 'txDelay', 'mode']), `the rows (${JSON.stringify(d.rows.map((r) => r.key))})`);
+      check(JSON.stringify(d.rows.map((r) => r.key)) === JSON.stringify(['callsign', 'audioIn', 'audioOut', 'ptt', 'txDelay', 'mode', 'digi']), `the rows (${JSON.stringify(d.rows.map((r) => r.key))})`);
       check(by.callsign && by.callsign.saved === CALL, `call sign from settings.json (${JSON.stringify(by.callsign)})`);
       check(by.audioIn && by.audioIn.saved === SAVED.audioIn && by.audioOut.saved === SAVED.audioOut && by.ptt.saved === 'rts:COM5' && /^0\.25 s$/.test(by.txDelay.saved) && by.mode.saved === 'narrow',
         `station.json's values (${JSON.stringify(d.rows.map((r) => r.saved))})`);
@@ -596,6 +599,37 @@ let edge; let fv;
       const lived = await becomes(() => fs.existsSync(alive), 10000);
       check(lived, 'it outlived the server (wrote its marker after the server was killed)');
       await startOrtoo();
+    });
+
+    await scenario('digi', 'the Digipeater row: "on (<call>)" / "off" from station.json (or extraArgs\' own --digi) and run.json; a difference marked; no "digi" in run.json: unknown', async () => {
+      const station = (o) => fs.writeFileSync(path.join(dataDir, 'station.json'), JSON.stringify({ version: 1, ...SAVED, cmdPort: MODEM, kissPort: DEAD_KISS, extraArgs: [], ...o }, null, 2));
+      const row = async () => (await openDialog()).rows.find((r) => r.key === 'digi') || {};
+      try {
+        station({ digi: true });
+        writeRun({ ...SAVED, digi: false });
+        let r = await row();
+        check(r.label === 'Digipeater' && r.saved === `on (${CALL})` && r.started === 'off' && r.changed === 'changed: Stop and Start Ortoo to use it', `ticked, started without: "on (${CALL})" / "off", marked (${JSON.stringify(r)})`);
+        const api = await stationApi();
+        check(api.saved && api.saved.digi === `on (${CALL})` && api.started && api.started.digi === 'off', `GET /api/station: saved.digi, started.digi (${JSON.stringify([api.saved && api.saved.digi, api.started && api.started.digi])})`);
+        writeRun({ ...SAVED, digi: true, digiCall: CALL });
+        r = await row();
+        check(r.saved === `on (${CALL})` && r.started === `on (${CALL})` && !r.changed, `both on: not marked (${JSON.stringify(r)})`);
+        writeRun({ ...SAVED, digi: true, digiCall: 'N3LO-7' });
+        r = await row();
+        check(r.started === 'on (N3LO-7)' && r.changed, `started with another call sign (changed since): marked (${JSON.stringify(r)})`);
+        station({ digi: false, extraArgs: ['--digi', 'k1abc'] });
+        writeRun({ ...SAVED, digi: true, digiCall: 'K1ABC' });
+        r = await row();
+        check(r.saved === 'on (K1ABC)' && r.started === 'on (K1ABC)' && !r.changed, `extraArgs' own --digi: "on (K1ABC)", not marked (${JSON.stringify(r)})`);
+        station({});
+        writeRun({ ...SAVED });
+        r = await row();
+        check(r.saved === 'off' && r.started === 'unknown' && !r.changed, `no "digi" anywhere (a run.json from before): "off" / "unknown", not marked (${JSON.stringify(r)})`);
+        await closeDialog();
+      } finally {
+        writeStation();
+        writeRun({ ...SAVED, ptt: 'rts:COM3' });
+      }
     });
 
     await scenario('default', 'without ORTOO_SETUP_PS1: <repo>\\bin\\ortoo-setup.ps1 (the dev layout), handed to the stub', async () => {
