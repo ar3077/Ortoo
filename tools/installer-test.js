@@ -1628,6 +1628,11 @@ async function issText() {
       'Ortoo itself was started again; what is named above was still running.',
       'Ortoo itself could not be started again; what is named above was still running. Start Ortoo from the Start menu once it is stopped.',
       'Ortoo itself was still running; Setup started nothing again.']) check(iss.includes(t), `the .iss has "${t}"`);
+    // small item 3: the ssPostInstall box after a failed swap (not reachable: the guard aborts first) names no
+    // file it may not have named: just "Run Setup again.".
+    const post = (/'Setup did not finish: the new files were not put in place[\s\S]*?mbError/.exec(iss) || [''])[0];
+    check(post && !/file named before/.test(post) && /'Run Setup again\.', mbError/.test(post),
+      `ssPostInstall's failed-swap box ends "Run Setup again.", names no file (${JSON.stringify(post.replace(/\s+/g, ' ').slice(0, 200)) || 'none'})`);
     // Back from a refusal, then Install: PrepareToInstall runs again; what this Stop stops is started again too (orange3 review 3).
     check(/StoppedOrtoo := StopStoppedSomething\(Text\);\s*Restarted := False;/.test(prep), 'PrepareToInstall: each Stop resets Restarted (Back, then Install again, starts again what that Stop stopped)');
     // Exiting during the copy: the installed Ortoo stays as it was, but Setup may have stopped it (and made
