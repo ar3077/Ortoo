@@ -59,6 +59,9 @@
 //   digi        (digi) the "Digipeater" row: station.json's digi with the call sign ("on (N3LO)" / "off"),
 //               or extraArgs' own --digi; the second column from run.json's "digi" / "digiCall"; a
 //               difference marked; a run.json station block without "digi": "unknown", not marked
+//   statusbar   (digi) the status bar ends "  \u00b7  Digipeater" (state.digi: the call) while run.json says its
+//               RUNNING modem was started with digi; not when it says "digi": false (station.json ticked
+//               since), nor when its modem is gone
 
 'use strict';
 
@@ -632,7 +635,30 @@ let edge; let fv;
       }
     });
 
-    await scenario('default', 'without ORTOO_SETUP_PS1: <repo>\\bin\\ortoo-setup.ps1 (the dev layout), handed to the stub', async () => {
+    await scenario('statusbar', 'the status bar ends "  \u00b7  Digipeater" while the RUNNING modem was started with digi (run.json, its modem alive); not otherwise', async () => {
+      const status = () => evalIn("document.getElementById('status').textContent");
+      const tagged = async () => /  \u00b7  Digipeater$/.test(await status());
+      try {
+        writeRun({ ...SAVED, digi: true, digiCall: CALL });
+        const on = await becomes(tagged, 8000);
+        const s = await stateOf();
+        check(on && s.digi === CALL, `run.json "digi": true: "${await status()}", state.digi ${JSON.stringify(s.digi)}`);
+        check(/Listening/.test(await status()), 'the usual text before it');
+        // Station Setup ticked but the modem started without it: not a digipeater (yet).
+        fs.writeFileSync(path.join(dataDir, 'station.json'), JSON.stringify({ version: 1, ...SAVED, cmdPort: MODEM, kissPort: DEAD_KISS, digi: true, extraArgs: [] }, null, 2));
+        writeRun({ ...SAVED, digi: false });
+        const off = await becomes(async () => !(await tagged()), 8000);
+        check(off && (await stateOf()).digi === null, `run.json "digi": false (station.json ticked since): no "Digipeater" ("${await status()}")`);
+        writeRun({ ...SAVED, digi: true, digiCall: CALL }, 999999);
+        await sleep(5000);
+        check(!(await tagged()), `run.json's modem not running: no "Digipeater" ("${await status()}")`);
+      } finally {
+        writeStation();
+        writeRun({ ...SAVED, ptt: 'rts:COM3' });
+      }
+    });
+
+    await scenario('default','without ORTOO_SETUP_PS1: <repo>\\bin\\ortoo-setup.ps1 (the dev layout), handed to the stub', async () => {
       await startOrtoo({ setupPs1: null });
       const api = await stationApi();
       check(api.change && api.change.ok === true, `Change possible (${JSON.stringify(api.change)})`);
