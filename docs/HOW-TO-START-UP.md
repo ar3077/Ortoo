@@ -25,7 +25,6 @@ Contents
   9. Update and roll back
   10. Uninstall
   11. If something goes wrong
-  12. Not in this version
 
 Where things are
   Program:        %LOCALAPPDATA%\Programs\Ortoo
@@ -117,6 +116,9 @@ Setup... and move them.
 
 Station Setup then opens with the values from the bundle's start-modem.ps1.
 Check them and click Save (section 4).
+Did the bundle run the modem as a digipeater (typed by hand)? Its
+start-modem.ps1 does not say so: tick "Digipeater: repeat for other stations"
+in Station Setup (section 4).
 
 NEVER RUN BOTH. Do not start the bundle (start-modem / start-ortoo) while you
 use the installed Ortoo:
@@ -137,9 +139,9 @@ C:\OrtooBundle. Copy by hand BEFORE you install:
 
 4. STATION SETUP
 ----------------
-Station Setup saves your call sign, sound devices, PTT and TX delay. Open it
-from the Start menu: Ortoo Station Setup. It does not open while Ortoo runs.
-It offers to stop Ortoo first.
+Station Setup saves your call sign, sound devices, PTT, TX delay and whether
+the modem is a digipeater. Open it from the Start menu: Ortoo Station Setup.
+It does not open while Ortoo runs. It offers to stop Ortoo first.
 
 Ortoo running? In Ortoo, Settings > Station Setup... shows what is saved,
 and what the modem was started with. A row that differs says "changed":
@@ -172,12 +174,17 @@ Steps:
    click Refresh devices: the COM port that went away is the interface.
    Plug it in again and click Refresh devices.
 5. TX delay: leave 0.25 seconds, unless your radio is slow to key up.
-6. Click Test PTT, then Yes. The radio transmits for 2 seconds. Check that
+6. Digipeater: leave "Digipeater: repeat for other stations" off, unless
+   other stations use this station as a Via (Connect ... Via <your call>).
+   Ticked, the modem repeats their sessions for your call sign. Use a PTT
+   line (rts:, dtr:, cm108), not vox. The call sign must have no SSID, or
+   -1 to -15.
+7. Click Test PTT, then Yes. The radio transmits for 2 seconds. Check that
    it keyed.
-7. Leave "Test tone length" at 10 s. Click Test tone, then Yes. The radio
+8. Leave "Test tone length" at 10 s. Click Test tone, then Yes. The radio
    sends a 1000 Hz tone. Check that the radio keys and that the tone goes
    out. Click Stop to end the tone early.
-8. Click Save. Station Setup asks "Start Ortoo now?". Click Yes to start it.
+9. Click Save. Station Setup asks "Start Ortoo now?". Click Yes to start it.
 
 Device not in the list? Plug it in, then click "Refresh devices".
 
@@ -243,6 +250,10 @@ Start:
    open another tab. A box says "Ortoo is running. Its page is already open
    in your browser." (Start waits up to 6 seconds for an open page to
    reconnect, so the browser may take that long to open.)
+
+A digipeater (section 4): the modem window says "repeating for <your call>",
+and each repeat is an "rpt" line. Ortoo's status bar ends with "Digipeater".
+TX lights while the modem repeats for other stations.
 
 Stop:
 1. Click Stop Ortoo (Start menu).
@@ -392,8 +403,7 @@ Setup says "Your data could not be copied from the USB-stick bundle".
 Audio Level Check is greyed out.
   The modem is not running. Stop Ortoo, then Start Ortoo.
 
-
-12. NOT IN THIS VERSION
------------------------
-  - Running the station's modem as a digipeater (VardeFM --digi). Start
-    Ortoo does not offer it.
+Start says "the digipeater needs this station's call sign", or "the modem
+takes a digipeater's call sign with no SSID or with -1 to -15".
+  Open Station Setup. Enter the call sign, or one with no SSID or -1 to -15.
+  Or untick Digipeater. Then Start Ortoo again.
