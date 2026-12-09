@@ -97,6 +97,10 @@
 //   via-after-own-tx  T7: the wait after our PTT OFF: 1 hop's
 //   via-cap           T8: the extension cap: 1 hop's
 //   via-ptt-heard     T9: "the peer quiet" at our PTT OFF: 1 hop's SN wait
+// No station:
+//   debug-since-slack the fallback debug line found when stamped a few ms before s0 (the last
+//                     "Stop pressed" from 1 s before on is the anchor); a miss names s0, the
+//                     read, the nearest fallback line and the last 5 lines
 //
 //   node tools/stop-test.js [workdir] [--only name,name]
 //
@@ -217,6 +221,15 @@ function debugSince(st, since) {
   return txt.split(/\r?\n/).map((l) => /^\[([^\]]+)\] (.*)$/.exec(l)).filter(Boolean)
     .map((m) => ({ at: Date.parse(m[1]), text: m[2] })).filter((l) => l.at >= since);
 }
+// The Stop fallback's debug line after a Stop at s0: { ms, hops } (null: none).
+const FALLBACK_RE = /^Stop \([^)]*\): DISCONNECT, the fallback if no DISCONNECTED within (\d+) ms \(([^)]+)\)$/;
+const fallbackLine = (st, s0) => {
+  const l = debugSince(st, s0).find((x) => FALLBACK_RE.test(x.text));
+  if (!l) return null;
+  const m = FALLBACK_RE.exec(l.text);
+  return { ms: Number(m[1]), hops: m[2], text: l.text };
+};
+const anyFallbackText = (st, s0) => (debugSince(st, s0).find((x) => /DISCONNECT, the fallback if no DISCONNECTED/.test(x.text)) || {}).text || '(none)';
 // The scripted fake VardeFM: fake-modems.js.
 
 // ----------------------------------------------------------------- Ortoo --
@@ -367,7 +380,36 @@ function checkAbortAfterBusyOff(st, s0, busyOffAt, label) {
 }
 
 async function run() {
-  const vardeNames = ['idle-disconnect', 'awaiting-ack', 'in-time', 'no-reply', 'no-reply-peer-sending', 'no-reply-busy', 'no-reply-stuck', 'sending-file',
+  // No station: the fallback line's lookup on a written debug log (orange4 small item 7). The
+  // full suite missed the line once in a while, though the station had written it in the same
+  // millisecond as "Stop pressed", a few ms from s0 (o2, o3; cause not proven).
+  await scenario('debug-since-slack', 'the fallback debug line is found when stamped a few ms before s0 (the last "Stop pressed" from 1 s before on is the anchor), and a miss names s0, the read, the nearest fallback line and the last 5 lines', async () => {
+    const iso = (t) => new Date(t).toISOString();
+    const write = (name, lines) => {
+      const st = { dir: path.join(workdir, 'debug-since-slack', name) };
+      fs.mkdirSync(st.dir, { recursive: true });
+      fs.writeFileSync(path.join(st.dir, 'ortoo-debug.log'), lines.map(([t, x]) => `[${iso(t)}] ${x}\r\n`).join(''));
+      return st;
+    };
+    const s0 = Date.now();
+    const pressed = (b) => `Stop pressed (VardeFM): BUFFER ${b}; file none; queue 0 due for K1PER, 0 queued, 0 awaiting an ACK; path disconnect`;
+    const direct = 'Stop (nothing queued): DISCONNECT, the fallback if no DISCONNECTED within 3000 ms (direct)';
+    const hop = 'Stop (only 11 bytes of ours queued): DISCONNECT, the fallback if no DISCONNECTED within 6000 ms (1 digipeater)';
+    // a) An earlier Stop 3 s back, one 0.8 s back (inside the slack), then ours 5 ms before s0.
+    const a = write('a', [[s0 - 3000, pressed(0)], [s0 - 3000, direct], [s0 - 800, pressed(0)], [s0 - 800, direct],
+      [s0 - 5, pressed(11)], [s0 - 5, hop], [s0 - 4, 'CMD > DISCONNECT']]);
+    const fb = fallbackLine(a, s0);
+    check(fb && fb.ms === 6000 && fb.hops === '1 digipeater', `a) the line 5 ms before s0, after the last "Stop pressed": ${fb ? `${fb.ms} ms (${fb.hops})` : 'none'} (wanted 6000 ms, 1 digipeater)`);
+    // b) No fallback line for this Stop: the miss says when and what was read.
+    const b = write('b', [[s0 - 3000, pressed(0)], [s0 - 3000, direct], [s0 - 2000, 'line 1'], [s0 - 1500, 'line 2'],
+      [s0 - 5, pressed(0)], [s0 + 10, 'line 4'], [s0 + 20, 'line 5'], [s0 + 30, 'line 6']]);
+    const miss = fallbackMiss(b, s0);
+    const want = [`s0 ${iso(s0)}`, ', read ', `nearest fallback line ${iso(s0 - 3000)} (-3000 ms)`, `[${iso(s0 - 1500)}] line 2`, `[${iso(s0 + 30)}] line 6`];
+    check(want.every((w) => miss.includes(w)) && !miss.includes('line 1') && /, read \d{4}-\d\d-\d\dT[\d:.]+Z/.test(miss),
+      `b) a miss names s0, the read, the nearest fallback line and the last 5 lines only: ${miss}`);
+  });
+
+  const vardeNames =['idle-disconnect', 'awaiting-ack', 'in-time', 'no-reply', 'no-reply-peer-sending', 'no-reply-busy', 'no-reply-stuck', 'sending-file',
     'data-queued', 'chat-stop', 'snr-stop', 'receiving-file', 'second-stop', 'second-stop-stuck', 'disconnect-button', 'relay-hangup', 'calling', 'defaults'];
   if (vardeNames.some(want)) {
     startOrtoo(A);
@@ -1468,15 +1510,6 @@ async function run() {
   };
   const HELLO = '9 \x01ORTOO 1\r';
   const viaChunk = (v) => { const t = `\x01VIA ${v}`; return `${t.length} ${t}`; };
-  // The fallback's debug line: { ms, hops } (null: none).
-  const FALLBACK_RE = /^Stop \([^)]*\): DISCONNECT, the fallback if no DISCONNECTED within (\d+) ms \(([^)]+)\)$/;
-  const fallbackLine = (st, s0) => {
-    const l = debugSince(st, s0).find((x) => FALLBACK_RE.test(x.text));
-    if (!l) return null;
-    const m = FALLBACK_RE.exec(l.text);
-    return { ms: Number(m[1]), hops: m[2], text: l.text };
-  };
-  const anyFallbackText = (st, s0) => (debugSince(st, s0).find((x) => /DISCONNECT, the fallback if no DISCONNECTED/.test(x.text)) || {}).text || '(none)';
 
   await scenario('via-disconnect-slow', 'T1: our call via 1 digi, Stop: the modem keys its Disc 3.3 s on (the direct max is 3 s), DISCONNECTED 5.2 s on: no ABORT; the wait 6 s (1 digipeater)', async () => {
     const st = HP;
