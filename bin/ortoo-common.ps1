@@ -248,8 +248,10 @@ function Add-OrtooStopLog([string]$File, [int]$Code, [string]$Summary, [string[]
 
 # station.json (in the data folder; written by Station Setup, read by Start and run-modem.ps1):
 #   {"version": 1, "audioIn": "...", "audioOut": "...", "ptt": "rts:COM5", "txDelay": 0.25,
-#    "mode": "narrow", "cmdPort": 8300, "kissPort": 8100, "txGain": 1.0, "extraArgs": []}
-# audioIn / audioOut / ptt are needed; the rest has defaults (txGain absent or null: no --tx-gain).
+#    "mode": "narrow", "cmdPort": 8300, "kissPort": 8100, "digi": false, "txGain": 1.0, "extraArgs": []}
+# audioIn / audioOut / ptt are needed; the rest has defaults (txGain absent or null: no --tx-gain;
+# digi absent: false). digi true: the modem is a digipeater for settings.json's call sign, taken
+# at each start (Get-OrtooModemArgs), so a call sign changed later is never left behind.
 # Returns File, Text (as read), Station (parsed) and Error (the reason it can't be used, or $null).
 function Read-OrtooStation($Paths) {
     $f = Join-Path $Paths.DataDir 'station.json'
@@ -290,6 +292,8 @@ function Read-OrtooStation($Paths) {
     }
     $mode = $r.Station.mode
     if ($null -ne $mode -and [string]$mode -ne '' -and [string]$mode -notin 'narrow', 'wide') { $r.Error = "$f has a bad mode ($mode): narrow or wide."; return $r }
+    $dg = $r.Station.digi
+    if ($null -ne $dg -and $dg -isnot [bool]) { $r.Error = "$f has a bad digi ($dg): true or false."; return $r }
     $r
 }
 
@@ -311,9 +315,48 @@ function Get-OrtooStationValue($Station, [string]$Name) {
     if ($null -eq $v -or [string]$v -eq '') { $defaults[$Name] } else { $v }
 }
 
+# '' if vardefm takes this call sign for --digi, else why not (without "Not started"). vardefm's rule
+# (host.rs valid_call): 3-7 letters and digits, no SSID or -1 to -15 with no leading 0 (its -T / -R
+# are not call signs Ortoo takes). Ortoo's own rule (Test-OrtooCallsign) allows -0 to -99.
+function Test-OrtooDigiCall([string]$Call) {
+    $c = ([string]$Call).Trim()
+    if (-not $c -or $c -ieq 'N0CALL') { return "the digipeater needs this station's call sign" }
+    if ($c -notmatch '^[A-Za-z0-9]{3,7}(-([1-9]|1[0-5]))?$') { return "the modem takes a digipeater's call sign with no SSID or with -1 to -15, not $($c.ToUpperInvariant())" }
+    ''
+}
+
+# extraArgs' own --digi (a hand edit, as the bundle ran it): then Start adds none.
+function Test-OrtooExtraDigi($Station) {
+    [bool](@($Station.extraArgs) | Where-Object { [string]$_ -match '^--digi(=|$)' })
+}
+
+# Why Start can't run this station's modem as a digipeater ('' if it can, or digi is off, or
+# extraArgs has its own --digi): Start's refusal, and run-modem.ps1's, after "Not started: ".
+function Get-OrtooDigiProblem($Station, [string]$Call) {
+    if ($Station.digi -ne $true -or (Test-OrtooExtraDigi $Station)) { return '' }
+    $why = Test-OrtooDigiCall $Call
+    if (-not $why) { return '' }
+    if ($why -match 'needs') { "$why. Open Ortoo Station Setup and enter it." }
+    else { "$why. Change the call sign in Ortoo Station Setup, or turn Digipeater off there." }
+}
+
+# The --digi call signs in a vardefm argument list (--digi X, --digi=X; comma lists kept), upper
+# case, joined with ','; '' for none.
+function Get-OrtooDigiCalls([string[]]$ModemArgs) {
+    $calls = @()
+    for ($i = 0; $i -lt $ModemArgs.Count; $i++) {
+        $a = [string]$ModemArgs[$i]
+        if ($a -eq '--digi' -and $i + 1 -lt $ModemArgs.Count) { $calls += [string]$ModemArgs[$i + 1]; $i++ }
+        elseif ($a -match '^--digi=(.*)$') { $calls += $Matches[1] }
+    }
+    (($calls | Where-Object { $_ }) -join ',').ToUpperInvariant()
+}
+
 # vardefm's arguments for this station: modem --mode --audio-in --audio-out --ptt --txdelay --port
-# --kiss-port [--tx-gain] [extraArgs...].
-function Get-OrtooModemArgs($Station) {
+# --kiss-port [--tx-gain] [--digi <Call>] [extraArgs...]. --digi when station.json's digi is true,
+# with Call (settings.json's call sign, Get-OrtooCallsign), unless extraArgs has its own --digi;
+# throws Get-OrtooDigiProblem's reason if Call won't do (Start refuses before that).
+function Get-OrtooModemArgs($Station, [string]$Call = '') {
     $inv = [Globalization.CultureInfo]::InvariantCulture
     $a = @('modem',
         '--mode', [string](Get-OrtooStationValue $Station 'mode'),
@@ -324,6 +367,11 @@ function Get-OrtooModemArgs($Station) {
         '--port', [string](Get-OrtooStationValue $Station 'cmdPort'),
         '--kiss-port', [string](Get-OrtooStationValue $Station 'kissPort'))
     if ($null -ne $Station.txGain -and [string]$Station.txGain -ne '') { $a += '--tx-gain', ([double]$Station.txGain).ToString($inv) }
+    if ($Station.digi -eq $true -and -not (Test-OrtooExtraDigi $Station)) {
+        $why = Get-OrtooDigiProblem $Station $Call
+        if ($why) { throw $why }
+        $a += '--digi', $Call.Trim().ToUpperInvariant()
+    }
     foreach ($x in @($Station.extraArgs)) { if ($null -ne $x -and [string]$x -ne '') { $a += [string]$x } }
     , $a
 }
@@ -507,10 +555,16 @@ function Write-OrtooRun($Paths, $Procs, $Station = $null) {
 }
 
 # What a modem started now is started with: station.json's audioIn, audioOut, ptt, txDelay, mode,
-# the defaults filled in (as run-modem.ps1 does).
-function Get-OrtooRunStation($Station) {
+# the defaults filled in (as run-modem.ps1 does); digi: whether it runs as a digipeater (its own
+# "digi" or extraArgs' --digi), and digiCall, the call(s) it repeats for, when it does. Call:
+# settings.json's call sign, as run-modem.ps1 reads it.
+function Get-OrtooRunStation($Station, [string]$Call = '') {
     $s = [ordered]@{}
     foreach ($k in 'audioIn', 'audioOut', 'ptt', 'txDelay', 'mode') { $s[$k] = Get-OrtooStationValue $Station $k }
+    $calls = ''
+    try { $calls = Get-OrtooDigiCalls (Get-OrtooModemArgs $Station $Call) } catch { }
+    $s.digi = [bool]$calls
+    if ($calls) { $s.digiCall = $calls }
     $s
 }
 
@@ -999,7 +1053,7 @@ function Set-OrtooJsonFile($Paths, [string]$File, $Set, $New = $null) {
 # key (hand edits: mode, ports, txGain, extraArgs ...) stays. A new file gets every key, in order.
 # Returns '' or the reason.
 function Save-OrtooStation($Paths, $Values) {
-    $new = [ordered]@{ version = 1; audioIn = ''; audioOut = ''; ptt = ''; txDelay = 0.25; mode = 'narrow'; cmdPort = 8300; kissPort = 8100; txGain = $null; extraArgs = @() }
+    $new = [ordered]@{ version = 1; audioIn = ''; audioOut = ''; ptt = ''; txDelay = 0.25; mode = 'narrow'; cmdPort = 8300; kissPort = 8100; digi = $false; txGain = $null; extraArgs = @() }
     Set-OrtooJsonFile $Paths (Join-Path $Paths.DataDir 'station.json') $Values $new
 }
 

@@ -203,6 +203,9 @@ try {
         }
     }
     if (-not $procs.modem) {
+        # A digipeater (station.json "digi": true) needs a call sign vardefm takes for --digi.
+        $digiWhy = Get-OrtooDigiProblem $read.Station (Get-OrtooCallsign $Paths)
+        if ($digiWhy) { Tell "Not started: $digiWhy"; exit 1 }
         foreach ($p in (Get-ModemPorts $read.Station)) {
             $owners = Get-OrtooPortOwners $p.Port
             if ($owners) {
@@ -248,7 +251,7 @@ try {
     $runStation = $null   # run.json's station block: set for a modem started now, else run.json's kept
     if (-not $procs.modem) {
         # What run-modem.ps1 reads in a moment (station.json, a new device name saved above included).
-        $runStation = Get-OrtooRunStation (Read-OrtooStation $Paths).Station
+        $runStation = Get-OrtooRunStation (Read-OrtooStation $Paths).Station (Get-OrtooCallsign $Paths)
         $m = Start-OrtooConsole 'run-modem.ps1' 'vardefm.exe' $Timeout
         if ($m.Error) {
             Close-Console $m 'modem' 'vardefm.exe'

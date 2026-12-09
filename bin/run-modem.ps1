@@ -4,7 +4,7 @@
 #
 # Reads the data folder's station.json (ortoo-common.ps1: ORTOO_SETTINGS, else the layout's data
 # folder), titles the window "Ortoo modem - <call>", turns QuickEdit off (DECISIONS 2b #2), and runs
-#   vardefm.exe modem --mode --audio-in --audio-out --ptt --txdelay --port --kiss-port [--tx-gain] [extraArgs]
+#   vardefm.exe modem --mode --audio-in --audio-out --ptt --txdelay --port --kiss-port [--tx-gain] [--digi <call>] [extraArgs]
 # attached to this console, so Ctrl+C in the window (or Stop Ortoo's) reaches it: it releases PTT
 # and exits 0. If the modem can't start or ends with an error, the window is restored and stays
 # open until Enter is pressed, so the reason can be read.
@@ -145,7 +145,7 @@ try {
     $st = Read-OrtooStation $paths
     if ($st.Error) { throw $st.Error }
     if (-not $paths.Vardefm) { throw "vardefm.exe was not found ($($paths.Layout) layout)." }
-    $modemArgs = Get-OrtooModemArgs $st.Station
+    $modemArgs = Get-OrtooModemArgs $st.Station $call   # --digi <call> for a digipeater
     $line = ($modemArgs | ForEach-Object { ConvertTo-OrtooArgument $_ }) -join ' '
 
     # The log: logs\modem-<start time>.txt; modem logs older than 30 days go.
