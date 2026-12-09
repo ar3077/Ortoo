@@ -179,8 +179,10 @@
 //                  retried, then all moved back (old install and .new as before), exit 2; held with
 //                  delete sharing (node): no obstacle; -Clean puts back what a broken swap left in .old
 //                  and removes .new / .old; -Swap with nothing staged refused.
-// install-swap-denied  (orange4 c) an old file whose delete is denied to this user (icacls /deny):
-//                  -Swap exit 2, "Reason: access-denied", {app} as before; the deny removed again.
+// install-swap-denied  (orange4 c) an old file whose delete is denied to this user (icacls /deny, and delete-
+//                  child on its folder, so the folder's own rights do not allow it after all; a rename probe
+//                  first says if the deny did not take): -Swap exit 2, "Reason: access-denied", {app} as before;
+//                  the denies removed again.
 // install-backup   -Backup: backups\app-<old version> (no node\), backups\data-<time>-before-<new>
 //                  (no logs); the last 2 / last 5 kept; a locked file = exit 2, nothing half-made.
 // install-migrate  -Migrate from a fake stick bundle: settings (downloadDir kept where it was),
@@ -2577,11 +2579,18 @@ $o.code = $t.Process.ExitCode
     const SYS32 = (n) => path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', n);
     const sid = (/S-1-[0-9-]+/.exec(spawnSync(SYS32('whoami.exe'), ['/user'], { encoding: 'utf8' }).stdout || '') || [''])[0];
     if (!sid) throw new Error('no SID from whoami /user');
-    const undeny = () => spawnSync(SYS32('icacls.exe'), [held, '/remove:d', `*${sid}`], { encoding: 'utf8', windowsHide: true });
+    // Delete is allowed by the file's DELETE or by its folder's FILE_DELETE_CHILD: both denied (small item 4).
+    const heldDir = path.dirname(held);
+    const undeny = () => { for (const f of [held, heldDir]) spawnSync(SYS32('icacls.exe'), [f, '/remove:d', `*${sid}`], { encoding: 'utf8', windowsHide: true }); };
     cleanups.push(async () => { undeny(); });
     const before = treeHashes(app);   // (before the deny: the file cannot be read while it holds)
     const d = spawnSync(SYS32('icacls.exe'), [held, '/deny', `*${sid}:(D)`], { encoding: 'utf8', windowsHide: true });
-    check(d.status === 0, `icacls /deny delete on bin\\ortoo-start.ps1 (${d.status})`);
+    const dc = spawnSync(SYS32('icacls.exe'), [heldDir, '/deny', `*${sid}:(DC)`], { encoding: 'utf8', windowsHide: true });
+    check(d.status === 0 && dc.status === 0, `icacls /deny delete on bin\\ortoo-start.ps1, delete-child on bin (${d.status}, ${dc.status})`);
+    // The probe: a rename must be refused now, else the deny did not take on this PC (not -Swap's fault).
+    let probe = 'refused';
+    try { fs.renameSync(held, `${held}.probe`); probe = 'allowed'; fs.renameSync(`${held}.probe`, held); } catch (err) { if (probe === 'refused') probe = `refused (${err.code})`; }
+    check(/^refused \((EPERM|EACCES)\)$/.test(probe), `setup: a rename of the denied file is refused (${probe}${/^allowed/.test(probe) ? ': the deny did not take (ACL), not a -Swap result' : ''})`);
     let r;
     try { r = await runInstall(bin, ['-Swap', '-App', app]); } finally { undeny(); }
     check(r.code === 2 && /^Failed file: bin\\ortoo-start\.ps1\r?$/m.test(r.text) && /^Reason: access-denied\r?$/m.test(r.text),
