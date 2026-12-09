@@ -800,7 +800,7 @@ function aboutRows(a) {
 // station block; "unknown" without one), a row that differs marked; Change... (after a question) asks
 // the server to run Station Setup, which stops Ortoo and the modem first. Kept up to date while open:
 // on a change of the link / files / queue, and every 2 s (run.json, ortoo-setup.ps1).
-const ST_ROWS = [['callsign', 'Call sign'], ['audioIn', 'Audio input'], ['audioOut', 'Audio output'], ['ptt', 'PTT'], ['txDelay', 'TX delay'], ['mode', 'Mode']];
+const ST_ROWS = [['callsign', 'Call sign'], ['audioIn', 'Audio input'], ['audioOut', 'Audio output'], ['ptt', 'PTT'], ['txDelay', 'TX delay'], ['mode', 'Mode'], ['digi', 'Digipeater']];
 let stationSeq = 0;
 let stationLaunched = false; // Yes was answered (and not refused): Ortoo is about to stop
 let stationGone = false;     // a load failed (Ortoo stopped or restarting): the next good one starts afresh
@@ -822,8 +822,11 @@ function renderStation(info) {
     tr.dataset.key = k;
     const own = k === 'callsign';
     const saved = own ? info.callsign : (info.saved || {})[k];
-    const started = own ? '(set by Ortoo)' : info.started ? stText(k, info.started[k]) : 'unknown';
-    const changed = !own && info.started && stText(k, saved) !== started;
+    // Digipeater: a run.json from a Start before it has no "digi" (null): unknown, not "not set".
+    const sv = info.started ? info.started[k] : null;
+    const unknown = !info.started || (k === 'digi' && (sv === null || sv === undefined));
+    const started = own ? '(set by Ortoo)' : unknown ? 'unknown' : stText(k, sv);
+    const changed = !own && !unknown && stText(k, saved) !== started;
     tr.append(Object.assign(document.createElement('th'), { scope: 'row', textContent: label }),
       Object.assign(document.createElement('td'), { textContent: stText(k, saved) }),
       Object.assign(document.createElement('td'), own

@@ -5371,18 +5371,45 @@ function stationChangeBlock() {
   if (!setupScript()) return 'Station Setup is not part of this copy of Ortoo (no bin\\ortoo-setup.ps1).';
   return '';
 }
+// The --digi call signs in a vardefm argument list (--digi X, --digi=X), upper case, joined with ','
+// ('' for none): as ortoo-common.ps1's Get-OrtooDigiCalls.
+function digiCallsOf(args) {
+  const calls = [];
+  for (let i = 0; i < args.length; i++) {
+    const a = String(args[i]);
+    if (a === '--digi' && i + 1 < args.length) calls.push(String(args[++i]));
+    else if (a.startsWith('--digi=')) calls.push(a.slice(7));
+  }
+  return calls.filter(Boolean).join(',').toUpperCase();
+}
+// The Digipeater row (digi): station.json's "digi" with this call sign, as Start adds it, or
+// extraArgs' own --digi (then Start adds none): "on (<call>)" / "off"; null without station.json.
+function savedDigi(st) {
+  if (!st) return null;
+  const own = digiCallsOf(Array.isArray(st.extraArgs) ? st.extraArgs : []);
+  if (own) return `on (${own})`;
+  return st.digi === true ? `on (${String(settings.callsign || '').toUpperCase()})` : 'off';
+}
+// run.json's station block: "digi" (and "digiCall"), or null (a Start before digi wrote none).
+const startedDigi = (rs) => (typeof rs.digi !== 'boolean' ? null : rs.digi ? `on (${rs.digiCall || ''})` : 'off');
+// run.json's station block (what the modem was started with) while the modem it names still runs
+// (a crash or power cut leaves run.json behind), else null.
+function runningStation() {
+  const run = readDataJson('run.json');
+  const modemPid = run && run.modem && Number(run.modem.pid);
+  return run && run.station && typeof run.station === 'object' && modemPid && pidAlive(modemPid) ? run.station : null;
+}
 function stationInfo() {
   const st = readDataJson('station.json');
-  const run = readDataJson('run.json');
   const saved = {};
   for (const k of STATION_KEYS) {
     const v = st ? st[k] : null;
     saved[k] = v === undefined || v === null || v === '' ? (st && k in STATION_DEFAULTS ? STATION_DEFAULTS[k] : null) : v;
   }
-  // Only while the modem run.json names still runs (a crash or power cut leaves run.json behind).
-  const modemPid = run && run.modem && Number(run.modem.pid);
-  const rs = run && run.station && typeof run.station === 'object' && modemPid && pidAlive(modemPid) ? run.station : null;
+  saved.digi = savedDigi(st);
+  const rs = runningStation();
   const started = rs ? Object.fromEntries(STATION_KEYS.map((k) => [k, rs[k] === undefined ? null : rs[k]])) : null;
+  if (started) started.digi = startedDigi(rs);
   const why = stationChangeBlock();
   return { callsign: settings.callsign, saved, started, change: { ok: !why, why } };
 }

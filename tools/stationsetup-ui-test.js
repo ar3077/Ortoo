@@ -508,7 +508,7 @@ let edge; let fv;
       check(dd.change.disabled && Number(dd.look.opacity) < 1 && dd.look.cursor === 'default' && Number(dd.rowsOpacity) < 1,
         `Change... disabled and looks it; the rows greyed (${JSON.stringify([dd.change, dd.look, dd.rowsOpacity])}) (orange2 6)`);
       await startOrtoo({ navigate: false });
-      const cleared = await becomes(async () => { const d = await dialog(); return d.message === null && d.rows.length === 6 && !d.change.disabled; }, 15000);
+      const cleared = await becomes(async () => { const d = await dialog(); return d.message === null && d.rows.length === 7 && !d.change.disabled; }, 15000);
       check(cleared, `Ortoo back: the error gone, Change... enabled (${JSON.stringify(await dialog())})`);
       await evalIn("document.getElementById('st-change').click(), true");
       await evalIn("document.getElementById('st-yes').click(), true");
