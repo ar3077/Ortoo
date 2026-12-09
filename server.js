@@ -954,6 +954,19 @@ function handleVaraLine(line) {
       startDrain(); // finalized by finishDrain() once the data port goes quiet
       break;
     case 'PTT': {
+      // A modem started as a digipeater (station.json "digi", vardefm --digi) sends PTT ON / OFF for
+      // its repeats of other stations' sessions too, the same lines as for ours: VardeFM's host port
+      // has no mark for a repeat, so every PTT here counts as ours (the TX light; the status bar says
+      // "Digipeater", state.digi). Accepted for 0.1.0 (digi proposal 3b-3e; a fork change would be
+      // needed to tell them apart); each needs another routed session on the channel during ours:
+      //   3b ownBusyPtt: the repeated burst's BUSY ON, 0.2 s before our repeat, counts as ours, so
+      //      lastPeerBusyAt is not moved for it (Stop's peerQuiet, link-end classification).
+      //   3c call.airAt: a repeat while we call, before our own first burst, starts the call's
+      //      no-answer clock early (by at most that repeat; the modem sends repeats first).
+      //   3d Stop's "our PTT on" waits (stopWaitPttOff / stopOnPttOff) last until the repeat's PTT
+      //      OFF: one burst at most (about 10 s narrow, 19 s wide).
+      //   3e linkEndPtt: a repeat just before DISCONNECTED may make ours / the peer's / lost read
+      //      wrong in the debug log and the chat's end line (text only).
       const on = (rest[0] || '').toUpperCase() === 'ON';
       const wasOwnBusy = ownBusy.own;
       ownBusyPtt(on);
@@ -3212,7 +3225,8 @@ const stopDataQueued = () => stopOursQueued() || receivingFile();
 // blip ~50 ms after it). Ours: a BUSY ON followed by our PTT ON within
 // OWN_BUSY_MS (counted from that PTT ON, back), or starting within
 // OWN_BUSY_MS after our PTT OFF; but still on OWN_BUSY_CAP_MS after PTT OFF,
-// it is the peer's. Only the Stop waits use it.
+// it is the peer's. Only the Stop waits use it. A digipeater's repeat (its PTT ON 0.2 s after the
+// repeated burst) makes that burst's BUSY "ours" too: see the PTT case (3b).
 const OWN_BUSY_MS = 300;
 const OWN_BUSY_CAP_MS = 400;
 const ownBusy = { busyOnAt: 0, own: false, pttOffAt: 0 };
@@ -3275,7 +3289,8 @@ let linkEnd = null; // this VardeFM session: { stop, ours, snAt, pttOffAt, burst
 
 function linkEndStart() { linkEnd = { stop: false, ours: false, snAt: 0, pttOffAt: 0, burst: null, cause: null, by: null }; }
 function linkEndSn() { if (linkEnd) linkEnd.snAt = Date.now(); }
-// Our PTT: a burst keyed in the turnaround after an SN line may be a DiscAck.
+// Our PTT: a burst keyed in the turnaround after an SN line may be a DiscAck. (A digipeater's
+// repeat is a PTT burst too, and may be taken for one: see the PTT case, 3e.)
 function linkEndPtt(on) {
   if (!linkEnd) return;
   const now = Date.now();
@@ -3432,7 +3447,8 @@ function stopFallbackGap(ms, why) {
   s.timer = setTimeout(stopSnTimedOut, ms);
   syncClosing();
 }
-// The fallback with our PTT on: nothing until PTT OFF (stopOnPttOff).
+// The fallback with our PTT on: nothing until PTT OFF (stopOnPttOff). On a digipeater "our PTT"
+// may be a repeat for other stations: then the wait is that burst (see the PTT case, 3d).
 function stopWaitPttOff(why) {
   const s = stopping;
   clearTimeout(s.timer);
