@@ -130,6 +130,7 @@ function Get-OrtooInstallBusy([string]$BundlePath, [string]$AppPath) {
 
 # Why a move failed, for Setup's message (orange4 c): by the Windows error code (the HRESULT's low
 # 16 bits), so it reads the same in every Windows language.
+# Known limits (left as they are): an exception with no message gives "other: " (Setup: "(other:)"); a file being deleted (delete pending) also fails with error 5, so it reads access-denied.
 function Get-OrtooMoveReason($Ex) {
     $code = $Ex.HResult -band 0xFFFF
     if ($code -eq 32 -or $code -eq 33) { return 'in-use' }
