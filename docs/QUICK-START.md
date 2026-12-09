@@ -10,14 +10,20 @@ windows). Setup refuses while it runs.
 1. INSTALL
    - Edge says the file "isn't commonly downloaded"? Click "..." next to
      it, Keep, Show more, Keep anyway. (The file is not signed.)
+     Other browsers may not ask; Windows may still show "Windows
+     protected your PC".
    - Double-click Ortoo-<version>-Setup.exe.
    - Windows may show "Windows protected your PC": click More info, then
      Run anyway.
    - Choose "I accept the agreement", then Next, Next, Install.
    - Leave "Read the Quick Start" and "Open Ortoo Station Setup now"
      ticked. Click Finish.
-   - Plug in the charger. Settings > System > Power & battery > Power
-     mode: Best performance. (Saving power makes the modem miss audio.)
+   - Plug in the charger. Set the power mode to Best performance (saving
+     power makes the modem miss audio):
+     Windows 11: Settings > System > Power & battery > Power mode.
+     Windows 10: click the battery icon on the taskbar and drag the slider
+     to Best performance (no battery icon: Control Panel > Power Options >
+     High performance).
 
 2. STATION SETUP (opens by itself)
    - Call sign: yours.

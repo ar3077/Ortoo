@@ -49,7 +49,8 @@ press Enter. Or use the "Ortoo data folder" shortcut.
    Make sure you trust Ortoo-<version>-Setup.exe before you open it."
    This is normal: the file is not signed. In Edge's downloads list, click
    "..." next to the file, then Keep. Then click Show more, then Keep
-   anyway. Other browsers show a similar warning: choose to keep the file.
+   anyway. Other browsers may not ask; Windows may still show "Windows
+   protected your PC".
 2. Open that folder. Click the address bar, type powershell, press Enter.
 3. Type this line (use your version number), then press Enter:
 
@@ -87,9 +88,13 @@ Setup does not ask for a folder. It always installs into
 %LOCALAPPDATA%\Programs\Ortoo.
 
 Power: the modem needs the PC at full speed. Plug in the charger, then set
-the Power mode to Best performance (Windows 11: Settings > System > Power &
-battery > Power mode; the "Plugged in" one, if there are two). Section 11,
-"buffer underrun or overrun now and then", says why.
+the Power mode to Best performance:
+  Windows 11: Settings > System > Power & battery > Power mode (the
+  "Plugged in" one, if there are two).
+  Windows 10: click the battery icon on the taskbar and drag the slider to
+  Best performance (no battery icon: Control Panel > Power Options > High
+  performance).
+Section 11, "buffer underrun or overrun now and then", says why.
 
 
 3. MOVING FROM THE USB-STICK BUNDLE (C:\OrtooBundle)
@@ -341,8 +346,9 @@ error: buffer underrun or overrun". Nothing decodes. Calls get "No answer".
   the power mode to Best performance:
     Windows 11: Settings > System > Power & battery > Power mode (the
     "Plugged in" one, if there are two).
-    Windows 10: click the battery icon in the taskbar and move the slider
-    to Best performance. If there is no slider: Win+R, powercfg.cpl, High
+    Windows 10: click the battery icon on the taskbar and drag the slider
+    to Best performance (no battery icon: Control Panel > Power Options >
+    High performance). If there is no slider: Win+R, powercfg.cpl, High
     performance.
   On a test PC (a Surface), Recommended gave about 6 underruns a minute,
   Best performance less than 1 a minute.
@@ -353,8 +359,9 @@ name".
   it again. Then do the Audio Level Check.
 
 Start says a port "is in use", or "the USB-stick bundle's ... is running".
-  Something else uses the radio or the ports. Stop it (Ctrl+C in its window,
-  or Stop Ortoo). Then Start Ortoo again.
+  Something else uses the radio or the ports. A port: close the program the
+  box names. The USB-stick bundle: Ctrl+C in both of its windows. Then Start
+  Ortoo again.
 
 Start says port 8300 "is in use", or Ortoo can't reach the modem.
   Another radio program uses the port or the radio. Close VARA Chat, VarAC
