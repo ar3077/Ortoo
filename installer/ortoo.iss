@@ -536,7 +536,7 @@ begin
   else if (not FileExists(DataDirValue + '\settings.json')) and FileExists(BundleDirValue + '\Ortoo\settings.json') then
   begin
     // A first install on a station that ran the USB-stick bundle: its data COPIED (the bundle stays as it is).
-    Code := RunPs(InstallPs, '-Migrate -Bundle ' + Q(BundleDirValue) + ' -Data ' + Q(DataDirValue) + ' -Node ' + Q(ExpandConstant('{tmp}\node.exe')), Text);
+    Code := RunPs(InstallPs, '-Migrate -Bundle ' + Q(BundleDirValue) + ' -Data ' + Q(DataDirValue) + ' -Node ' + Q(ExpandConstant('{tmp}\node.exe')) + ' -NewVersion "{#AppVersion}"', Text);
     // Any exit but 0 (1 = "nothing to migrate" too): both conditions were checked just above, so a 1 here is a
     // script that failed before its own checks (PowerShell exits 1 on a load or parse error).
     if Code <> 0 then

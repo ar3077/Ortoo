@@ -22,7 +22,9 @@
 #            and forms\ into <d>, through a staging folder "<d>.migrating" (nothing half-migrated).
 #            settings.json without a downloadDir gets the bundle's old Received folder
 #            (<profile>\Documents\Ortoo\Received, or -OldReceived) if it exists, through node
-#            (ortoo-json.js), so received files stay where they were. Then <bundle>\MIGRATED.txt
+#            (ortoo-json.js), so received files stay where they were. A downloadDir inside the bundle
+#            folder (C:\OrtooBundle\Received) is kept too, and MIGRATED.txt and the output say that
+#            received files and chat logs stay there (nothing is moved). Then <bundle>\MIGRATED.txt
 #            (or <d>\MIGRATED.txt if the bundle folder can't be written). station.json is not
 #            written here: Station Setup imports start-modem.ps1. The bundle is not changed otherwise.
 #            Exit 0 migrated, 1 nothing done (no bundle settings.json, or <d> has settings.json),
@@ -437,6 +439,17 @@ try {
                 if ($e) { throw "settings.json: downloadDir could not be set ($e)" }
                 $note = "downloadDir set to $was (where the bundle put received files)"
             }
+            # Where received files and chat logs go from now on: settings.json's downloadDir, else the
+            # one set just above, else Ortoo's default. Inside the bundle folder (C:\OrtooBundle\Received):
+            # said in MIGRATED.txt and the output, nothing moved (retiring the bundle would delete them).
+            $recv = if ($s -is [Management.Automation.PSCustomObject] -and ([string]$s.downloadDir).Trim()) { ([string]$s.downloadDir).Trim() }
+                elseif ($note) { $was } else { Join-Path ([Environment]::GetFolderPath('MyDocuments')) 'Ortoo\Received' }
+            $recvInBundle = $null
+            try {
+                $recvFull = [IO.Path]::GetFullPath($recv).TrimEnd('\')
+                $bundleFull = $Bundle.TrimEnd('\')
+                if ($recvFull -ieq $bundleFull -or $recvFull.StartsWith($bundleFull + '\', [StringComparison]::OrdinalIgnoreCase)) { $recvInBundle = $recv }
+            } catch { }
             # Into place: a new data folder is the staging folder renamed (one step); an existing one gets
             # the items one by one, settings.json LAST (it marks the data folder as migrated), and on a
             # failure the items already moved go back, so a rerun migrates again.
@@ -477,6 +490,7 @@ try {
             "Copied (not moved) from $src to $Data`:"
         ) + @($list) + @(
             $(if ($note) { "settings.json: $note." } else { $null }),
+            $(if ($recvInBundle) { "Received files and chat logs stay in $recvInBundle (Settings > Chat Setup..., `"Save received files to`"). Keep that folder when you retire the bundle, or choose another folder there and move the files." } else { $null }),
             '',
             'Left here: everything else. This folder is the fallback until it is retired.',
             '',

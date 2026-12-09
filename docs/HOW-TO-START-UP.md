@@ -111,6 +111,9 @@ it finds it, Setup COPIES (never moves) these into %LOCALAPPDATA%\Ortoo:
 
 Then it writes C:\OrtooBundle\MIGRATED.txt. That file lists what was copied.
 Nothing else in C:\OrtooBundle is changed. The bundle stays as your fallback.
+If your received files are saved in the bundle (C:\OrtooBundle\Received),
+they stay there: keep that folder, or choose another one in Settings > Chat
+Setup... and move them.
 
 Station Setup then opens with the values from the bundle's start-modem.ps1.
 Check them and click Save (section 4).
