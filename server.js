@@ -261,6 +261,7 @@ const state = {
   modem: null,            // { name, label, how: detected|manual|assumed, caps } once the link is up
   relayQueue: 0,          // store-and-forward items waiting to go out (ours and relayed)
   snr: null,              // during a session: { rx, tx, txAt } in dB (null = unknown), see "S/N reports"
+  digi: null,             // the running modem's digipeater call(s) (run.json), or null: see refreshDigi
 };
 
 // Capabilities of the connected modem (before detection: VardeFM's).
@@ -5399,6 +5400,16 @@ function runningStation() {
   const modemPid = run && run.modem && Number(run.modem.pid);
   return run && run.station && typeof run.station === 'object' && modemPid && pidAlive(modemPid) ? run.station : null;
 }
+// state.digi: the call(s) the running modem repeats for, while run.json says it was started with
+// digi (Start writes run.json, also while this Ortoo runs: looked at every 3 s). The status bar
+// says "Digipeater": the modem's repeats come to us as PTT ON / OFF, so TX lights for them.
+function refreshDigi() {
+  const rs = runningStation();
+  const d = rs && rs.digi === true ? String(rs.digiCall || '') || null : null;
+  if (d !== state.digi) setState({ digi: d });
+}
+refreshDigi();
+setInterval(refreshDigi, 3000).unref();
 function stationInfo() {
   const st = readDataJson('station.json');
   const saved = {};

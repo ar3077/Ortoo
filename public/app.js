@@ -217,6 +217,11 @@ function statusText() {
   if (state.vara !== 'online') return state.varaError
     ? `Modem offline: ${state.varaError}`
     : 'Modem offline. Is VardeFM running? Retrying every 5 s.';
+  // The modem was started as a digipeater (run.json): its repeats light TX too.
+  const t = onlineStatusText();
+  return state.digi ? `${t}  ·  Digipeater` : t;
+}
+function onlineStatusText() {
   const closing = state.session !== 'idle' && state.closing ? closingText(state.closing, state) : '';
   if (closing) return closing;
   const me = state.mycall || '';
