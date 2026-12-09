@@ -249,6 +249,31 @@ scenario('f1', 'F1 (migrate dry run 12-09): the Full Guide\'s section 3 says rec
   check(fb >= 0 && at > fb, `Full Guide, 3: after "The bundle stays as your fallback." (${fb}, ${at})`);
 });
 
+scenario('digi', 'digi: the Full Guide has no "Not in this version" (its one item, --digi, is in now); Station Setup\'s Digipeater step (Via, not vox, the SSID rule); the bundle line; the modem window and the status bar; Start\'s two refusals; the Quick Start bullet', () => {
+  const g = readText(GUIDE);
+  check(!/--digi/.test(g) && !/NOT IN THIS VERSION/.test(g) && !/Not in this version/.test(g) && section(g, 12) === '', 'Full Guide: no "--digi", no section 12 "Not in this version", nor its line in the contents');
+  const s4 = flat(section(g, 4));
+  for (const want of ['Station Setup saves your call sign, sound devices, PTT, TX delay and whether the modem is a digipeater.',
+    'Digipeater: leave "Digipeater: repeat for other stations" off, unless other stations use this station as a Via (Connect ... Via <your call>).',
+    'Ticked, the modem repeats their sessions for your call sign. Use a PTT line (rts:, dtr:, cm108), not vox. The call sign must have no SSID, or -1 to -15.']) {
+    check(s4.includes(want), `Full Guide, 4: "${want}"`);
+  }
+  check(/\b7\. Click Test PTT\b/.test(s4) && /\b9\. Click Save\b/.test(s4), 'Full Guide, 4: the steps after it renumbered (7. Click Test PTT ... 9. Click Save)');
+  const s3 = flat(section(g, 3));
+  const w3 = 'Did the bundle run the modem as a digipeater (typed by hand)? Its start-modem.ps1 does not say so: tick "Digipeater: repeat for other stations" in Station Setup (section 4).';
+  check(s3.includes(w3) && s3.indexOf(w3) > s3.indexOf('Station Setup then opens with the values from the bundle'), `Full Guide, 3: "${w3}", after "Station Setup then opens with the values from the bundle's start-modem.ps1"`);
+  const s6 = flat(section(g, 6));
+  const w6 = 'A digipeater (section 4): the modem window says "repeating for <your call>", and each repeat is an "rpt" line. Ortoo\'s status bar ends with "Digipeater". TX lights while the modem repeats for other stations.';
+  check(s6.includes(w6), `Full Guide, 6: "${w6}"`);
+  const s11 = flat(section(g, 11));
+  const w11 = 'Start says "the digipeater needs this station\'s call sign", or "the modem takes a digipeater\'s call sign with no SSID or with -1 to -15". Open Station Setup. Enter the call sign, or one with no SSID or -1 to -15. Or untick Digipeater. Then Start Ortoo again.';
+  check(s11.includes(w11), `Full Guide, 11: "${w11}"`);
+  const q = flat(readText(QS));
+  const wq = '- Digipeater: leave it off, unless other stations use you as a Via.';
+  const q2 = q.slice(q.indexOf('2. STATION SETUP'), q.indexOf('3. START'));
+  check(q2.includes(wq) && q2.indexOf(wq) > q2.indexOf('Click Test PTT') && q2.indexOf(wq) < q2.indexOf('Click Save'), `Quick Start, 2: "${wq}", after Test PTT, before Save`);
+});
+
 scenario('width','no line of either guide over 80 columns (command lines, indented 5 or more, excepted)', () => {
   for (const [name, f] of [['Full Guide', GUIDE], ['Quick Start', QS]]) {
     const wide = readText(f).split('\n').map((l, i) => [i + 1, l]).filter(([, l]) => l.length > 80 && !/^ {5,}\S/.test(l));
