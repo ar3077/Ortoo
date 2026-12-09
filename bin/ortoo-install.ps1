@@ -43,7 +43,8 @@
 #            its text (Windows' language): in-use (32, 33), access-denied (5), else "other: <the
 #            message, first letter in lower case, no final '.'>". Tests only:
 #            ORTOO_INSTALL_FAULT=swap-cut:<n> (a power cut after n new files), =undo-stuck (the
-#            last move's undo fails: exit 3), =swap-nofile (fails before any file is moved), =swap-early (fails before -Swap's own try).
+#            last move's undo fails: exit 3), =swap-nofile (fails before any file is moved), =swap-early (fails before -Swap's own try),
+#            =nofile-stuck (fails after the first old file moved, not on a move, and that move's undo fails: exit 3, no file named).
 #   -Clean   -App <app>
 #            what an update that broke off (a power cut in -Swap) left: unless .swap-done says the
 #            swap had finished, the new files listed in .swap-in.txt taken out and every file in .old\
@@ -225,6 +226,8 @@ try {
                 New-OrtooDirTracked ([IO.Path]::GetDirectoryName($to)) $made
                 Move-OrtooFileRetry $f.FullName $to $r
                 $moves.Add(@($f.FullName, $to, $r))
+                # Tests only: a failure that is not a move's, after one old file moved (its undo fails too).
+                if ($env:ORTOO_INSTALL_FAULT -eq 'nofile-stuck') { throw 'test fault: after one move' }
             }
             [IO.File]::WriteAllText($swapIn, ((@($newFiles | ForEach-Object { & $rel $_.FullName $newDir }) -join "`r`n") + "`r`n"))
             foreach ($d in $newDirs) { New-OrtooDirTracked (Join-Path $App (& $rel $d.FullName $newDir)) $made }
@@ -246,7 +249,7 @@ try {
             for ($i = $moves.Count - 1; $i -ge 0; $i--) {
                 $m = $moves[$i]
                 # Tests only: the last move's undo fails (exit 3).
-                if ($env:ORTOO_INSTALL_FAULT -eq 'undo-stuck' -and $i -eq $moves.Count - 1) { $stuck += $m[2]; continue }
+                if ($env:ORTOO_INSTALL_FAULT -in 'undo-stuck', 'nofile-stuck' -and $i -eq $moves.Count - 1) { $stuck += $m[2]; continue }
                 try { Move-OrtooFileRetry $m[1] $m[0] $m[2] } catch { $stuck += $m[2] }
             }
             for ($i = $made.Count - 1; $i -ge 0; $i--) { try { [IO.Directory]::Delete($made[$i]) } catch { } }
