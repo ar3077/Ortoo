@@ -147,6 +147,11 @@
 // setup-save-bt    (orange2 2) Get-OrtooPttBluetoothQuestion: "PTT: <label>. This port is not a radio
 //                  interface. Save anyway?" for rts / dtr / inverted on a Bluetooth port, '' else; Save
 //                  asks it (Yes/No, default No) after checking the PTT; Show-Box's default button.
+// setup-digi       (digi) the "Digipeater: repeat for other stations" checkbox: Setup opens with station.json's
+//                  digi (off without one); Get-OrtooSetupDigiProblem: a call sign the modem does not take for
+//                  a digipeater refused at Save ("Change the call sign, or untick Digipeater."); with vox
+//                  Get-OrtooDigiVoxQuestion asks (Yes/No, default No), none for a PTT line; Save writes
+//                  "digi" (true / false); its info line names the call.
 // setup-wheel      (orange2 2) Set-OrtooNoWheel on a real (off-screen) form: the wheel, sent to the control
 //                  and its children as Windows does, changes nothing on a closed list or a NumericUpDown
 //                  (it does without); the Up arrow still works; an open list still gets it; Setup uses it
@@ -2039,6 +2044,51 @@ $o.nul = Get-OrtooPttBluetoothQuestion 'rts:COM9' $null 'rts:COM9'
     check(save.indexOf('Get-OrtooPttBluetoothQuestion') > save.indexOf('Test-OrtooPtt') && save.indexOf('Get-OrtooPttBluetoothQuestion') < save.indexOf('$values.ptt = $ptt'), 'asked after the PTT is checked, before it is taken');
     const sb = (src.match(/function Show-Box[\s\S]*?\n\}/) || [''])[0];
     check(/\[string\]\$Default = 'Button1'/.test(sb) && (sb.match(/\$Icon, \$Default\)/g) || []).length === 2, `Show-Box takes the default button and passes it to both MessageBox.Show calls (${sb ? 'found' : 'not found'})`);
+  });
+
+  await scenario('setup-digi', 'the Digipeater checkbox: opened from station.json, saved as "digi"; a call sign the modem does not take refused; with vox a question, default No', async () => {
+    const dir = freshDataDir('setup-digi');
+    const r = await common(`
+$o.vox = Get-OrtooDigiVoxQuestion 'vox'
+$o.lines = @('rts:COM5', '-dtr:COM3', 'cm108', 'rigctld:127.0.0.1:4532' | ForEach-Object { Get-OrtooDigiVoxQuestion $_ })
+$o.bad = Get-OrtooSetupDigiProblem 'n3lo-20'
+$o.good = @('N3LO-7', 'N3LO', 'N3LO-15' | ForEach-Object { Get-OrtooSetupDigiProblem $_ })
+$o.info = Get-OrtooDigiInfo 'n3lo-7'
+$p = Get-OrtooPaths
+$d = ConvertFrom-OrtooDeviceList $env:OT_PC
+$base = '"version": 1, "audioIn": "CABLE Output (VB-Audio Virtual Cable)", "audioOut": "CABLE Input (VB-Audio Virtual Cable)", "ptt": "vox"'
+[IO.File]::WriteAllText((Join-Path $p.DataDir 'station.json'), "{$base, \`"digi\`": true}")
+$o.on = (Get-OrtooSetupValues $p $d (Join-Path $env:OT_DIR 'none.ps1')).Values.digi
+[IO.File]::WriteAllText((Join-Path $p.DataDir 'station.json'), "{$base}")
+$o.absent = (Get-OrtooSetupValues $p $d (Join-Path $env:OT_DIR 'none.ps1')).Values.digi
+Remove-Item (Join-Path $p.DataDir 'station.json')
+$o.blank = (Get-OrtooSetupValues $p $d (Join-Path $env:OT_DIR 'none.ps1')).Values.digi
+`, { OT_PC: DEV_PC, OT_DIR: dir, ORTOO_SETTINGS: path.join(dir, 'settings.json'), ORTOO_NODE: process.execPath });
+    check(r.vox === 'Digipeater with VOX: the modem repeats 0.2 s after each burst ends, and a VOX that is slow to key up, or still keyed from the last burst (its hang time), spoils the repeats. A PTT line (RTS, DTR or CM108) is better for a digipeater. Save anyway?',
+      `vox: the question (${JSON.stringify(r.vox)})`);
+    check(arr(r.lines).length === 4 && arr(r.lines).every((x) => x === ''), `a PTT line (rts, -dtr, cm108, rigctld): no question (${JSON.stringify(r.lines)})`);
+    check(r.bad === "Digipeater: the modem takes a digipeater's call sign with no SSID or with -1 to -15, not N3LO-20. Change the call sign, or untick Digipeater.", `-20: refused (${JSON.stringify(r.bad)})`);
+    check(arr(r.good).length === 3 && arr(r.good).every((x) => x === ''), `N3LO-7, N3LO, N3LO-15: taken (${JSON.stringify(r.good)})`);
+    check(r.info === 'Digipeater: the modem repeats the sessions other stations route through N3LO-7 (Connect ... Via N3LO-7). Ortoo works as before. Use a PTT line, not VOX.', `the info line (${JSON.stringify(r.info)})`);
+    check(r.on === true && r.absent === false && r.blank === false, `Setup opens with station.json's digi; off without it, and with no station.json (${JSON.stringify([r.on, r.absent, r.blank])})`);
+    const src = (readText(path.join(REPO, 'bin', 'ortoo-setup.ps1')) || '').replace(/\r/g, '');
+    check(/\$digiBox = New-Object Windows\.Forms\.CheckBox\n/.test(src) && /\$digiBox\.Text = 'Digipeater: repeat for other stations'\n/.test(src) && /\$digiBox\.Checked = \[bool\]\$init\.Values\.digi\n/.test(src),
+      'the checkbox: "Digipeater: repeat for other stations", checked from what Setup opens with');
+    check(/\$digiBox\.Add_CheckedChanged\(\{ if \(\$digiBox\.Checked\) \{ Add-Info \(Get-OrtooDigiInfo \$call\.Text\) \} \}\)/.test(src), 'ticked: the info line, with the call sign in the box');
+    const save = (src.match(/function Save-Station \{[\s\S]*?\n    \}/) || [''])[0];
+    const lines = save.split('\n');
+    const at = (re) => lines.findIndex((l) => re.test(l));
+    const iBad = at(/\$bad = if \(\$digiBox\.Checked\) \{ Get-OrtooSetupDigiProblem \$call\.Text \} else \{ '' \}/);
+    const iBadBox = iBad > 0 && /if \(\$bad\) \{ \$null = Show-Box \$bad; \$call\.Focus\(\); return \}/.test(lines[iBad + 1]) ? iBad + 1 : -1;
+    const iVox = at(/\$dvq = if \(\$digiBox\.Checked\) \{ Get-OrtooDigiVoxQuestion \$ptt \} else \{ '' \}/);
+    const iVoxBox = at(/if \(\$dvq -and \(Show-Box \$dvq 'YesNo' 'Warning' 'Button2'\) -ne 'Yes'\) \{ \$pttBox\.Focus\(\); return \}/);
+    const iSet = at(/\$values\.digi = \[bool\]\$digiBox\.Checked/);
+    const iPtt = at(/\$bad = Test-OrtooPtt \$ptt/);
+    const iSave = at(/\$e = Save-OrtooStation \$paths \$values/);
+    out(`   Save-Station lines: bad ${iBad}/${iBadBox}, vox ${iVox}/${iVoxBox}, set ${iSet}, ptt ${iPtt}, save ${iSave}`);
+    check(iBad > 0 && iBadBox === iBad + 1, 'Save refuses a call sign the modem does not take while Digipeater is ticked (back to the call sign)');
+    check(iVox > iPtt && iVoxBox === iVox + 1, 'Save asks the vox question after the PTT is checked: Yes/No, No by default, anything but Yes back to the PTT');
+    check(iSet > 0 && iSet < iSave, 'Save writes "digi" with the other values');
   });
 
   await scenario('setup-wheel', 'the mouse wheel over a closed list or the TX delay box does nothing (Set-OrtooNoWheel); keys still work, an open list still scrolls; Setup uses it on its five boxes (orange2 2)', async () => {
