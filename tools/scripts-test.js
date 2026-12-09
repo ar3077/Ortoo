@@ -76,9 +76,12 @@
 //                  a page connected: no new tab and no box ("(-NoPageBox: no box)").
 // start-half-modem / start-half-ortoo   one console gone: only that one started.
 // port-busy        Ortoo's port held: Start reports the next one (from port.txt).
-// refuse-other     a modem not in run.json on the station's command port, or an
-//                  Ortoo started another way on the data folder: refused, nothing
-//                  started, the other left running.
+// refuse-other     a modem not in run.json on the station's command port, any program
+//                  on its kissPort, or an Ortoo started another way on the data folder:
+//                  refused, nothing started, the other left running. A held modem port
+//                  (Ten 3): the box names the port, "which the modem needs", the program
+//                  and its file, "Close that program, then start Ortoo again." (no pid,
+//                  no Ctrl+C, no cmdPort / kissPort / station.json); the output keeps them.
 // device-missing   station.json names a device that is not listed: refused.
 // device-renumbered  only Windows' "N- " prefix changed: -Answer no = refused,
 //                  station.json untouched; -Answer yes = the new name saved (every
@@ -753,6 +756,26 @@ function holdPort(port) {
   });
 }
 
+// Start's refusal for a modem port held by a program it did not start (Ten 3): the box (Tell's line)
+// says the port, "which the modem needs", the program and its file, and "Close that program, then start
+// Ortoo again." (no pid, no Ctrl+C: the program may be a normal window like VARA FM's; no cmdPort /
+// kissPort / station.json); the output (the log) keeps the port's role and the pid.
+function checkPortBox(text, port, exe, file, pid, what) {
+  const lines = text.split(/\r?\n/);
+  const box = lines.find((l) => l.startsWith(`Not started: port ${port}`)) || '';
+  const head = `Not started: port ${port}, which the modem needs, is in use by ${exe} (`;
+  const tail = '). Close that program, then start Ortoo again.';
+  const mid = box.startsWith(head) && box.endsWith(tail) ? box.slice(head.length, box.length - tail.length) : null;
+  check(mid !== null && mid.toLowerCase() === path.resolve(file).toLowerCase(),
+    `port ${port}: the box says "${head}<its file>${tail}" (${JSON.stringify(box)})`);
+  check(box !== '' && !/pid|Ctrl\+C|cmdPort|kissPort|station\.json/.test(box), `port ${port}: the box has no pid, no Ctrl+C, no cmdPort / kissPort / station.json`);
+  const log = lines.find((l) => l.startsWith(`Port ${port}, `)) || '';
+  const lhead = `Port ${port}, ${what}, is in use by ${exe}, pid ${pid} (`;
+  const ltail = '), which Start Ortoo did not start for this station.';
+  const lmid = log.startsWith(lhead) && log.endsWith(ltail) ? log.slice(lhead.length, log.length - ltail.length) : null;
+  check(lmid !== null && lmid.toLowerCase() === path.resolve(file).toLowerCase(), `port ${port}: the output (log) keeps "${what}" and the pid (${JSON.stringify(log)})`);
+}
+
 // A fresh scratch station: data folder, settings.json, station.json (over), the fake rigctld.
 function scratchStation(name, over) {
   const dir = freshDataDir(name);
@@ -1343,11 +1366,18 @@ $o.closedMs = $w.ElapsedMilliseconds
     const progs = ourPrograms(await procList());
     let r = await runStart(dir);
     check(r.code === 1, `exit code 1 (${r.code})`);
-    check(new RegExp(`${CMD}`).test(r.text) && new RegExp(`pid ${other.pid}`).test(r.text), 'the reason names the port and the other modem\'s pid');
+    checkPortBox(r.text, CMD, 'vardefm.exe', VARDEFM, other.pid, "the modem's command port (cmdPort in station.json)");
     check(!/started \(console/.test(r.text) && !fs.existsSync(path.join(dir, 'run.json')), 'nothing started, no run.json');
     check(alive(other.pid) && JSON.stringify(ourPrograms(await procList())) === JSON.stringify(progs), 'the other modem still runs; no new process');
     try { process.kill(other.pid); } catch { /* gone */ }
     await waitFor(async () => portFree(CMD), 5000);
+    // Any of the modem's ports (here kissPort) held by any program (here this test's node.exe): the same box.
+    const holder = await holdPort(KISS);
+    r = await runStart(dir);
+    check(r.code === 1, `kissPort held: exit code 1 (${r.code})`);
+    checkPortBox(r.text, KISS, 'node.exe', process.execPath, process.pid, "the modem's KISS port (kissPort in station.json)");
+    check(!/started \(console/.test(r.text) && !fs.existsSync(path.join(dir, 'run.json')), 'kissPort held: nothing started, no run.json');
+    await new Promise((res) => holder.close(() => res()));
     // An Ortoo run by hand on this data folder (its port.txt names it).
     const hand = await launchConsole([process.execPath, SERVER_JS], 'node.exe', { ORTOO_SETTINGS: path.join(dir, 'settings.json') });
     check(await waitFor(() => readText(path.join(dir, 'port.txt')) === `${HTTP} ${hand.pid}\r\n`, 15000), `an Ortoo run by hand on this data folder (pid ${hand.pid}, port.txt)`);

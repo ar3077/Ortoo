@@ -18,7 +18,7 @@
 //             High performance power plan).
 // download    Edge's warning on the unsigned Setup.exe, as seen in 2e: "<file> isn't commonly downloaded.
 //             Make sure you trust <file> before you open it." and the way past it ("..." > Keep >
-//             Show more > Keep anyway), one sentence for other browsers; Windows SmartScreen "may"
+//             Show more > Keep anyway), one sentence for other browsers (they may not ask); Windows SmartScreen "may"
 //             appear (it did not in 2e). The Full Guide's sections 1 and 2, the Quick Start's install.
 // finish      the Full Guide's install steps say what the last page offers after a reinstall that kept
 //             the data folder ("Start Ortoo now", not Station Setup).
@@ -34,6 +34,12 @@
 //             some day on; its section 9 says a stopped update puts the old program back and starts
 //             Ortoo again (no "Ortoo will not start"); installer\README.md's unattended line
 //             (/VERYSILENT /SUPPRESSMSGBOXES, exit 0 / 7 / 5; /VERYSILENT alone still shows a box).
+// ten         (the Windows 10 pass, PC "Ten") both guides give the power mode for "Windows 11:" and
+//             "Windows 10:" (the battery icon's slider; no battery icon: Control Panel > Power Options >
+//             High performance), in the Quick Start, the Full Guide's install and its underrun entry;
+//             "Other browsers may not ask; Windows may still show "Windows protected your PC"." (Brave
+//             showed nothing); section 11's port "is in use" entry: close the program the box names,
+//             no "Ctrl+C in its window"; neither guide quotes Start's old box.
 // width       no line of either guide is over 80 columns, but a command line (indented 5 or more).
 
 'use strict';
@@ -133,7 +139,7 @@ scenario('download', 'Edge\'s "isn\'t commonly downloaded" warning and Keep > Sh
   for (const w of ['"..."', 'Keep', 'Show more', 'Keep anyway']) order.push(s1.indexOf(w, order.length ? order[order.length - 1] + 1 : 0));
   const keepAlone = order[1] >= 0 && !s1.startsWith('Keep anyway', order[1]);
   check(order.every((i) => i >= 0) && keepAlone, `Full Guide, 1: "..." > Keep > Show more > Keep anyway, in that order (${JSON.stringify(order)})`);
-  check(/Other browsers [^.]*keep the file/.test(s1), `Full Guide, 1: one sentence for other browsers (${(s1.match(/Other browsers[^.]*\./) || ['none'])[0]})`);
+  check(/Other browsers may not ask/.test(s1), `Full Guide, 1: one sentence for other browsers (${(s1.match(/Other browsers[^.]*\./) || ['none'])[0]})`);
   const s2 = flat(section(g, 2));
   check(/may show "Windows protected your PC"/.test(s2) && /may not (appear|show)/.test(s2),
     `Full Guide, 2: SmartScreen "may show", and it may not appear at all (${(s2.match(/[^.]*Windows protected your PC[^.]*\./) || ['none'])[0].trim()})`);
@@ -208,6 +214,27 @@ scenario('orange4', 'orange4 d: the SmartScreen sentence, section 9 after a stop
   const rd = flat(readText(path.join(REPO, 'installer', 'README.md')));
   check(/\/VERYSILENT \/SUPPRESSMSGBOXES/.test(rd) && /\b0\b[^.]*installed/.test(rd) && /\b7\b[^.]*refused/.test(rd) && /\b5\b[^.]*undone/.test(rd) && /\/VERYSILENT`? alone/.test(rd),
     'installer\\README.md: unattended = /VERYSILENT /SUPPRESSMSGBOXES; exit 0 installed, 7 refused, 5 undone; /VERYSILENT alone still shows a box');
+});
+
+scenario('ten', 'Ten 1-3 (the Windows 10 pass): the power mode for Windows 11 and Windows 10 in both guides; other browsers may not ask; a port "is in use": close the program the box names (no Ctrl+C)', () => {
+  const g = readText(GUIDE);
+  const qInstall = flat((/^1\. INSTALL\n([\s\S]*?)^2\. /m.exec(readText(QS)) || ['', ''])[1]);
+  const install = flat(section(g, 2));
+  const trouble = section(g, 11);
+  const entry = flat((/^"buffer underrun or overrun" now and then[^\n]*\n([\s\S]*?)(?=\n\S|\n*(?![\s\S]))/m.exec(trouble) || ['', ''])[1]);
+  const W11 = /Windows 11: Settings > System > Power & battery > Power mode\b/;
+  const W10 = 'Windows 10: click the battery icon on the taskbar and drag the slider to Best performance (no battery icon: Control Panel > Power Options > High performance).';
+  for (const [name, t] of [['Quick Start, 1. INSTALL', qInstall], ['Full Guide, 2. Install', install], ['Full Guide, 11, the underrun entry', entry]]) {
+    check(W11.test(t) && t.includes(W10), `${name}: "Windows 11: Settings > System > Power & battery > Power mode" and "${W10}"`);
+  }
+  const OB = 'Other browsers may not ask; Windows may still show "Windows protected your PC".';
+  check(qInstall.includes(OB), `Quick Start, 1. INSTALL: "${OB}"`);
+  check(flat(section(g, 1)).includes(OB), `Full Guide, 1: "${OB}"`);
+  check(!/Other browsers show a similar warning/.test(flat(g)), 'Full Guide: no "Other browsers show a similar warning" (Brave showed none)');
+  const portEntry = flat((/^Start says a port "is in use"[^\n]*\n([\s\S]*?)(?=\n\S|\n*(?![\s\S]))/m.exec(trouble) || ['', ''])[1]);
+  check(/close the program the box names/i.test(portEntry) && !/Ctrl\+C in its window/.test(portEntry),
+    `Full Guide, 11, 'Start says a port "is in use"': close the program the box names, no "Ctrl+C in its window" (${portEntry.trim()})`);
+  check(![g, readText(QS)].some((t) => /did not start for this station|Stop it first \(Ctrl\+C in its window\)/.test(flat(t))), 'neither guide quotes the old box ("did not start for this station", "Stop it first (Ctrl+C in its window)")');
 });
 
 scenario('width','no line of either guide over 80 columns (command lines, indented 5 or more, excepted)', () => {
