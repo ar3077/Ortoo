@@ -595,8 +595,14 @@ begin
   Where := FailedFile + ' in ' + RemoveBackslash(ExpandConstant('{app}'));
   Last := 'Run Setup again.';
   if FailedFile = '' then
-    // No file named (-Swap failed before a move): its own line, which says the old install is back.
-    Msg := 'Ortoo was not updated. ' + LastLine(SwapText)
+  begin
+    // No file named (-Swap failed before a move, or not on a move): its own line, which says whether
+    // the old install is back. Not all put back (exit 3): that line ends "Run Setup again." too, said
+    // once at the end (small item 1).
+    S := LastLine(SwapText);
+    if (Code = 3) and (Copy(S, Length(S) - 16, 17) = ' Run Setup again.') then S := Copy(S, 1, Length(S) - 17);
+    Msg := 'Ortoo was not updated. ' + S;
+  end
   else if Reason = 'in-use' then
   begin
     Msg := 'Ortoo was not updated: the file ' + Where + ' is open in another program.';
