@@ -325,6 +325,27 @@ function Test-OrtooDigiCall([string]$Call) {
     ''
 }
 
+# Station Setup's Save with Digipeater ticked: '' if the modem takes this call sign for --digi, else
+# the box's text (Test-OrtooCallsign has taken the call sign already).
+function Get-OrtooSetupDigiProblem([string]$Call) {
+    $why = Test-OrtooDigiCall $Call
+    if ($why) { "Digipeater: $why. Change the call sign, or untick Digipeater." } else { '' }
+}
+
+# Station Setup's question at Save for a digipeater on vox ('' for a PTT line). PROTOCOL.md 3.4:
+# a repeat goes out 0.2 s after the burst, and --hop-margin does not cover a VOX hang.
+function Get-OrtooDigiVoxQuestion([string]$Ptt) {
+    if ($Ptt -ine 'vox') { return '' }
+    'Digipeater with VOX: the modem repeats 0.2 s after each burst ends, and a VOX that is slow to key up, or still keyed from the last burst (its hang time), spoils the repeats. A PTT line (RTS, DTR or CM108) is better for a digipeater. Save anyway?'
+}
+
+# Station Setup's info line when Digipeater is ticked.
+function Get-OrtooDigiInfo([string]$Call) {
+    $c = ([string]$Call).Trim().ToUpperInvariant()
+    if (-not $c) { $c = '<call sign>' }
+    "Digipeater: the modem repeats the sessions other stations route through $c (Connect ... Via $c). Ortoo works as before. Use a PTT line, not VOX."
+}
+
 # extraArgs' own --digi (a hand edit, as the bundle ran it): then Start adds none.
 function Test-OrtooExtraDigi($Station) {
     [bool](@($Station.extraArgs) | Where-Object { [string]$_ -match '^--digi(=|$)' })
@@ -971,14 +992,14 @@ function Import-OrtooBundleStation([string]$File, $Devices, $Names = $null) {
 function Get-OrtooSetupValues($Paths, $Devices, [string]$BundleFile = 'C:\OrtooBundle\start-modem.ps1', $Names = $null) {
     $r = [pscustomobject]@{ Source = 'none'; Callsign = (Get-OrtooCallsign $Paths); Values = $null; Notes = @() }
     $notes = New-Object Collections.Generic.List[string]
-    $blank = [ordered]@{ audioIn = ''; audioOut = ''; ptt = ''; txDelay = 0.25 }
+    $blank = [ordered]@{ audioIn = ''; audioOut = ''; ptt = ''; txDelay = 0.25; digi = $false }
     $file = Join-Path $Paths.DataDir 'station.json'
     if (Test-Path -LiteralPath $file -PathType Leaf) {
         $st = $null
         try { $st = ([IO.File]::ReadAllText($file).TrimStart([char]0xFEFF)) | ConvertFrom-Json } catch { }
         if ($st -is [Management.Automation.PSCustomObject]) {
             $r.Source = 'station.json'
-            $v = [ordered]@{ audioIn = ''; audioOut = ''; ptt = ([string]$st.ptt).Trim(); txDelay = 0.25 }
+            $v = [ordered]@{ audioIn = ''; audioOut = ''; ptt = ([string]$st.ptt).Trim(); txDelay = 0.25; digi = ($st.digi -eq $true) }
             foreach ($k in @(@('audioIn', 'Audio input', @($Devices.In)), @('audioOut', 'Audio output', @($Devices.Out)))) {
                 $res = Resolve-OrtooDeviceName ([string]$st.($k[0])) $k[2] $k[1].ToLowerInvariant()
                 $v[$k[0]] = $res.Name

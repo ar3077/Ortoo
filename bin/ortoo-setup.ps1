@@ -9,7 +9,10 @@
 # It opens with station.json's values, else those of the stick bundle's
 # C:\OrtooBundle\start-modem.ps1, else blanks; a device name that is only a part of a listed name is
 # replaced by the ONE full name it matches (several or none: left empty, the reason shown).
-# Save writes station.json (audioIn, audioOut, ptt, txDelay; mode, cmdPort and kissPort too when
+# "Digipeater: repeat for other stations" (station.json "digi"; off by default): Start then runs the
+# modem with --digi <call sign>. Save refuses a call sign the modem does not take for it (SSID -1 to
+# -15 or none) and, with vox, asks first (default No).
+# Save writes station.json (audioIn, audioOut, ptt, txDelay, digi; mode, cmdPort and kissPort too when
 # they came from the bundle; every other key kept) and the call sign into settings.json, both
 # through node (bin\ortoo-json.js). If settings.json's modem ports differ from station.json's, it
 # says so and offers to set them to match.
@@ -132,7 +135,7 @@ try {
     $form.MaximizeBox = $false
     $form.MinimizeBox = $false
     $form.StartPosition = 'CenterScreen'
-    $form.ClientSize = New-Object Drawing.Size 600, 502
+    $form.ClientSize = New-Object Drawing.Size 600, 534
     $form.ShowInTaskbar = $true
 
     $y = 14
@@ -171,6 +174,11 @@ try {
     $delay.Maximum = [decimal]5          # as Start takes it (a slow radio may need more than 2 s)
     $delay.Value = [decimal]([math]::Min(5.0, [math]::Max(0.0, [double]$init.Values.txDelay)))
     Add-Row 'TX delay (seconds)' $delay 80
+
+    $digiBox = New-Object Windows.Forms.CheckBox
+    $digiBox.Text = 'Digipeater: repeat for other stations'
+    $digiBox.Checked = [bool]$init.Values.digi
+    Add-Row '' $digiBox 440
 
     # Test tone's length (Get-OrtooToneLengths; the first, 10 s, by default).
     $toneLen = New-Object Windows.Forms.ComboBox
@@ -234,12 +242,12 @@ try {
     $save = New-Object Windows.Forms.Button
     $save.Text = 'Save'
     $save.Size = New-Object Drawing.Size 90, 30
-    $save.Location = New-Object Drawing.Point 400, 460
+    $save.Location = New-Object Drawing.Point 400, 492
     $form.Controls.Add($save)
     $cancel = New-Object Windows.Forms.Button
     $cancel.Text = 'Cancel'
     $cancel.Size = New-Object Drawing.Size 90, 30
-    $cancel.Location = New-Object Drawing.Point 496, 460
+    $cancel.Location = New-Object Drawing.Point 496, 492
     $form.Controls.Add($cancel)
     $form.AcceptButton = $save
     $form.CancelButton = $cancel
@@ -279,6 +287,7 @@ try {
         }
     })
     $pttBox.Add_TextChanged({ Update-Buttons })
+    $digiBox.Add_CheckedChanged({ if ($digiBox.Checked) { Add-Info (Get-OrtooDigiInfo $call.Text) } })
     $testPtt.Add_Click({
         $ptt = ConvertFrom-OrtooPttText $pttBox.Text
         $bad = Test-OrtooPtt $ptt $script:dev
@@ -332,6 +341,8 @@ try {
         # The call sign.
         $bad = Test-OrtooCallsign $call.Text
         if ($bad) { $null = Show-Box $bad; $call.Focus(); return }
+        $bad = if ($digiBox.Checked) { Get-OrtooSetupDigiProblem $call.Text } else { '' }
+        if ($bad) { $null = Show-Box $bad; $call.Focus(); return }
         # The devices: the full listed name (DECISIONS 2b #4).
         $values = [ordered]@{}
         foreach ($k in @(@('audioIn', $inBox, 'Audio input', @($d.In)), @('audioOut', $outBox, 'Audio output', @($d.Out)))) {
@@ -351,8 +362,11 @@ try {
         if ($bad) { $null = Show-Box $bad; $pttBox.Focus(); return }
         $btq = Get-OrtooPttBluetoothQuestion $ptt $script:names $pttBox.Text
         if ($btq -and (Show-Box $btq 'YesNo' 'Warning' 'Button2') -ne 'Yes') { $pttBox.Focus(); return }
+        $dvq = if ($digiBox.Checked) { Get-OrtooDigiVoxQuestion $ptt } else { '' }
+        if ($dvq -and (Show-Box $dvq 'YesNo' 'Warning' 'Button2') -ne 'Yes') { $pttBox.Focus(); return }
         $values.ptt = $ptt
         $values.txDelay = [double]$delay.Value
+        $values.digi = [bool]$digiBox.Checked
         if ($init.Source -eq 'bundle' -and -not (Test-Path -LiteralPath $stationFile)) {
             foreach ($k in 'mode', 'cmdPort', 'kissPort') { $values[$k] = $init.Values[$k] }
         }
@@ -367,6 +381,7 @@ try {
         $after = Read-OrtooStation $paths
         $done = New-Object Collections.Generic.List[string]
         $done.Add("Saved: $stationFile and the call sign $($call.Text.Trim().ToUpperInvariant()) in $($paths.Settings).")
+        if ($values.digi) { $done.Add("Digipeater on: the modem repeats for $($call.Text.Trim().ToUpperInvariant()).") }
         if ($after.Station -and -not $after.Error) {
             $diff = @(Compare-OrtooPorts $paths $after.Station)
             if ($diff.Count) {
