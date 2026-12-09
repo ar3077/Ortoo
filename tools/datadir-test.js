@@ -129,8 +129,9 @@ async function run() {
       check(up, 'the server answers /api/state');
       check(fs.existsSync(dir) && fs.statSync(dir).isDirectory(), 'the server created the folder');
       const log = readText(path.join(dir, 'ortoo-debug.log'));
-      check(log !== null && log.includes(`settings: ${settingsPath}`),
-        `ortoo-debug.log is in the folder from the start (${log === null ? 'missing' : 'present, but without the "settings:" line'})`);
+      const hasLine = log !== null && log.includes(`settings: ${settingsPath}`);
+      check(hasLine,
+        `ortoo-debug.log is in the folder from the start (${log === null ? 'missing' : hasLine ? 'present, with the "settings:" line' : 'present, but without the "settings:" line'})`);
       const r = up ? await api('POST', '/api/settings', { callsign: 'N0TST' }).catch((err) => ({ status: 0, txt: err.message })) : { status: 0, txt: 'server not up' };
       check(r.status === 200, `the first Settings save answers 200 (${r.status} ${r.status === 200 ? '' : String(r.txt).slice(0, 120)})`);
       const saved = readText(settingsPath);
