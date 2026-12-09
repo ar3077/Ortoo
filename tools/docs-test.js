@@ -40,6 +40,9 @@
 //             "Other browsers may not ask; Windows may still show "Windows protected your PC"." (Brave
 //             showed nothing); section 11's port "is in use" entry: close the program the box names,
 //             no "Ctrl+C in its window"; neither guide quotes Start's old box.
+// f1          (migrate dry run 12-09) the Full Guide's section 3: received files saved in the bundle
+//             (C:\OrtooBundle\Received) stay there: keep that folder, or choose another one in
+//             Settings > Chat Setup... and move them; after "The bundle stays as your fallback".
 // width       no line of either guide is over 80 columns, but a command line (indented 5 or more).
 
 'use strict';
@@ -235,6 +238,15 @@ scenario('ten', 'Ten 1-3 (the Windows 10 pass): the power mode for Windows 11 an
   check(/close the program the box names/i.test(portEntry) && !/Ctrl\+C in its window/.test(portEntry),
     `Full Guide, 11, 'Start says a port "is in use"': close the program the box names, no "Ctrl+C in its window" (${portEntry.trim()})`);
   check(![g, readText(QS)].some((t) => /did not start for this station|Stop it first \(Ctrl\+C in its window\)/.test(flat(t))), 'neither guide quotes the old box ("did not start for this station", "Stop it first (Ctrl+C in its window)")');
+});
+
+scenario('f1', 'F1 (migrate dry run 12-09): the Full Guide\'s section 3 says received files saved in the bundle stay there, after "The bundle stays as your fallback"', () => {
+  const s3 = flat(section(readText(GUIDE), 3));
+  const want = 'If your received files are saved in the bundle (C:\\OrtooBundle\\Received), they stay there: keep that folder, or choose another one in Settings > Chat Setup... and move them.';
+  const at = s3.indexOf(want);
+  const fb = s3.indexOf('The bundle stays as your fallback.');
+  check(at >= 0, `Full Guide, 3: "${want}"`);
+  check(fb >= 0 && at > fb, `Full Guide, 3: after "The bundle stays as your fallback." (${fb}, ${at})`);
 });
 
 scenario('width','no line of either guide over 80 columns (command lines, indented 5 or more, excepted)', () => {

@@ -188,7 +188,9 @@
 //                  the denies removed again.
 // install-backup   -Backup: backups\app-<old version> (no node\), backups\data-<time>-before-<new>
 //                  (no logs); the last 2 / last 5 kept; a locked file = exit 2, nothing half-made.
-// install-migrate  -Migrate from a fake stick bundle: settings (downloadDir kept where it was),
+// install-migrate  -Migrate from a fake stick bundle: settings (downloadDir kept where it was; one
+//                  inside the bundle folder: a "Received files and chat logs stay in ..." line in
+//                  MIGRATED.txt and the output, settings.json byte for byte; outside: no line),
 //                  deliveries, relay queue, debug logs, forms\ copied byte for byte; the bundle
 //                  unchanged except MIGRATED.txt; a data folder with settings.json = nothing done;
 //                  a locked file or the bundle running = exit 2, nothing half-migrated.
@@ -2716,6 +2718,8 @@ $o.code = $t.Process.ExitCode
     delete after['MIGRATED.txt'];
     check(JSON.stringify(after) === JSON.stringify(before), 'the bundle unchanged, byte for byte (only MIGRATED.txt added)');
     check(mig && !/[^\x00-\x7F]/.test(mig) && mig.includes(data) && /twice/i.test(mig) && /relay-queue\.json/.test(mig), `MIGRATED.txt: ASCII, names the data folder, what was copied, and why not to run both (${mig.length} bytes)`);
+    const F1_RE = /Received files and chat logs stay in/;
+    check(!F1_RE.test(mig) && !F1_RE.test(r.text), 'F1: downloadDir set to the old Received folder (outside the bundle): no "Received files and chat logs stay in" line (MIGRATED.txt, output)');
     // Again: the data folder has settings.json now: nothing done.
     const d1 = treeHashes(data);
     const r2 = await runInstall(bin, ['-Migrate', '-Bundle', b, '-Data', data, '-OldReceived', received, '-Node', process.execPath]);
@@ -2728,6 +2732,25 @@ $o.code = $t.Process.ExitCode
     let st2 = null;
     try { st2 = JSON.parse(readText(path.join(data2, 'settings.json'))); } catch { /* below */ }
     check(r3.code === 0 && st2 && st2.downloadDir === 'D:\\Radio\\Received', `its own downloadDir kept (${r3.code}, ${st2 && st2.downloadDir})`);
+    check(!F1_RE.test(readText(path.join(b2, 'MIGRATED.txt')) || '') && !F1_RE.test(r3.text), 'F1: its own downloadDir outside the bundle: no "Received files and chat logs stay in" line');
+    // F1 (migrate dry run 12-09): a downloadDir inside the bundle folder (here in other letter case): received
+    // files and chat logs stay there; MIGRATED.txt and the output say so; settings.json byte for byte.
+    const b8p = path.join(dir, 'b8', 'OrtooBundle');
+    const inside = `${b8p.toUpperCase()}\\Received`;
+    const s8 = `{\n  "callsign": "K1ABC",\n  "downloadDir": ${JSON.stringify(inside)}\n}\n`;
+    const b8 = mkBundle('b8', s8);
+    const data8 = path.join(dir, 'd8', 'Ortoo');
+    const r10 = await runInstall(bin, ['-Migrate', '-Bundle', b8, '-Data', data8, '-OldReceived', received, '-Node', process.execPath]);
+    const line8 = `Received files and chat logs stay in ${inside} (Settings > Chat Setup..., "Save received files to"). Keep that folder when you retire the bundle, or choose another folder there and move the files.`;
+    const mig8 = readText(path.join(b8, 'MIGRATED.txt')) || '';
+    check(r10.code === 0 && mig8.split(/\r?\n/).includes(line8) && r10.text.split(/\r?\n/).includes(line8),
+      `F1: a downloadDir inside the bundle: MIGRATED.txt and the output have "${line8}" (${r10.code}; ${JSON.stringify((mig8.match(/^Received files[^\r\n]*/m) || ['none'])[0])})`);
+    check(fs.existsSync(path.join(data8, 'settings.json')) && fs.readFileSync(path.join(data8, 'settings.json')).equals(Buffer.from(s8)), 'F1: settings.json byte for byte (no data moved, downloadDir unchanged)');
+    // A sibling whose name only starts with the bundle folder's name is outside it.
+    const b9p = path.join(dir, 'b9', 'OrtooBundle');
+    const b9 = mkBundle('b9', JSON.stringify({ callsign: 'K1ABC', downloadDir: `${b9p}-old\\Received` }));
+    const r11 = await runInstall(bin, ['-Migrate', '-Bundle', b9, '-Data', path.join(dir, 'd9', 'Ortoo'), '-OldReceived', received, '-Node', process.execPath]);
+    check(r11.code === 0 && !F1_RE.test(r11.text) && !F1_RE.test(readText(path.join(b9, 'MIGRATED.txt')) || ''), `F1: <bundle>-old\\Received is outside the bundle: no such line (${r11.code})`);
     const b3 = mkBundle('b3', '{"callsign": "K1ABC"}');
     const data3 = path.join(dir, 'd3', 'Ortoo');
     const r4 = await runInstall(bin, ['-Migrate', '-Bundle', b3, '-Data', data3, '-OldReceived', path.join(dir, 'no-such-folder'), '-Node', process.execPath]);

@@ -641,6 +641,8 @@ async function run() {
       fs.existsSync(path.join(IN.data, 'relay-queue.json')) && fs.existsSync(path.join(IN.data, 'forms', 'forms.json')), 'migrated: settings, deliveries, relay queue, forms in the data folder');
     const bundleAfter = treeHashes(IN.bundle);
     check(fs.existsSync(path.join(IN.bundle, 'MIGRATED.txt')) && Object.keys(bundleBefore).every((f) => bundleAfter[f] === bundleBefore[f]), 'the bundle unchanged but MIGRATED.txt');
+    const migFirst = (readText(path.join(IN.bundle, 'MIGRATED.txt')) || '').split(/\r?\n/)[0];
+    check(migFirst.endsWith(`, Ortoo ${IN.a.version}).`), `MIGRATED.txt names the Ortoo version Setup installs (Setup passes -NewVersion) (${JSON.stringify(migFirst)})`);
     check(/ortoo-install\.ps1 -Check\b[^\r\n]*-Data "?[^\r\n]*data"?[^\r\n]*-Bundle[^\r\n]*: exit 0/i.test(setupLog) && /ortoo-install\.ps1 -Migrate\b[^\r\n]*: exit 0/.test(setupLog),
       'Setup log: ortoo-install.ps1 -Check and -Migrate, each exit 0');
     check(setupLog.includes(`Copied (not moved) from ${path.join(IN.bundle, 'Ortoo')} to ${IN.data}:`),
