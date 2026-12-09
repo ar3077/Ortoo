@@ -104,6 +104,16 @@
 // start-timeout    -Timeout 0 (Start gives up on the console at once): no program left
 //                  running that run.json does not name.
 // bad-station      txDelay "abc": refused at once, naming it.
+// start-digi       (digi) station.json "digi": true: the modem's command line has "--digi <call sign>"
+//                  (settings.json's), its log "digi     : repeating for <call>", run.json's station
+//                  block "digi": true, "digiCall"; then Stop: exit 0, "T 0".
+// start-digi-refused  "digi": true with no call sign (N0CALL), or one the modem does not take for a
+//                  digipeater (-20): refused at once, naming why; "digi": "yes": refused, naming digi;
+//                  nothing started.
+// digi-args        (digi) Test-OrtooDigiCall (host.rs valid_call: no SSID, or -1..-15 without a leading
+//                  0), Get-OrtooModemArgs (--digi <call> after --kiss-port / --tx-gain, before extraArgs;
+//                  none when extraArgs has its own --digi; the call never from station.json),
+//                  Read-OrtooStation's digi check, Get-OrtooRunStation's digi / digiCall.
 // start-32bit      Start and Stop from the 32-bit Windows PowerShell.
 // modem-close      the modem's window closed (X): T 0, "Stopped; PTT released." logged.
 // renamed-logic    Find-OrtooRenamedDevice and Read-OrtooStation's checks, directly.
@@ -1220,13 +1230,13 @@ async function run() {
     const cmd = s.modem.prog ? s.modem.prog.CommandLine : '';
     const has = (flag, v) => cmd.includes(`${flag} "${v}"`) || cmd.includes(`${flag} ${v}`);
     check(has('--audio-in', st.audioIn) && has('--audio-out', st.audioOut) && has('--ptt', st.ptt) && has('--txdelay', '0.25')
-      && has('--port', CMD) && has('--kiss-port', KISS) && has('--mode', 'narrow') && !cmd.includes('--tx-gain'),
-    `the modem's command line from station.json, no --tx-gain (${cmd})`);
+      && has('--port', CMD) && has('--kiss-port', KISS) && has('--mode', 'narrow') && !cmd.includes('--tx-gain') && !cmd.includes('--digi'),
+    `the modem's command line from station.json, no --tx-gain, no --digi (${cmd})`);
     check((readText(path.join(dir, 'ortoo-debug.log')) || '').includes(`settings: ${path.join(dir, 'settings.json')}`), 'Ortoo uses the data folder\'s settings.json (debug log)');
     // orange 1: what the modem was started with, for Settings > Station Setup... in Ortoo's page.
     const rs = s.run.station || {};
-    check(rs.audioIn === st.audioIn && rs.audioOut === st.audioOut && rs.ptt === st.ptt && rs.txDelay === 0.25 && rs.mode === 'narrow'
-      && JSON.stringify(Object.keys(rs)) === JSON.stringify(['audioIn', 'audioOut', 'ptt', 'txDelay', 'mode']), `run.json's station block: what the modem was started with (${JSON.stringify(s.run.station)})`);
+    check(rs.audioIn === st.audioIn && rs.audioOut === st.audioOut && rs.ptt === st.ptt && rs.txDelay === 0.25 && rs.mode === 'narrow' && rs.digi === false
+      && JSON.stringify(Object.keys(rs)) === JSON.stringify(['audioIn', 'audioOut', 'ptt', 'txDelay', 'mode', 'digi']), `run.json's station block: what the modem was started with, "digi": false (${JSON.stringify(s.run.station)})`);
     for (const [role, title] of [['modem', 'Ortoo modem - N0STP'], ['ortoo', 'Ortoo - N0STP']]) {
       const ci = s.run[role] ? await consoleInfo(s.run[role].pid) : {};
       check(ci.iconic === true && ci.title === title, `${role}'s console minimized, titled "${title}" (${ci.iconic}, "${ci.title}")`);
@@ -1578,6 +1588,87 @@ $o.closedMs = $w.ElapsedMilliseconds
     const r = await runStart(dir);
     check(r.code === 1 && /txDelay/.test(r.text) && r.ms < 10000, `exit 1 within 10 s, the reason names txDelay (${r.code}, ${(r.ms / 1000).toFixed(1)} s)`);
     check(!/started \(console/.test(r.text) && !fs.existsSync(path.join(dir, 'run.json')), 'nothing started, no run.json');
+  });
+
+  await scenario('start-digi', 'station.json "digi": true: the modem runs with --digi <settings.json\'s call sign>, says so in its log; run.json\'s station block "digi": true; Stop as usual', async () => {
+    const { dir, st, rig } = scratchStation('start-digi', { digi: true });
+    const s = await checkStarted(dir, st, await runStart(dir));
+    const cmd = s.modem.prog ? s.modem.prog.CommandLine : '';
+    check(/ --kiss-port 8143 --digi N0STP(\s|$)/.test(cmd) && (cmd.match(/--digi/g) || []).length === 1, `the modem's command line: "--digi N0STP" after --kiss-port, once (${cmd})`);
+    const logs = path.join(dir, 'logs');
+    const logText = () => { const f = modemLogsOf(dir).slice(-1)[0]; return f ? readText(path.join(logs, f)) || '' : ''; };
+    check(await waitFor(() => /digi {5}: repeating for N0STP/.test(logText()), 10000), `the modem's log: "digi     : repeating for N0STP" (${logText().split(/\r?\n/).filter((l) => /digi/.test(l)).join(' | ') || 'no such line'})`);
+    const rs = s.run.station || {};
+    check(rs.digi === true && rs.digiCall === 'N0STP', `run.json's station block: "digi": true, "digiCall": "N0STP" (${JSON.stringify(rs)})`);
+    const r = await runStop(dir);
+    check(r.code === 0 && /modem pid \d+ \(run\.json\): Ctrl\+C sent; exited \(code 0\)/.test(r.text), `Stop: exit 0, the modem by Ctrl+C (${r.code})`);
+    const last = rig.cmds().slice(-1)[0];
+    check(last && last.line === 'T 0' && last.at >= r.at, `rigctld's last line a "T 0" after Stop began (${last ? last.line : 'none'})`);
+  });
+
+  await scenario('start-digi-refused', '"digi": true with no call sign, or with an SSID the modem does not take for a digipeater; "digi": "yes": refused at once, naming why; nothing started', async () => {
+    const cases = [
+      ['nocall', { digi: true }, 'N0CALL', /^Not started: the digipeater needs this station's call sign\. Open Ortoo Station Setup and enter it\.$/m],
+      ['ssid', { digi: true }, 'N0STP-20', /^Not started: the modem takes a digipeater's call sign with no SSID or with -1 to -15, not N0STP-20\. Change the call sign in Ortoo Station Setup, or turn Digipeater off there\.$/m],
+      ['notbool', { digi: 'yes' }, 'N0STP', /bad digi \(yes\): true or false/],
+    ];
+    for (const [name, over, call, re] of cases) {
+      // No fake rigctld: Start refuses before the PTT is used (one per case would hold its port twice).
+      const dir = freshDataDir(`start-digi-refused-${name}`);
+      writeStation(dir, over);
+      writeSettings(dir);
+      const sp = path.join(dir, 'settings.json');
+      fs.writeFileSync(sp, JSON.stringify({ ...JSON.parse(readText(sp)), callsign: call }, null, 2));
+      const r = await runStart(dir);
+      check(r.code === 1 && re.test(r.text) && r.ms < 10000, `${name}: exit 1 within 10 s, ${re} (${r.code}, ${(r.ms / 1000).toFixed(1)} s)`);
+      check(!/started \(console/.test(r.text) && !fs.existsSync(path.join(dir, 'run.json')), `${name}: nothing started, no run.json`);
+    }
+  });
+
+  await scenario('digi-args', 'Test-OrtooDigiCall (vardefm\'s rule); Get-OrtooModemArgs adds --digi <call> (before extraArgs; not with extraArgs\' own); Read-OrtooStation checks digi; Get-OrtooRunStation has digi / digiCall', async () => {
+    const r = await common(`
+$o.calls = [ordered]@{}
+foreach ($c in 'N3LO-7', 'N3LO', 'n3lo-15', 'N3LO-1', 'N3LO-0', 'N3LO-16', 'N3LO-07', 'N3LO-99', '', 'N0CALL') { $o.calls[$c] = Test-OrtooDigiCall $c }
+$S = { param($j) $j | ConvertFrom-Json }
+$base = '"audioIn": "In", "audioOut": "Out", "ptt": "vox", "cmdPort": 8300, "kissPort": 8100'
+$o.on = Get-OrtooModemArgs (& $S "{$base, \`"digi\`": true}") 'N3LO-7'
+$o.off = Get-OrtooModemArgs (& $S "{$base, \`"digi\`": false}") 'N3LO-7'
+$o.absent = Get-OrtooModemArgs (& $S "{$base}") 'N3LO-7'
+$o.gain = Get-OrtooModemArgs (& $S "{$base, \`"digi\`": true, \`"txGain\`": 0.8, \`"extraArgs\`": [\`"--hop-margin\`", \`"1\`"]}") 'N3LO-7'
+$o.extra = Get-OrtooModemArgs (& $S "{$base, \`"digi\`": true, \`"extraArgs\`": [\`"--digi\`", \`"K1ABC\`"]}") 'N3LO-7'
+$o.extraEq = Get-OrtooModemArgs (& $S "{$base, \`"digi\`": true, \`"extraArgs\`": [\`"--digi=K1ABC\`"]}") 'N3LO-7'
+$o.stale = Get-OrtooModemArgs (& $S "{$base, \`"digi\`": true, \`"digiCall\`": \`"K1ABC\`"}") 'N3LO-7'
+try { $null = Get-OrtooModemArgs (& $S "{$base, \`"digi\`": true}") ''; $o.nocall = 'no error' } catch { $o.nocall = $_.Exception.Message }
+try { $null = Get-OrtooModemArgs (& $S "{$base, \`"digi\`": true}") 'N3LO-20'; $o.badcall = 'no error' } catch { $o.badcall = $_.Exception.Message }
+$o.run = Get-OrtooRunStation (& $S "{$base, \`"digi\`": true}") 'N3LO-7'
+$o.runOff = Get-OrtooRunStation (& $S "{$base}") 'N3LO-7'
+$o.runExtra = Get-OrtooRunStation (& $S "{$base, \`"extraArgs\`": [\`"--digi\`", \`"K1ABC\`"]}") 'N3LO-7'
+$p = [pscustomobject]@{ DataDir = $env:OT_DIR }
+$o.read = [ordered]@{}
+foreach ($x in @(@('true', 'true'), @('false', 'false'), @('null', 'null'), @('yes', '"yes"'), @('one', '1'))) {
+  [IO.File]::WriteAllText((Join-Path $env:OT_DIR 'station.json'), "{$base, \`"digi\`": $($x[1])}")
+  $o.read[$x[0]] = (Read-OrtooStation $p).Error
+}
+`, { OT_DIR: freshDataDir('digi-args') });
+    const c = r.calls || {};
+    check(['N3LO-7', 'N3LO', 'n3lo-15', 'N3LO-1'].every((k) => c[k] === ''), `no SSID and -1..-15 taken (${JSON.stringify(c)})`);
+    check(['N3LO-0', 'N3LO-16', 'N3LO-07', 'N3LO-99'].every((k) => /no SSID or with -1 to -15/.test(c[k] || '')), 'SSID -0, -16, -07, -99: refused by the SSID rule');
+    check(/needs this station's call sign/.test(c[''] || '') && /needs this station's call sign/.test(c.N0CALL || ''), 'no call sign / N0CALL: "needs this station\'s call sign"');
+    const tail = (a) => arr(a).slice(arr(a).indexOf('--kiss-port'));
+    check(JSON.stringify(tail(r.on)) === JSON.stringify(['--kiss-port', '8100', '--digi', 'N3LO-7']), `digi true: "--digi N3LO-7" after --kiss-port (${JSON.stringify(tail(r.on))})`);
+    check(!arr(r.off).includes('--digi') && !arr(r.absent).includes('--digi'), 'digi false / absent: no --digi');
+    check(JSON.stringify(tail(r.gain)) === JSON.stringify(['--kiss-port', '8100', '--tx-gain', '0.8', '--digi', 'N3LO-7', '--hop-margin', '1']), `with txGain and extraArgs: --tx-gain, --digi, then extraArgs (${JSON.stringify(tail(r.gain))})`);
+    check(JSON.stringify(tail(r.extra)) === JSON.stringify(['--kiss-port', '8100', '--digi', 'K1ABC']) && JSON.stringify(tail(r.extraEq)) === JSON.stringify(['--kiss-port', '8100', '--digi=K1ABC']),
+      `extraArgs with its own --digi (or --digi=): only that one (${JSON.stringify([tail(r.extra), tail(r.extraEq)])})`);
+    check(JSON.stringify(tail(r.stale)) === JSON.stringify(['--kiss-port', '8100', '--digi', 'N3LO-7']), `the call from settings.json, never a "digiCall" in station.json (${JSON.stringify(tail(r.stale))})`);
+    check(/needs this station's call sign/.test(r.nocall || '') && /not N3LO-20/.test(r.badcall || ''), `no call / -20 with digi: Get-OrtooModemArgs throws the reason (${r.nocall}; ${r.badcall})`);
+    check(r.run && r.run.digi === true && r.run.digiCall === 'N3LO-7' && JSON.stringify(Object.keys(r.run)) === JSON.stringify(['audioIn', 'audioOut', 'ptt', 'txDelay', 'mode', 'digi', 'digiCall']),
+      `Get-OrtooRunStation: digi true, digiCall (${JSON.stringify(r.run)})`);
+    check(r.runOff && r.runOff.digi === false && !('digiCall' in r.runOff) && r.runExtra && r.runExtra.digi === true && r.runExtra.digiCall === 'K1ABC',
+      `off: digi false, no digiCall; extraArgs' --digi K1ABC: digi true, digiCall K1ABC (${JSON.stringify([r.runOff, r.runExtra])})`);
+    const rd = r.read || {};
+    check(rd.true === null && rd.false === null && rd.null === null, `digi true / false / null: no error (${JSON.stringify(rd)})`);
+    check(/bad digi \(yes\): true or false/.test(rd.yes || '') && /bad digi \(1\)/.test(rd.one || ''), `digi "yes" / 1: refused by name (${rd.yes}; ${rd.one})`);
   });
 
   await scenario('start-32bit', 'Start from the 32-bit Windows PowerShell (as a 32-bit installer starts it), then Stop from it', async () => {
@@ -2067,10 +2158,10 @@ $o.brokenText = [IO.File]::ReadAllText((Join-Path $p.DataDir 'station.json'))
     // The saved file is gone by now (the script went on): check the first save through the fresh run below.
     check(r.read === null, `Read-OrtooStation accepts the saved file (${JSON.stringify(r.read)})`);
     const fresh = (() => { try { return JSON.parse(r.freshText); } catch { return null; } })();
-    check(fresh && JSON.stringify(Object.keys(fresh)) === JSON.stringify(['version', 'audioIn', 'audioOut', 'ptt', 'txDelay', 'mode', 'cmdPort', 'kissPort', 'txGain', 'extraArgs']),
+    check(fresh && JSON.stringify(Object.keys(fresh)) === JSON.stringify(['version', 'audioIn', 'audioOut', 'ptt', 'txDelay', 'mode', 'cmdPort', 'kissPort', 'digi', 'txGain', 'extraArgs']),
       `a new station.json: every key, in order (${fresh ? Object.keys(fresh).join(', ') : r.freshText})`);
-    check(fresh && fresh.version === 1 && fresh.cmdPort === 8302 && fresh.kissPort === 8102 && fresh.txGain === null && Array.isArray(fresh.extraArgs) && fresh.extraArgs.length === 0 && fresh.txDelay === 0.3,
-      'its values: the given ones, txGain null, extraArgs []');
+    check(fresh && fresh.version === 1 && fresh.cmdPort === 8302 && fresh.kissPort === 8102 && fresh.digi === false && fresh.txGain === null && Array.isArray(fresh.extraArgs) && fresh.extraArgs.length === 0 && fresh.txDelay === 0.3,
+      'its values: the given ones, digi false, txGain null, extraArgs []');
     check(r.freshRead === null, `Read-OrtooStation accepts it (${JSON.stringify(r.freshRead)})`);
     check(r.broken && /station\.json/.test(r.broken) && r.brokenText === '{"audioIn": ', `a station.json that is not JSON: not overwritten, the reason given (${JSON.stringify(r.broken)})`);
     // The round trip itself, on its own file (kept this time).
