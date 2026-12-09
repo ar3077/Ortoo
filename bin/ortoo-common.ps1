@@ -391,11 +391,13 @@ function Get-OrtooPortOwners([int]$Port) {
     @(Get-NetTCPConnection -State Listen -LocalPort $Port -ErrorAction SilentlyContinue | Select-Object -ExpandProperty OwningProcess -Unique)
 }
 
-# "vardefm.exe, pid 1234 (C:\...\vardefm.exe)" for messages.
-function Get-OrtooProcessLabel([int]$Id) {
+# "vardefm.exe, pid 1234 (C:\...\vardefm.exe)" for messages. -NoPid: "vardefm.exe (C:\...\vardefm.exe)",
+# for a box the operator reads (the pid goes to the output).
+function Get-OrtooProcessLabel([int]$Id, [switch]$NoPid) {
     $w = Get-CimInstance Win32_Process -Filter "ProcessId=$Id" -ErrorAction SilentlyContinue
-    if (-not $w) { return "pid $Id" }
-    if ($w.ExecutablePath) { "$($w.Name), pid $Id ($($w.ExecutablePath))" } else { "$($w.Name), pid $Id" }
+    if (-not $w) { return $(if ($NoPid) { 'a program that has ended or that Windows does not show' } else { "pid $Id" }) }
+    $name = if ($NoPid) { $w.Name } else { "$($w.Name), pid $Id" }
+    if ($w.ExecutablePath) { "$name ($($w.ExecutablePath))" } else { $name }
 }
 
 # "vardefm devices" output parsed: In, Out (audio device names as listed, each once, in the order

@@ -206,8 +206,12 @@ try {
         foreach ($p in (Get-ModemPorts $read.Station)) {
             $owners = Get-OrtooPortOwners $p.Port
             if ($owners) {
+                # The box in plain words (Ten 3): the program may be a normal window (VARA FM), so no
+                # Ctrl+C; its pid and the port's role in station.json go to the output only.
                 $who = ($owners | ForEach-Object { Get-OrtooProcessLabel $_ }) -join '; '
-                Tell "Not started: port $($p.Port), $($p.What), is in use by $who, which Start Ortoo did not start for this station. Stop it first (Ctrl+C in its window)."
+                $whoBox = ($owners | ForEach-Object { Get-OrtooProcessLabel $_ -NoPid }) -join '; '
+                Say "Port $($p.Port), $($p.What), is in use by $who, which Start Ortoo did not start for this station."
+                Tell "Not started: port $($p.Port), which the modem needs, is in use by $whoBox. Close that program, then start Ortoo again."
                 exit 1
             }
         }
