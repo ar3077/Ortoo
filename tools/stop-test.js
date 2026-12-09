@@ -215,21 +215,41 @@ const cmds = (st, re, since = 0) => cmdLog.filter((c) => c.call === st.call && c
 const firstAt = (st, re, since) => { const c = cmds(st, re, since)[0]; return c ? c.at : null; };
 const firstIn = (st, re, since) => { const c = inLog.find((x) => x.call === st.call && x.at >= since && re.test(x.l)); return c ? c.at : null; };
 // The station's debug log from `since` on, in file order: [{ at, text }].
-function debugSince(st, since) {
+// slackMs: also the lines up to that much before `since` (a line written at the Stop can be
+// stamped a few ms before the test's own s0).
+function debugSince(st, since, slackMs = 0) {
   let txt = '';
   try { txt = fs.readFileSync(path.join(st.dir, 'ortoo-debug.log'), 'utf8'); } catch { return []; }
   return txt.split(/\r?\n/).map((l) => /^\[([^\]]+)\] (.*)$/.exec(l)).filter(Boolean)
-    .map((m) => ({ at: Date.parse(m[1]), text: m[2] })).filter((l) => l.at >= since);
+    .map((m) => ({ at: Date.parse(m[1]), text: m[2] })).filter((l) => l.at >= since - slackMs);
 }
-// The Stop fallback's debug line after a Stop at s0: { ms, hops } (null: none).
+// The Stop fallback's debug line after a Stop at s0: { ms, hops } (null: none). Looked for from
+// 1 s before s0, after the last "Stop pressed" line in that span (an earlier Stop's line is not
+// taken for this one's).
 const FALLBACK_RE = /^Stop \([^)]*\): DISCONNECT, the fallback if no DISCONNECTED within (\d+) ms \(([^)]+)\)$/;
+const FALLBACK_SLACK_MS = 1000;
 const fallbackLine = (st, s0) => {
-  const l = debugSince(st, s0).find((x) => FALLBACK_RE.test(x.text));
+  const lines = debugSince(st, s0, FALLBACK_SLACK_MS);
+  let from = 0;
+  lines.forEach((x, i) => { if (/^Stop pressed /.test(x.text)) from = i; });
+  const l = lines.slice(from).find((x) => FALLBACK_RE.test(x.text));
   if (!l) return null;
   const m = FALLBACK_RE.exec(l.text);
   return { ms: Number(m[1]), hops: m[2], text: l.text };
 };
-const anyFallbackText = (st, s0) => (debugSince(st, s0).find((x) => /DISCONNECT, the fallback if no DISCONNECTED/.test(x.text)) || {}).text || '(none)';
+// What a miss shows: the line if one is there, else s0, the time of the read, the fallback line
+// nearest s0 in the whole log and the log's last 5 lines (so a recurrence tells its cause).
+const fallbackMiss = (st, s0) => {
+  const fb = fallbackLine(st, s0);
+  if (fb) return fb.text;
+  const readAt = Date.now();
+  const all = debugSince(st, 0);
+  const iso = (t) => new Date(t).toISOString();
+  let near = null;
+  for (const x of all) if (/DISCONNECT, the fallback if no DISCONNECTED/.test(x.text) && (!near || Math.abs(x.at - s0) < Math.abs(near.at - s0))) near = x;
+  const nearText = near ? `${iso(near.at)} (${near.at - s0 >= 0 ? '+' : ''}${near.at - s0} ms): "${near.text}"` : 'none';
+  return `(none) s0 ${iso(s0)}, read ${iso(readAt)}, nearest fallback line ${nearText}; last 5 lines: ${all.slice(-5).map((x) => `[${iso(x.at)}] ${x.text}`).join(' | ') || 'none (no log)'}`;
+};
 // The scripted fake VardeFM: fake-modems.js.
 
 // ----------------------------------------------------------------- Ortoo --
@@ -1518,7 +1538,7 @@ async function run() {
       await hopLinkVia(st, f, ['K1DIG']);
       const s0 = await hopStop(st, f, 11);
       const fb = fallbackLine(st, s0);
-      check(fb && fb.ms === HP_MAX_MS + HP_MAX_HOP_MS && /^1 digipeater$/.test(fb.hops), `debug: ${anyFallbackText(st, s0)} (wanted ${HP_MAX_MS + HP_MAX_HOP_MS} ms, 1 digipeater)`);
+      check(fb && fb.ms === HP_MAX_MS + HP_MAX_HOP_MS && /^1 digipeater$/.test(fb.hops), `debug: ${fallbackMiss(st, s0)} (wanted ${HP_MAX_MS + HP_MAX_HOP_MS} ms, 1 digipeater)`);
       // As S6 (GB 12-03 16:31:50): the peer's burst through the digi, our ack, the modem's silent wait, the Disc.
       await sleepUntil(s0 + 400); f.busyOn();
       await sleepUntil(s0 + 1200); peerSn(f); f.pending = 0; f.say('BUFFER 0'); f.busyOff();
@@ -1545,7 +1565,7 @@ async function run() {
       const s0 = await hopStop(st, f);
       peerSn(f); // an SN on this modem connection, then silence: the peer not heard
       const fb = fallbackLine(st, s0);
-      check(fb && fb.ms === HP_MAX_MS && fb.hops === 'direct', `debug: ${anyFallbackText(st, s0)} (wanted ${HP_MAX_MS} ms, direct)`);
+      check(fb && fb.ms === HP_MAX_MS && fb.hops === 'direct', `debug: ${fallbackMiss(st, s0)} (wanted ${HP_MAX_MS} ms, direct)`);
       await waitFor(() => f.abort, HP_MAX_MS + 3000, 'ABORT').catch(() => null);
       check(f.abort && f.abort.at - s0 >= HP_MAX_MS - 100 && f.abort.at - s0 <= HP_MAX_MS + 700, `ABORT ${f.abort ? secs(f.abort.at - s0) : 'never'} after Stop (wanted ${secs(HP_MAX_MS)})`);
       await waitFor(() => idle(st), 5000, `${st.call} idle`).catch(() => null);
@@ -1573,7 +1593,7 @@ async function run() {
         await stop(st); // answered (the fake's DiscAck 300 ms on): only the wait's length matters here
         await waitFor(() => fallbackLine(st, s0), 3000, 'the fallback debug line').catch(() => null);
         const fb = fallbackLine(st, s0);
-        check(fb && fb.ms === c.ms && c.hops.test(fb.hops), `${c.label}: ${fb ? `${fb.ms} ms (${fb.hops})` : anyFallbackText(st, s0)}, wanted ${c.ms} ms (${c.hops.source})`);
+        check(fb && fb.ms === c.ms && c.hops.test(fb.hops), `${c.label}: ${fb ? `${fb.ms} ms (${fb.hops})` : fallbackMiss(st, s0)}, wanted ${c.ms} ms (${c.hops.source})`);
         await waitFor(() => idle(st), 5000, `${st.call} idle`).catch(() => null);
       } finally { await fakeDone(st, f); }
     }
