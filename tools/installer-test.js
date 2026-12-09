@@ -96,6 +96,9 @@
 //                Setup exit 7 ("Ortoo is still running"), {app} unchanged, no backup, it is left running.
 // update-forced  a "modem" in run.json in a console of its own that ignores Ctrl+C: Stop ends it by force after
 //                5 s (exit 1), Setup goes on ("Continue?" defaults to Yes when silent), the PTT warning logged.
+// update-killed-restart  (small item 6) the test station stopped first, then only a "modem" in run.json that
+//                ignores Ctrl+C: Stop's only line is "...: killed" (exit 1); the copy fault stops the update;
+//                Setup starts the old Ortoo again (StopStoppedSomething counts ": killed"), and it answers.
 // uninstall-refused  Stop exit 2 (a "modem" the Ctrl+C can't reach): the uninstall is cancelled; {app}, the
 //                entry and the group kept, the "modem" left running.
 // uninstall      unins000.exe /VERYSILENT while the test station runs (VB-Cable; else idle): Stop first, both
@@ -1018,6 +1021,34 @@ async function run() {
     fs.rmSync(bnode, { force: true });
   });
 
+  await scenario('update-killed-restart', 'small item 6: the installed Stop only ended something by force (a "modem" in run.json that ignores its Ctrl+C, killed after 5 s; nothing else running): that counts as stopped, so when the update then does not finish (the copy fault) Setup starts the old Ortoo again', async () => {
+    if (!IN.installed || !IN.b) throw new Skip('nothing installed, or no build b (install / update did not run)');
+    // The test station (VB-Cable, the fake rigctld), stopped again here: its rig stays up for the
+    // restart; nothing of it runs when Setup's Stop looks.
+    const st = await stationBefore();
+    if (!st) throw new Skip('no test station (VB-Cable): the restart cannot be checked');
+    cleanups.push(async () => { await runPs1(path.join(IN.app, 'bin', 'ortoo-stop.ps1'), ['-Quiet'], { ORTOO_SETTINGS: path.join(IN.data, 'settings.json') }); killUnder(IN.app); });
+    const s0 = await runPs1(path.join(IN.app, 'bin', 'ortoo-stop.ps1'), ['-Quiet'], { ORTOO_SETTINGS: path.join(IN.data, 'settings.json') });
+    check(s0.code === 0 && !(await getJson(HTTP, '/api/state')), `the station stopped before the update (exit ${s0.code})`);
+    const s = launchIgnoringConsole('killed-restart');
+    writeRunJsonModem(s.pid, s.exe, s.started);
+    const log = path.join(IN.root, 'setup-killed-restart.log');
+    const r = await runSetup(IN.b.setup, setupArgs(log), { ORTOO_TEST_FAIL_COPY: '1' });
+    const setupLog = readText(log) || '';
+    const stopLines = setupLog.split(/\r?\n/).filter((l) => /(ortoo|modem) pid \d+ /.test(l)).map((l) => l.replace(/^.*?((ortoo|modem) pid )/, '$1').trim());
+    check(/ortoo-stop\.ps1 -Quiet: exit 1/.test(setupLog) && stopLines.length > 0 && stopLines.every((l) => /: killed/.test(l) && !/; exited/.test(l)),
+      `Setup log: Stop exit 1, its only lines "...: killed" (${JSON.stringify(stopLines)})`);
+    check(r.code !== 0 && /test fault: the copy stopped/.test(setupLog), `the update did not finish (the copy fault) (exit ${r.code})`);
+    const state = await getJson(HTTP, '/api/state');
+    check(/Starting the old Ortoo again/.test(setupLog) && /Ortoo was started again\./.test(setupLog) && !!state,
+      `Setup started the old Ortoo again, and it answers (logged: ${/Starting the old Ortoo again/.test(setupLog)}; answers: ${!!state})`);
+    const r2 = await runPs1(path.join(IN.app, 'bin', 'ortoo-stop.ps1'), ['-Quiet'], { ORTOO_SETTINGS: path.join(IN.data, 'settings.json') });
+    check(r2.code === 0, `it stops again (exit ${r2.code})`);
+    st.rig && st.rig.close();
+    check(noStage(), 'no .new or .old left');
+    check(sameReal(), 'nothing of a real Ortoo touched');
+  });
+
   await scenario('update-forced', 'the installed Stop exits 1 (a "modem" in run.json that ignores its Ctrl+C is ended by force after 5 s): Setup goes on with the update (the "Continue?" question, default Yes when silent), Stop\'s PTT warning in the Setup log', async () => {
     if (!IN.installed || !IN.b) throw new Skip('nothing installed, or no build b (install / update did not run)');
     const s = launchIgnoringConsole('forced-update');
@@ -1626,7 +1657,7 @@ async function main() {
   try {
     await issText();
     if (!fs.existsSync(ISCC)) {
-      for (const n of ['build', 'build-refused', 'build-tag', 'install-refused', 'install', 'run-installed', 'update', 'update-cancelled', 'update-swap-fails', 'update-swap-stuck', 'update-swap-nofile', 'update-swap-nofile-stuck', 'update-backup-refused', 'update-swap-interactive', 'update-refused', 'update-refused-restart', 'update-check-refused', 'update-forced', 'uninstall-refused', 'uninstall', 'uninstall-forced', 'uninstall-fresh-delete', 'uninstall-app-held']) if (!only || only.includes(n)) results.push({ name: n, title: '', skipped: `no ISCC.exe at ${ISCC} (set ORTOO_ISCC)`, ok: false });
+      for (const n of ['build', 'build-refused', 'build-tag', 'install-refused', 'install', 'run-installed', 'update', 'update-cancelled', 'update-swap-fails', 'update-swap-stuck', 'update-swap-nofile', 'update-swap-nofile-stuck', 'update-backup-refused', 'update-swap-interactive', 'update-refused', 'update-refused-restart', 'update-check-refused', 'update-killed-restart', 'update-forced', 'uninstall-refused', 'uninstall', 'uninstall-forced', 'uninstall-fresh-delete', 'uninstall-app-held']) if (!only || only.includes(n)) results.push({ name: n, title: '', skipped: `no ISCC.exe at ${ISCC} (set ORTOO_ISCC)`, ok: false });
     } else {
       if (!fs.existsSync(FORK_VARDEFM)) throw new Error(`vardefm.exe not found at ${FORK_VARDEFM}`);
       REAL_BEFORE = realState();
