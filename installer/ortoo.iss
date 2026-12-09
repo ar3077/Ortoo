@@ -680,7 +680,7 @@ begin
   end;
   if (CurStep = ssPostInstall) and SwapFailedValue then
     SuppressibleMsgBox('Setup did not finish: the new files were not put in place, and the installed Ortoo is as it was.' + #13#10#13#10 +
-      'Run Setup again (close what holds the file named before).', mbError, MB_OK, IDOK);
+      'Run Setup again.', mbError, MB_OK, IDOK);
 end;
 
 // Setup ends: an update that stopped Ortoo and did not finish (Cancel or a failure during the copy;
