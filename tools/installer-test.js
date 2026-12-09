@@ -22,6 +22,11 @@
 //                build.log lists every input and payload file with its SHA256; the repo's git
 //                status unchanged; installer\payload and installer\output git-ignored.
 //                build.log says whether the fork's worktree is at its tag and clean (else a warning).
+// build-crlf     a -Test build with git's core.autocrlf=false (GIT_CONFIG_COUNT/KEY_0/VALUE_0: git archive
+//                then gives LF): the files a user may open in Notepad are pure CRLF all the same:
+//                QUICK-START.txt, README.txt, LICENSE, app\LICENSE, THIRD-PARTY-NOTICES.txt,
+//                modem\LICENSE-MIT / -APACHE, node\LICENSE (the zip's bytes), version.txt; their text
+//                otherwise their source's; THIRD-PARTY-LICENSES.html and app\server.js left as they are.
 // build-refused  refused, with nothing in the output (Setup files of an earlier build there are removed
 //                first): a tag that does not exist, one named in another case (VARA-FM-LAST), a tag
 //                whose package.json version differs (vara-fm-last), no .iss, no ISCC, a vardefm.exe of
@@ -181,8 +186,8 @@ function listFiles(dir, rel = '') {
 
 // The build, as a person runs it: Windows PowerShell 5.1, -File. PSModulePath is not passed on, so a
 // PowerShell 7 parent's module path can't break 5.1's cmdlets (Get-FileHash, stage 1).
-function runBuild(buildArgs, timeoutMs = 900000, script = BUILD_PS1) {
-  const env = { ...process.env };
+function runBuild(buildArgs, timeoutMs = 900000, script = BUILD_PS1, extraEnv = {}) {
+  const env = { ...process.env, ...extraEnv };
   delete env.PSModulePath;
   const r = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', script, ...buildArgs],
     { encoding: 'utf8', env, timeout: timeoutMs, windowsHide: true });
@@ -365,6 +370,54 @@ async function run() {
     check(git('status', '--porcelain', '--untracked-files=all').stdout === repoBefore, "the repo's git status unchanged");
     check(forkState() === forkBefore, "the fork's git status and target\\dist unchanged");
     check(['installer/payload/cache/x.zip', 'installer/payload/files/x', 'installer/output/x.exe'].every((p) => git('check-ignore', '-q', '--no-index', p).status === 0), 'installer\\payload (and its cache) and installer\\output are git-ignored');
+  });
+
+  await scenario('build-crlf', 'the text files a user may open in Notepad ship pure CRLF whatever git\'s core.autocrlf says: a -Test build with core.autocrlf=false (git archive gives LF) still has QUICK-START.txt, README.txt, LICENSE (both copies), THIRD-PARTY-NOTICES.txt, modem\\LICENSE-MIT / -APACHE, node\\LICENSE and version.txt pure CRLF, their text otherwise the same', async () => {
+    const wd = path.join(workdir, 'build-crlf');
+    fs.mkdirSync(wd, { recursive: true });
+    // git 2.31+: GIT_CONFIG_COUNT/KEY_n/VALUE_n act as "git -c" for every git the build runs.
+    const lfEnv = { GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'core.autocrlf', GIT_CONFIG_VALUE_0: 'false' };
+    const seen = (spawnSync('git', ['config', 'core.autocrlf'], { cwd: REPO, encoding: 'utf8', env: { ...process.env, ...lfEnv } }).stdout || '').trim();
+    check(seen === 'false', `git sees core.autocrlf=false for the build (${JSON.stringify(seen)})`);
+    const r = runBuild(['-Test', '-WorkDir', wd], 900000, BUILD_PS1, lfEnv);
+    say(r.text);
+    check(r.code === 0, `exit 0 (${r.code})`);
+    const pay = path.join(wd, 'payload', 'files');
+    const forkTag = `v${VARDEFM_VERSION}`;
+    // Each file and its source text (null: checked otherwise below).
+    const want = [
+      ['LICENSE', git('show', 'HEAD:LICENSE').stdout],
+      ['app/LICENSE', git('show', 'HEAD:LICENSE').stdout],
+      ['THIRD-PARTY-NOTICES.txt', null],
+      ['modem/LICENSE-MIT', gitFork('show', `${forkTag}:LICENSE-MIT`).stdout],
+      ['modem/LICENSE-APACHE', gitFork('show', `${forkTag}:LICENSE-APACHE`).stdout],
+      ['node/LICENSE', null],
+      ['version.txt', null],
+    ];
+    if (git('cat-file', '-e', 'HEAD:docs/QUICK-START.md').status === 0) want.push(['QUICK-START.txt', git('show', 'HEAD:docs/QUICK-START.md').stdout]);
+    if (git('cat-file', '-e', 'HEAD:docs/HOW-TO-START-UP.md').status === 0) want.push(['README.txt', git('show', 'HEAD:docs/HOW-TO-START-UP.md').stdout]);
+    for (const [f, srcText] of want) {
+      const p = path.join(pay, f);
+      if (!fs.existsSync(p)) { check(false, `${f}: missing`); continue; }
+      const b = fs.readFileSync(p);
+      let crlf = 0; let bareLf = 0; let bareCr = 0;
+      for (let i = 0; i < b.length; i++) {
+        if (b[i] === 13) { if (b[i + 1] === 10) { crlf++; i++; } else bareCr++; } else if (b[i] === 10) bareLf++;
+      }
+      check(crlf > 0 && bareLf === 0 && bareCr === 0, `${f}: pure CRLF (CRLF ${crlf}, bare LF ${bareLf}, bare CR ${bareCr})`);
+      if (srcText != null) check(noCr(b.toString('utf8')) === noCr(srcText), `${f}: otherwise its source's text`);
+    }
+    // node\LICENSE is CRLF in the zip already: its bytes are the zip's, unchanged.
+    const cachedZip = path.join(CACHE, NODE_ZIP);
+    const nl = path.join(pay, 'node', 'LICENSE');
+    const zipLic = fs.existsSync(cachedZip) ? zipEntrySha256(cachedZip, `node-v${NODE_VERSION}-win-x64/LICENSE`) : 'none';
+    check(fs.existsSync(nl) && sha256(nl) === zipLic, `node\\LICENSE = the zip's bytes (${zipLic.slice(0, 12)}...)`);
+    // The other files are left as they are: forms.json and the guides' sources are not touched.
+    const html = path.join(pay, 'modem', 'THIRD-PARTY-LICENSES.html');
+    const hb = fs.existsSync(html) ? fs.readFileSync(html) : Buffer.alloc(0);
+    check(hb.includes(Buffer.from('\n')) && /[^\r]\n/.test(hb.toString('latin1')), 'THIRD-PARTY-LICENSES.html left as it is (bare LF lines still in it)');
+    const sj = path.join(pay, 'app', 'server.js');
+    check(fs.existsSync(sj) && !fs.readFileSync(sj).includes(Buffer.from('\r')), 'app\\server.js left as git archive gave it (LF with core.autocrlf=false)');
   });
 
   await scenario('build-refused', 'refused with nothing in the output: no such tag, a tag whose version differs, no .iss, no ISCC, a vardefm of another version or with a DLL CRT, a cached Node zip that is not the pinned one', async () => {
@@ -1662,7 +1715,7 @@ async function main() {
   try {
     await issText();
     if (!fs.existsSync(ISCC)) {
-      for (const n of ['build', 'build-refused', 'build-tag', 'install-refused', 'install', 'run-installed', 'update', 'update-cancelled', 'update-swap-fails', 'update-swap-stuck', 'update-swap-nofile', 'update-swap-nofile-stuck', 'update-backup-refused', 'update-swap-interactive', 'update-refused', 'update-refused-restart', 'update-check-refused', 'update-killed-restart', 'update-forced', 'uninstall-refused', 'uninstall', 'uninstall-forced', 'uninstall-fresh-delete', 'uninstall-app-held']) if (!only || only.includes(n)) results.push({ name: n, title: '', skipped: `no ISCC.exe at ${ISCC} (set ORTOO_ISCC)`, ok: false });
+      for (const n of ['build', 'build-crlf', 'build-refused', 'build-tag', 'install-refused', 'install', 'run-installed', 'update', 'update-cancelled', 'update-swap-fails', 'update-swap-stuck', 'update-swap-nofile', 'update-swap-nofile-stuck', 'update-backup-refused', 'update-swap-interactive', 'update-refused', 'update-refused-restart', 'update-check-refused', 'update-killed-restart', 'update-forced', 'uninstall-refused', 'uninstall', 'uninstall-forced', 'uninstall-fresh-delete', 'uninstall-app-held']) if (!only || only.includes(n)) results.push({ name: n, title: '', skipped: `no ISCC.exe at ${ISCC} (set ORTOO_ISCC)`, ok: false });
     } else {
       if (!fs.existsSync(FORK_VARDEFM)) throw new Error(`vardefm.exe not found at ${FORK_VARDEFM}`);
       REAL_BEFORE = realState();
