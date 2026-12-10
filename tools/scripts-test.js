@@ -144,6 +144,15 @@
 //                  the import, else blanks; the call sign from settings.json (N0CALL = empty).
 // setup-values-bt  (orange2 2) the bundle's $Ptt on a port Windows names Bluetooth is not taken (PTT
 //                  empty, a note); a wired one is; no names (WMI failed): kept; Setup passes the names.
+// devices-usb-serial (Go Box new7 A) "vardefm devices" lists a USB serial port as "COM3  USB 10c4:ea60
+//                  <product>": Serial holds "COM3" only; the PTT choice "rts:COM3" with its Windows name and
+//                  "(Digirig and others)"; Start's "COM ports now" with the Windows names.
+// start-ptt-present (Go Box new7 A) Test-OrtooStationDevices, Start's device check: a PTT port listed as a
+//                  USB port (any case, rts / dtr / inverted) is not missing; COM77 is; audio and cm108 as
+//                  before; ortoo-start.ps1 uses it.
+// setup-import-usb (Go Box new7 B) the Go Box's start-modem.ps1 with COM3 a USB port: PTT rts:COM3, no
+//                  "not listed now" note; Setup's PTT box finds the one choice.
+// setup-import-digi (Go Box new7 C) Setup opened from that file: Values.digi there and false.
 // setup-save-bt    (orange2 2) Get-OrtooPttBluetoothQuestion: "PTT: <label>. This port is not a radio
 //                  interface. Save anyway?" for rts / dtr / inverted on a Bluetooth port, '' else; Save
 //                  asks it (Yes/No, default No) after checking the PTT; Show-Box's default button.
@@ -882,6 +891,27 @@ CM108/CM119-type PTT devices (--ptt cm108[:<gpio>][@<path>]):
 Serial ports (--ptt rts:<port> or dtr:<port>):
   COM3
 `;
+// The Go Box (new7, 12-10): vardefm prints a USB serial port with its USB id and product after two
+// spaces (vardefm-ptt serial_ports: "{port}  USB {vid}:{pid} {product}"), a non-USB port bare (COM1,
+// as on this PC). Its COM ports' Windows names (Win32_PnPEntity, as SERIAL_NAMES).
+const DEV_GOBOX = `Audio input devices (--audio-in, any unique part of the name):
+  Microphone (USB Audio Device)
+Audio output devices (--audio-out):
+  Speakers (USB Audio Device)
+CM108/CM119-type PTT devices (--ptt cm108[:<gpio>][@<path>]):
+  none found
+Serial ports (--ptt rts:<port> or dtr:<port>):
+  COM3  USB 10c4:ea60 Silicon Labs CP210x USB to UART Bridge (COM3)
+  COM6  USB 303a:1001 USB Serial Device (COM6)
+  COM1
+`;
+const GOBOX_NAMES = [
+  'Silicon Labs CP210x USB to UART Bridge (COM3)|USB\\VID_10C4&PID_EA60\\0001',
+  'USB Serial Device (COM6)|USB\\VID_303A&PID_1001\\5&1',
+  'Communications Port (COM1)|ACPI\\PNP0501\\0',
+].join('\n');
+// The Go Box's start-modem.ps1 as it ran (no --digi; $Ptt 'rts:COM3'; $AudioIn / $AudioOut 'USB Audio').
+const GOBOX_BUNDLE = path.join(REPO, 'tools', 'test-files', 'migrate-1209', 'gobox', 'start-modem.ps1');
 
 // Win32_PnPEntity's "Name|PNPDeviceID" for COM ports, as Get-OrtooSerialNames' query prints them
 // (from the 2e Orange PC and this one; one line without a COM port; COM10 is not COM1; a "(COM3)"
@@ -2027,7 +2057,83 @@ $o.setup = Get-OrtooSetupValues $p $d $env:OT_BT -Names $names
     check(/\$init = Get-OrtooSetupValues \$paths \$dev -Names \$names/.test(src), 'Setup passes the port names to Get-OrtooSetupValues');
   });
 
-  await scenario('setup-save-bt', 'Save with the PTT on a Bluetooth port asks "PTT: <label>. This port is not a radio interface. Save anyway?", default No (orange2 2)', async () => {
+  await scenario('devices-usb-serial', 'a USB serial port as vardefm lists it ("COM3  USB 10c4:ea60 <product>"): the port name only, in Serial, the PTT choices and Start\'s port list (Go Box new7 A)', async () => {
+    const r = await common(`
+$d = ConvertFrom-OrtooDeviceList $env:OT_GOBOX
+$names = ConvertFrom-OrtooSerialNames ($env:OT_NAMES -split "\`n")
+$o.serial = @($d.Serial)
+$o.choices = @(Get-OrtooPttChoices $d $names | ForEach-Object { [pscustomobject]@{ Value = $_.Value; Label = $_.Label } })
+$o.text = Get-OrtooSerialPortsText @($d.Serial) $names
+`, { OT_GOBOX: DEV_GOBOX, OT_NAMES: GOBOX_NAMES });
+    check(JSON.stringify(arr(r.serial)) === '["COM3","COM6","COM1"]', `Serial: the port names, in the order listed (${JSON.stringify(r.serial)})`);
+    const ch = arr(r.choices);
+    const c3 = ch.find((c) => c.Value === 'rts:COM3');
+    check(!!c3 && c3.Label === 'RTS on COM3: Silicon Labs CP210x USB to UART Bridge (Digirig and others)', `a PTT choice "rts:COM3", labelled with its Windows name and "(Digirig and others)" (${JSON.stringify(c3 || ch.map((c) => c.Value))})`);
+    check(ch.length > 0 && ch.every((c) => !/\s/.test(c.Value)), `every choice's value is one word, as --ptt takes it (${JSON.stringify(ch.map((c) => c.Value))})`);
+    check(r.text === 'COM3 (Silicon Labs CP210x USB to UART Bridge), COM6 (USB Serial Device), COM1 (Communications Port)', `Start's "COM ports now": each port with its Windows name (${JSON.stringify(r.text)})`);
+  });
+
+  await scenario('start-ptt-present', 'Test-OrtooStationDevices (Start\'s check, moved from ortoo-start.ps1): a PTT port that IS listed, also as a USB port, is not missing; one that is not, is (Go Box new7 A)', async () => {
+    const r = await common(`
+$g = ConvertFrom-OrtooDeviceList $env:OT_GOBOX
+$pc = ConvertFrom-OrtooDeviceList $env:OT_PC
+$st = [pscustomobject]@{ audioIn = 'Microphone (USB Audio Device)'; audioOut = 'Speakers (USB Audio Device)'; ptt = 'rts:COM3' }
+$o.rts3 = Test-OrtooStationDevices $st $g
+$st.ptt = 'RTS:com3'; $o.cased = Test-OrtooStationDevices $st $g
+$st.ptt = 'dtr:COM6'; $o.dtr6 = Test-OrtooStationDevices $st $g
+$st.ptt = '-rts:COM1'; $o.inv1 = Test-OrtooStationDevices $st $g
+$st.ptt = 'rts:COM77'; $o.absent = Test-OrtooStationDevices $st $g
+$st.ptt = 'vox'; $st.audioIn = 'Microphone (2- USB Audio Device)'; $st.audioOut = 'Speakers (Gone)'; $o.audio = Test-OrtooStationDevices $st $g
+$o.pc = Test-OrtooStationDevices ([pscustomobject]@{ audioIn = 'CABLE Output (VB-Audio Virtual Cable)'; audioOut = 'CABLE Input (VB-Audio Virtual Cable)'; ptt = 'rts:COM1' }) $pc
+$o.cm = Test-OrtooStationDevices ([pscustomobject]@{ audioIn = 'Microphone (USB Audio Device)'; audioOut = 'Speakers (USB Audio Device)'; ptt = 'cm108' }) $g
+`, { OT_GOBOX: DEV_GOBOX, OT_PC: DEV_PC });
+    const none = (x) => !!x && arr(x.Missing).length === 0 && arr(x.Renamed).length === 0 && x.PortMissing === false;
+    check(none(r.rts3), `rts:COM3 with COM3 listed as a USB port: nothing missing (${JSON.stringify(r.rts3)})`);
+    check(none(r.cased) && none(r.dtr6) && none(r.inv1), `"RTS:com3", dtr:COM6 (USB), -rts:COM1 (bare): nothing missing (${JSON.stringify([r.cased, r.dtr6, r.inv1])})`);
+    check(!!r.absent && JSON.stringify(arr(r.absent.Missing)) === '["PTT port COM77"]' && r.absent.PortMissing === true, `rts:COM77: "PTT port COM77" missing, PortMissing (${JSON.stringify(r.absent)})`);
+    const ren = r.audio && arr(r.audio.Renamed)[0];
+    check(!!r.audio && JSON.stringify(arr(r.audio.Missing)) === '["audio output \'Speakers (Gone)\'"]' && !!ren && ren.Key === 'audioIn' && ren.Now === 'Microphone (USB Audio Device)' && r.audio.PortMissing === false,
+      `audio as before: a gone output missing, an input renamed ("2- " prefix) (${JSON.stringify(r.audio)})`);
+    check(none(r.pc), `a bare port list (this PC's COM1): rts:COM1 found as before (${JSON.stringify(r.pc)})`);
+    check(!!r.cm && JSON.stringify(arr(r.cm.Missing)) === '["PTT interface (CM108)"]', `cm108 with none listed: missing as before (${JSON.stringify(r.cm)})`);
+    const start = readText(START_PS1) || '';
+    check(/Test-OrtooStationDevices \$Read\.Station \$dev/.test(start) && !/\$dev\.Serial \| Where-Object/.test(start), 'ortoo-start.ps1 checks the devices with Test-OrtooStationDevices (no comparison of its own)');
+  });
+
+  await scenario('setup-import-usb', 'the Go Box\'s start-modem.ps1 ($Ptt rts:COM3) with COM3 listed as a USB port: PTT taken, no "not listed now" note; Setup\'s PTT box preselects that one choice (Go Box new7 B)', async () => {
+    const r = await common(`
+$d = ConvertFrom-OrtooDeviceList $env:OT_GOBOX
+$names = ConvertFrom-OrtooSerialNames ($env:OT_NAMES -split "\`n")
+$imp = Import-OrtooBundleStation $env:OT_BUNDLE $d $names
+$o.ptt = $imp.Values.ptt
+$o.notes = @($imp.Notes)
+$o.match = @(@(Get-OrtooPttChoices $d $names) | Where-Object { $_.Value -ieq [string]$imp.Values.ptt } | ForEach-Object { $_.Text })
+`, { OT_GOBOX: DEV_GOBOX, OT_NAMES: GOBOX_NAMES, OT_BUNDLE: GOBOX_BUNDLE });
+    check(r.ptt === 'rts:COM3', `PTT from start-modem.ps1: rts:COM3 (${JSON.stringify(r.ptt)})`);
+    check(!arr(r.notes).some((n) => /not listed now/.test(n)), `no "COM3 is not listed now" note (${JSON.stringify(r.notes)})`);
+    check(arr(r.match).length === 1 && /^rts:COM3 /.test(arr(r.match)[0]), `Setup's PTT box (ortoo-setup.ps1: the choice whose Value is the PTT) finds exactly one (${JSON.stringify(r.match)})`);
+  });
+
+  await scenario('setup-import-digi', 'Station Setup opened from the Go Box\'s start-modem.ps1 (no station.json): Values has digi, and it is false, as from station.json and from blanks (Go Box new7 C)', async () => {
+    const dir = freshDataDir('setup-import-digi');
+    const r = await common(`
+$d = ConvertFrom-OrtooDeviceList $env:OT_GOBOX
+$names = ConvertFrom-OrtooSerialNames ($env:OT_NAMES -split "\`n")
+$p = Get-OrtooPaths
+$v = Get-OrtooSetupValues $p $d $env:OT_BUNDLE -Names $names
+$o.source = $v.Source
+$o.first = @($v.Notes)[0]
+$o.hasDigi = $v.Values.Contains('digi')
+$o.digi = $v.Values['digi']
+$b = Get-OrtooSetupValues $p $d (Join-Path $env:OT_DIR 'none.ps1')
+$o.blankDigi = $b.Values.Contains('digi') -and $b.Values['digi'] -eq $false
+`, { OT_GOBOX: DEV_GOBOX, OT_NAMES: GOBOX_NAMES, OT_BUNDLE: GOBOX_BUNDLE, OT_DIR: dir, ORTOO_SETTINGS: path.join(dir, 'settings.json'), ORTOO_NODE: process.execPath });
+    check(r.source === 'bundle' && /^Read from .*start-modem\.ps1/.test(r.first || ''), `opened from the import, as on the Go Box ("Read from ..."; ${JSON.stringify([r.source, r.first])})`);
+    check(r.hasDigi === true && r.digi === false, `Values.digi is there and false (${JSON.stringify([r.hasDigi, r.digi])})`);
+    check(r.blankDigi === true, 'blanks (no bundle either): digi false, as before');
+  });
+
+  await scenario('setup-save-bt','Save with the PTT on a Bluetooth port asks "PTT: <label>. This port is not a radio interface. Save anyway?", default No (orange2 2)', async () => {
     const r = await common(`
 $names = ConvertFrom-OrtooSerialNames ($env:OT_NAMES -split "\`n")
 $o.rts = Get-OrtooPttBluetoothQuestion 'rts:COM9' $names 'RTS on COM9: Standard Serial over Bluetooth link - not a radio interface'

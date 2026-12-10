@@ -94,39 +94,18 @@ function Get-ModemPorts($Station) {
 function Test-Devices($Read, $Vardefm) {
     $dev = Get-OrtooDevices $Vardefm
     if ($dev.Error) { Tell "Not started: the modem's device list could not be read. $($dev.Error)"; return $false }
-    $st = $Read.Station
-    $missing = @()
-    $renamed = @()
-    foreach ($k in 'audioIn', 'audioOut') {
-        $want = [string]$st.$k
-        $list = if ($k -eq 'audioIn') { $dev.In } else { $dev.Out }
-        $what = if ($k -eq 'audioIn') { 'audio input' } else { 'audio output' }
-        if ($list | Where-Object { $_ -ieq $want }) { continue }
-        $now = Find-OrtooRenamedDevice $want $list
-        if ($now) { $renamed += [pscustomobject]@{ Key = $k; What = $what; Was = $want; Now = $now } }
-        else { $missing += "$what '$want'" }
-    }
-    $ptt = [string]$st.ptt
-    $portsNow = ''
-    if ($ptt -match '^-?(rts|dtr):(.+)$') {
-        $port = $Matches[2]
-        if (-not ($dev.Serial | Where-Object { $_ -ieq $port })) {
-            $missing += "PTT port $port"
-            # The COM ports there are, by their Windows names (which one is the interface now?).
-            $portsNow = "COM ports now: $(Get-OrtooSerialPortsText @($dev.Serial) (Get-OrtooSerialNames)).`r`n`r`n"
-        }
-    } elseif ($ptt -match '^cm108(:\d+)?(@(.+))?$') {
-        $at = $Matches[3]
-        if ($at) { if (-not ($dev.Cm108 | Where-Object { $_ -ieq $at })) { $missing += "PTT interface (CM108) $at" } }
-        elseif (-not $dev.Cm108) { $missing += 'PTT interface (CM108)' }
-    }
-    if ($missing) {
+    $chk = Test-OrtooStationDevices $Read.Station $dev
+    $missing = @($chk.Missing)
+    $renamed = @($chk.Renamed)
+    # The COM ports there are, by their Windows names (which one is the interface now?).
+    $portsNow = if ($chk.PortMissing) { "COM ports now: $(Get-OrtooSerialPortsText @($dev.Serial) (Get-OrtooSerialNames)).`r`n`r`n" } else { '' }
+    if ($missing.Count) {
         Tell ("Not started: the radio interface is not plugged in, or Windows gave it a new name.`r`n`r`n" +
             "Not found: $($missing -join '; ').`r`n`r`n" + $portsNow +
             "Plug it into the same USB port as before, or run Ortoo Station Setup to choose it again.")
         return $false
     }
-    if ($renamed) {
+    if ($renamed.Count) {
         $lines = ($renamed | ForEach-Object { "  $($_.What): '$($_.Was)' is now '$($_.Now)'" }) -join "`r`n"
         $q = "Windows gave the radio interface a new name (was it plugged into another USB port?):`r`n`r`n$lines`r`n`r`n" +
             "Save the new name and start Ortoo?`r`n`r`nIf you do, redo the Audio Level Check afterwards (Ortoo: Settings, Audio Level Check...): Windows may have set other levels for it."

@@ -526,6 +526,36 @@ function Find-OrtooRenamedDevice([string]$Want, [string[]]$List) {
     if ($c.Count -eq 1) { $c[0] } else { $null }
 }
 
+# The devices station.json names, checked against Devices (ConvertFrom-OrtooDeviceList), as Start
+# checks them before starting the modem. Missing: what is not there ("audio input '<name>'", "PTT
+# port COM3", "PTT interface (CM108) <path>"); Renamed: { Key, What, Was, Now } for an audio device
+# whose name differs only in Windows' "N- " prefix (Find-OrtooRenamedDevice); PortMissing: whether
+# the PTT's COM port is missing (Start then lists the ports there are).
+function Test-OrtooStationDevices($Station, $Devices) {
+    $missing = @()
+    $renamed = @()
+    $portMissing = $false
+    foreach ($k in 'audioIn', 'audioOut') {
+        $want = [string]$Station.$k
+        $list = if ($k -eq 'audioIn') { @($Devices.In) } else { @($Devices.Out) }
+        $what = if ($k -eq 'audioIn') { 'audio input' } else { 'audio output' }
+        if ($list | Where-Object { $_ -ieq $want }) { continue }
+        $now = Find-OrtooRenamedDevice $want $list
+        if ($now) { $renamed += [pscustomobject]@{ Key = $k; What = $what; Was = $want; Now = $now } }
+        else { $missing += "$what '$want'" }
+    }
+    $ptt = [string]$Station.ptt
+    if ($ptt -match '^-?(rts|dtr):(.+)$') {
+        $port = $Matches[2]
+        if (-not (@($Devices.Serial) | Where-Object { $_ -ieq $port })) { $missing += "PTT port $port"; $portMissing = $true }
+    } elseif ($ptt -match '^cm108(:\d+)?(@(.+))?$') {
+        $at = $Matches[3]
+        if ($at) { if (-not (@($Devices.Cm108) | Where-Object { $_ -ieq $at })) { $missing += "PTT interface (CM108) $at" } }
+        elseif (-not @($Devices.Cm108).Count) { $missing += 'PTT interface (CM108)' }
+    }
+    [pscustomobject]@{ Missing = $missing; Renamed = $renamed; PortMissing = $portMissing }
+}
+
 # A JSON string literal.
 function ConvertTo-OrtooJsonString([string]$Value) {
     $sb = New-Object Text.StringBuilder '"'
