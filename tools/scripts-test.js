@@ -1508,14 +1508,21 @@ $o.closedMs = $w.ElapsedMilliseconds
     const sentAt = Date.now();
     check(await sendKiss(KISS, kissUi('scripts-test modem-log')), 'a KISS frame sent to the modem during the selection');
     const keyed = await waitFor(() => rig.cmds().some((c) => c.line === 'T 1' && c.at >= sentAt), 3500);
+    // The modem writes no --levels line while it transmits (~2 s here), so the lines are counted
+    // from its T 0: the selection stays open until 2 more reached the file after it (one per 2 s;
+    // 10 s at most), and at least as long as before (7.5 s).
+    const unkeyed = keyed && await waitFor(() => rig.cmds().some((c) => c.line === 'T 0' && c.at >= sentAt), 8000);
+    const linesAtT0 = levelLines().length;
+    if (unkeyed) await waitFor(() => levelLines().length - linesAtT0 >= 2, 10000);
     await sleep(Math.max(0, from + 7500 - Date.now()));
+    const linesAfterT0 = unkeyed ? levelLines().length - linesAtT0 : 0;
     const linesInMark = levelLines().length - linesAtMark;
     const lastInFile = levelLines().slice(-1)[0] || '';
     const endAt = Date.now();
     const after = await selection(s.run.modem.pid, 'esc');
     out(`   (selection ${endAt - from} ms; KISS frame at +${sentAt - from} ms; rigctld: ${rig.cmds().filter((c) => c.at >= from).map((c) => `${c.line} at +${c.at - from} ms`).join(', ') || 'nothing'}; title after Esc "${after}")`);
     check(keyed && rig.cmds().find((c) => c.line === 'T 1' && c.at >= sentAt).at < endAt, `the modem keyed PTT (T 1) during the selection${keyed ? '' : ': it did NOT'}`);
-    check(linesInMark >= 2, `the file kept growing during the selection (${linesInMark} new --levels lines)`);
+    check(linesAfterT0 >= 2, `the file kept growing during the selection: ${unkeyed ? `${linesAfterT0} new --levels lines after the modem's T 0 (2 wanted; ${linesInMark} in all)` : 'no T 0 from the modem to count from'}`);
     // its start ("4.00s level ... dBFS peak"): unique, and short enough not to wrap in the window
     const key = (/\d+\.\d\ds level .*?dBFS peak/.exec(lastInFile) || [''])[0];
     const shown = key && await waitFor(async () => (await consoleInfo(s.run.modem.pid)).text.includes(key), 5000);
