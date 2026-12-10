@@ -911,8 +911,15 @@ const GOBOX_NAMES = [
   'USB Serial Device (COM6)|USB\\VID_303A&PID_1001\\5&1',
   'Communications Port (COM1)|ACPI\\PNP0501\\0',
 ].join('\n');
-// The Go Box's start-modem.ps1 as it ran (no --digi; $Ptt 'rts:COM3'; $AudioIn / $AudioOut 'USB Audio').
-const GOBOX_BUNDLE = path.join(REPO, 'tools', 'test-files', 'migrate-1209', 'gobox', 'start-modem.ps1');
+// The Go Box's start-modem.ps1 as it ran: the shipped template (BUNDLE_TEMPLATE) with its three
+// settings, $AudioIn / $AudioOut 'USB Audio' and $Ptt 'rts:COM3' (no --digi; the rest as shipped).
+// Written into the scenario's folder: the copy in tools\test-files is not in git (.gitignore).
+function goboxBundle(dir) {
+  const set = (t, name, v) => t.replace(new RegExp(`^(\\$${name}\\s*=\\s*)\\S+`, 'm'), (m, a) => `${a}${v}`);
+  const f = path.join(dir, 'gobox-start-modem.ps1');
+  fs.writeFileSync(f, set(set(set(BUNDLE_TEMPLATE, 'AudioIn', "'USB Audio'"), 'AudioOut', "'USB Audio'"), 'Ptt', "'rts:COM3'"));
+  return f;
+}
 
 // Win32_PnPEntity's "Name|PNPDeviceID" for COM ports, as Get-OrtooSerialNames' query prints them
 // (from the 2e Orange PC and this one; one line without a COM port; COM10 is not COM1; a "(COM3)"
@@ -2102,6 +2109,7 @@ $o.cm = Test-OrtooStationDevices ([pscustomobject]@{ audioIn = 'Microphone (USB 
   });
 
   await scenario('setup-import-usb', 'the Go Box\'s start-modem.ps1 ($Ptt rts:COM3) with COM3 listed as a USB port: PTT taken, no "not listed now" note; Setup\'s PTT box preselects that one choice (Go Box new7 B)', async () => {
+    const bundle = goboxBundle(freshDataDir('setup-import-usb'));
     const r = await common(`
 $d = ConvertFrom-OrtooDeviceList $env:OT_GOBOX
 $names = ConvertFrom-OrtooSerialNames ($env:OT_NAMES -split "\`n")
@@ -2109,7 +2117,7 @@ $imp = Import-OrtooBundleStation $env:OT_BUNDLE $d $names
 $o.ptt = $imp.Values.ptt
 $o.notes = @($imp.Notes)
 $o.match = @(@(Get-OrtooPttChoices $d $names) | Where-Object { $_.Value -ieq [string]$imp.Values.ptt } | ForEach-Object { $_.Text })
-`, { OT_GOBOX: DEV_GOBOX, OT_NAMES: GOBOX_NAMES, OT_BUNDLE: GOBOX_BUNDLE });
+`, { OT_GOBOX: DEV_GOBOX, OT_NAMES: GOBOX_NAMES, OT_BUNDLE: bundle });
     check(r.ptt === 'rts:COM3', `PTT from start-modem.ps1: rts:COM3 (${JSON.stringify(r.ptt)})`);
     check(!arr(r.notes).some((n) => /not listed now/.test(n)), `no "COM3 is not listed now" note (${JSON.stringify(r.notes)})`);
     check(arr(r.match).length === 1 && /^rts:COM3 /.test(arr(r.match)[0]), `Setup's PTT box (ortoo-setup.ps1: the choice whose Value is the PTT) finds exactly one (${JSON.stringify(r.match)})`);
@@ -2128,13 +2136,13 @@ $o.hasDigi = $v.Values.Contains('digi')
 $o.digi = $v.Values['digi']
 $b = Get-OrtooSetupValues $p $d (Join-Path $env:OT_DIR 'none.ps1')
 $o.blankDigi = $b.Values.Contains('digi') -and $b.Values['digi'] -eq $false
-`, { OT_GOBOX: DEV_GOBOX, OT_NAMES: GOBOX_NAMES, OT_BUNDLE: GOBOX_BUNDLE, OT_DIR: dir, ORTOO_SETTINGS: path.join(dir, 'settings.json'), ORTOO_NODE: process.execPath });
+`, { OT_GOBOX: DEV_GOBOX, OT_NAMES: GOBOX_NAMES, OT_BUNDLE: goboxBundle(dir), OT_DIR: dir, ORTOO_SETTINGS: path.join(dir, 'settings.json'), ORTOO_NODE: process.execPath });
     check(r.source === 'bundle' && /^Read from .*start-modem\.ps1/.test(r.first || ''), `opened from the import, as on the Go Box ("Read from ..."; ${JSON.stringify([r.source, r.first])})`);
     check(r.hasDigi === true && r.digi === false, `Values.digi is there and false (${JSON.stringify([r.hasDigi, r.digi])})`);
     check(r.blankDigi === true, 'blanks (no bundle either): digi false, as before');
   });
 
-  await scenario('setup-save-bt','Save with the PTT on a Bluetooth port asks "PTT: <label>. This port is not a radio interface. Save anyway?", default No (orange2 2)', async () => {
+  await scenario('setup-save-bt', 'Save with the PTT on a Bluetooth port asks "PTT: <label>. This port is not a radio interface. Save anyway?", default No (orange2 2)', async () => {
     const r = await common(`
 $names = ConvertFrom-OrtooSerialNames ($env:OT_NAMES -split "\`n")
 $o.rts = Get-OrtooPttBluetoothQuestion 'rts:COM9' $names 'RTS on COM9: Standard Serial over Bluetooth link - not a radio interface'
