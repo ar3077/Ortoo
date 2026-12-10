@@ -648,6 +648,20 @@ function firstDiff(a, b) {
 }
 const clip = (s, n = 400) => (s === undefined ? '(none)' : s.length > n ? `${s.slice(0, n)}…` : s);
 
+// state.digi (digi 4, the status bar's "Digipeater") is new since the tag: null here,
+// as no digipeater runs. It is taken out of this build's /api/state answers before
+// comparing; missing or any other value fails.
+const STATE_LINE = 'state: GET /api/state -> 200 ';
+function withoutDigi(api, fails) {
+  return api.map((l) => {
+    if (!l.startsWith(STATE_LINE)) return l;
+    const j = JSON.parse(l.slice(STATE_LINE.length));
+    if (!j.state || j.state.digi !== null) { fails.push(`state.digi is ${j.state ? JSON.stringify(j.state.digi) : '(no state)'}, not null: ${clip(l)}`); return l; }
+    delete j.state.digi;
+    return STATE_LINE + JSON.stringify(j);
+  });
+}
+
 const results = [];
 async function main() {
   out(`workdir ${workdir}`);
@@ -669,6 +683,7 @@ async function main() {
       if (b.err) fails.push(`this build's run: ${b.err.message}`);
       if (!s.offline && !b.rec.cmd.length) fails.push('nothing recorded on the command port');
       if (!b.rec.log.length) fails.push('no log lines recorded');
+      b.rec.api = withoutDigi(b.rec.api, fails);
       for (const part of Object.keys(a.rec)) {
         const x = a.rec[part]; const y = b.rec[part];
         const i = firstDiff(x, y);
