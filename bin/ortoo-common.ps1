@@ -471,8 +471,9 @@ function Get-OrtooProcessLabel([int]$Id, [switch]$NoPid) {
 
 # "vardefm devices" output parsed: In, Out (audio device names as listed, each once, in the order
 # listed: Windows can list one device several times), Cm108 (device paths), Cm108Info (Path, Label:
-# manufacturer and product), Serial (port names). Section headers start in column 0, items are
-# indented two spaces; "none found" / "cannot list ..." are not items.
+# manufacturer and product), Serial (port names: vardefm lists a USB port as "COM3  USB 10c4:ea60
+# <product>", the name first, so only the first word is taken; Go Box new7). Section headers start
+# in column 0, items are indented two spaces; "none found" / "cannot list ..." are not items.
 function ConvertFrom-OrtooDeviceList([string]$Text) {
     $in = New-Object Collections.Generic.List[string]; $o = New-Object Collections.Generic.List[string]
     $cm = New-Object Collections.Generic.List[object]; $se = New-Object Collections.Generic.List[string]
@@ -487,7 +488,8 @@ function ConvertFrom-OrtooDeviceList([string]$Text) {
             $item = $Matches[1]
             if ([object]::ReferenceEquals($sec, $cm)) {
                 if ($item -match '^(?:[0-9a-fA-F]{4}:[0-9a-fA-F]{4} )?(.*?)\s+path: (.+)$') { $cm.Add([pscustomobject]@{ Path = $Matches[2]; Label = $Matches[1].Trim() }) }
-            } else { $sec.Add($item) }
+            } elseif ([object]::ReferenceEquals($sec, $se)) { $sec.Add(($item -split '\s+')[0]) }
+            else { $sec.Add($item) }
         }
     }
     [pscustomobject]@{ In = (Get-OrtooDistinct $in.ToArray()); Out = (Get-OrtooDistinct $o.ToArray()); Cm108 = @($cm | ForEach-Object { $_.Path })
@@ -961,7 +963,8 @@ function Resolve-OrtooDeviceName([string]$Want, [string[]]$List, [string]$What =
 # are left empty (or at the default) with a note. $null if the file is not there. Names (the COM
 # ports' Windows names, Get-OrtooSerialNames), if given: a $Ptt on a port Windows names Bluetooth is
 # not taken (not a radio interface), with a note.
-# Returns Values (ordered: audioIn, audioOut, ptt, txDelay, mode, cmdPort, kissPort) and Notes.
+# Returns Values (ordered: audioIn, audioOut, ptt, txDelay, mode, cmdPort, kissPort, digi) and Notes.
+# digi is always false: start-modem.ps1 has no setting for it (a --digi typed by hand is not read).
 function Import-OrtooBundleStation([string]$File, $Devices, $Names = $null) {
     if (-not $File -or -not (Test-Path -LiteralPath $File -PathType Leaf)) { return $null }
     $text = [IO.File]::ReadAllText($File)
@@ -975,7 +978,7 @@ function Import-OrtooBundleStation([string]$File, $Devices, $Names = $null) {
         if ($m.Groups[2].Success) { return $m.Groups[2].Value }
         $m.Groups[3].Value
     }
-    $v = [ordered]@{ audioIn = ''; audioOut = ''; ptt = ''; txDelay = 0.25; mode = 'narrow'; cmdPort = 8300; kissPort = 8100 }
+    $v = [ordered]@{ audioIn = ''; audioOut = ''; ptt = ''; txDelay = 0.25; mode = 'narrow'; cmdPort = 8300; kissPort = 8100; digi = $false }
     foreach ($k in @(@('audioIn', 'AudioIn', 'Audio input', @($Devices.In)), @('audioOut', 'AudioOut', 'Audio output', @($Devices.Out)))) {
         $raw = [string](& $get $k[1])
         if (-not $raw.Trim() -or $raw -eq 'CHANGE_ME') { $notes.Add("$($k[2]): `$$($k[1]) is not set in start-modem.ps1."); continue }

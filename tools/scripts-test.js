@@ -544,7 +544,8 @@ function thisPcDevices() {
     else if (/^Audio output devices/.test(line)) sec = 'out';
     else if (/^Serial ports/.test(line)) sec = 'serial';
     else if (/^\S/.test(line)) sec = null;
-    else if (sec && /^ {2}\S/.test(line) && !/^ {2}(none found|cannot list)/.test(line)) d[sec].push(line.slice(2).trimEnd());
+    // A USB serial port is listed as "COM3  USB 10c4:ea60 <product>": its name is the first word (as ConvertFrom-OrtooDeviceList).
+    else if (sec && /^ {2}\S/.test(line) && !/^ {2}(none found|cannot list)/.test(line)) d[sec].push(sec === 'serial' ? line.slice(2).trim().split(/\s+/)[0] : line.slice(2).trimEnd());
   }
   devicesCache = d;
   return d;
