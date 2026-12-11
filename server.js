@@ -5235,20 +5235,22 @@ function splitUtf8(text, max) {
 // The receiver folds a run into ONE line (levelFoldRx), updated in place, with the S/N of the
 // last burst (Q3): "Level test, burst 3 of 4, S/N 18.5 dB" ("S/N -" while that burst has no
 // reading; " (2 heard)" after "of 4" when some were missed). Heard and S/N per burst as for any
-// broadcast. A run: the same source, the same total, a higher number, within
-// LEVELTEST_FOLD_MS of its first burst; the chat log file gets the final line once.
+// broadcast. A run: the same source, the same total, a higher number, at most LEVELTEST_GAP_MS
+// after its previous burst (review 2: a busy channel can hold bursts back); the same number
+// again is a second copy of that burst (review 1: two direct copies, or a repeat) and changes
+// nothing. The chat log file gets the final line once.
 // ORTOO_LEVELTEST_EVERY_MS (tests) replaces the 10 s; the duration scales with it.
 const LEVELTEST_STEP_MS = 10 * 1000;
 const LEVELTEST_EVERY_MS = envMs('ORTOO_LEVELTEST_EVERY_MS', LEVELTEST_STEP_MS);
 const LEVELTEST_SECONDS = [15, 30, 60];
 const LEVELTEST_RE = /^Level test (\d{1,2})\/(\d{1,2}) from (\S+)$/;
-const LEVELTEST_FOLD_MS = 70 * 1000;     // the longest run (60 s) + 10 s
+const LEVELTEST_GAP_MS = 30 * 1000;      // receiver: 10 s between bursts, plus what a busy channel holds them back
 const LEVELTEST_FILE_WAIT_MS = UNPROTO_SN_WINDOW_MS + 500; // after the last burst: its S/N, then the chat log file
 const levelTestLabel = (s) => (s === 60 ? '1 min' : `${s} s`);
 
 // Why a level test cannot run now ('' = it can): as CQ and Broadcast say it.
 function levelTestRefusal() {
-  if (state.vara !== 'online') return `${expectedModem()} is not connected.`;
+  if (state.vara !== 'online') return 'The modem is not connected.';
   if (state.session === 'connected') return `Not while linked to ${state.peer}. Disconnect first.`;
   if (state.session !== 'idle') return linkBusyText();
   if (!kissUsable()) return noKissText();
@@ -5329,7 +5331,7 @@ function levelTestWatch() {
 }
 
 // Receiver: the runs being folded, per source call, and S/N readings that came before their frame.
-const levelFolds = new Map();      // source -> { src, total, first, last, heard, sn, entry, timer, done }
+const levelFolds = new Map();      // source -> { src, total, last, lastAt, heard, sn, entry, timer, done }
 const levelFoldSnEarly = new Map(); // source -> { k, n, db, at }
 
 // "Level test k/n from <call>" sent by <call> itself, to ALL, direct: { src, k, n }, else null.
@@ -5351,25 +5353,23 @@ function levelFoldRx(f, text) {
   if (!t) return false;
   const now = Date.now();
   let run = levelFolds.get(t.src);
-  if (run && (run.total !== t.n || t.k <= run.last || now - run.first > LEVELTEST_FOLD_MS)) { levelFoldFinish(run); run = null; }
+  if (run && run.total === t.n && t.k === run.last && now - run.lastAt <= LEVELTEST_GAP_MS) return true; // a second copy
+  if (run && (run.total !== t.n || t.k < run.last || now - run.lastAt > LEVELTEST_GAP_MS)) { levelFoldFinish(run); run = null; }
   if (!run) {
-    run = { src: t.src, total: t.n, first: now, last: 0, heard: 0, sn: null, entry: null, timer: null, done: false };
+    run = { src: t.src, total: t.n, last: 0, lastAt: now, heard: 0, sn: null, entry: null, timer: null, done: false };
     levelFolds.set(t.src, run);
-    const r = run;
-    run.timer = setTimeout(() => levelFoldFinish(r), LEVELTEST_FOLD_MS);
   }
+  clearTimeout(run.timer);
+  const r = run;
+  run.timer = setTimeout(() => levelFoldFinish(r), t.k === t.n ? LEVELTEST_FILE_WAIT_MS : LEVELTEST_GAP_MS);
   run.last = t.k;
+  run.lastAt = now;
   run.heard++;
   const early = levelFoldSnEarly.get(t.src);
   levelFoldSnEarly.delete(t.src);
   run.sn = early && early.k === t.k && early.n === t.n && now - early.at <= UNPROTO_SN_WINDOW_MS ? early.db : null;
   if (!run.entry) run.entry = addLog('rx', levelFoldText(run), { peer: f.src, via: 'broadcast' }, { file: false });
-  else updateLog(run.entry, { text: levelFoldText(run), ts: now });
-  if (t.k === t.n) {
-    clearTimeout(run.timer);
-    const r = run;
-    run.timer = setTimeout(() => levelFoldFinish(r), LEVELTEST_FILE_WAIT_MS);
-  }
+  else updateLog(run.entry, { text: levelFoldText(run) }); // its time stays the first burst's (review 7)
   return true;
 }
 
@@ -5384,10 +5384,12 @@ function levelFoldSn(f, db) {
     updateLog(run.entry, { text: levelFoldText(run) });
     return;
   }
-  levelFoldSnEarly.set(t.src, { k: t.k, n: t.n, db, at: Date.now() });
+  const now = Date.now();
+  for (const [src, e] of levelFoldSnEarly) if (now - e.at > UNPROTO_SN_WINDOW_MS) levelFoldSnEarly.delete(src); // review 9
+  levelFoldSnEarly.set(t.src, { k: t.k, n: t.n, db, at: now });
 }
 
-// A run is over (its last burst and S/N, a new run, or LEVELTEST_FOLD_MS): its line to the chat log file.
+// A run is over (its last burst and S/N, a new run, or LEVELTEST_GAP_MS with no burst): its line to the chat log file.
 function levelFoldFinish(run) {
   if (run.done) return;
   run.done = true;
@@ -6076,6 +6078,8 @@ const routes = {
     if (levelTest) return sendJson(res, 409, { error: 'A level test is running already.' });
     const no = levelTestRefusal();
     if (no) return sendJson(res, 409, { error: no });
+    // A call sign no frame can carry: refused now, not after a 200 (review 5).
+    try { vardeUiFrame('ALL', settings.callsign, Buffer.from(`Level test 1/2 from ${myCall()}`, 'utf8')); } catch (err) { return sendJson(res, 400, { error: err.message }); }
     levelsHold(id, true); // its dialog is open: the start is a keepalive too
     const lt = levelTestStart(id, seconds);
     return sendJson(res, 200, { ok: true, total: lt.total });

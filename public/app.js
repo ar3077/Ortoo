@@ -2267,14 +2267,17 @@ function ltSeconds() {
   try { v = localStorage.getItem(LT_KEY); } catch { /* storage off: the default */ }
   return ['15', '30', '60'].includes(v) ? v : '30';
 }
-// The same reasons as the server's 409 (server.js levelTestRefusal).
+// The same reasons, in the same words, as the server's 409 (server.js levelTestRefusal).
 function ltRefusal() {
   if (lvOffline()) return 'The modem is not connected.';
   if (state.session === 'connected') return `Not while linked to ${state.peer}. Disconnect first.`;
   if (state.session === 'connecting') return 'Link is connecting. Wait for it, or Cancel call.';
   if (state.session === 'disconnecting') return 'Link is disconnecting. Wait for it to finish, or use Force disconnect.';
   if (state.session !== 'idle') return `Link is ${state.session}. Wait for it to finish.`;
-  if (state.kiss !== 'online') return noKissNote();
+  if (state.kiss !== 'online') {
+    const host = !settings.kissHost || settings.kissHost === 'localhost' ? '127.0.0.1' : settings.kissHost;
+    return `${notAvailable()} (no KISS port answering at ${host}:${settings.kissPort || 8100})`;
+  }
   return '';
 }
 function ltRender() {
@@ -2285,26 +2288,33 @@ function ltRender() {
   if (lt) {
     const left = Math.max(0, Math.ceil((lt.endsAt - Date.now()) / 1000));
     b.textContent = 'Stop';
-    b.disabled = false;
+    b.disabled = ltBusy;
+    s.value = String(lt.seconds); // this run's length, whatever this browser stored (review 6)
     s.disabled = true;
     note.textContent = `Level test: ${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')} left, ${lt.sent} of ${lt.total} sent`;
     return;
   }
   const no = ltRefusal();
   b.textContent = 'Send level test bursts';
-  b.disabled = !!no;
+  b.disabled = !!no || ltBusy;
   s.disabled = !!no;
   note.textContent = no || LT_IDLE_NOTE;
 }
 $('lv-secs').addEventListener('change', () => {
   try { localStorage.setItem(LT_KEY, $('lv-secs').value); } catch { /* storage off: not kept */ }
 });
+let ltBusy = false; // a start / stop on its way: no second click (review 8)
 $('lv-send').addEventListener('click', async () => {
+  ltBusy = true;
+  ltRender();
   try {
     if (state.levelTest) await api('/api/leveltest', { id: lvTab, action: 'stop' });
     else await api('/api/leveltest', { id: lvTab, action: 'start', seconds: Number($('lv-secs').value) });
   } catch (err) {
     toast(err.message);
+  } finally {
+    ltBusy = false;
+    ltRender();
   }
 });
 
