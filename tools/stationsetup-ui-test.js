@@ -204,12 +204,23 @@ const DIALOG = `(() => {
     confirm: conf && !conf.hidden ? conf.textContent.replace(/\\s+/g, ' ').trim() : null,
     message: msg && !msg.hidden ? msg.textContent.trim() : null, error: !!(msg && !msg.hidden && msg.classList.contains('error')),
     look: ch ? { opacity: getComputedStyle(ch).opacity, cursor: getComputedStyle(ch).cursor } : null,
+    // The buttons the user can see (laid out), and whether Change.../Close's own row shows.
+    buttons: [...d.querySelectorAll('button')].filter((b) => b.getClientRects().length > 0).map((b) => b.textContent.trim()),
+    changeRow: ch ? ch.closest('.buttons').getClientRects().length > 0 : null,
     rowsOpacity: getComputedStyle(d.querySelector('.station-table')).opacity };
 })()`;
 const dialog = () => evalIn(DIALOG);
 // The page's plain texts (orange2 6): after Yes, and while Ortoo does not answer.
 const OPEN_RE = /^Station Setup is open in its own window \(look in the taskbar\)\./;
 const DOWN_RE = /^Ortoo is not running \(stopped, or starting again\)\./;
+// Change...'s title (its tooltip): what it does when enabled; when disabled, why (setupdialog 2).
+const CHANGE_TIP = 'Stops Ortoo and the modem, and opens Station Setup';
+const TIP_DOWN_RE = /^Ortoo is not running/;
+const TIP_LAUNCHED_RE = /^Station Setup (is open|was started)/;
+const TIP_LOADING_RE = /^Checking whether Station Setup can open/;
+// While the question shows, No / Yes is the only button row (setupdialog 1).
+const ONLY_NO_YES = (d) => !d.changeRow && JSON.stringify(d.buttons) === '["No","Yes"]';
+const NO_QUESTION = (d) => !d.confirm && d.changeRow && JSON.stringify(d.buttons) === '["Change...","Close"]';
 async function openDialog() {
   await evalIn("(() => { const d = document.getElementById('dlg-station'); if (d && d.open) d.close(); return true; })()");
   await evalIn("document.getElementById('m-settings').click(), true");
@@ -458,7 +469,107 @@ let edge; let fv;
       await closeDialog();
     });
 
-    await scenario('origin', 'POST /api/station-setup from a foreign Origin: 403, nothing run', async () => {
+    await scenario('question-row', 'while "Go on?" shows, No / Yes is the only button row (Change... / Close hidden); every way the question goes brings Change... / Close back (setupdialog 1)', async () => {
+      const fetchHook = (test, answer) => evalIn(`(() => { const f = window.__realFetch || window.fetch; window.__realFetch = f; window.fetch = (u, o) => (${test}.test(String(u)) ? ${answer} : f(u, o)); return true; })()`);
+      const unhook = () => evalIn('(window.__realFetch && (window.fetch = window.__realFetch), delete window.__realFetch, true)');
+      const enabled = () => becomes(async () => !(await dialog()).change.disabled, 6000);
+      const ask = async () => { await evalIn("document.getElementById('st-change').click(), true"); return dialog(); };
+      await openDialog();
+      check(await enabled(), 'Change... enabled');
+      let d = await dialog();
+      check(NO_QUESTION(d), `before: Change... / Close, no question (${JSON.stringify([d.buttons, d.changeRow, d.confirm])})`);
+      d = await ask();
+      check(!!d.confirm && ONLY_NO_YES(d), `the question: only No / Yes (${JSON.stringify([d.buttons, d.changeRow])})`);
+      await evalIn("document.getElementById('st-no').click(), true");
+      d = await dialog();
+      check(NO_QUESTION(d) && d.open, `No: Change... / Close back, the question gone (${JSON.stringify([d.buttons, d.changeRow, d.confirm])})`);
+      // A poll while the question shows still says no: no question, Change... / Close back.
+      await ask();
+      try {
+        await request('POST', '/api/connect', { callsign: 'W1AW' });
+        await waitFor(async () => (await stateOf()).session === 'connecting', 5000, 'calling');
+        const back = await becomes(async () => { const x = await dialog(); return x.change.disabled && NO_QUESTION(x); }, 5000);
+        d = await dialog();
+        check(back, `calling meanwhile: the question gone, Change... (disabled) / Close back (${JSON.stringify([d.buttons, d.changeRow, d.confirm, d.change])})`);
+      } finally { await idleAgain(fv); }
+      check(await enabled(), 'idle again: Change... enabled');
+      // Ortoo stops answering while the question shows.
+      await ask();
+      await fetchHook('/\\/api\\/station$/', "Promise.reject(new TypeError('Failed to fetch'))");
+      try {
+        const back = await becomes(async () => { const x = await dialog(); return x.change.disabled && NO_QUESTION(x); }, 5000);
+        d = await dialog();
+        check(back, `Ortoo not answering: the question gone, Change... (disabled) / Close back (${JSON.stringify([d.buttons, d.changeRow, d.confirm])})`);
+      } finally { await unhook(); }
+      check(await enabled(), 'answering again: Change... enabled');
+      // Yes (its POST unanswered, so nothing runs): the question goes, Change... / Close back.
+      await ask();
+      await fetchHook('/\\/api\\/station-setup/', "Promise.reject(new TypeError('Failed to fetch'))");
+      try {
+        await evalIn("document.getElementById('st-yes').click(), true");
+        await sleep(300);
+        d = await dialog();
+        check(d.change.disabled && NO_QUESTION(d), `Yes: the question gone, Change... (disabled) / Close back (${JSON.stringify([d.buttons, d.changeRow, d.confirm])})`);
+      } finally { await unhook(); }
+      check(await enabled(), 'Ortoo still answers: Change... enabled');
+      // Closed with the question showing (Esc), then opened again: no question, Change... / Close.
+      await ask();
+      await closeDialog();
+      d = await openDialog();
+      check(NO_QUESTION(d), `opened again: Change... / Close, no question (${JSON.stringify([d.buttons, d.changeRow, d.confirm])})`);
+      await closeDialog();
+    });
+
+    await scenario('tooltips', `Change...'s tooltip: "${CHANGE_TIP}" when enabled; when disabled, why: checking (before the first answer), Ortoo not answering, could not read, Setup started; the server's reasons (blocked) (setupdialog 2)`, async () => {
+      const tip = async () => (await dialog()).change;
+      const unhook = () => evalIn('(window.__realFetch && (window.fetch = window.__realFetch), delete window.__realFetch, true)');
+      // Before the first answer: the GET held back.
+      await evalIn(`(() => { const f = window.fetch; window.__realFetch = f; window.fetch = (u, o) => (/\\/api\\/station$/.test(String(u)) ? new Promise((res) => { window.__release = () => res(f(u, o)); }) : f(u, o)); return true; })()`);
+      let c;
+      try {
+        await closeDialog();
+        await evalIn("document.getElementById('m-settings').click(), true");
+        await evalIn("document.getElementById('mi-station-setup').click(), true");
+        await sleep(300);
+        c = await tip();
+        check(c.disabled && TIP_LOADING_RE.test(c.title), `before the first answer: disabled, "Checking whether Station Setup can open..." (${JSON.stringify(c)})`);
+      } finally {
+        await unhook();
+        await evalIn('(window.__release && window.__release(), true)');
+      }
+      const on = await becomes(async () => { const x = await tip(); return !x.disabled && x.title === CHANGE_TIP; }, 6000);
+      c = await tip();
+      check(on, `answered: enabled, "${CHANGE_TIP}" (${JSON.stringify(c)})`);
+      // Ortoo not answering.
+      await evalIn(`(() => { const f = window.fetch; window.__realFetch = f; window.fetch = (u, o) => (/\\/api\\/station$/.test(String(u)) ? Promise.reject(new TypeError('Failed to fetch')) : f(u, o)); return true; })()`);
+      try {
+        const ok = await becomes(async () => { const x = await tip(); return x.disabled && TIP_DOWN_RE.test(x.title); }, 5000);
+        c = await tip();
+        check(ok, `Ortoo not answering: disabled, "Ortoo is not running ..." (${JSON.stringify(c)})`);
+      } finally { await unhook(); }
+      check(await becomes(async () => { const x = await tip(); return !x.disabled && x.title === CHANGE_TIP; }, 6000), 'answering again: enabled, its own tooltip');
+      // An HTTP error.
+      await evalIn(`(() => { const f = window.fetch; window.__realFetch = f; window.fetch = (u, o) => (/\\/api\\/station$/.test(String(u)) ? Promise.resolve(new Response(JSON.stringify({ error: 'disk on fire' }), { status: 500, headers: { 'Content-Type': 'application/json' } })) : f(u, o)); return true; })()`);
+      try {
+        const ok = await becomes(async () => { const x = await tip(); return x.disabled && /^Could not read the station: disk on fire/.test(x.title); }, 5000);
+        c = await tip();
+        check(ok, `an HTTP error: disabled, "Could not read the station: disk on fire" (${JSON.stringify(c)})`);
+      } finally { await unhook(); }
+      check(await becomes(async () => { const x = await tip(); return !x.disabled && x.title === CHANGE_TIP; }, 6000), 'answering again: enabled, its own tooltip');
+      // Yes, its POST unanswered: Setup started (as far as the page knows).
+      await evalIn(`(() => { const f = window.fetch; window.__realFetch = f; window.fetch = (u, o) => (String(u).includes('/api/station-setup') ? Promise.reject(new TypeError('Failed to fetch')) : f(u, o)); return true; })()`);
+      try {
+        await evalIn("document.getElementById('st-change').click(), true");
+        await evalIn("document.getElementById('st-yes').click(), true");
+        await sleep(300);
+        c = await tip();
+        check(c.disabled && TIP_LAUNCHED_RE.test(c.title), `after Yes: disabled, "Station Setup is open ..." (${JSON.stringify(c)})`);
+      } finally { await unhook(); }
+      check(await becomes(async () => { const x = await tip(); return !x.disabled && x.title === CHANGE_TIP; }, 6000), 'Ortoo still answers: enabled, its own tooltip');
+      await closeDialog();
+    });
+
+    await scenario('origin','POST /api/station-setup from a foreign Origin: 403, nothing run', async () => {
       const before = stubCalls().length;
       const r = await request('POST', '/api/station-setup', {}, { Origin: 'http://evil.example', 'Content-Type': 'text/plain' });
       check(r.status === 403, `403 (${r.status} ${r.body})`);
@@ -510,6 +621,7 @@ let edge; let fv;
       check(err && !dd.error && !/Could not read|Failed to fetch/.test(dd.message), `Ortoo gone: plain "Ortoo is not running ..." (${JSON.stringify(dd.message)}, error ${dd.error}) (orange2 6)`);
       check(dd.change.disabled && Number(dd.look.opacity) < 1 && dd.look.cursor === 'default' && Number(dd.rowsOpacity) < 1,
         `Change... disabled and looks it; the rows greyed (${JSON.stringify([dd.change, dd.look, dd.rowsOpacity])}) (orange2 6)`);
+      check(TIP_DOWN_RE.test(dd.change.title), `its tooltip: "Ortoo is not running ..." (${JSON.stringify(dd.change.title)}) (setupdialog 2)`);
       await startOrtoo({ navigate: false });
       const cleared = await becomes(async () => { const d = await dialog(); return d.message === null && d.rows.length === 7 && !d.change.disabled; }, 15000);
       check(cleared, `Ortoo back: the error gone, Change... enabled (${JSON.stringify(await dialog())})`);
@@ -535,6 +647,7 @@ let edge; let fv;
       const d = await dialog();
       check(OPEN_RE.test(d.message || '') && !d.error, `Ortoo stopped: the plain taskbar text stays, no error (${JSON.stringify(d.message)}, error ${d.error})`);
       check(d.change.disabled && Number(d.look.opacity) < 1 && d.look.cursor === 'default', `Change... disabled and looks it (${JSON.stringify([d.change, d.look])})`);
+      check(TIP_LAUNCHED_RE.test(d.change.title), `its tooltip: "Station Setup is open ..." (${JSON.stringify(d.change.title)}) (setupdialog 2)`);
       const hover = await evalIn("[...document.styleSheets].flatMap((s) => { try { return [...s.cssRules]; } catch { return []; } }).filter((r) => r.selectorText && /\\.buttons button:hover/.test(r.selectorText)).map((r) => r.selectorText)");
       check(hover.length && hover.every((s) => /:not\(:disabled\)/.test(s)), `the dialog buttons' hover only when enabled (${JSON.stringify(hover)})`);
       await closeDialog();
