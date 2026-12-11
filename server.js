@@ -262,6 +262,8 @@ const state = {
   relayQueue: 0,          // store-and-forward items waiting to go out (ours and relayed)
   snr: null,              // during a session: { rx, tx, txAt } in dB (null = unknown), see "S/N reports"
   digi: null,             // the running modem's digipeater call(s) (run.json), or null: see refreshDigi
+  pttStuck: null,         // PTT ON with no PTT OFF past the longest burst: { since, ms, text }, or null: see "Stuck TX"
+  modemAudio: null,       // the running modem's log has an audio stream error: { which, at, text }, or null: see "Stuck TX"
 };
 
 // Capabilities of the connected modem (before detection: VardeFM's).
@@ -629,6 +631,65 @@ function reportProblem(text) {
   }
 }
 
+// ------------------------------------------------------------- Stuck TX --
+//
+// A: PTT ON with no PTT OFF. VardeFM sends PTT OFF only once the sound card has played the
+// burst, or by its watchdog (burst + 3 s); both run on the RECEIVE sample clock, which stops
+// when the input stream dies (vardefm-engine engine.rs:310-323, vardefm-tnc radio.rs drive()).
+// 12-11, Go Box: the Digirig's sound card dropped out (AUDCLNT_E_DEVICE_INVALIDATED), vardefm
+// kept running with dead audio, and the next PTT ON never ended. Every transmission is one
+// burst between its own PTT ON and OFF (station.rs poll_tx / tx_done): a file is many short
+// pairs, an Unproto (CQ / Broadcast) burst and a digipeater's repeat are no longer than the
+// longest burst. So past
+//   LONGEST_BURST_S[mode] + txDelay + txtail 0.05 + the modem's watchdog 3 + a 2 s margin
+// (narrow 0.25 s: 9.55 s; wide: 9.16 s) the PTT is called stuck: one warn line per stuck
+// PTT ON, state.pttStuck (the page greys the TX dot, the text as its tooltip), a debug line.
+// Warning only: nothing is aborted or sent. Cleared by PTT OFF or a modem (re)connect.
+// LONGEST_BURST_S, from the fork (v0.3.2-ortoo.6; vardefm-link Link::new max_burst_s): the
+// longest of burst_seconds(level, max_ncw(level)) over the levels, without the leader:
+//   (2 + header + max_ncw x symbols per codeword) symbols, max_ncw = floor(4.0 s / one
+//   codeword's seconds) clamped to 1..24, 2400-bit codewords; narrow: 24 ms symbols, 40 data
+//   carriers, header 10: 16QAM 11 x 15 -> 177 symbols = 4.248 s; wide: 12 ms, 50 data
+//   carriers, header 8: QPSK 13 x 24 -> 322 symbols = 3.864 s.
+// RE-CHECK LONGEST_BURST_S AT EVERY FORK SYNC (MAX_PAYLOAD_SECONDS, MAX_NCW, the carriers,
+// the header, the levels may change). ORTOO_STUCK_PTT_MS overrides the bound for tests.
+const LONGEST_BURST_S = { narrow: 4.248, wide: 3.864 };
+const STUCK_ADVICE = 'Check the radio is not transmitting. Stop Ortoo and Start Ortoo again.';
+let pttStuckTimer = null;
+let pttOnAt = 0;
+// The bound for the running modem: run.json's station block (what Start started it with),
+// else station.json, else Start's defaults.
+function stuckPttBound() {
+  const st = runningStation() || readDataJson('station.json') || {};
+  const mode = st.mode === 'wide' ? 'wide' : 'narrow';
+  const td = Number(st.txDelay);
+  const txDelay = Number.isFinite(td) && td >= 0 ? td : STATION_DEFAULTS.txDelay;
+  const env = Number(process.env.ORTOO_STUCK_PTT_MS);
+  const ms = Number.isFinite(env) && env > 0 ? env : Math.round((LONGEST_BURST_S[mode] + txDelay + 0.05 + 3 + 2) * 1000);
+  return { ms, mode, txDelay };
+}
+const hms = (t) => new Date(t).toTimeString().slice(0, 8);
+function pttStuckStart() {
+  pttStuckClear('PTT ON again');
+  pttOnAt = Date.now();
+  const b = stuckPttBound();
+  pttStuckTimer = setTimeout(() => {
+    pttStuckTimer = null;
+    const ms = Date.now() - pttOnAt;
+    const text = `The modem keyed PTT at ${hms(pttOnAt)} and has not released it (no PTT OFF after ${Math.round(b.ms / 1000)} s): its sound card may have stopped. ${STUCK_ADVICE}`;
+    debug(`PTT stuck: PTT ON at ${new Date(pttOnAt).toISOString()}, no PTT OFF after ${ms} ms (bound ${b.ms} ms: mode ${b.mode}, txDelay ${b.txDelay} s)`);
+    setState({ pttStuck: { since: pttOnAt, ms: b.ms, text } });
+    addLog('sys', text, { tone: 'warn' });
+  }, b.ms);
+}
+function pttStuckClear(why) {
+  clearTimeout(pttStuckTimer);
+  pttStuckTimer = null;
+  if (!state.pttStuck) return;
+  debug(why === 'PTT OFF' ? `PTT OFF after ${Date.now() - state.pttStuck.since} ms (was flagged stuck)` : `PTT stuck: cleared (${why})`);
+  setState({ pttStuck: null });
+}
+
 function varaSend(cmd) {
   if (!cmdSock || state.vara !== 'online') {
     debug(`CMD not sent (link ${state.vara}): ${cmd}`);
@@ -713,6 +774,7 @@ function connectVara() {
   reconnectTimer = null;
   teardownVara();
   attempt++;
+  pttStuckClear('modem connection (re)opened');
   setState({ vara: 'connecting', session: 'idle', peer: null, ptt: false, busy: false, buffer: 0, modem: null });
 
   const host = settings.varaHost;
@@ -730,6 +792,7 @@ function connectVara() {
     debug(`${which} socket ${err ? `error: ${err.code || ''} ${err.message}` : 'closed by the modem'} (${modemName()}; modem connection was ${state.vara}; `
       + `radio session ${state.session}${state.peer ? ` with ${state.peer}` : ''})`);
     teardownVara();
+    pttStuckClear('modem connection lost');
     setState({ vara: 'offline', session: 'idle', peer: null, ptt: false, busy: false });
     if (wasOnline) lastReportedProblem = ''; // a fresh drop is always worth showing
     reportProblem(err ? explain(err, which, host, port)
@@ -964,7 +1027,7 @@ function handleVaraLine(line) {
       //   3c call.airAt: a repeat while we call, before our own first burst, starts the call's
       //      no-answer clock early (by at most that repeat; the modem sends repeats first).
       //   3d Stop's "our PTT on" waits (stopWaitPttOff / stopOnPttOff) last until the repeat's PTT
-      //      OFF: one burst at most (about 10 s narrow, 19 s wide).
+      //      OFF: one burst at most (LONGEST_BURST_S: 4.25 s narrow, 3.86 s wide, plus the TX delay).
       //   3e linkEndPtt: a repeat just before DISCONNECTED may make ours / the peer's / lost read
       //      wrong in the debug log and the chat's end line (text only).
       const on = (rest[0] || '').toUpperCase() === 'ON';
@@ -977,6 +1040,7 @@ function handleVaraLine(line) {
       // The call's first burst, the modem started it; not our Disc repeats in the hold.
       if (on && call && !call.airAt && !inAbortHold()) call.airAt = Date.now();
       setState({ ptt: on });
+      if (on) pttStuckStart(); else pttStuckClear('PTT OFF');
       if (on) stopOnOwnBusy(); else stopOnPttOff();
       break;
     }

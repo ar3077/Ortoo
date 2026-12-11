@@ -356,12 +356,14 @@ function renderState() {
   const idle = state.session === 'idle';
   const connected = online && state.session === 'connected';
 
-  // RX/TX dot: red while transmitting, green while the channel is busy (receiving)
+  // RX/TX dot: red while transmitting, green while the channel is busy (receiving); grey with
+  // "TX?" when the modem's PTT seems stuck (the server's warning as the tooltip)
   const tx = online && state.ptt;
   const rx = online && !tx && state.busy;
-  ui.dotRxTx.className = 'dot' + (tx ? ' tx' : rx ? ' rx' : '');
-  ui.lblRxTx.textContent = tx ? 'TX' : 'RX';
-  ui.dotRxTx.title = tx ? 'Transmitting' : rx ? 'Receiving / channel busy' : 'Idle';
+  const stuck = online && state.pttStuck ? state.pttStuck : null;
+  ui.dotRxTx.className = 'dot' + (stuck ? ' stuck' : tx ? ' tx' : rx ? ' rx' : '');
+  ui.lblRxTx.textContent = stuck ? 'TX?' : tx ? 'TX' : 'RX';
+  ui.dotRxTx.title = stuck ? stuck.text : tx ? 'Transmitting' : rx ? 'Receiving / channel busy' : 'Idle';
 
   // TCP dot: modem link health
   const tcp = !serverUp ? 'bad' : state.vara === 'online' ? 'ok' : state.vara === 'connecting' ? 'warn' : 'bad';

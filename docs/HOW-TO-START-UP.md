@@ -403,6 +403,13 @@ Setup says "Your data could not be copied from the USB-stick bundle".
 Audio Level Check is greyed out.
   The modem is not running. Stop Ortoo, then Start Ortoo.
 
+The left dot in Ortoo's status bar is grey ("TX?" or "Audio?"). A message
+says the modem keyed PTT and has not released it, or that its sound card may
+have stopped.
+  The radio interface (for example a Digirig) dropped out for a moment.
+  Check the radio is not transmitting. Stop Ortoo, then Start Ortoo again.
+  If it happens again, check the interface's USB cable and port.
+
 Start says "the digipeater needs this station's call sign", or "the modem
 takes a digipeater's call sign with no SSID or with -1 to -15".
   Open Station Setup. Enter the call sign, or one with no SSID or -1 to -15.

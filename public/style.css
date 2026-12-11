@@ -379,6 +379,7 @@ dialog input[type="color"] {
 }
 .dot.tx   { background: var(--tx);   box-shadow: 0 0 6px var(--tx); }
 .dot.rx   { background: var(--rx);   box-shadow: 0 0 6px var(--rx); }
+.dot.stuck { background: var(--muted); box-shadow: 0 0 0 2px rgb(141 147 156 / .35); } /* the modem seems stuck: see the tooltip */
 .dot.ok   { background: var(--rx); }
 .dot.warn { background: var(--warn); }
 .dot.bad  { background: var(--tx); }
