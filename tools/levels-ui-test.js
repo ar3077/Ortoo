@@ -29,6 +29,14 @@
 //   audio-dot    (N3LO: ORTOO_MODEM_LOG_MS 500) run.json names a live modem, its log gets an
 //                "audio output error": the dot grey, "Audio?", the tooltip; run.json removed:
 //                RX again
+//   ui-send      (N3LO: ORTOO_LEVELTEST_EVERY_MS 2000, so 30 s takes 6 s) "Send level test bursts"
+//                with the dropdown at 30 s: the countdown ("Level test: 0:05 left, 1 of 4 sent"),
+//                the button "Stop", the dropdown disabled; after the end "Send level test
+//                bursts" again; closing the dialog mid-run: state.levelTest null within 2 s
+//   ui-remember  1 min chosen: kept through closing and reopening the dialog and reloading the
+//                page; the POST carried seconds 60; a bad stored value ("7") shows 30 s
+//   ui-refuse    linked: the button and the dropdown disabled, "Not while linked to W6ABC.
+//                Disconnect first."; no KISS port: both disabled, "Not available on ..."
 
 'use strict';
 
@@ -134,7 +142,7 @@ const api = async (st, method, p, body) => {
 const stateOf = async (st) => (await api(st, 'GET', '/api/state')).json.state;
 const online = async (st) => { const s = await stateOf(st); return s.vara === 'online' && s.modem; };
 
-const N3LO = { call: 'N3LO', port: 9150, http: 3341, env: { ORTOO_STUCK_PTT_MS: '3000', ORTOO_MODEM_LOG_MS: '500' } };
+const N3LO = { call: 'N3LO', port: 9150, http: 3341, env: { ORTOO_STUCK_PTT_MS: '3000', ORTOO_MODEM_LOG_MS: '500', ORTOO_LEVELTEST_EVERY_MS: '2000' } };
 const W6ABC = { call: 'W6ABC', port: 9160, http: 3342 };
 const K3MID = { call: 'K3MID', port: 9170, http: 3343 };
 
@@ -391,6 +399,88 @@ const DIGIRIG_HELP = 'Plug the radio interface (Digirig, SignaLink, AIOC) into t
       d = await dot();
       check(d.cls === 'dot' && d.label === 'RX', `run.json removed: "${d.cls}", "${d.label}"`);
       } finally { fs.rmSync(path.join(dir, 'run.json'), { force: true }); } // never left behind (review)
+    });
+    // The level test row as the operator sees it.
+    const lt = () => evalIn(`(() => {
+      const b = document.getElementById('lv-send');
+      const s = document.getElementById('lv-secs');
+      const n = document.getElementById('lv-test-note');
+      return b && s && n ? { button: b.textContent.trim(), disabled: b.disabled, secs: s.value, secsDisabled: s.disabled,
+        options: [...s.options].map((o) => o.textContent.trim()), note: n.hidden ? '' : n.textContent.trim() } : null;
+    })()`);
+    const openDlg = async () => { await closeDialogs(); await evalIn("document.getElementById('mi-levels').click(), true"); await waitFor(() => $v('#dlg-levels', 'open'), 3000, 'the dialog'); };
+
+    await scenario('ui-send', 'Send level test bursts (30 s): the countdown, Stop, the dropdown disabled; Send again after the end; the dialog closed mid-run stops it', async () => {
+      await openPage(N3LO.http, 'VardeFM');
+      await evalIn("(localStorage.removeItem('ortoo.levelTestSeconds'), true)");
+      await openPage(N3LO.http, 'VardeFM');
+      await openDlg();
+      let r = await lt();
+      check(r && r.button === 'Send level test bursts' && !r.disabled && r.secs === '30' && JSON.stringify(r.options) === '["15 s","30 s","1 min"]',
+        `idle: ${JSON.stringify(r)}`);
+      await evalIn("document.getElementById('lv-send').click(), true");
+      await waitFor(async () => /^Level test: 0:0\d left, \d of 4 sent$/.test((await lt()).note), 3000, 'the countdown').catch(() => null);
+      r = await lt();
+      check(/^Level test: 0:0\d left, \d of 4 sent$/.test(r.note) && r.button === 'Stop' && !r.disabled && r.secsDisabled, `running: ${JSON.stringify(r)}`);
+      const s = await stateOf(N3LO);
+      check(s.levelTest && s.levelTest.total === 4, `the server's state.levelTest: ${JSON.stringify(s.levelTest)}`);
+      await waitFor(async () => (await lt()).button === 'Send level test bursts', 9000, 'the end').catch(() => null);
+      r = await lt();
+      check(r.button === 'Send level test bursts' && !r.disabled && !r.secsDisabled && !/left/.test(r.note), `ended: ${JSON.stringify(r)}`);
+      // Closed mid-run.
+      await evalIn("document.getElementById('lv-send').click(), true");
+      await waitFor(async () => !!(await stateOf(N3LO)).levelTest, 3000, 'running').catch(() => null);
+      await closeDialogs();
+      const at = Date.now();
+      const gone = await waitFor(async () => (await stateOf(N3LO)).levelTest === null, 3000, 'stopped').then(() => true, () => false);
+      check(gone && Date.now() - at <= 2000, `dialog closed: state.levelTest null after ${Date.now() - at} ms`);
+    });
+
+    await scenario('ui-remember', '1 min kept through closing, reopening and reloading; the POST carried 60; a bad stored value shows 30 s', async () => {
+      await openPage(N3LO.http, 'VardeFM');
+      await openDlg();
+      await evalIn("(() => { const s = document.getElementById('lv-secs'); s.value = '60'; s.dispatchEvent(new Event('change', { bubbles: true })); return true; })()");
+      await openDlg();
+      check((await lt()).secs === '60', `reopened: ${(await lt()).secs}`);
+      await openPage(N3LO.http, 'VardeFM');
+      await openDlg();
+      check((await lt()).secs === '60', `page reloaded: ${(await lt()).secs}`);
+      await evalIn(`(() => { const f = window.fetch; window.__posts = []; window.fetch = (u, o) => { if (String(u).includes('/api/leveltest')) window.__posts.push(o && o.body); return f(u, o); }; return true; })()`);
+      await evalIn("document.getElementById('lv-send').click(), true");
+      await sleep(500);
+      const posts = await evalIn('window.__posts');
+      const p = posts && posts[0] ? JSON.parse(posts[0]) : {};
+      check(p.action === 'start' && p.seconds === 60, `the POST: ${JSON.stringify(posts)}`);
+      await evalIn("document.getElementById('lv-send').click(), true"); // Stop
+      await waitFor(async () => (await stateOf(N3LO)).levelTest === null, 3000, 'stopped').catch(() => null);
+      await evalIn("(localStorage.setItem('ortoo.levelTestSeconds', '7'), true)");
+      await openPage(N3LO.http, 'VardeFM');
+      await openDlg();
+      check((await lt()).secs === '30', `stored "7": ${(await lt()).secs}`);
+      await closeDialogs();
+    });
+
+    await scenario('ui-refuse', 'linked: both disabled, "Not while linked to W6ABC. Disconnect first."; no KISS: both disabled, "Not available on ..."', async () => {
+      await openPage(N3LO.http, 'VardeFM');
+      await waitFor(async () => (await stateOf(N3LO)).session === 'idle' && (await stateOf(W6ABC)).session === 'idle', 15000, 'idle');
+      await openDlg();
+      await api(N3LO, 'POST', '/api/connect', { callsign: 'W6ABC' });
+      await waitFor(async () => (await stateOf(N3LO)).session === 'connected', 15000, 'linked');
+      await waitFor(async () => (await lt()).disabled, 3000, 'disabled').catch(() => null);
+      let r = await lt();
+      check(r.disabled && r.secsDisabled && r.button === 'Send level test bursts' && r.note === 'Not while linked to W6ABC. Disconnect first.', `linked: ${JSON.stringify(r)}`);
+      await api(N3LO, 'POST', '/api/disconnect', {});
+      await waitFor(async () => (await stateOf(N3LO)).session === 'idle', 20000, 'idle');
+      await waitFor(async () => !(await lt()).disabled, 3000, 'enabled').catch(() => null);
+      check(!(await lt()).disabled, 'idle again: enabled');
+      mock.setKiss('N3LO', false);
+      try {
+        await waitFor(async () => (await lt()).disabled, 5000, 'disabled').catch(() => null);
+        r = await lt();
+        check(r.disabled && r.secsDisabled && /^Not available on /.test(r.note) && /KISS/.test(r.note), `no KISS: ${JSON.stringify(r)}`);
+      } finally { mock.setKiss('N3LO', true); }
+      await waitFor(async () => (await stateOf(N3LO)).kiss === 'online', 20000, 'KISS back').catch(() => null);
+      await closeDialogs();
     });
   } catch (err) {
     out(`FAIL setup: ${err.message}`);

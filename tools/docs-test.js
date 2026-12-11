@@ -48,6 +48,8 @@
 //             say Stop Ortoo is on the desktop too (as Start Ortoo)
 // stucktx     the Full Guide's section 11 entry for the grey dot ("TX?" / "Audio?"): the radio
 //             interface dropped out; check the radio is not transmitting; Stop, then Start
+// leveltest   "Send level test bursts": the Full Guide's method A steps 1 and 3 (the S/N on the Level
+//             test line, or in Heard), section 5 step 2, the Quick Start's 4. and section 11's entry
 // width       no line of either guide is over 80 columns, but a command line (indented 5 or more).
 
 'use strict';
@@ -298,6 +300,26 @@ scenario('stucktx', 'the Full Guide, 11: the grey dot ("TX?" or "Audio?") after 
     + 'The radio interface (for example a Digirig) dropped out for a moment. Check the radio is not transmitting. Stop Ortoo, then Start Ortoo again. '
     + 'If it happens again, check the interface\'s USB cable and port.';
   check(s11.includes(w), `Full Guide, 11: "${w}"`);
+});
+
+scenario('leveltest', '"Send level test bursts": the Full Guide\'s method A (steps 1 and 3: where to read the S/N), section 5 step 2, the Quick Start\'s 4. SET THE RECEIVE LEVEL and section 11\'s greyed-out entry', () => {
+  const g = readText(GUIDE);
+  const s4 = flat(section(g, 4));
+  const a1 = '1. Start Ortoo. Agree with another station. You open Settings > Audio Level Check..., choose 1 min and click "Send level test bursts": Ortoo sends a short Broadcast every 10 s. They read your S/N.';
+  check(s4.includes(a1), `Full Guide, 4, method A step 1: "${a1}"`);
+  const a3 = '3. Raise your transmit level one step. Wait for your next burst. They read your S/N again: on the Level test line, or in Heard. (After 1 minute, click the button again.)';
+  check(s4.includes(a3), `Full Guide, 4, method A step 3: "${a3}"`);
+  check(!s4.includes('you send a Broadcast every 15-20 s'), 'Full Guide, 4: no "you send a Broadcast every 15-20 s" left');
+  const s5 = flat(section(g, 5));
+  const b2 = '2. Ask another station to click "Send level test bursts" in its Audio Level Check (or to send a Broadcast every 15 to 20 seconds).';
+  check(s5.includes(b2), `Full Guide, 5, step 2: "${b2}"`);
+  const q = flat(readText(QS));
+  const q4 = q.slice(q.indexOf('4. SET THE RECEIVE LEVEL'), q.indexOf('5. MAKE A CONTACT'));
+  const qb = '- Ask another station to send level test bursts (Settings > Audio Level Check... > Send level test bursts), or a Broadcast every 15-20 seconds.';
+  check(q4.includes(qb), `Quick Start, 4.: "${qb}"`);
+  const s11 = flat(section(g, 11));
+  const e = '"Send level test bursts" is greyed out. A link is up, being set up or closing: the line under the button says which. Or the modem has no KISS port: Stop Ortoo, then Start Ortoo.';
+  check(s11.includes(e), `Full Guide, 11: "${e}"`);
 });
 
 scenario('width','no line of either guide over 80 columns (command lines, indented 5 or more, excepted)', () => {
