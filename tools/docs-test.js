@@ -43,6 +43,9 @@
 // f1          (migrate dry run 12-09) the Full Guide's section 3: received files saved in the bundle
 //             (C:\OrtooBundle\Received) stay there: keep that folder, or choose another one in
 //             Settings > Chat Setup... and move them; after "The bundle stays as your fallback".
+// desktop-stop the desktop "Stop Ortoo" shortcut: the Full Guide's install step names the one box
+//             "Desktop shortcuts to start and stop Ortoo"; its Stop step and the Quick Start's 6. STOP
+//             say Stop Ortoo is on the desktop too (as Start Ortoo)
 // stucktx     the Full Guide's section 11 entry for the grey dot ("TX?" / "Audio?"): the radio
 //             interface dropped out; check the radio is not transmitting; Stop, then Start
 // width       no line of either guide is over 80 columns, but a command line (indented 5 or more).
@@ -274,6 +277,19 @@ scenario('digi', 'digi: the Full Guide has no "Not in this version" (its one ite
   const wq = '- Digipeater: leave it off, unless other stations use you as a Via.';
   const q2 = q.slice(q.indexOf('2. STATION SETUP'), q.indexOf('3. START'));
   check(q2.includes(wq) && q2.indexOf(wq) > q2.indexOf('Click Test PTT') && q2.indexOf(wq) < q2.indexOf('Click Save'), `Quick Start, 2: "${wq}", after Test PTT, before Save`);
+});
+
+scenario('desktop-stop', 'the desktop "Stop Ortoo": the install step\'s one box "Desktop shortcuts to start and stop Ortoo"; Stop Ortoo on the desktop too, in the Full Guide\'s Stop step and the Quick Start\'s 6. STOP', () => {
+  const g = flat(readText(GUIDE));
+  const w1 = '4. Leave "Desktop shortcuts to start and stop Ortoo" ticked if you want them. Click Next, then Install.';
+  check(g.includes(w1) && !g.includes('Desktop shortcut "Start Ortoo"'), `Full Guide, install: "${w1}" (no old "Desktop shortcut "Start Ortoo"")`);
+  const s6 = flat(section(readText(GUIDE), 6));
+  const w2 = 'Stop: 1. Click Stop Ortoo (Start menu or desktop).';
+  check(s6.includes(w2), `Full Guide, 6: "${w2}"`);
+  const q = flat(readText(QS));
+  const q6 = q.slice(q.indexOf('6. STOP'), q.indexOf('GOOD TO KNOW'));
+  const w3 = '- Stop Ortoo: double-click it on the desktop, or click it in the Start menu.';
+  check(q6.includes(w3) && !q6.includes('Start menu > Stop Ortoo.'), `Quick Start, 6. STOP: "${w3}"`);
 });
 
 scenario('stucktx', 'the Full Guide, 11: the grey dot ("TX?" or "Audio?") after the radio interface dropped out: check the radio is not transmitting, Stop, then Start', () => {

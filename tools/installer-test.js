@@ -49,7 +49,8 @@
 //                Without ISCC every other scenario is SKIPPED and the run exits 1: the installer is not tested.
 //
 // The installer itself (release step 2c stage 3), test builds only: AppId {8B79FD9B-...}, "Ortoo Test"
-// in Apps & Features, the Start menu group "Ortoo Test", the desktop shortcut "Start Ortoo Test";
+// in Apps & Features, the Start menu group "Ortoo Test", the desktop shortcuts "Start Ortoo Test" and
+// "Stop Ortoo Test";
 // /DIR, /DATADIR and /BUNDLE under <workdir>\inst. A real Ortoo (%LOCALAPPDATA%\Ortoo,
 // %LOCALAPPDATA%\Programs\Ortoo, C:\OrtooBundle, the "Ortoo" Start menu group, the real AppId's entry)
 // is compared before and after every scenario and never touched. The test install is removed at the
@@ -101,6 +102,10 @@
 //                Setup exit 7 ("Ortoo is still running"), {app} unchanged, no backup, it is left running.
 // update-forced  a "modem" in run.json in a console of its own that ignores Ctrl+C: Stop ends it by force after
 //                5 s (exit 1), Setup goes on ("Continue?" defaults to Yes when silent), the PTT warning logged.
+// desktop-tasks  build b again with /MERGETASKS="!desktopicon": both desktop shortcuts ("Start Ortoo Test",
+//                "Stop Ortoo Test") gone, the Start menu group kept; again with "desktopicon": both back, each
+//                with its script (the update keeps them in step with the box); the .iss's one checkbox
+//                "Desktop shortcuts to start and stop Ortoo".
 // update-killed-restart  (small item 6) the test station stopped first, then only a "modem" in run.json that
 //                ignores Ctrl+C: Stop's only line is "...: killed" (exit 1); the copy fault stops the update;
 //                Setup starts the old Ortoo again (StopStoppedSomething counts ": killed"), and it answers.
@@ -626,8 +631,10 @@ async function run() {
       'Start / Stop / Station Setup: powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -Command "$env:ORTOO_SETTINGS=<test data>; & {app}\\bin\\..." (a test build), minimized, ortoo.ico');
     const df = sc['Ortoo data folder.lnk'];
     check(df && /explorer\.exe$/i.test(df.Target) && df.Args.includes(IN.data), `"Ortoo data folder": explorer.exe "${IN.data}" (${df ? `${df.Target} ${df.Args}` : 'none'})`);
-    const desk = shortcutsOf(DESKTOP)[`${TEST_DESKTOP}.lnk`];
-    check(psLink(desk, 'ortoo-start.ps1'), `desktop "${TEST_DESKTOP}" (ticked by default)`);
+    const desks = shortcutsOf(DESKTOP);
+    check(psLink(desks[`${TEST_DESKTOP}.lnk`], 'ortoo-start.ps1'), `desktop "${TEST_DESKTOP}" (ticked by default)`);
+    check(psLink(desks[`${TEST_DESKTOP_STOP}.lnk`], 'ortoo-stop.ps1'), `desktop "${TEST_DESKTOP_STOP}": the same target as the Start menu's Stop Ortoo (ticked by default)`);
+    IN.psLink = psLink;
 
     // Apps & Features
     const reg = regValues(TEST_KEY);
@@ -1121,6 +1128,21 @@ async function run() {
     check(regValues(TEST_KEY).DisplayVersion === IN.b.version && fs.existsSync(path.join(IN.app, 'bin', 'ortoo-stop.ps1')), 'build b installed');
   });
 
+  await scenario('desktop-tasks', 'the desktop box unticked in an update: both desktop shortcuts (Start, Stop) removed, the Start menu group kept; ticked again: both back with their scripts; one checkbox for both', async () => {
+    if (!IN.installed || !IN.b || !IN.psLink) throw new Skip('nothing installed, or no build b (install / update did not run)');
+    const tasks = ((readText(ISS) || '').split(/^\[Tasks\]\s*$/m)[1] || '').split(/^\[/m)[0].split(/\r?\n/).filter((l) => /^Name:/.test(l));
+    check(tasks.length === 1 && /^Name: desktopicon; Description: "Desktop shortcuts to start and stop Ortoo"; /.test(tasks[0]), `ortoo.iss [Tasks]: one box (${tasks.join(' | ')})`);
+    const desk = () => { const d = shortcutsOf(DESKTOP); return { start: d[`${TEST_DESKTOP}.lnk`], stop: d[`${TEST_DESKTOP_STOP}.lnk`] }; };
+    let r = await runSetup(IN.b.setup, [...setupArgs(path.join(IN.root, 'setup-untick.log')), '/MERGETASKS=!desktopicon']);
+    let d = desk();
+    check(r.code === 0 && !d.start && !d.stop, `unticked: Setup exit ${r.code}; desktop "${TEST_DESKTOP}" ${d.start ? 'still there' : 'gone'}, "${TEST_DESKTOP_STOP}" ${d.stop ? 'still there' : 'gone'}`);
+    check(fs.existsSync(path.join(START_MENU, TEST_GROUP, 'Stop Ortoo.lnk')) && fs.existsSync(path.join(START_MENU, TEST_GROUP, 'Start Ortoo.lnk')), 'the Start menu group keeps Start / Stop Ortoo');
+    r = await runSetup(IN.b.setup, [...setupArgs(path.join(IN.root, 'setup-retick.log')), '/MERGETASKS=desktopicon']);
+    d = desk();
+    check(r.code === 0 && IN.psLink(d.start, 'ortoo-start.ps1') && IN.psLink(d.stop, 'ortoo-stop.ps1'), `ticked again: Setup exit ${r.code}; both back with their scripts (${d.start ? 'start' : '-'} / ${d.stop ? 'stop' : '-'})`);
+    check(sameReal(), 'nothing of a real Ortoo touched');
+  });
+
   await scenario('uninstall-refused', 'the installed Stop exits 2 (a "modem" in run.json the Ctrl+C cannot reach): the uninstall is cancelled; {app}, the entry and the shortcuts kept, the "modem" left running', async () => {
     if (!IN.installed) throw new Skip('nothing installed');
     const s = launchUnreachable('uninstall-refused');
@@ -1162,7 +1184,8 @@ async function run() {
     }
     const left = treeHashes(IN.app);
     check(Object.keys(left).length === 0, `{app} empty or gone (${JSON.stringify(Object.keys(left).slice(0, 5))})`);
-    check(!fs.existsSync(path.join(START_MENU, TEST_GROUP)) && !fs.existsSync(path.join(DESKTOP, `${TEST_DESKTOP}.lnk`)), 'the Start menu group and the desktop shortcut gone');
+    check(!fs.existsSync(path.join(START_MENU, TEST_GROUP)) && !fs.existsSync(path.join(DESKTOP, `${TEST_DESKTOP}.lnk`)) && !fs.existsSync(path.join(DESKTOP, `${TEST_DESKTOP_STOP}.lnk`)),
+      `the Start menu group and both desktop shortcuts ("${TEST_DESKTOP}", "${TEST_DESKTOP_STOP}") gone`);
     check(Object.keys(regValues(TEST_KEY)).length === 0, 'the HKCU uninstall entry gone');
     check(JSON.stringify(steady(treeHashes(IN.data))) === JSON.stringify(dataBefore) && fs.existsSync(path.join(IN.data, 'settings.json')), 'the data folder kept as it was (a silent uninstall never deletes it)');
     check(JSON.stringify(treeHashes(IN.bundle)) === JSON.stringify(bundleBefore) && JSON.stringify(treeHashes(IN.received)) === JSON.stringify(recBefore), 'the fake bundle and Received untouched');
@@ -1285,6 +1308,7 @@ const TEST_KEY = `${UNINST}\\{${TEST_APPID}}_is1`;
 const REAL_KEY = `${UNINST}\\{${REAL_APPID}}_is1`;
 const TEST_GROUP = 'Ortoo Test';
 const TEST_DESKTOP = 'Start Ortoo Test';
+const TEST_DESKTOP_STOP = 'Stop Ortoo Test';
 const cleanups = [];
 const sleep = (ms) => new Promise((r) => { setTimeout(r, ms); });
 const alive = (pid) => { try { process.kill(pid, 0); return true; } catch (err) { return err.code === 'EPERM'; } };
@@ -1357,7 +1381,7 @@ function realState() {
   return JSON.stringify({
     data: list(path.join(la, 'Ortoo')), app: list(path.join(la, 'Programs', 'Ortoo')),
     bundle: list('C:\\OrtooBundle'), bundleOrtoo: list('C:\\OrtooBundle\\Ortoo'),
-    group: list(path.join(START_MENU, 'Ortoo')), desk: fs.existsSync(path.join(DESKTOP, 'Start Ortoo.lnk')),
+    group: list(path.join(START_MENU, 'Ortoo')), desk: fs.existsSync(path.join(DESKTOP, 'Start Ortoo.lnk')), deskStop: fs.existsSync(path.join(DESKTOP, 'Stop Ortoo.lnk')),
     key: regValues(REAL_KEY),
   });
 }
@@ -1444,6 +1468,7 @@ async function cleanupTestInstall() {
   if (!START_MENU || !DESKTOP) throw new Error('the Start menu / desktop folders could not be read');
   fs.rmSync(path.join(START_MENU, TEST_GROUP), { recursive: true, force: true });
   fs.rmSync(path.join(DESKTOP, `${TEST_DESKTOP}.lnk`), { force: true });
+  fs.rmSync(path.join(DESKTOP, `${TEST_DESKTOP_STOP}.lnk`), { force: true });
 }
 const underTemp = (p) => path.resolve(p).toLowerCase().startsWith(path.resolve(os.tmpdir()).toLowerCase() + path.sep);
 const INST_ROOT = path.join(workdir, 'inst-Müller');
