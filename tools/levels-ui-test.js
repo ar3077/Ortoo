@@ -143,7 +143,7 @@ const api = async (st, method, p, body) => {
 const stateOf = async (st) => (await api(st, 'GET', '/api/state')).json.state;
 const online = async (st) => { const s = await stateOf(st); return s.vara === 'online' && s.modem; };
 
-const N3LO = { call: 'N3LO', port: 9150, http: 3341, env: { ORTOO_STUCK_PTT_MS: '3000', ORTOO_MODEM_LOG_MS: '500', ORTOO_LEVELTEST_EVERY_MS: '2000' } };
+const N3LO = { call: 'N3LO', port: 9150, http: 3341, env: { ORTOO_STUCK_PTT_MS: '3000', ORTOO_MODEM_LOG_MS: '500', ORTOO_LEVELTEST_EVERY_MS: '2000', TZ: 'America/Los_Angeles' } }; // TZ: the audio-dot time in local time
 const W6ABC = { call: 'W6ABC', port: 9160, http: 3342 };
 const K3MID = { call: 'K3MID', port: 9170, http: 3343 };
 
@@ -394,7 +394,7 @@ const DIGIRIG_HELP = 'Plug the radio interface (Digirig, SignaLink, AIOC) into t
       await waitFor(async () => (await dot()).cls.includes('stuck'), 5000, 'the grey dot').catch(() => null);
       let d = await dot();
       check(d.cls === 'dot stuck' && d.label === 'Audio?', `audio error: class "${d.cls}", label "${d.label}"`);
-      check(d.title === `The modem's sound card may have stopped (audio output error at 14:17:50 UTC). ${RADIO}`, `tooltip: "${d.title}"`);
+      check(d.title === `The modem's sound card may have stopped (audio output error at 06:17:50). ${RADIO}`, `tooltip, local time (14:17:50Z in Los Angeles): "${d.title}"`);
       fs.rmSync(path.join(dir, 'run.json'), { force: true });
       await waitFor(async () => (await dot()).label === 'RX', 4000, 'RX').catch(() => null);
       d = await dot();

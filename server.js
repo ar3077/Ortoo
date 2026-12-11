@@ -5776,10 +5776,20 @@ function checkModemLog() {
     debug(`modem log: audio ${which} error at ${at} UTC: ${why}`);
     if (modemLog.reported) continue;
     modemLog.reported = true;
-    const msg = `The modem's sound card may have stopped (audio ${which} error at ${at} UTC). ${STUCK_ADVICE}`;
+    // Shown in local time, like the rest of the page (and A's "keyed PTT at"); the debug line keeps UTC.
+    const msg = `The modem's sound card may have stopped (audio ${which} error at ${utcTimeToLocal(at)}). ${STUCK_ADVICE}`;
     setState({ modemAudio: { which, at, text: msg } });
     addLog('sys', msg, { tone: 'warn' });
   }
+}
+// The modem log's "HH:MM:SS" (UTC, no date) as local "HH:MM:SS": the last such moment up to now
+// (a minute's grace for the clocks), so a line from just before midnight UTC gets yesterday's date.
+function utcTimeToLocal(utc) {
+  const [h, m, s] = utc.split(':').map(Number);
+  const now = new Date();
+  let t = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate(), h, m, s);
+  if (t > now.getTime() + 60 * 1000) t -= 24 * 3600 * 1000;
+  return hms(t);
 }
 checkModemLog();
 setInterval(checkModemLog, MODEM_LOG_MS).unref();
