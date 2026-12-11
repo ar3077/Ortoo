@@ -7,7 +7,7 @@
 // folders only: your settings.json, %LOCALAPPDATA%\Ortoo and its logs are never touched.
 //   N3LO, W6ABC  ORTOO_STUCK_PTT_MS=2000 (W6ABC with run.json digi true: a digipeater)
 //   K1REAL       no override, no station.json / run.json: the default bound (narrow, 0.25 s)
-//   K2WID        no override, run.json: wide, txDelay 1.0 (its modem pid: this test's)
+//   K2WID        no override, run.json: wide, txDelay 1.5 (its modem pid: this test's)
 //   N0LOG        ORTOO_MODEM_LOG_MS=500, run.json + logs\modem-*.txt (B)
 //   N0OFF        ORTOO_MODEM_LOG_MS=500, no run.json (B silently off)
 //
@@ -22,20 +22,25 @@
 //   long-file    a file going N3LO -> W6ABC while N3LO keys bursts (PTT ON 1.5 s, OFF 0.2 s)
 //                for 8 s, four times the bound: never pttStuck, no line
 //   digi-pairs   W6ABC as a digipeater (state.digi): repeat-like PTT pairs for 6 s, no warning
-//   bounds       no override: K1REAL (narrow, txDelay 0.25: 9548 ms) and K2WID (wide, 1.0:
-//                9914 ms), PTT ON at once: neither at 9.0 s; K1REAL only at 9.75 s; both by
-//                10.6 s; the debug lines name the bound, the mode and the txDelay
+//   bounds       no override: K1REAL (narrow, txDelay 0.25: 9548 ms) and K2WID (wide, 1.5:
+//                10414 ms), PTT ON at once: neither at 9.0 s; K1REAL only at 10.0 s; both by
+//                11.0 s (at least 400 ms either side); the debug lines name the bound, the mode
+//                and the txDelay
 // B: the running modem's log
 //   log-error    run.json names a live modem (this test's pid); its newest logs\modem-*.txt
-//                gets the startup lines, then the two error lines built from the fork's own
-//                eprintln text (vardefm-audio/src/lib.rs at the tag build-installer.ps1 ships,
-//                read with git show): ONE warn line "The modem's sound card may have stopped
+//                gets the startup lines, then the two error lines in the fork's eprintln text
+//                (FORK_AUDIO_FORMATS; checked against vardefm-audio/src/lib.rs at the tag
+//                build-installer.ps1 ships, read with git show, when the fork is next to this
+//                repo; without it the constants are used and the run says so): ONE warn line "The modem's sound card may have stopped
 //                (audio output error at 14:17:50 UTC). Check the radio is not transmitting.
 //                Stop Ortoo and Start Ortoo again.", state.modemAudio
 //   log-once     more error lines for the same modem: no second line
 //   log-new      run.json names another live modem (a child process): cleared; an error in
 //                its new log: a new line
 //   log-gone     run.json removed: cleared, no line
+//   log-restart  (review 2) no modem running, then a new one in run.json before its own log
+//                exists: the last modem's log (with its error) is not read for it; its own log's
+//                error: a line
 //   log-off      N0OFF: an error line in logs\ but no run.json: nothing, no debug line about
 //                the modem log; run.json with a dead pid: nothing either
 //
@@ -183,7 +188,7 @@ const W6ABC = {
   run: { modem: { pid: RUN_PID }, station: { mode: 'narrow', txDelay: 0.25, digi: true, digiCall: 'W6ABC' } },
 };
 const K1REAL = { call: 'K1REAL', port: 9880, http: 3503 };
-const K2WID = { call: 'K2WID', port: 9890, http: 3504, run: { modem: { pid: RUN_PID }, station: { mode: 'wide', txDelay: 1.0 } } };
+const K2WID = { call: 'K2WID', port: 9890, http: 3504, run: { modem: { pid: RUN_PID }, station: { mode: 'wide', txDelay: 1.5 } } };
 const N0LOG = { call: 'N0LOG', port: 9900, http: 3505, env: { ORTOO_MODEM_LOG_MS: '500' } };
 const N0OFF = { call: 'N0OFF', port: 9910, http: 3506, env: { ORTOO_MODEM_LOG_MS: '500' } };
 const ALL = [N3LO, W6ABC, K1REAL, K2WID, N0LOG, N0OFF];
@@ -317,19 +322,19 @@ scenario('digi-pairs', 'W6ABC as a digipeater (run.json digi): repeat-like PTT p
   check(!ever && stuckLines(st).length === n0, `${n} pairs: never stuck, ${stuckLines(st).length - n0} lines`);
 });
 
-scenario('bounds', 'no override: narrow 0.25 s -> 9548 ms, wide 1.0 s -> 9914 ms (LONGEST_BURST_S + txDelay + 0.05 + 3 + 2)', async () => {
+scenario('bounds', 'no override: narrow 0.25 s -> 9548 ms, wide 1.5 s -> 10414 ms (LONGEST_BURST_S + txDelay + 0.05 + 3 + 2)', async () => {
   await ensureMock();
   const on = Date.now();
   mock.setPtt('K1REAL', true);
   mock.setPtt('K2WID', true);
   await sleepUntil(on + 9000);
   check(!K1REAL.state.pttStuck && !K2WID.state.pttStuck, `9.0 s: neither (K1REAL ${!!K1REAL.state.pttStuck}, K2WID ${!!K2WID.state.pttStuck})`);
-  await sleepUntil(on + 9750);
-  check(K1REAL.state.pttStuck && !K2WID.state.pttStuck, `9.75 s: K1REAL only (K1REAL ${!!K1REAL.state.pttStuck}, K2WID ${!!K2WID.state.pttStuck})`);
-  await sleepUntil(on + 10600);
-  check(K1REAL.state.pttStuck && K2WID.state.pttStuck, `10.6 s: both (K2WID ${!!K2WID.state.pttStuck})`);
+  await sleepUntil(on + 10000);
+  check(K1REAL.state.pttStuck && !K2WID.state.pttStuck, `10.0 s: K1REAL only (K1REAL ${!!K1REAL.state.pttStuck}, K2WID ${!!K2WID.state.pttStuck})`);
+  await sleepUntil(on + 11000);
+  check(K1REAL.state.pttStuck && K2WID.state.pttStuck, `11.0 s: both (K2WID ${!!K2WID.state.pttStuck})`);
   const d1 = debugLines(K1REAL, /PTT stuck: .*\(bound 9548 ms: mode narrow, txDelay 0\.25 s\)/);
-  const d2 = debugLines(K2WID, /PTT stuck: .*\(bound 9914 ms: mode wide, txDelay 1 s\)/);
+  const d2 = debugLines(K2WID, /PTT stuck: .*\(bound 10414 ms: mode wide, txDelay 1\.5 s\)/);
   check(d1.length === 1, `K1REAL debug: ${d1[0] || debugLines(K1REAL, /PTT stuck/).pop() || 'none'}`);
   check(d2.length === 1, `K2WID debug: ${d2[0] || debugLines(K2WID, /PTT stuck/).pop() || 'none'}`);
   const l1 = stuckLines(K1REAL);
@@ -340,15 +345,19 @@ scenario('bounds', 'no override: narrow 0.25 s -> 9548 ms, wide 1.0 s -> 9914 ms
 
 // ================================================================== B ==
 
-// The fork's eprintln texts at the tag the installer ships (read only: git show).
+// The fork's eprintln texts (vardefm-audio/src/lib.rs, v0.3.2-ortoo.6). Checked against the fork
+// at the tag the installer ships (read only: git show) when it is next to this repo, as the build
+// wants it; without it (another PC) these are used, and the run says so (review 1).
+const FORK_AUDIO_FORMATS = [{ which: 'input', prefix: 'audio input error: ' }, { which: 'output', prefix: 'audio output error: ' }];
 function forkAudioFormats() {
   const ps = fs.readFileSync(path.join(REPO, 'installer', 'build-installer.ps1'), 'utf8');
   const ver = /\$VardefmVersion = '([^']+)'/.exec(ps)[1];
   const fork = path.join(REPO, '..', 'vardeFM');
+  if (!fs.existsSync(path.join(fork, '.git'))) return { ver, fmts: FORK_AUDIO_FORMATS, from: `the constants (no fork at ${fork})` };
   const r = spawnSync('git', ['--no-optional-locks', '-C', fork, 'show', `v${ver}:crates/vardefm-audio/src/lib.rs`], { encoding: 'utf8' });
   if (r.status !== 0) throw new Error(`git show v${ver}:crates/vardefm-audio/src/lib.rs in ${fork}: ${(r.stderr || '').trim()}`);
   const fmts = [...r.stdout.matchAll(/eprintln!\("(audio (input|output) error: )\{e\}"\)/g)].map((m) => ({ which: m[2], prefix: m[1] }));
-  return { ver, fmts };
+  return { ver, fmts, from: `the fork at v${ver}` };
 }
 const ERR = 'The requested device is no longer available. For example, it has been unplugged. (os error -2004287484)';
 const logDir = (st) => path.join(st.dir, 'logs');
@@ -370,9 +379,9 @@ let child = null;
 
 scenario('log-error', 'the fork\'s eprintln text in the running modem\'s log: one warn line, state.modemAudio', async () => {
   await ensureMock();
-  const { ver, fmts } = forkAudioFormats();
-  check(fmts.length === 2 && fmts.some((f) => f.which === 'input') && fmts.some((f) => f.which === 'output'),
-    `fork v${ver}: ${fmts.map((f) => `"${f.prefix}{e}"`).join(', ') || 'no audio error eprintln'}`);
+  const { fmts, from } = forkAudioFormats();
+  const same = JSON.stringify([...fmts].sort((a, b) => a.which.localeCompare(b.which))) === JSON.stringify(FORK_AUDIO_FORMATS);
+  check(same, `${from}: ${fmts.map((f) => `"${f.prefix}{e}"`).join(', ') || 'no audio error eprintln'}${same ? '' : ' (not FORK_AUDIO_FORMATS: the fork changed its wording)'}`);
   const st = N0LOG;
   writeRun(st, { modem: { pid: RUN_PID }, station: { mode: 'narrow', txDelay: 0.25 } });
   const f = newLog(st, 'modem-20261211-091000.txt');
@@ -420,6 +429,24 @@ scenario('log-gone', 'run.json removed: cleared, no line', async () => {
   fs.rmSync(path.join(st.dir, 'run.json'), { force: true });
   await waitFor(() => st.state.modemAudio === null, 3000, 'cleared').catch(() => null);
   check(st.state.modemAudio === null && audioLines(st).length === n0, `modemAudio ${JSON.stringify(st.state.modemAudio)}, ${audioLines(st).length - n0} new lines`);
+});
+
+scenario('log-restart', 'review 2: no modem, then a new one before its own log exists: the last log is not read for it; its own log\'s error: a line', async () => {
+  await ensureMock();
+  const st = N0LOG; // after log-gone: no run.json; the newest log (092000) holds an input error
+  const n0 = audioLines(st).length;
+  await sleep(1200); // a tick with no modem running
+  const c2 = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 120000)'], { stdio: 'ignore', windowsHide: true });
+  try {
+    writeRun(st, { modem: { pid: c2.pid }, station: { mode: 'narrow', txDelay: 0.25 } });
+    await sleep(1500);
+    check(!st.state.modemAudio && audioLines(st).length === n0, `before its own log: nothing (${audioLines(st).length - n0} lines, modemAudio ${JSON.stringify(st.state.modemAudio)})`);
+    const f = newLog(st, 'modem-20261211-094000.txt');
+    append(f, [`14:41:00.000Z audio output error: ${ERR}`]);
+    await waitFor(() => st.state.modemAudio, 3000, 'state.modemAudio').catch(() => null);
+    const ls = audioLines(st).slice(n0);
+    check(ls.length === 1 && ls[0].text === AUDIO_TEXT('output', '14:41:00'), `its own log: ${ls.map((l) => `"${l.text}"`).join(' | ') || 'none'}`);
+  } finally { c2.kill(); fs.rmSync(path.join(st.dir, 'run.json'), { force: true }); }
 });
 
 scenario('log-off', 'no run.json, or a dead modem pid: an error in logs\\ shows nothing, no debug line', async () => {

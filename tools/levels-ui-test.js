@@ -379,6 +379,7 @@ const DIGIRIG_HELP = 'Plug the radio interface (Digirig, SignaLink, AIOC) into t
       await openPage(N3LO.http, 'VardeFM');
       const dir = path.join(workdir, 'N3LO');
       fs.writeFileSync(path.join(dir, 'run.json'), JSON.stringify({ modem: { pid: process.pid }, station: { mode: 'narrow', txDelay: 0.25 } }));
+      try {
       fs.mkdirSync(path.join(dir, 'logs'), { recursive: true });
       fs.writeFileSync(path.join(dir, 'logs', 'modem-20261211-091000.txt'), '14:10:00.100Z VardeFM narrow mode\r\n14:17:50.312Z audio output error: The requested device is no longer available. (os error -2004287484)\r\n');
       await waitFor(async () => (await dot()).cls.includes('stuck'), 5000, 'the grey dot').catch(() => null);
@@ -389,6 +390,7 @@ const DIGIRIG_HELP = 'Plug the radio interface (Digirig, SignaLink, AIOC) into t
       await waitFor(async () => (await dot()).label === 'RX', 4000, 'RX').catch(() => null);
       d = await dot();
       check(d.cls === 'dot' && d.label === 'RX', `run.json removed: "${d.cls}", "${d.label}"`);
+      } finally { fs.rmSync(path.join(dir, 'run.json'), { force: true }); } // never left behind (review)
     });
   } catch (err) {
     out(`FAIL setup: ${err.message}`);

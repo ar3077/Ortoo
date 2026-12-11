@@ -21,6 +21,7 @@ const util = require('util');
 const { createDeliveries } = require('./deliveries');
 const { createRelayStore } = require('./relay-store');
 const { createConsoleWriter } = require('./console-writer');
+const { StringDecoder } = require('string_decoder');
 
 // console.log / warn / error from here on go through a worker thread: a console
 // in Select mode (a click in a conhost window) or a parent that doesn't read
@@ -5513,12 +5514,15 @@ setInterval(refreshDigi, 3000).unref();
 // the newest modem-*.txt is read from where it was left (at first sight, at most its last
 // 1 MB). The first such line of a modem: one warn line, state.modemAudio (the page greys the
 // TX dot, "Audio?"), a debug line for each. Cleared when run.json names another modem or none.
-// A new modem waits for its own log (not the one the last modem left). Silently off without
-// run.json, a running modem in it, or logs\ (a modem started by hand, the dev set-up).
+// A new modem waits for its own log: not the last log seen (lastModemLogFile, kept also while
+// no modem runs: a modem restarted under a running Ortoo). The newest log is the one last
+// written (not by name: the names are local time). Silently off without run.json, a running
+// modem in it, or logs\ (a modem started by hand, the dev set-up).
 const MODEM_LOG_MS = envMs('ORTOO_MODEM_LOG_MS', 3000);
-const MODEM_LOG_FIRST_MAX = 1024 * 1024;
+const MODEM_LOG_FIRST_MAX = 1024 * 1024; // also the most read in one tick
 const MODEM_AUDIO_RE = /^(\d\d:\d\d:\d\d)(?:\.\d+)?Z audio (input|output) error: (.*)$/;
-let modemLog = null; // { pid, file, prevFile, offset, rest, reported }
+let modemLog = null; // { pid, file, prevFile, offset, decoder, rest, reported }
+let lastModemLogFile = null;
 function runningModemPid() {
   const run = readDataJson('run.json');
   const pid = run && run.modem && Number(run.modem.pid);
@@ -5526,9 +5530,16 @@ function runningModemPid() {
 }
 function newestModemLog() {
   const dir = path.join(path.dirname(SETTINGS_PATH), 'logs');
-  let names;
-  try { names = fs.readdirSync(dir).filter((n) => /^modem-\d{8}-\d{6}\.txt$/.test(n)).sort(); } catch { return null; }
-  return names.length ? path.join(dir, names[names.length - 1]) : null;
+  let best = null;
+  try {
+    for (const n of fs.readdirSync(dir)) {
+      if (!/^modem-\d{8}-\d{6}\.txt$/.test(n)) continue;
+      const f = path.join(dir, n);
+      const t = fs.statSync(f).mtimeMs;
+      if (!best || t > best.t) best = { f, t };
+    }
+  } catch { return null; }
+  return best ? best.f : null;
 }
 function modemAudioClear(why) {
   if (!state.modemAudio) return;
@@ -5540,26 +5551,28 @@ function checkModemLog() {
   if (!pid) { if (modemLog) modemAudioClear('run.json names no running modem'); modemLog = null; return; }
   if (!modemLog || modemLog.pid !== pid) {
     if (modemLog) modemAudioClear(`another modem, pid ${pid}`);
-    modemLog = { pid, file: null, prevFile: modemLog ? modemLog.file : null, offset: 0, rest: '', reported: false };
+    modemLog = { pid, file: null, prevFile: lastModemLogFile, offset: 0, decoder: null, rest: '', reported: false };
   }
   const file = newestModemLog();
   if (!file || file === modemLog.prevFile) return;
   let size;
   try { size = fs.statSync(file).size; } catch { return; }
   if (file !== modemLog.file) {
-    Object.assign(modemLog, { file, offset: Math.max(0, size - MODEM_LOG_FIRST_MAX), rest: '' });
+    // A log of its own (again): its first error is said (once per file of this modem).
+    Object.assign(modemLog, { file, offset: Math.max(0, size - MODEM_LOG_FIRST_MAX), decoder: new StringDecoder('utf8'), rest: '', reported: false });
+    lastModemLogFile = file;
     debug(`modem log: watching ${file} (modem pid ${pid})`);
   }
-  if (size < modemLog.offset) Object.assign(modemLog, { offset: 0, rest: '' });
+  if (size < modemLog.offset) Object.assign(modemLog, { offset: 0, decoder: new StringDecoder('utf8'), rest: '' });
   if (size === modemLog.offset) return;
   let text;
   try {
     const fd = fs.openSync(file, 'r');
     try {
-      const buf = Buffer.alloc(size - modemLog.offset);
+      const buf = Buffer.alloc(Math.min(size - modemLog.offset, MODEM_LOG_FIRST_MAX));
       const n = fs.readSync(fd, buf, 0, buf.length, modemLog.offset);
       modemLog.offset += n;
-      text = modemLog.rest + buf.subarray(0, n).toString('utf8');
+      text = modemLog.rest + modemLog.decoder.write(buf.subarray(0, n)); // a character cut between reads stays whole
     } finally { fs.closeSync(fd); }
   } catch (err) { debug(`modem log: ${file} could not be read (${err.code || err.message})`); return; }
   const lines = text.split(/\r?\n/);
