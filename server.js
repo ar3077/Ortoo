@@ -680,6 +680,7 @@ function pttStuckStart() {
     debug(`PTT stuck: PTT ON at ${new Date(pttOnAt).toISOString()}, no PTT OFF after ${ms} ms (bound ${b.ms} ms: mode ${b.mode}, txDelay ${b.txDelay} s)`);
     setState({ pttStuck: { since: pttOnAt, ms: b.ms, text } });
     addLog('sys', text, { tone: 'warn' });
+    stopOnPttStuck();
   }, b.ms);
 }
 function pttStuckClear(why) {
@@ -3307,6 +3308,11 @@ function ownBusyBusy(on) {
   }
   if (!on) ownBusy.own = false;
 }
+// Our PTT as the Stop waits count it (stuck-tx Q4): on, unless flagged stuck. A stuck PTT may
+// never see its PTT OFF (the modem's audio is dead), so Stop / Disconnect no longer wait for it:
+// they go on as at PTT OFF (stopOnPttStuck) or as with our PTT off.
+const pttHeld = () => state.ptt && !state.pttStuck;
+
 // BUSY from someone else (the peer): what the Stop waits wait out.
 function peerBusy() {
   if (!state.busy) return false;
@@ -3473,7 +3479,7 @@ function stopFallback() {
   const now = Date.now();
   const elapsed = now - s.startedAt;
   Object.assign(s, { noReply: true, fallback: true, why: 'no reply to disconnect' });
-  if (state.ptt) { stopWaitPttOff('our PTT on'); return; }
+  if (pttHeld()) { stopWaitPttOff('our PTT on'); return; }
   const hops = stopHops();
   const afterTxMs = stopAfterOwnTxMs(hops);
   const snWaitMs = stopSnWaitMs(hops);
@@ -3511,7 +3517,8 @@ function stopFallbackGap(ms, why) {
   s.timer = setTimeout(stopSnTimedOut, ms);
   syncClosing();
 }
-// The fallback with our PTT on: nothing until PTT OFF (stopOnPttOff). On a digipeater "our PTT"
+// The fallback with our PTT on: nothing until PTT OFF (stopOnPttOff), or until it is flagged stuck
+// (stopOnPttStuck, stuck-tx Q4). On a digipeater "our PTT"
 // may be a repeat for other stations: then the wait is that burst (see the PTT case, 3d).
 function stopWaitPttOff(why) {
   const s = stopping;
@@ -3531,6 +3538,13 @@ function stopOnPttOff() {
   }
   const hops = stopHops();
   stopFallbackGap(stopAfterOwnTxMs(hops), `just after our PTT OFF (${hops.label})`);
+}
+
+// Our PTT flagged stuck while the fallback waits for its PTT OFF: decide now, as at PTT OFF.
+function stopOnPttStuck() {
+  if (!stopping || stopping.phase !== 'ptt') return;
+  debug(`Stop (${stopping.why}): our PTT stuck (no PTT OFF after ${state.pttStuck ? state.pttStuck.ms : '?'} ms): deciding as at PTT OFF`);
+  stopOnPttOff();
 }
 
 // No SN within STOP_SN_WAIT_MS: the peer has gone quiet.
@@ -3581,7 +3595,7 @@ function stopAbort(when) {
   if (!s) return;
   // The fallback and Force disconnect (guard): never into our own burst
   const ruled = s.fallback || s.guard;
-  if (ruled && state.ptt) { stopWaitPttOff(`clear (${when}), but our PTT on`); return; }
+  if (ruled && pttHeld()) { stopWaitPttOff(`clear (${when}), but our PTT on`); return; }
   // Nor just after it (a burst keyed during the gap or BUSY wait): the peer may
   // answer it; the gap path for the rest of STOP_AFTER_OWN_TX_MS first. Not when the
   // peer hasn't been heard for STOP_SN_WAIT_MS on a modem that sends SN (peerQuiet).
