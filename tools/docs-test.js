@@ -50,6 +50,7 @@
 //             interface dropped out; check the radio is not transmitting; Stop, then Start
 // leveltest   "Send level test bursts": the Full Guide's method A steps 1 and 3 (the S/N on the Level
 //             test line, or in Heard), section 5 step 2, the Quick Start's 4. and section 11's entry
+// relayrow    the Full Guide's section 11 entry for a sent file's "Relaying via" row
 // width       no line of either guide is over 80 columns, but a command line (indented 5 or more).
 
 'use strict';
@@ -320,6 +321,12 @@ scenario('leveltest', '"Send level test bursts": the Full Guide\'s method A (ste
   const s11 = flat(section(g, 11));
   const e = '"Send level test bursts" is greyed out. A link is up, being set up or closing: the line under the button says which. Or the modem has no KISS port: Stop Ortoo, then Start Ortoo.';
   check(s11.includes(e), `Full Guide, 11: "${e}"`);
+});
+
+scenario('relayrow', 'the Full Guide, 11: a file sent through a relay shows "Relaying via ...": the relay delivers it, retries, tells you; Retry now and Cancel are there', () => {
+  const s11 = flat(section(readText(GUIDE), 11));
+  const w = 'A file you sent through a relay (Via) shows "Relaying via" that station in Deliveries. The relay has your file now. It delivers it, retries for up to 6 hours and tells you if it can\'t. Retry now and Cancel are at the relay station.';
+  check(s11.includes(w), `Full Guide, 11: "${w}"`);
 });
 
 scenario('width','no line of either guide over 80 columns (command lines, indented 5 or more, excepted)', () => {

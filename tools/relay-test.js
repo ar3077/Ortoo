@@ -74,6 +74,7 @@ function setUpStation(st) {
     kissHost: '127.0.0.1', kissPort: st.port + 2, // mock-net's KISS port, never the real modem's 8100
   }, null, 2));
   st.history = new Map(); // delivery id → [status, …]
+  st.seen = new Map();    // delivery id → { status: { text, tip } } (relayrow)
   st.rows = new Map();    // delivery id → latest entry
   st.logs = [];           // display lines
   return st;
@@ -134,7 +135,12 @@ function noteRow(st, e) {
   const h = st.history.get(e.id) || [];
   if (h[h.length - 1] !== e.status) h.push(e.status);
   st.history.set(e.id, h);
+  // Each status's text and tooltip as the row showed them (the sender's relay row).
+  const s = st.seen.get(e.id) || {};
+  s[e.status] = { text: e.text, tip: e.tip };
+  st.seen.set(e.id, s);
 }
+const seenOf = (st, name, dir, status) => { const r = rowsNamed(st, name, dir)[0]; return r && st.seen.get(r.id) ? st.seen.get(r.id)[status] || null : null; };
 
 function api(st, method, p, body, headers = {}) {
   return new Promise((resolve, reject) => {
@@ -248,7 +254,15 @@ async function run() {
     const row = rowOf(A, f.name, 'tx');
     check(row.status === 'rdelivered' && row.tone === 'ok' && /^✓ Delivered to W6DEF via W6ABC \d\d:\d\d$/.test(row.text), `N3LO row green: "${row.text}"`);
     const h = historyOf(A, f.name, 'tx');
-    check(h.includes('handed') && h.includes('relaying'), `N3LO showed Handed / Relaying… first (${h.join(' → ')})`);
+    check(h.includes('handed') && h.includes('relaying'), `N3LO showed Handed / Relaying first (${h.join(' → ')})`);
+    // relayrow: the sender's row while the relay has it, and the hand-off line.
+    const TIP1 = 'W6ABC now delivers it to W6DEF. It retries for up to 6 h and tells you if it can\'t. Retry now and Cancel are at W6ABC.';
+    const rl = seenOf(A, f.name, 'tx', 'relaying');
+    check(rl && rl.text === 'Relaying via W6ABC' && rl.tip === TIP1, `N3LO relaying: "${rl && rl.text}", tooltip "${rl && rl.tip}"`);
+    const hd = seenOf(A, f.name, 'tx', 'handed');
+    check(hd && hd.text === 'Handed to W6ABC ✓' && hd.tip === TIP1, `N3LO handed: "${hd && hd.text}" (unchanged), tooltip "${hd && hd.tip}"`);
+    const line = logHas(A, new RegExp(`^${f.name.replace(/[.]/g, '\\.')} handed to W6ABC for relay to W6DEF`));
+    check(line && line.text === `${f.name} handed to W6ABC for relay to W6DEF. W6ABC now delivers it and will tell you if it can't.`, `the hand-off line: "${line && line.text}"`);
     check(receivedCopies(R2, f).length === 1, 'W6DEF saved exactly one identical copy');
     const rx = rowOf(R2, f.name, 'rx');
     check(rx && rx.peer === 'N3LO' && rx.via.join() === 'W6ABC' && rx.status === 'saved', 'W6DEF Deliveries: from N3LO via W6ABC, saved');
@@ -264,6 +278,9 @@ async function run() {
     await waitFor(() => ['rdelivered', 'undeliverable', 'rejected'].includes(statusOf(A, f.name, 'tx')), 120000, 'N3LO receipt');
     const row = rowOf(A, f.name, 'tx');
     check(row.status === 'rdelivered' && /^✓ Delivered to N3LO-5 via W6ABC, W6DEF \d\d:\d\d$/.test(row.text), `N3LO row green: "${row.text}"`);
+    const rl = seenOf(A, f.name, 'tx', 'relaying');
+    const TIP2 = 'W6ABC now passes it to W6DEF, which delivers it to N3LO-5. Each retries for up to 6 h and tells you if it can\'t. Retry now and Cancel are at W6ABC.';
+    check(rl && rl.text === 'Relaying via W6ABC, W6DEF' && rl.tip === TIP2, `relayrow, 2 Vias: "${rl && rl.text}", tooltip "${rl && rl.tip}"`);
     check(receivedCopies(B, f).length === 1, 'N3LO-5 saved exactly one identical copy');
     check(logHas(B, /^Received file .* from N3LO via W6ABC, W6DEF, saved to /), 'N3LO-5 receive line says "via W6ABC, W6DEF"');
     await settle();

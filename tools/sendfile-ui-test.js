@@ -379,6 +379,24 @@ let mock; let edge; let switched;
       await closeDialogs();
     });
 
+    await scenario('relay-row', 'relayrow: the sender\'s row while a relay has the file: "Relaying via N3LO-7", the tooltip says what the relay does; Help -> Send File says the same', async () => {
+      const tip = "N3LO-7 now delivers it to W6NBC. It retries for up to 6 h and tells you if it can't. Retry now and Cancel are at N3LO-7.";
+      const r = await evalIn(`(() => {
+        const d = { id: 'T-relayrow', ts: 9e12, dir: 'tx', peer: 'W6NBC', via: ['N3LO-7'], hop: 'N3LO-7', name: 'r.bin', size: 10, status: 'relaying', text: 'Relaying via N3LO-7', tone: 'pending', tip: ${JSON.stringify(tip)} };
+        deliveries.set(d.id, d); renderDelivery(d);
+        const li = document.querySelector('li[data-id="T-relayrow"]');
+        const s = li.querySelector('.status');
+        const o = { text: s.textContent, title: s.title, buttons: [...li.querySelectorAll('button')].map((b) => b.textContent) };
+        li.remove(); deliveries.delete(d.id); renderDeliverySummary();
+        return o;
+      })()`);
+      check(r.text === 'Relaying via N3LO-7' && r.title === tip, `the row: "${r.text}", tooltip "${r.title}"`);
+      check(!r.buttons.includes('Retry now') && !r.buttons.includes('Cancel'), `no Retry now / Cancel on the sender's row (${JSON.stringify(r.buttons)})`);
+      const help = await evalIn("(() => { const dt = [...document.querySelectorAll('dt')].find((x) => x.textContent.trim() === 'Send File'); return dt ? dt.nextElementSibling.textContent.replace(/\\s+/g, ' ') : ''; })()");
+      const want = "Once the first relay has the file, its row says Relaying via that station: it now delivers the file, retries for up to 6 h and tells you if it can't. Retry now and Cancel are at the relay.";
+      check(help.includes(want), `Help -> Send File: "${want}"`);
+    });
+
     await scenario('no-recent', 'VardeFM: no Recent paths, no Recent row in Send File', async () => {
       await openPage(W6ABC.http, 'VardeFM');
       await evalIn("document.getElementById('m-sendfile').click()");
