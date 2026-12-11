@@ -5504,6 +5504,80 @@ function refreshDigi() {
 }
 refreshDigi();
 setInterval(refreshDigi, 3000).unref();
+
+// Stuck TX, B: the running modem's log (logs\modem-<yyyyMMdd-HHmmss>.txt, written by
+// run-modem.ps1, each line "HH:mm:ss.fffZ <the modem's line>"). The fork's audio streams only
+// print an error and carry on with dead audio (vardefm-audio/src/lib.rs: eprintln!("audio
+// input error: {e}") / ("audio output error: {e}")); the modem then hears nothing and its PTT
+// never ends (A). Every ORTOO_MODEM_LOG_MS (3 s): while run.json names a modem that still runs,
+// the newest modem-*.txt is read from where it was left (at first sight, at most its last
+// 1 MB). The first such line of a modem: one warn line, state.modemAudio (the page greys the
+// TX dot, "Audio?"), a debug line for each. Cleared when run.json names another modem or none.
+// A new modem waits for its own log (not the one the last modem left). Silently off without
+// run.json, a running modem in it, or logs\ (a modem started by hand, the dev set-up).
+const MODEM_LOG_MS = envMs('ORTOO_MODEM_LOG_MS', 3000);
+const MODEM_LOG_FIRST_MAX = 1024 * 1024;
+const MODEM_AUDIO_RE = /^(\d\d:\d\d:\d\d)(?:\.\d+)?Z audio (input|output) error: (.*)$/;
+let modemLog = null; // { pid, file, prevFile, offset, rest, reported }
+function runningModemPid() {
+  const run = readDataJson('run.json');
+  const pid = run && run.modem && Number(run.modem.pid);
+  return pid && pidAlive(pid) ? pid : null;
+}
+function newestModemLog() {
+  const dir = path.join(path.dirname(SETTINGS_PATH), 'logs');
+  let names;
+  try { names = fs.readdirSync(dir).filter((n) => /^modem-\d{8}-\d{6}\.txt$/.test(n)).sort(); } catch { return null; }
+  return names.length ? path.join(dir, names[names.length - 1]) : null;
+}
+function modemAudioClear(why) {
+  if (!state.modemAudio) return;
+  debug(`modem log: audio error cleared (${why})`);
+  setState({ modemAudio: null });
+}
+function checkModemLog() {
+  const pid = runningModemPid();
+  if (!pid) { if (modemLog) modemAudioClear('run.json names no running modem'); modemLog = null; return; }
+  if (!modemLog || modemLog.pid !== pid) {
+    if (modemLog) modemAudioClear(`another modem, pid ${pid}`);
+    modemLog = { pid, file: null, prevFile: modemLog ? modemLog.file : null, offset: 0, rest: '', reported: false };
+  }
+  const file = newestModemLog();
+  if (!file || file === modemLog.prevFile) return;
+  let size;
+  try { size = fs.statSync(file).size; } catch { return; }
+  if (file !== modemLog.file) {
+    Object.assign(modemLog, { file, offset: Math.max(0, size - MODEM_LOG_FIRST_MAX), rest: '' });
+    debug(`modem log: watching ${file} (modem pid ${pid})`);
+  }
+  if (size < modemLog.offset) Object.assign(modemLog, { offset: 0, rest: '' });
+  if (size === modemLog.offset) return;
+  let text;
+  try {
+    const fd = fs.openSync(file, 'r');
+    try {
+      const buf = Buffer.alloc(size - modemLog.offset);
+      const n = fs.readSync(fd, buf, 0, buf.length, modemLog.offset);
+      modemLog.offset += n;
+      text = modemLog.rest + buf.subarray(0, n).toString('utf8');
+    } finally { fs.closeSync(fd); }
+  } catch (err) { debug(`modem log: ${file} could not be read (${err.code || err.message})`); return; }
+  const lines = text.split(/\r?\n/);
+  modemLog.rest = lines.pop();
+  for (const line of lines) {
+    const m = MODEM_AUDIO_RE.exec(line);
+    if (!m) continue;
+    const [, at, which, why] = m;
+    debug(`modem log: audio ${which} error at ${at} UTC: ${why}`);
+    if (modemLog.reported) continue;
+    modemLog.reported = true;
+    const msg = `The modem's sound card may have stopped (audio ${which} error at ${at} UTC). ${STUCK_ADVICE}`;
+    setState({ modemAudio: { which, at, text: msg } });
+    addLog('sys', msg, { tone: 'warn' });
+  }
+}
+checkModemLog();
+setInterval(checkModemLog, MODEM_LOG_MS).unref();
 function stationInfo() {
   const st = readDataJson('station.json');
   const saved = {};
