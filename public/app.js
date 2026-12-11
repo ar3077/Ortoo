@@ -818,6 +818,20 @@ let stationKey = '';
 // Plain texts (not errors): after Yes, and while Ortoo does not answer (stopped, or restarting).
 const ST_OPEN = 'Station Setup is open in its own window (look in the taskbar). Ortoo and the modem stop now; Setup\'s "Start Ortoo now?" starts them again.';
 const ST_DOWN = 'Ortoo is not running (stopped, or starting again). This updates when it is back.';
+// Change...'s tooltip: what it does, or (disabled) why not.
+const ST_TIP = 'Stops Ortoo and the modem, and opens Station Setup';
+const ST_TIP_LOADING = 'Checking whether Station Setup can open...';
+const ST_TIP_LAUNCHED = 'Station Setup is open in its own window: Ortoo and the modem are stopping.';
+// Change... off, with why in its tooltip.
+function stChangeOff(why) {
+  $('st-change').disabled = true;
+  $('st-change').title = why;
+}
+// The "Go on?" question: while it shows, No / Yes is the only button row (Change... / Close hidden).
+function stConfirm(show) {
+  $('st-confirm').hidden = !show;
+  $('st-buttons').hidden = show;
+}
 const stText = (k, v) => (v === null || v === undefined || v === '' ? 'not set' : k === 'txDelay' ? `${v} s` : String(v));
 function stMessage(text, error) {
   const m = $('st-message');
@@ -853,10 +867,10 @@ function renderStation(info) {
   const c = info.change || { ok: false, why: '' };
   const b = $('st-change');
   b.disabled = stationLaunched || !c.ok;
-  b.title = c.ok ? 'Stops Ortoo and the modem, and opens Station Setup' : c.why;
+  b.title = !c.ok ? c.why : stationLaunched ? ST_TIP_LAUNCHED : ST_TIP;
   $('st-why').textContent = c.ok || stationLaunched ? '' : c.why;
   $('st-why').hidden = c.ok || stationLaunched;
-  if (!c.ok) $('st-confirm').hidden = true;
+  if (!c.ok) stConfirm(false);
 }
 async function loadStation() {
   const seq = ++stationSeq;
@@ -872,9 +886,9 @@ async function loadStation() {
     if (seq !== stationSeq) return;
     // Nothing to change while Ortoo does not answer: Change... off, the rows greyed (they may be old).
     stationGone = true;
-    $('st-change').disabled = true;
+    stChangeOff(stationLaunched ? ST_TIP_LAUNCHED : err instanceof TypeError ? ST_DOWN : `Could not read the station: ${err.message}`);
     $('st-why').hidden = true;
-    $('st-confirm').hidden = true;
+    stConfirm(false);
     document.querySelector('#dlg-station .station-table').classList.add('st-stale');
     // No answer at all (a network error): Ortoo is down. An HTTP error from a running Ortoo: its reason.
     if (!stationLaunched) {
@@ -888,8 +902,8 @@ function openStation() {
   stationGone = false;
   stMessage('');
   document.querySelector('#dlg-station .station-table').classList.remove('st-stale');
-  $('st-confirm').hidden = true;
-  $('st-change').disabled = true; // until the first load says
+  stConfirm(false);
+  stChangeOff(ST_TIP_LOADING); // until the first load says
   $('st-why').hidden = true;
   $('st-rows').replaceChildren();
   $('dlg-station').showModal();
@@ -906,14 +920,14 @@ function stationStateChanged() {
 }
 $('st-change').addEventListener('click', () => {
   stMessage('');
-  $('st-confirm').hidden = false;
+  stConfirm(true);
   $('st-no').focus();
 });
-$('st-no').addEventListener('click', () => { $('st-confirm').hidden = true; });
+$('st-no').addEventListener('click', () => { stConfirm(false); $('st-change').focus(); });
 $('st-yes').addEventListener('click', async () => {
-  $('st-confirm').hidden = true;
+  stConfirm(false);
   stationLaunched = true; // before the answer: a poll meanwhile must not turn Change... back on
-  $('st-change').disabled = true;
+  stChangeOff(ST_TIP_LAUNCHED);
   try {
     await api('/api/station-setup', {});
     stMessage(ST_OPEN, false);
