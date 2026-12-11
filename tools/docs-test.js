@@ -43,6 +43,8 @@
 // f1          (migrate dry run 12-09) the Full Guide's section 3: received files saved in the bundle
 //             (C:\OrtooBundle\Received) stay there: keep that folder, or choose another one in
 //             Settings > Chat Setup... and move them; after "The bundle stays as your fallback".
+// stucktx     the Full Guide's section 11 entry for the grey dot ("TX?" / "Audio?"): the radio
+//             interface dropped out; check the radio is not transmitting; Stop, then Start
 // width       no line of either guide is over 80 columns, but a command line (indented 5 or more).
 
 'use strict';
@@ -272,6 +274,14 @@ scenario('digi', 'digi: the Full Guide has no "Not in this version" (its one ite
   const wq = '- Digipeater: leave it off, unless other stations use you as a Via.';
   const q2 = q.slice(q.indexOf('2. STATION SETUP'), q.indexOf('3. START'));
   check(q2.includes(wq) && q2.indexOf(wq) > q2.indexOf('Click Test PTT') && q2.indexOf(wq) < q2.indexOf('Click Save'), `Quick Start, 2: "${wq}", after Test PTT, before Save`);
+});
+
+scenario('stucktx', 'the Full Guide, 11: the grey dot ("TX?" or "Audio?") after the radio interface dropped out: check the radio is not transmitting, Stop, then Start', () => {
+  const s11 = flat(section(readText(GUIDE), 11));
+  const w = 'The left dot in Ortoo\'s status bar is grey ("TX?" or "Audio?"). A message says the modem keyed PTT and has not released it, or that its sound card may have stopped. '
+    + 'The radio interface (for example a Digirig) dropped out for a moment. Check the radio is not transmitting. Stop Ortoo, then Start Ortoo again. '
+    + 'If it happens again, check the interface\'s USB cable and port.';
+  check(s11.includes(w), `Full Guide, 11: "${w}"`);
 });
 
 scenario('width','no line of either guide over 80 columns (command lines, indented 5 or more, excepted)', () => {

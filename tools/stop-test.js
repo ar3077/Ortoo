@@ -53,6 +53,11 @@
 // DISCONNECT, so the fallback at STOP_DISCONNECT_MAX_MS decides):
 // "Heard": an SN within STOP_SN_WAIT_MS. Only then the STOP_AFTER_OWN_TX_MS wait after our
 // PTT OFF applies; the guard tests below hear the peer ~1 s before that PTT OFF.
+//   stuck-ptt-wait    (N0STK, ORTOO_STUCK_PTT_MS 2500) no reply, our PTT on at the timeout and
+//                     never off: no ABORT before it is flagged stuck; then as at PTT OFF: ABORT
+//                     (Q4: Stop no longer waits for a PTT OFF that never comes)
+//   stuck-ptt-before  (N0STK) our PTT on and flagged stuck before the timeout: ABORT at the
+//                     timeout, as with our PTT off
 //   no-reply-ptt      our PTT on at the timeout: no ABORT while it is on; after PTT OFF,
 //                     ABORT on the peer's SN; "Link aborted (no reply to disconnect)"
 //   no-reply-after-own-burst  our burst ended just before the timeout: no ABORT at once;
@@ -106,7 +111,7 @@
 //
 // Scratch ports only: mock-net 9700 / 9710 / 9720 (+1 data, +2 KISS), fake VardeFM
 // 9760/9761 (Go Box) and 9770/9771 (Beelink), dead KISS port 9759, fake VardeFM
-// 9780/9781 (N0FBK), 9740/9741 (N0HOP), Ortoo HTTP 3311-3313 / 3315-3318. Your settings.json is never
+// 9780/9781 (N0FBK), 9850/9851 (N0STK), 9740/9741 (N0HOP), Ortoo HTTP 3311-3313 / 3315-3318 / 3507. Your settings.json is never
 // touched and no server is pointed at KISS port 8100.
 //
 // mock-net: N3LO hears W6ABC, W6ABC hears K6DEF. N3LO and W6ABC run with
@@ -152,6 +157,10 @@ const FB = {
     ORTOO_STOP_AFTER_OWN_TX_MS: String(FB_AFTER_TX_MS), ORTOO_STOP_DISCONNECT_EXTEND_MS: String(FB_EXTEND_MS), ORTOO_STOP_DISCONNECT_CAP_MS: String(FB_CAP_MS),
   },
 };
+
+// N0STK: FB's timers, and our PTT flagged stuck 2500 ms after a PTT ON with no PTT OFF.
+const STUCK_MS = 2500;
+const STK = { call: 'N0STK', port: 9850, http: 3507, kissPort: DEAD_KISS, goBox: false, env: { ...FB.env, ORTOO_STUCK_PTT_MS: String(STUCK_MS) } };
 
 // The Stop waits scaled by hops (N0HOP): each base, and what each digipeater adds.
 const HP_MAX_MS = 3000; const HP_MAX_HOP_MS = 3000;     // ORTOO_STOP_DISCONNECT_MAX_MS / _PER_HOP_MS
@@ -1111,6 +1120,47 @@ async function run() {
       const line = fbEnd(st, f, s0);
       check(line.length === 1 && line[0].text === 'Link aborted (no reply to disconnect)', `log: ${fmtLines(line)}`);
     } finally { await fakeDone(st, f); }
+  });
+
+  await scenario('stuck-ptt-wait', 'Q4: no reply at FB_MAX_MS, our PTT on then and never off: no ABORT until it is flagged stuck, then ABORT as at PTT OFF', async () => {
+    const st = STK;
+    const f = await fakeStation(st);
+    try {
+      const s0 = await fbStop(st, f);
+      await sleepUntil(s0 + FB_MAX_MS - 400);
+      peerSn(f); // the peer heard: the gap path after the (stuck) PTT
+      await sleep(100);
+      f.pttOn(); // never off: the 12-11 Go Box
+      const onAt = Date.now();
+      await sleepUntil(onAt + STUCK_MS - 150);
+      check(!f.abort, `no ABORT before our PTT is flagged stuck (${f.abort ? `ABORT ${secs(f.abort.at - s0)} after Stop` : 'none'})`);
+      await waitFor(() => f.abort, 4000, 'ABORT').catch(() => null);
+      const stuckAt = onAt + STUCK_MS;
+      check(f.abort && f.abort.at >= stuckAt - 100 && f.abort.at - stuckAt <= FB_AFTER_TX_MS + 600 && f.abort.ptt,
+        `ABORT ${f.abort ? `${f.abort.at - stuckAt} ms after the stuck flag, the modem's PTT ${f.abort.ptt ? 'still on' : 'off'}` : 'never'} (wanted within ${FB_AFTER_TX_MS + 600} ms of it)`);
+      await waitFor(() => idle(st), 5000, `${st.call} idle`).catch(() => null);
+      const line = fbEnd(st, f, s0);
+      check(line.length === 1 && line[0].text === 'Link aborted (no reply to disconnect)', `log: ${fmtLines(line)}`);
+      check(logsSince(st, s0, /^The modem keyed PTT at .* Check the radio is not transmitting\. Stop Ortoo and Start Ortoo again\.$/).length === 1, 'the stuck warning line, once');
+    } finally { f.pttOff(); await fakeDone(st, f); }
+  });
+
+  await scenario('stuck-ptt-before', 'Q4: our PTT on and flagged stuck before FB_MAX_MS: ABORT at the timeout, as with our PTT off', async () => {
+    const st = STK;
+    const f = await fakeStation(st);
+    try {
+      const s0 = await fbStop(st, f);
+      await sleepUntil(s0 + 500);
+      f.pttOn(); // flagged stuck at s0 + 3000, before the 4000 timeout
+      await waitFor(() => st.state.pttStuck, STUCK_MS + 1500, 'pttStuck').catch(() => null);
+      check(st.state.pttStuck && !f.abort, `flagged stuck at ${secs(Date.now() - s0)}, no ABORT yet`);
+      await waitFor(() => f.abort, FB_MAX_MS + 2000, 'ABORT').catch(() => null);
+      check(f.abort && f.abort.at - s0 >= FB_MAX_MS - 100 && f.abort.at - s0 <= FB_MAX_MS + 800,
+        `ABORT ${f.abort ? secs(f.abort.at - s0) : 'never'} after Stop (wanted at the ${secs(FB_MAX_MS)} timeout)`);
+      await waitFor(() => idle(st), 5000, `${st.call} idle`).catch(() => null);
+      const line = fbEnd(st, f, s0);
+      check(line.length === 1 && line[0].text === 'Link aborted (no reply to disconnect)', `log: ${fmtLines(line)}`);
+    } finally { f.pttOff(); await fakeDone(st, f); }
   });
 
   await scenario('no-reply-after-own-burst', 'no reply, our burst ended just before FB_MAX_MS: no ABORT at once; ABORT on the peer\'s SN, or FB_AFTER_TX_MS after our PTT OFF', async () => {

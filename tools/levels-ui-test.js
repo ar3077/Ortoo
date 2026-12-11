@@ -23,6 +23,12 @@
 //   keepalive    open 8 s: LEVELS stays on; close: LEVELS OFF
 //   unavailable  opened on K3MID: "Not available"; N3LO's modem lost while open:
 //                "Modem offline", then live again once it is back
+//   stuck-dot    (N3LO: ORTOO_STUCK_PTT_MS 3000) PTT ON, no PTT OFF: the status bar's left
+//                dot grey ("stuck"), the label "TX?", the tooltip = the warning (Check the
+//                radio..., Stop Ortoo and Start Ortoo again); PTT OFF: RX again
+//   audio-dot    (N3LO: ORTOO_MODEM_LOG_MS 500) run.json names a live modem, its log gets an
+//                "audio output error": the dot grey, "Audio?", the tooltip; run.json removed:
+//                RX again
 
 'use strict';
 
@@ -118,7 +124,7 @@ function startOrtoo(st) {
     downloadDir: st.files, kissHost: '127.0.0.1', kissPort: st.port + 2, // never 8100
   }, null, 2));
   const o = fs.openSync(path.join(st.dir, 'server.out'), 'a');
-  st.proc = spawn(process.execPath, [path.join(REPO, 'server.js')], { env: { ...process.env, ORTOO_SETTINGS: st.settingsPath, PORT: String(st.http) }, stdio: ['ignore', o, o], windowsHide: true });
+  st.proc = spawn(process.execPath, [path.join(REPO, 'server.js')], { env: { ...process.env, ORTOO_SETTINGS: st.settingsPath, PORT: String(st.http), ...(st.env || {}) }, stdio: ['ignore', o, o], windowsHide: true });
   procs.push(st);
 }
 const api = async (st, method, p, body) => {
@@ -128,7 +134,7 @@ const api = async (st, method, p, body) => {
 const stateOf = async (st) => (await api(st, 'GET', '/api/state')).json.state;
 const online = async (st) => { const s = await stateOf(st); return s.vara === 'online' && s.modem; };
 
-const N3LO = { call: 'N3LO', port: 9150, http: 3341 };
+const N3LO = { call: 'N3LO', port: 9150, http: 3341, env: { ORTOO_STUCK_PTT_MS: '3000', ORTOO_MODEM_LOG_MS: '500' } };
 const W6ABC = { call: 'W6ABC', port: 9160, http: 3342 };
 const K3MID = { call: 'K3MID', port: 9170, http: 3343 };
 
@@ -348,6 +354,41 @@ const DIGIRIG_HELP = 'Plug the radio interface (Digirig, SignaLink, AIOC) into t
       s = await meter();
       check(!s.off && s.status === '' && s.zone === 'green', `back: ${s.readout}, ${s.zone}`);
       await closeDialogs();
+    });
+
+    // The status bar's left dot, as the operator sees it.
+    const dot = () => evalIn("(() => { const d = document.getElementById('dot-rxtx'); return { cls: d.className, title: d.title, label: document.getElementById('lbl-rxtx').textContent }; })()");
+    const RADIO = 'Check the radio is not transmitting. Stop Ortoo and Start Ortoo again.';
+    await scenario('stuck-dot', 'PTT ON with no PTT OFF: the dot grey, "TX?", the warning as its tooltip; PTT OFF: RX again', async () => {
+      await openPage(N3LO.http, 'VardeFM');
+      mock.setPtt('N3LO', true);
+      await waitFor(async () => (await dot()).label === 'TX', 2000, 'TX');
+      let d = await dot();
+      check(d.cls === 'dot tx' && d.title === 'Transmitting', `PTT ON: "${d.cls}", "${d.title}"`);
+      await waitFor(async () => (await dot()).cls.includes('stuck'), 5000, 'the grey dot').catch(() => null);
+      d = await dot();
+      check(d.cls === 'dot stuck' && d.label === 'TX?', `stuck: class "${d.cls}", label "${d.label}"`);
+      check(/^The modem keyed PTT at \d\d:\d\d:\d\d and has not released it \(no PTT OFF after 3 s\): its sound card may have stopped\. /.test(d.title) && d.title.endsWith(RADIO), `tooltip: "${d.title}"`);
+      mock.setPtt('N3LO', false);
+      await waitFor(async () => (await dot()).label === 'RX', 3000, 'RX').catch(() => null);
+      d = await dot();
+      check(d.cls === 'dot' && d.label === 'RX', `PTT OFF: "${d.cls}", "${d.label}"`);
+    });
+
+    await scenario('audio-dot', 'the modem log\'s "audio output error": the dot grey, "Audio?", its tooltip; run.json removed: RX again', async () => {
+      await openPage(N3LO.http, 'VardeFM');
+      const dir = path.join(workdir, 'N3LO');
+      fs.writeFileSync(path.join(dir, 'run.json'), JSON.stringify({ modem: { pid: process.pid }, station: { mode: 'narrow', txDelay: 0.25 } }));
+      fs.mkdirSync(path.join(dir, 'logs'), { recursive: true });
+      fs.writeFileSync(path.join(dir, 'logs', 'modem-20261211-091000.txt'), '14:10:00.100Z VardeFM narrow mode\r\n14:17:50.312Z audio output error: The requested device is no longer available. (os error -2004287484)\r\n');
+      await waitFor(async () => (await dot()).cls.includes('stuck'), 5000, 'the grey dot').catch(() => null);
+      let d = await dot();
+      check(d.cls === 'dot stuck' && d.label === 'Audio?', `audio error: class "${d.cls}", label "${d.label}"`);
+      check(d.title === `The modem's sound card may have stopped (audio output error at 14:17:50 UTC). ${RADIO}`, `tooltip: "${d.title}"`);
+      fs.rmSync(path.join(dir, 'run.json'), { force: true });
+      await waitFor(async () => (await dot()).label === 'RX', 4000, 'RX').catch(() => null);
+      d = await dot();
+      check(d.cls === 'dot' && d.label === 'RX', `run.json removed: "${d.cls}", "${d.label}"`);
     });
   } catch (err) {
     out(`FAIL setup: ${err.message}`);
