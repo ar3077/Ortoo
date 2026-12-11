@@ -306,8 +306,9 @@ scenario('fold', 'K1ABC: ONE rx line, updated in place to "Level test, burst 4 o
   t.open();
   try {
     const b0 = K1ABC.logs.length;
-    const h0 = ((await api(K1ABC, 'GET', '/api/heard')).json.find((e) => e.call === 'N3LO') || { count: 0 }).count;
+    const h0 = ((await api(K1ABC, 'GET', '/api/heard')).json.find((e) => e.callsign === 'N3LO') || { count: 0 }).count;
     const l0 = N3LO.logs.length;
+    const f0 = chatLog(K1ABC).length;
     await start(N3LO, t, 30);
     await waitEnd(N3LO, l0, 8000);
     const want = 'Level test, burst 4 of 4, S/N 18.5 dB';
@@ -317,10 +318,10 @@ scenario('fold', 'K1ABC: ONE rx line, updated in place to "Level test, burst 4 o
     check(ls.length === 1 && ls[0].text === want && ls[0].via === 'broadcast', `one line: ${ls.map((l) => `"${l.text}" (${l.updates} updates)`).join(' | ') || 'none'}`);
     check(ls[0] && ls[0].updates >= 3, `updated in place (${ls[0] ? ls[0].updates : 0} updates)`);
     check(plain.length === 0, `no plain "Level test k/4" lines (${plain.length})`);
-    const h1 = ((await api(K1ABC, 'GET', '/api/heard')).json.find((e) => e.call === 'N3LO') || { count: 0 }).count;
+    const h1 = ((await api(K1ABC, 'GET', '/api/heard')).json.find((e) => e.callsign === 'N3LO') || { count: 0 }).count;
     check(h1 - h0 === 4, `Heard: N3LO counted ${h1 - h0} more`);
-    await becomes(() => chatLog(K1ABC).includes(want), 5000);
-    const file = chatLog(K1ABC);
+    await becomes(() => chatLog(K1ABC).slice(f0).includes(want), 5000);
+    const file = chatLog(K1ABC).slice(f0); // this run's lines
     const inFile = file.split(/\r?\n/).filter((l) => l.includes('Level test'));
     check(inFile.length === 1 && inFile[0].includes(want), `the chat log file: ${inFile.map((l) => `"${l}"`).join(' | ') || 'none'}`);
   } finally { await t.close(); }

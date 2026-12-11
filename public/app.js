@@ -2180,6 +2180,7 @@ function lvSend(on) {
 
 function openLevels() {
   closeMenus();
+  $('lv-secs').value = ltSeconds();
   lvPeak = null;
   lvClipUntil = 0;
   lvTimers.forEach(clearInterval);
@@ -2251,7 +2252,61 @@ function lvRender() {
   $('lv-last').textContent = lvLast && !none
     ? `Last decoded signal: ${lvLast.peak.toFixed(1)} dBFS, ${lvAgo(Date.now() - lvLast.at)} ago`
     : 'Last decoded signal: none yet';
+  ltRender();
 }
+
+// Level test bursts (server.js "Level test bursts"): a short Broadcast at once, then every 10 s,
+// for 15 s / 30 s / 1 min (the dropdown, remembered per browser), for the OTHER station's level
+// check. Refused (button and dropdown disabled, the reason under them) while the modem is
+// offline, a link is up or changing, or there is no KISS port. While it runs (from any tab):
+// Stop, and the countdown from state.levelTest.
+const LT_KEY = 'ortoo.levelTestSeconds';
+const LT_IDLE_NOTE = "A short Broadcast at once, then every 10 s, for the OTHER station's level check.";
+function ltSeconds() {
+  let v = null;
+  try { v = localStorage.getItem(LT_KEY); } catch { /* storage off: the default */ }
+  return ['15', '30', '60'].includes(v) ? v : '30';
+}
+// The same reasons as the server's 409 (server.js levelTestRefusal).
+function ltRefusal() {
+  if (lvOffline()) return 'The modem is not connected.';
+  if (state.session === 'connected') return `Not while linked to ${state.peer}. Disconnect first.`;
+  if (state.session === 'connecting') return 'Link is connecting. Wait for it, or Cancel call.';
+  if (state.session === 'disconnecting') return 'Link is disconnecting. Wait for it to finish, or use Force disconnect.';
+  if (state.session !== 'idle') return `Link is ${state.session}. Wait for it to finish.`;
+  if (state.kiss !== 'online') return noKissNote();
+  return '';
+}
+function ltRender() {
+  const b = $('lv-send');
+  const s = $('lv-secs');
+  const note = $('lv-test-note');
+  const lt = serverUp ? state.levelTest : null;
+  if (lt) {
+    const left = Math.max(0, Math.ceil((lt.endsAt - Date.now()) / 1000));
+    b.textContent = 'Stop';
+    b.disabled = false;
+    s.disabled = true;
+    note.textContent = `Level test: ${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')} left, ${lt.sent} of ${lt.total} sent`;
+    return;
+  }
+  const no = ltRefusal();
+  b.textContent = 'Send level test bursts';
+  b.disabled = !!no;
+  s.disabled = !!no;
+  note.textContent = no || LT_IDLE_NOTE;
+}
+$('lv-secs').addEventListener('change', () => {
+  try { localStorage.setItem(LT_KEY, $('lv-secs').value); } catch { /* storage off: not kept */ }
+});
+$('lv-send').addEventListener('click', async () => {
+  try {
+    if (state.levelTest) await api('/api/leveltest', { id: lvTab, action: 'stop' });
+    else await api('/api/leveltest', { id: lvTab, action: 'start', seconds: Number($('lv-secs').value) });
+  } catch (err) {
+    toast(err.message);
+  }
+});
 
 // From renderState(): the menu item, and the open dialog when the link or PTT changes.
 function lvRefresh() {

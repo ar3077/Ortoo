@@ -473,6 +473,8 @@ dialog select:focus { outline: none; border-color: var(--accent); }
 .lv-last { color: var(--text); }
 .lv-legend { color: var(--muted); font-size: 12px; }
 .lv-hints { margin: 0; padding-left: 18px; color: var(--muted); line-height: 1.45; }
+.lv-test .buttons { justify-content: flex-start; align-items: center; margin-top: 0; }
+.lv-test-note { margin: 6px 0 0; color: var(--muted); line-height: 1.4; }
 
 .with-button { display: flex; gap: 6px; }
 .with-button input { flex: 1; }

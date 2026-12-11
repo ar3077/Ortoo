@@ -194,12 +194,14 @@ Set the transmit level
   Levels) and the radio's data or mic gain.
 
   Method A (no equipment needed):
-  1. Start Ortoo. Agree with another station: you send a Broadcast every
-     15-20 s, and they read your S/N.
+  1. Start Ortoo. Agree with another station. You open Settings > Audio Level
+     Check..., choose 1 min and click "Send level test bursts": Ortoo sends a
+     short Broadcast every 10 s. They read your S/N.
   2. The OTHER station opens Heard in Ortoo. Your S/N is in the "I hear
      them" column, on your call sign's line.
-  3. Raise your transmit level one step. Wait for your next Broadcast. They
-     read your S/N again.
+  3. Raise your transmit level one step. Wait for your next burst. They read
+     your S/N again: on the Level test line, or in Heard. (After 1 minute,
+     click the button again.)
   4. Repeat. The S/N rises, then stops rising.
   5. Set the level at the START of that flat part. Going higher only
      over-deviates: the S/N drops and decodes fail.
@@ -223,7 +225,8 @@ Do this after the first setup, and after the radio interface was plugged into
 another USB port.
 
 1. Start Ortoo (section 6).
-2. Ask another station to send a Broadcast every 15 to 20 seconds.
+2. Ask another station to click "Send level test bursts" in its Audio Level
+   Check (or to send a Broadcast every 15 to 20 seconds).
 3. In Ortoo: Settings > Audio Level Check...
 4. The bar shows what the sound card hears now. The ARROW marks the last
    signal the modem decoded ("Last decoded signal: -8.2 dBFS, 12 s ago").
@@ -402,6 +405,10 @@ Setup says "Your data could not be copied from the USB-stick bundle".
 
 Audio Level Check is greyed out.
   The modem is not running. Stop Ortoo, then Start Ortoo.
+
+"Send level test bursts" is greyed out.
+  A link is up, being set up or closing: the line under the button says
+  which. Or the modem has no KISS port: Stop Ortoo, then Start Ortoo.
 
 The left dot in Ortoo's status bar is grey ("TX?" or "Audio?"). A message
 says the modem keyed PTT and has not released it, or that its sound card may

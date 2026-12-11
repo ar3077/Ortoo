@@ -208,7 +208,7 @@ const DIGIRIG_HELP = 'Plug the radio interface (Digirig, SignaLink, AIOC) into t
       check(await $v('#dlg-levels', 'open'), 'dialog open from the menu');
       await waitFor(() => levelsCmds('N3LO', m0).includes('LEVELS ON'), 3000, 'LEVELS ON');
       const text = await $v('#dlg-levels', 'textContent');
-      check(text.includes('Ask another station to send something (a chat line, CQ or broadcast), then move the Windows recording slider until the arrow sits in the green band.'), 'instruction shown');
+      check(text.includes('Ask another station to send level test bursts (or a chat line, CQ or broadcast), then move the Windows recording slider until the arrow sits in the green band.'), 'instruction shown');
       check(text.includes('Turn off Microphone Boost, AGC and sound enhancements in Windows.') && !/VARA/.test(text), 'Mic Boost hint shown, no VARA hint');
       // Help's Audio Level Check entry, from the page source (the test never opens Help).
       const src = await (await fetch(`http://127.0.0.1:${N3LO.http}/`)).text();

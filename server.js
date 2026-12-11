@@ -265,7 +265,10 @@ const state = {
   digi: null,             // the running modem's digipeater call(s) (run.json), or null: see refreshDigi
   pttStuck: null,         // PTT ON with no PTT OFF past the longest burst: { since, ms, text }, or null: see "Stuck TX"
   modemAudio: null,       // the running modem's log has an audio stream error: { which, at, text }, or null: see "Stuck TX"
+  levelTest: null,        // our level test bursts while they run: { seconds, total, sent, startedAt, endsAt }: see "Level test bursts"
 };
+// The running level test (server side: its timers and the tab that started it); see "Level test bursts".
+let levelTest = null;
 
 // Capabilities of the connected modem (before detection: VardeFM's).
 function modemCaps() {
@@ -308,6 +311,8 @@ function setState(patch) {
   const sessionEnded = patch.session === 'idle' && state.session !== 'idle';
   const sessionStarted = !!patch.session && patch.session !== 'idle' && state.session === 'idle';
   Object.assign(state, patch);
+  // A level test stops when the modem, its KISS port or a link takes the channel.
+  if (levelTest && !('levelTest' in patch)) levelTestWatch();
   // Held broadcast repeats: held through a session, then wait for the channel to be quiet after it.
   if (sessionStarted) uiRelaySessionStarted();
   if (sessionEnded) uiRelaySessionEnded();
@@ -2558,6 +2563,8 @@ function levelsStopped(why) {
 function levelsUpdate(why) {
   const now = Date.now();
   for (const [id, at] of levelHolders) if (now - at > LEVELS_KEEPALIVE_MS) levelHolders.delete(id);
+  // The tab that started the level test closed its dialog, or stopped saying it is open.
+  if (levelTest && !levelHolders.has(levelTest.tab)) levelTestStop('dialog closed');
   if (!levelHolders.size) { clearInterval(levelsSweep); levelsSweep = null; }
   const want = levelHolders.size > 0 && levelsAvailable();
   if (want && !levelsOn) {
@@ -3019,6 +3026,7 @@ function creditUnprotoSn(f, db, crc, how) {
   const by = repeatedBy(f);
   debug(`S/N: ${fmtDb(db)} dB (${how}, frame ${crcHex(crc)}) ${uiSummary(f)} -> ${by || f.src}${by ? ` (repeated ${f.src}'s frame)` : ''}`);
   heardSnr(by || f.src, db, { kind: 'broadcast', repeatedFrom: by ? f.src : null });
+  levelFoldSn(f, db);
   return undefined;
 }
 
@@ -5131,6 +5139,7 @@ function onKissData(chunk) {
       continue;
     }
     if (!text.trim()) continue;
+    if (levelFoldRx(f, text)) continue; // a level test burst: one line per run
     addLog('rx', text, {
       peer: f.src, via: 'broadcast',
       to: sameCall(f.dest, 'ALL') ? null : f.dest,
@@ -5204,6 +5213,187 @@ function splitUtf8(text, max) {
   }
   if (cur) out.push(cur);
   return out;
+}
+
+// ------------------------------------------------------- Level test bursts --
+//
+// Settings > Audio Level Check > "Send level test bursts" (levelbursts-proposal): a short
+// Broadcast at once, then every 10 s, for 15 s, 30 s or 1 min, so that the OTHER station can set
+// its receive level from them (the arrow), or read our S/N while we change our transmit level
+// (method A). floor(seconds / 10) + 1 bursts: 2, 4 or 7; the run ends at the duration, the last
+// burst on it (15 s: at 10 s).
+//   - One AX.25 UI frame to ALL, "Level test 2/4 from N3LO", direct: never the Broadcast Vias
+//     (a repeat would put a second burst, from another transmitter and level, on the
+//     receiver's arrow), and they are not saved either. Unproto goes at the modem's loudest
+//     levels, so a receive level set by them cannot clip on faster data.
+//   - Handed to the modem at its time, whatever the channel: the modem waits for a clear
+//     channel and may batch two (proposal Q5).
+//   - Refused while the modem is offline, a link is up, being set up or closing, or there is no
+//     KISS port. It stops when any of these comes (a link wins: our own queued calls are not
+//     held back, Q4), on Stop (any tab), and when the tab that started it closes its dialog or
+//     stops its keepalive (levelsUpdate). Two log lines (start, end); a debug line per burst.
+// The receiver folds a run into ONE line (levelFoldRx), updated in place, with the S/N of the
+// last burst (Q3): "Level test, burst 3 of 4, S/N 18.5 dB" ("S/N -" while that burst has no
+// reading; " (2 heard)" after "of 4" when some were missed). Heard and S/N per burst as for any
+// broadcast. A run: the same source, the same total, a higher number, within
+// LEVELTEST_FOLD_MS of its first burst; the chat log file gets the final line once.
+// ORTOO_LEVELTEST_EVERY_MS (tests) replaces the 10 s; the duration scales with it.
+const LEVELTEST_STEP_MS = 10 * 1000;
+const LEVELTEST_EVERY_MS = envMs('ORTOO_LEVELTEST_EVERY_MS', LEVELTEST_STEP_MS);
+const LEVELTEST_SECONDS = [15, 30, 60];
+const LEVELTEST_RE = /^Level test (\d{1,2})\/(\d{1,2}) from (\S+)$/;
+const LEVELTEST_FOLD_MS = 70 * 1000;     // the longest run (60 s) + 10 s
+const LEVELTEST_FILE_WAIT_MS = UNPROTO_SN_WINDOW_MS + 500; // after the last burst: its S/N, then the chat log file
+const levelTestLabel = (s) => (s === 60 ? '1 min' : `${s} s`);
+
+// Why a level test cannot run now ('' = it can): as CQ and Broadcast say it.
+function levelTestRefusal() {
+  if (state.vara !== 'online') return `${expectedModem()} is not connected.`;
+  if (state.session === 'connected') return `Not while linked to ${state.peer}. Disconnect first.`;
+  if (state.session !== 'idle') return linkBusyText();
+  if (!kissUsable()) return noKissText();
+  return '';
+}
+// Why a running one stops now ('' = it goes on): the end line's words.
+function levelTestStopWhy() {
+  if (state.vara !== 'online') return 'modem offline';
+  if (state.session !== 'idle') return state.peer ? `link with ${state.peer}` : 'a link';
+  if (!kissUsable()) return 'no KISS port';
+  return '';
+}
+
+function levelTestPublish() {
+  const lt = levelTest;
+  setState({ levelTest: lt ? { seconds: lt.seconds, total: lt.total, sent: lt.sent, startedAt: lt.startedAt, endsAt: lt.endsAt } : null });
+}
+
+function levelTestStart(tab, seconds) {
+  const now = Date.now();
+  const total = Math.floor(seconds / 10) + 1;
+  const lt = { tab, seconds, total, sent: 0, startedAt: now, endsAt: now + Math.round(seconds * 1000 * (LEVELTEST_EVERY_MS / LEVELTEST_STEP_MS)), timers: [] };
+  levelTest = lt;
+  debug(`LEVELTEST: ${levelTestLabel(seconds)}, ${total} bursts ${LEVELTEST_EVERY_MS} ms apart, direct (tab ${tab})`);
+  addLog('sys', `Level test: a short Broadcast every 10 s for ${levelTestLabel(seconds)} (${total} bursts, direct, no Vias), so other stations can set their levels.`);
+  levelTestPublish();
+  levelTestBurst(lt);
+  for (let k = 2; k <= total; k++) lt.timers.push(setTimeout(() => levelTestBurst(lt), (k - 1) * LEVELTEST_EVERY_MS));
+  lt.timers.push(setTimeout(() => levelTestEnd(lt), lt.endsAt - now));
+  return lt;
+}
+
+function levelTestBurst(lt) {
+  if (levelTest !== lt || lt.sent >= lt.total) return;
+  const why = levelTestStopWhy();
+  if (why) { levelTestStop(why); return; }
+  const k = lt.sent + 1;
+  let frame;
+  try {
+    frame = vardeUiFrame('ALL', settings.callsign, Buffer.from(`Level test ${k}/${lt.total} from ${myCall()}`, 'utf8'));
+  } catch (err) {
+    debug(`LEVELTEST ${k}/${lt.total}: no frame (${err.message})`);
+    levelTestStop(err.message);
+    return;
+  }
+  debug(`LEVELTEST ${k}/${lt.total} > KISS ${frame.length} bytes: ${frame.toString('hex')}`);
+  kissSock.write(frame);
+  lt.sent = k;
+  levelTestPublish();
+}
+
+function levelTestEnd(lt) {
+  if (levelTest !== lt) return;
+  // The last burst falls on the end (30 s, 1 min): sent first if its timer has not run yet.
+  if (lt.sent < lt.total && Date.now() >= lt.startedAt + lt.sent * LEVELTEST_EVERY_MS - 5) levelTestBurst(lt);
+  if (levelTest !== lt) return; // it stopped instead
+  levelTestFinish(`Level test ended: ${lt.sent} of ${lt.total} sent.`);
+}
+
+function levelTestStop(why) {
+  if (!levelTest) return;
+  levelTestFinish(`Level test stopped (${why}): ${levelTest.sent} of ${levelTest.total} sent.`);
+}
+
+function levelTestFinish(text) {
+  const lt = levelTest;
+  lt.timers.forEach(clearTimeout);
+  levelTest = null;
+  debug(`LEVELTEST: ${text}`);
+  addLog('sys', text);
+  levelTestPublish();
+}
+
+// From setState: the modem, its KISS port or a link took the channel.
+function levelTestWatch() {
+  const why = levelTestStopWhy();
+  if (why) levelTestStop(why);
+}
+
+// Receiver: the runs being folded, per source call, and S/N readings that came before their frame.
+const levelFolds = new Map();      // source -> { src, total, first, last, heard, sn, entry, timer, done }
+const levelFoldSnEarly = new Map(); // source -> { k, n, db, at }
+
+// "Level test k/n from <call>" sent by <call> itself, to ALL, direct: { src, k, n }, else null.
+function levelTestFrame(f, text) {
+  const m = LEVELTEST_RE.exec(text);
+  if (!m || !sameCall(f.dest, 'ALL') || f.digis.length || !sameCall(m[3], f.src)) return null;
+  const k = Number(m[1]);
+  const n = Number(m[2]);
+  if (k < 1 || n < 2 || k > n) return null;
+  return { src: upperCall(f.src), k, n };
+}
+
+const levelFoldText = (run) => `Level test, burst ${run.last} of ${run.total}`
+  + `${run.heard < run.last ? ` (${run.heard} heard)` : ''}, S/N ${run.sn === null ? '-' : `${fmtDb(run.sn)} dB`}`;
+
+// One received broadcast line: true when it was a level test burst, shown in its run's line.
+function levelFoldRx(f, text) {
+  const t = levelTestFrame(f, text);
+  if (!t) return false;
+  const now = Date.now();
+  let run = levelFolds.get(t.src);
+  if (run && (run.total !== t.n || t.k <= run.last || now - run.first > LEVELTEST_FOLD_MS)) { levelFoldFinish(run); run = null; }
+  if (!run) {
+    run = { src: t.src, total: t.n, first: now, last: 0, heard: 0, sn: null, entry: null, timer: null, done: false };
+    levelFolds.set(t.src, run);
+    const r = run;
+    run.timer = setTimeout(() => levelFoldFinish(r), LEVELTEST_FOLD_MS);
+  }
+  run.last = t.k;
+  run.heard++;
+  const early = levelFoldSnEarly.get(t.src);
+  levelFoldSnEarly.delete(t.src);
+  run.sn = early && early.k === t.k && early.n === t.n && now - early.at <= UNPROTO_SN_WINDOW_MS ? early.db : null;
+  if (!run.entry) run.entry = addLog('rx', levelFoldText(run), { peer: f.src, via: 'broadcast' }, { file: false });
+  else updateLog(run.entry, { text: levelFoldText(run), ts: now });
+  if (t.k === t.n) {
+    clearTimeout(run.timer);
+    const r = run;
+    run.timer = setTimeout(() => levelFoldFinish(r), LEVELTEST_FILE_WAIT_MS);
+  }
+  return true;
+}
+
+// A burst's S/N (creditUnprotoSn): onto its run's line, or kept for its frame if that is still to come.
+function levelFoldSn(f, db) {
+  if (sameCall(f.src, myCall())) return;
+  const t = levelTestFrame(f, f.info.toString('utf8').replace(/[\r\n]+$/, ''));
+  if (!t) return;
+  const run = levelFolds.get(t.src);
+  if (run && !run.done && run.total === t.n && run.last === t.k) {
+    run.sn = db;
+    updateLog(run.entry, { text: levelFoldText(run) });
+    return;
+  }
+  levelFoldSnEarly.set(t.src, { k: t.k, n: t.n, db, at: Date.now() });
+}
+
+// A run is over (its last burst and S/N, a new run, or LEVELTEST_FOLD_MS): its line to the chat log file.
+function levelFoldFinish(run) {
+  if (run.done) return;
+  run.done = true;
+  clearTimeout(run.timer);
+  if (levelFolds.get(run.src) === run) levelFolds.delete(run.src);
+  if (run.entry) writeLogFile(run.entry);
 }
 
 // ---------------------------------------------------------------- broadcast --
@@ -5869,6 +6059,26 @@ const routes = {
     if (vias.length) addLog('sys', `CQ sent via ${vias.join(', ')}`);
     addLog('tx', `CQ DE ${settings.callsign}`, { peer: null, via: 'cqframe', digis: vias.length ? vias : undefined });
     return sendJson(res, 200, { ok: true, via: 'kiss', digis: vias });
+  },
+
+  // Level test bursts (see "Level test bursts"): { id: <the dialog's tab id>, action: 'start',
+  // seconds: 15 | 30 | 60 } or { id, action: 'stop' } (any tab).
+  'POST /api/leveltest': async (req, res) => {
+    const { id, action, seconds } = await readBody(req);
+    if (typeof id !== 'string' || !id || id.length > 64) return sendJson(res, 400, { error: 'Invalid id' });
+    if (action === 'stop') {
+      const running = !!levelTest;
+      levelTestStop('you clicked Stop');
+      return sendJson(res, 200, { ok: true, running });
+    }
+    if (action !== 'start') return sendJson(res, 400, { error: 'Invalid action' });
+    if (!LEVELTEST_SECONDS.includes(seconds)) return sendJson(res, 400, { error: 'Invalid seconds: 15, 30 or 60' });
+    if (levelTest) return sendJson(res, 409, { error: 'A level test is running already.' });
+    const no = levelTestRefusal();
+    if (no) return sendJson(res, 409, { error: no });
+    levelsHold(id, true); // its dialog is open: the start is a keepalive too
+    const lt = levelTestStart(id, seconds);
+    return sendJson(res, 200, { ok: true, total: lt.total });
   },
 
   // Broadcast: each non-empty line of the message is sent as its own

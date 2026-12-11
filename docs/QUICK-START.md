@@ -48,7 +48,8 @@ windows). Setup refuses while it runs.
      says so, and no second tab opens.)
 
 4. SET THE RECEIVE LEVEL (once)
-   - Ask another station to send a Broadcast every 15-20 seconds.
+   - Ask another station to send level test bursts (Settings > Audio Level
+     Check... > Send level test bursts), or a Broadcast every 15-20 seconds.
    - In Ortoo: Settings > Audio Level Check... (greyed out until the
      modem is connected: the right dot in the status bar is green).
    - Change the Windows recording level (Win+R, mmsys.cpl, Recording,
