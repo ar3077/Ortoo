@@ -6,6 +6,8 @@ the install to the first contact.
 Ortoo is peer-to-peer chat and file transfer for amateur radio stations, over
 FM. It runs on a Windows PC at each station. You use it in your web browser.
 
+Windows 10 or 11 for now; Linux (incl. Raspberry Pi) and macOS are planned.
+
 Ortoo works with the [VardeFM](https://github.com/notepid/vardeFM) modem, an
 open-source sound-card data modem for FM radios. The installer includes a
 VardeFM build from [this fork](https://github.com/ar3077/vardeFM).
@@ -19,6 +21,16 @@ Everything else: [How to install and start up](docs/HOW-TO-START-UP.md) (the
 Full Guide). It covers the download, the install, Station Setup, audio levels,
 Start / Stop, updates and troubleshooting. The installer puts both in the Start
 menu, as "Ortoo Quick Start" and "Ortoo Full Guide".
+
+## Updates
+
+The release notes of each version start with one of two lines:
+
+- Update: Optional - stations on different versions still work with each other
+  on air. Update when it suits you.
+- Update: All stations together - this version changes what goes over the air,
+  so stations on different versions will not understand each other. Agree on a
+  time and update every station before the next net.
 
 ## Licence
 
