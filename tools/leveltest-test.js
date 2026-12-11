@@ -29,6 +29,8 @@
 //              'before') is matched too; K2NOS (no UNPROTO SN): "S/N -"
 //   fold-new   a second run: a second line; "Level test 1/4 from N3LO" sent by K9XYZ (the source
 //              is not the named call) is an ordinary Broadcast line
+//   fold-dup   (review 1) a burst heard twice (two direct copies, written raw into N3LO's KISS
+//              port: 1/2, 1/2, 2/2): still ONE line, "burst 2 of 2" with no "(n heard)"
 //   refuse     linked N3LO <-> K1ABC: 409 "Not while linked to K1ABC. Disconnect first.";
 //              connecting: linkBusyText; no KISS port: 409 noKissText; nothing sent
 //   stop       Stop after 2 frames (K9XYZ): "Level test stopped (you clicked Stop): 2 of 4
@@ -399,6 +401,40 @@ scenario('fold-new', 'a second run: a second line; "Level test 1/4 from N3LO" se
   } finally { await t.close(); }
 });
 
+// One KISS data frame (type 0, unescaped): a UI frame dest/src, no digis, with the text.
+function ax25Addr(call, last) {
+  const m = /^([A-Z0-9]+)(?:-(\d+))?$/.exec(call);
+  const b = Buffer.alloc(7);
+  const base = m[1].padEnd(6, ' ');
+  for (let i = 0; i < 6; i++) b[i] = base.charCodeAt(i) << 1;
+  b[6] = 0x60 | (Number(m[2] || 0) << 1) | (last ? 1 : 0);
+  return b;
+}
+function kissUi(dest, src, text) {
+  const f = Buffer.concat([Buffer.from([0]), ax25Addr(dest, false), ax25Addr(src, true), Buffer.from([0x03, 0xf0]), Buffer.from(text, 'utf8')]);
+  const o = [0xc0];
+  for (const b of f) { if (b === 0xc0) o.push(0xdb, 0xdc); else if (b === 0xdb) o.push(0xdb, 0xdd); else o.push(b); }
+  o.push(0xc0);
+  return Buffer.from(o);
+}
+
+scenario('fold-dup', '(review 1) a burst heard twice: still one line, "burst 2 of 2", no "(n heard)"', async () => {
+  await ensureMock();
+  const b0 = K1ABC.logs.length;
+  const sock = net.createConnection({ host: '127.0.0.1', port: N3LO.port + 2 });
+  sock.on('error', () => {});
+  await new Promise((r) => { sock.once('connect', r); });
+  try {
+    for (const k of [1, 1, 2]) {
+      sock.write(kissUi('ALL', 'N3LO', `Level test ${k}/2 from N3LO`));
+      await sleep(1500);
+    }
+    await becomes(() => foldLines(K1ABC, 'N3LO', b0).some((l) => /burst 2 of 2/.test(l.text)), 5000);
+    const ls = foldLines(K1ABC, 'N3LO', b0);
+    check(ls.length === 1 && /^Level test, burst 2 of 2, S\/N /.test(ls[0].text), `one line: ${ls.map((l) => `"${l.text}"`).join(' | ') || 'none'}`);
+  } finally { sock.destroy(); }
+});
+
 // ============================================================== refusals ==
 
 scenario('refuse', 'linked: 409 "Not while linked to K1ABC. Disconnect first."; connecting: linkBusyText; no KISS: noKissText; nothing sent', async () => {
@@ -426,7 +462,7 @@ scenario('refuse', 'linked: 409 "Not while linked to K1ABC. Disconnect first."; 
     mock.setKiss('N3LO', false);
     await waitFor(() => N3LO.state.kiss !== 'online', 5000, 'KISS gone');
     r = await start(N3LO, t, 15);
-    check(r.status === 409 && r.json && /^Not available on .* \(no KISS port answering at 127\.0\.0\.1:10202\)$/.test(r.json.error), `no KISS: ${r.status} "${r.json && r.json.error}"`);
+    check(r.status === 409 && r.json && r.json.error === 'Not available on VardeFM (no KISS port answering at 127.0.0.1:10202)', `no KISS: ${r.status} "${r.json && r.json.error}"`);
     mock.setKiss('N3LO', true);
     await waitFor(() => N3LO.state.kiss === 'online', 20000, 'KISS back');
     await sleep(500);

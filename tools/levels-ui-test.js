@@ -36,7 +36,8 @@
 //   ui-remember  1 min chosen: kept through closing and reopening the dialog and reloading the
 //                page; the POST carried seconds 60; a bad stored value ("7") shows 30 s
 //   ui-refuse    linked: the button and the dropdown disabled, "Not while linked to W6ABC.
-//                Disconnect first."; no KISS port: both disabled, "Not available on ..."
+//                Disconnect first."; no KISS port: both disabled, the server's 409 text "Not available on
+//                VardeFM (no KISS port answering at 127.0.0.1:9152)" (review 3)
 
 'use strict';
 
@@ -451,6 +452,12 @@ const DIGIRIG_HELP = 'Plug the radio interface (Digirig, SignaLink, AIOC) into t
       const posts = await evalIn('window.__posts');
       const p = posts && posts[0] ? JSON.parse(posts[0]) : {};
       check(p.action === 'start' && p.seconds === 60, `the POST: ${JSON.stringify(posts)}`);
+      // (review 6) Running: the dropdown shows the running test's length, whatever this browser stored.
+      await waitFor(async () => !!(await stateOf(N3LO)).levelTest, 3000, 'running').catch(() => null);
+      await evalIn("(localStorage.setItem('ortoo.levelTestSeconds', '15'), openLevels(), true)");
+      await sleep(300);
+      const rr = await lt();
+      check(rr.secs === '60' && rr.secsDisabled && rr.button === 'Stop', `running, 15 s stored: the dropdown shows 1 min (${JSON.stringify(rr)})`);
       await evalIn("document.getElementById('lv-send').click(), true"); // Stop
       await waitFor(async () => (await stateOf(N3LO)).levelTest === null, 3000, 'stopped').catch(() => null);
       await evalIn("(localStorage.setItem('ortoo.levelTestSeconds', '7'), true)");
@@ -477,7 +484,7 @@ const DIGIRIG_HELP = 'Plug the radio interface (Digirig, SignaLink, AIOC) into t
       try {
         await waitFor(async () => (await lt()).disabled, 5000, 'disabled').catch(() => null);
         r = await lt();
-        check(r.disabled && r.secsDisabled && /^Not available on /.test(r.note) && /KISS/.test(r.note), `no KISS: ${JSON.stringify(r)}`);
+        check(r.disabled && r.secsDisabled && r.note === 'Not available on VardeFM (no KISS port answering at 127.0.0.1:9152)', `no KISS: the server's 409 text (review 3): ${JSON.stringify(r)}`);
       } finally { mock.setKiss('N3LO', true); }
       await waitFor(async () => (await stateOf(N3LO)).kiss === 'online', 20000, 'KISS back').catch(() => null);
       await closeDialogs();
