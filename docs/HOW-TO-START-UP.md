@@ -75,8 +75,8 @@ Setup stops the installed Ortoo itself: section 9.)
    on another, or only from some day on: Windows decides by the file's
    download history.
 3. Read the licence (GNU GPL). Choose "I accept the agreement", then Next.
-4. Leave "Desktop shortcut "Start Ortoo"" ticked if you want one. Click Next,
-   then Install.
+4. Leave "Desktop shortcuts to start and stop Ortoo" ticked if you want them.
+   Click Next, then Install.
 5. On the last page, leave "Open Ortoo Station Setup now" ticked. Click
    Finish. Then go on with section 4. ("Read the Quick Start" opens the
    short version of this guide.)
@@ -256,7 +256,7 @@ and each repeat is an "rpt" line. Ortoo's status bar ends with "Digipeater".
 TX lights while the modem repeats for other stations.
 
 Stop:
-1. Click Stop Ortoo (Start menu).
+1. Click Stop Ortoo (Start menu or desktop).
 2. It stops Ortoo and the modem. The modem releases PTT itself.
 3. A box says what happened, e.g. "Ortoo stopped. The modem stopped and
    released PTT." If something went wrong, the box also shows the details.

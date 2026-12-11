@@ -166,7 +166,8 @@ uninstaller removes what the swap put in place (`[UninstallDelete]`). Shortcuts 
 Setup (each `powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File
 "{app}\bin\..."`, minimized), Ortoo data folder, Ortoo Quick Start and Ortoo Full Guide (when the
 payload has `QUICK-START.txt` / `README.txt`; an update removes the old "Ortoo README"); the desktop "Start
-Ortoo" (a task, ticked). Windows sorts the Start menu folder by name, so the Quick Start cannot be put
+Ortoo" and "Stop Ortoo" (one task, "Desktop shortcuts to start and stop Ortoo", ticked; an update with it
+unticked removes both). Windows sorts the Start menu folder by name, so the Quick Start cannot be put
 first. At the end: "Read the Quick Start" and "Open Ortoo Station Setup now" (both ticked) when the data
 folder has no `station.json`, else "Start Ortoo now" (ticked: an update, or a first install whose data folder, with its `station.json`, an uninstall kept; a migration writes no `station.json`). A silent install runs none of them.
 
@@ -184,7 +185,7 @@ are not in it (unless settings.json's `downloadDir` was set inside it by hand), 
 so: "Received files and chat logs are kept either way."
 
 A test build (`/DOrtooTest=1`) is a separate program: its own AppId, "Ortoo Test" in Apps & Features and
-the Start menu, the desktop shortcut "Start Ortoo Test", `{autopf}\Ortoo Test`; its data folder comes
+the Start menu, the desktop shortcuts "Start Ortoo Test" and "Stop Ortoo Test", `{autopf}\Ortoo Test`; its data folder comes
 from `/DATADIR=` (else `%LOCALAPPDATA%\Ortoo Test`) and its bundle from `/BUNDLE=` (else none). Its
 shortcuts run `-Command "$env:ORTOO_SETTINGS='<data>\settings.json'; & '{app}\bin\...'"`, so they act
 on its own data folder too (a release's use `-File`: the scripts' default is `%LOCALAPPDATA%\Ortoo`).

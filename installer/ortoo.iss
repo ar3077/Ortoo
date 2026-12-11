@@ -39,7 +39,7 @@
 ; "Read the Quick Start" (ticked). Windows sorts the Start menu folder by name: no order can be set.
 ;
 ; A test build (/DOrtooTest=1): its own AppId, "Ortoo Test" (Apps & Features, Start menu group,
-; {autopf}\Ortoo Test), the desktop shortcut "Start Ortoo Test"; the data folder from /DATADIR= (else
+; {autopf}\Ortoo Test), the desktop shortcuts "Start Ortoo Test" / "Stop Ortoo Test"; the data folder from /DATADIR= (else
 ; %LOCALAPPDATA%\Ortoo Test) and the bundle from /BUNDLE= (else none), so it never touches a real Ortoo.
 
 #ifndef AppVersion
@@ -62,11 +62,13 @@
   #define MyAppId "8B79FD9B-CCD9-4BE4-9E1A-453C86CACD01"
   #define MyAppName "Ortoo Test"
   #define MyDesktopName "Start Ortoo Test"
+  #define MyDesktopStopName "Stop Ortoo Test"
 #else
   ; One GUID, generated once (DECISIONS 2c #6): never change it, or updates become second installs.
   #define MyAppId "A068DDBA-5DC6-4E60-B0E1-BF25A089BDA4"
   #define MyAppName "Ortoo"
   #define MyDesktopName "Start Ortoo"
+  #define MyDesktopStopName "Stop Ortoo"
 #endif
 
 ; Every PowerShell shortcut: the real 64-bit Windows PowerShell 5.1 (x64 install mode makes {sys} the real
@@ -107,12 +109,17 @@ WizardStyle=modern
 SetupLogging=yes
 
 [Tasks]
-Name: desktopicon; Description: "Desktop shortcut ""{#MyDesktopName}"""; GroupDescription: "Shortcuts:"
+; One box for both desktop shortcuts, Start and Stop (ticked by default; Inno remembers the choice).
+Name: desktopicon; Description: "Desktop shortcuts to start and stop Ortoo"; GroupDescription: "Shortcuts:"
 
 [InstallDelete]
 ; (Files removed upstream do not linger in {app}: the swap moves every old file out.)
 ; The Full Guide's shortcut had another name before: Inno never removes an icon it no longer lists.
 Type: files; Name: "{group}\Ortoo README.lnk"
+; The desktop box unticked in an update: Inno never removes an icon whose task is not chosen, so
+; both desktop shortcuts go here (kept in step with the box).
+Type: files; Name: "{userdesktop}\{#MyDesktopName}.lnk"; Tasks: not desktopicon
+Type: files; Name: "{userdesktop}\{#MyDesktopStopName}.lnk"; Tasks: not desktopicon
 
 [UninstallDelete]
 ; What the swap put in place (Inno's log names the {app}\.new paths it copied to).
@@ -165,6 +172,7 @@ Name: "{group}\Ortoo Quick Start"; Filename: "{app}\QUICK-START.txt"
 Name: "{group}\Ortoo Full Guide"; Filename: "{app}\README.txt"
 #endif
 Name: "{userdesktop}\{#MyDesktopName}"; Filename: "{#PS}"; Parameters: "{code:PsArgs|ortoo-start.ps1}"; WorkingDir: "{app}"; IconFilename: "{app}\ortoo.ico"; Flags: runminimized; Tasks: desktopicon
+Name: "{userdesktop}\{#MyDesktopStopName}"; Filename: "{#PS}"; Parameters: "{code:PsArgs|ortoo-stop.ps1}"; WorkingDir: "{app}"; IconFilename: "{app}\ortoo.ico"; Flags: runminimized; Tasks: desktopicon
 
 [Run]
 #if FileExists(PayloadDir + "\QUICK-START.txt")

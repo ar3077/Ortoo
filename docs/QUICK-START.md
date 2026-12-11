@@ -61,7 +61,8 @@ windows). Setup refuses while it runs.
    - Send File: choose the file (max 1 MB), check To, click Send.
 
 6. STOP
-   - Start menu > Stop Ortoo.
+   - Stop Ortoo: double-click it on the desktop, or click it in the
+     Start menu.
    - Never close the modem window with its X.
 
 GOOD TO KNOW
