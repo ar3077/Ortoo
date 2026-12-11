@@ -1763,7 +1763,7 @@ function renderDelivery(d) {
     span('time', fmtClock(d.ts)),
     span('dir', d.dir === 'tx' ? '↑ Sent' : d.dir === 'relay' ? '↔ Relaying' : '↓ Received'),
     peer,
-    span(`status tone-${DL_TONES.has(d.tone) ? d.tone : 'pending'}`, rowText(d)),
+    Object.assign(span(`status tone-${DL_TONES.has(d.tone) ? d.tone : 'pending'}`, rowText(d)), { title: d.tip || '' }),
   );
 
   // Line 2: file name · size · actions.

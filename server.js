@@ -4325,7 +4325,7 @@ function relayDone(item, { crcHex } = {}) {
     } else {
       relay.sent.set(item.msgid, { status: 'handed', handedAt: Date.now() });
       deliveries.update(item.deliveryId, { status: 'handed', hop: item.nextHop });
-      addLog('sys', `${item.name} handed to ${item.nextHop} for relay to ${item.dest}`, sentRef(item.deliveryId, item.name));
+      addLog('sys', `${item.name} handed to ${item.nextHop} for relay to ${item.dest}. ${item.nextHop} now delivers it and will tell you if it can't.`, sentRef(item.deliveryId, item.name));
     }
   } else if (item.kind === 'file') {
     relayRow(item, { status: 'rforwarded', at });

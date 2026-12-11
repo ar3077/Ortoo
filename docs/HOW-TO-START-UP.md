@@ -406,6 +406,11 @@ Setup says "Your data could not be copied from the USB-stick bundle".
 Audio Level Check is greyed out.
   The modem is not running. Stop Ortoo, then Start Ortoo.
 
+A file you sent through a relay (Via) shows "Relaying via" that station in
+Deliveries.
+  The relay has your file now. It delivers it, retries for up to 6 hours and
+  tells you if it can't. Retry now and Cancel are at the relay station.
+
 "Send level test bursts" is greyed out.
   A link is up, being set up or closing: the line under the button says
   which. Or the modem has no KISS port: Stop Ortoo, then Start Ortoo.

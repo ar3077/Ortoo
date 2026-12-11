@@ -14,7 +14,7 @@
 // Retry now (server.js parkTxFile); any later status change clears it.
 //
 // The display text and colour of a status come from STATUS below, so every
-// caller (and the panel) agrees on them. tone: ok = green, fail = red,
+// caller (and the panel) agrees on them; some also give a tooltip (tip). tone: ok = green, fail = red,
 // warn = amber, pending = grey; the same colours as the display lines.
 
 'use strict';
@@ -28,6 +28,17 @@ const inMin = (at) => `in ${Math.max(1, Math.ceil((at - Date.now()) / 60000))} m
 const nextTry = (e) => (e.nextAt && e.nextAt > Date.now() + 5000 ? ` · next try at ${clock(e.nextAt)} (${inMin(e.nextAt)})` : '');
 const viaText = (e) => (Array.isArray(e.via) && e.via.length ? ` via ${e.via.join(', ')}` : '');
 const noticeName = (e) => (e.notice === 'und' ? 'Undeliverable notice' : 'Receipt');
+// A sent file the first relay has (handed / relaying): who has it, and what happens now. The
+// countdown, Retry now and Cancel are at that relay, not here (relayrow).
+const relayVias = (e) => (Array.isArray(e.via) && e.via.length ? e.via : e.hop ? [e.hop] : []);
+function relayTip(e) {
+  const [v1, v2] = relayVias(e);
+  if (!v1) return undefined;
+  const dest = e.dest || e.peer;
+  return v2
+    ? `${v1} now passes it to ${v2}, which delivers it to ${dest}. Each retries for up to 6 h and tells you if it can't. Retry now and Cancel are at ${v1}.`
+    : `${v1} now delivers it to ${dest}. It retries for up to 6 h and tells you if it can't. Retry now and Cancel are at ${v1}.`;
+}
 
 const STATUS = {
   // sent
@@ -43,8 +54,8 @@ const STATUS = {
   notcompleted: (e) => [`✗ Not completed: ${e.reason}`, 'fail'],
   sentvara: () => ['Sent (no confirmation on VARA FM)', 'pending'], // no longer written: older files' rows
   // sent through relays (store-and-forward)
-  handed: (e) => [`Handed to ${e.hop} ✓`, 'pending'],
-  relaying: () => ['Relaying…', 'pending'],
+  handed: (e) => [`Handed to ${e.hop} ✓`, 'pending', relayTip(e)],
+  relaying: (e) => [relayVias(e).length ? `Relaying via ${relayVias(e).join(', ')}` : 'Relaying…', 'pending', relayTip(e)],
   rdelivered: (e) => [`✓ Delivered to ${e.dest || e.peer}${viaText(e)} ${e.at || ''}`.trim(), 'ok'],
   undeliverable: (e) => [`✗ Undeliverable: ${e.reason}`, 'fail'],
   noreceipt: () => ['? No receipt yet', 'warn'],
@@ -96,7 +107,9 @@ function createDeliveries({ dir, onChange = () => {}, log = () => {} }) {
 
   function applyStatus(e) {
     const make = STATUS[e.status] || STATUS.unknown;
-    [e.text, e.tone] = make(e);
+    const [text, tone, tip] = make(e);
+    Object.assign(e, { text, tone });
+    if (tip) e.tip = tip; else delete e.tip;
   }
 
   function save(day) {
