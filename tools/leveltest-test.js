@@ -305,6 +305,12 @@ scenario('fold', 'K1ABC: ONE rx line, updated in place to "Level test, burst 4 o
   const t = tab(N3LO, 'tab-fold');
   t.open();
   try {
+    // The earlier scenarios' bursts may still be on the air (the modem queues them): wait until
+    // K1ABC's count of N3LO has not changed for 2 s.
+    const heardN3LO = async () => ((await api(K1ABC, 'GET', '/api/heard')).json.find((e) => e.callsign === 'N3LO') || { count: 0 }).count;
+    let last = -1;
+    let since = Date.now();
+    await waitFor(async () => { const c = await heardN3LO(); if (c !== last) { last = c; since = Date.now(); } return Date.now() - since >= 2000; }, 20000, 'a quiet channel');
     const b0 = K1ABC.logs.length;
     const h0 = ((await api(K1ABC, 'GET', '/api/heard')).json.find((e) => e.callsign === 'N3LO') || { count: 0 }).count;
     const l0 = N3LO.logs.length;
