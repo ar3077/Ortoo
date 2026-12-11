@@ -32,7 +32,7 @@
 //                (FORK_AUDIO_FORMATS; checked against vardefm-audio/src/lib.rs at the tag
 //                build-installer.ps1 ships, read with git show, when the fork is next to this
 //                repo; without it the constants are used and the run says so): ONE warn line "The modem's sound card may have stopped
-//                (audio output error at 14:17:50 UTC). Check the radio is not transmitting.
+//                (audio output error at 06:17:50). Check the radio is not transmitting.
 //                Stop Ortoo and Start Ortoo again.", state.modemAudio
 //   log-once     more error lines for the same modem: no second line
 //   log-new      run.json names another live modem (a child process): cleared; an error in
@@ -43,6 +43,11 @@
 //                error: a line
 //   log-off      N0OFF: an error line in logs\ but no run.json: nothing, no debug line about
 //                the modem log; run.json with a dead pid: nothing either
+//
+// Times (stucktx-time): N3LO and N0LOG run with TZ=America/Los_Angeles (PST in December, UTC-8,
+// so not this PC's zone unless it is that one): the messages show LOCAL time like the rest of the
+// page (A: "keyed PTT at" the PTT ON's local time; B: the log's 14:17:50Z as 06:17:50, no "UTC");
+// the debug lines stay UTC.
 //
 // Prints PASS/FAIL per scenario; exits 0 only if all pass.
 
@@ -88,7 +93,10 @@ const scenario = (name, title, fn) => scenarios.push({ name, title, fn });
 // The fixed wording (stuck-tx answers Q1, Q6).
 const RADIO = 'Check the radio is not transmitting. Stop Ortoo and Start Ortoo again.';
 const STUCK_RE = /^The modem keyed PTT at \d\d:\d\d:\d\d and has not released it \(no PTT OFF after (\d+) s\): its sound card may have stopped\. Check the radio is not transmitting\. Stop Ortoo and Start Ortoo again\.$/;
-const AUDIO_TEXT = (which, at) => `The modem's sound card may have stopped (audio ${which} error at ${at} UTC). ${RADIO}`;
+const AUDIO_TEXT = (which, at) => `The modem's sound card may have stopped (audio ${which} error at ${at}). ${RADIO}`;
+// The servers' time zone for the time checks, and a UTC instant as its local hh:mm:ss.
+const TEST_TZ = 'America/Los_Angeles';
+const localHms = (ms) => new Intl.DateTimeFormat('en-GB', { timeZone: TEST_TZ, hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' }).format(new Date(ms));
 
 // ------------------------------------------------------------ Ortoo servers --
 
@@ -182,14 +190,14 @@ const idle = (st) => st.state && st.state.session === 'idle';
 // ============================================================ the stations ==
 
 const RUN_PID = process.pid; // a live pid: run.json's modem "runs" while this test does
-const N3LO = { call: 'N3LO', port: 9860, http: 3501, env: { ORTOO_STUCK_PTT_MS: '2000' } };
+const N3LO = { call: 'N3LO', port: 9860, http: 3501, env: { ORTOO_STUCK_PTT_MS: '2000', TZ: TEST_TZ } };
 const W6ABC = {
   call: 'W6ABC', port: 9870, http: 3502, env: { ORTOO_STUCK_PTT_MS: '2000' },
   run: { modem: { pid: RUN_PID }, station: { mode: 'narrow', txDelay: 0.25, digi: true, digiCall: 'W6ABC' } },
 };
 const K1REAL = { call: 'K1REAL', port: 9880, http: 3503 };
 const K2WID = { call: 'K2WID', port: 9890, http: 3504, run: { modem: { pid: RUN_PID }, station: { mode: 'wide', txDelay: 1.5 } } };
-const N0LOG = { call: 'N0LOG', port: 9900, http: 3505, env: { ORTOO_MODEM_LOG_MS: '500' } };
+const N0LOG = { call: 'N0LOG', port: 9900, http: 3505, env: { ORTOO_MODEM_LOG_MS: '500', TZ: TEST_TZ } };
 const N0OFF = { call: 'N0OFF', port: 9910, http: 3506, env: { ORTOO_MODEM_LOG_MS: '500' } };
 const ALL = [N3LO, W6ABC, K1REAL, K2WID, N0LOG, N0OFF];
 
@@ -228,7 +236,12 @@ scenario('stuck', 'PTT ON with no PTT OFF: one warn line after the bound, state.
   check(ls.length === 1 && STUCK_RE.test(ls[0].text) && ls[0].tone === 'warn', `one warn line: ${ls.map((l) => `"${l.text}" (${l.tone})`).join(' | ') || 'none'}`);
   check(st.state.pttStuck && ls[0] && st.state.pttStuck.text === ls[0].text, 'state.pttStuck.text is the line (the dot\'s tooltip)');
   const dbg = debugLines(st, /PTT stuck: PTT ON at .*, no PTT OFF after \d+ ms \(bound 2000 ms: mode narrow, txDelay 0\.25 s\)/);
-  check(dbg.length === 1, `debug: ${dbg.pop() || 'no "PTT stuck" line'}`);
+  const dbgLine = dbg[dbg.length - 1] || '';
+  check(dbg.length === 1, `debug: ${dbgLine || 'no "PTT stuck" line'}`);
+  // (stucktx-time) The line's "keyed PTT at" is the PTT ON's LOCAL time; the debug line keeps UTC.
+  const iso = (/PTT ON at (\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?Z)/.exec(dbgLine) || [])[1];
+  const shown = ls[0] ? (/keyed PTT at (\d\d:\d\d:\d\d)/.exec(ls[0].text) || [])[1] : null;
+  check(iso && shown === localHms(Date.parse(iso)) && shown !== iso.slice(11, 19), `"keyed PTT at ${shown}": the PTT ON (${iso || 'no UTC time in the debug line'}) in ${TEST_TZ} is ${iso ? localHms(Date.parse(iso)) : '-'}`);
   await sleep(3000);
   check(stuckLines(st).length === n0 + 1 && st.state.pttStuck, `5 s: still one line (${stuckLines(st).length - n0})`);
 });
@@ -392,9 +405,10 @@ scenario('log-error', 'the fork\'s eprintln text in the running modem\'s log: on
   await waitFor(() => st.state.modemAudio, 3000, 'state.modemAudio').catch(() => null);
   await sleep(300);
   const ls = audioLines(st);
-  check(ls.length === 1 && ls[0].text === AUDIO_TEXT('output', '14:17:50') && ls[0].tone === 'warn', `one warn line: ${ls.map((l) => `"${l.text}"`).join(' | ') || 'none'}`);
-  check(st.state.modemAudio && st.state.modemAudio.text === AUDIO_TEXT('output', '14:17:50'), `state.modemAudio ${JSON.stringify(st.state.modemAudio)}`);
-  check(debugLines(st, /modem log: audio (output|input) error at 14:17:50 /).length === 2, 'debug: both error lines');
+  // (stucktx-time) 14:17:50Z in December is 06:17:50 in Los Angeles; the debug lines stay UTC.
+  check(ls.length === 1 && ls[0].text === AUDIO_TEXT('output', '06:17:50') && ls[0].tone === 'warn', `one warn line, local time: ${ls.map((l) => `"${l.text}"`).join(' | ') || 'none'}`);
+  check(st.state.modemAudio && st.state.modemAudio.text === AUDIO_TEXT('output', '06:17:50'), `state.modemAudio ${JSON.stringify(st.state.modemAudio)}`);
+  check(debugLines(st, /modem log: audio (output|input) error at 14:17:50 UTC: /).length === 2, 'debug: both error lines, in UTC');
 });
 
 scenario('log-once', 'more error lines for the same modem: no second line', async () => {
@@ -419,7 +433,7 @@ scenario('log-new', 'another modem (run.json pid): cleared; an error in its new 
   append(f, [`14:25:01.000Z audio input error: ${ERR}`]);
   await waitFor(() => st.state.modemAudio, 3000, 'state.modemAudio').catch(() => null);
   const ls = audioLines(st);
-  check(ls.length === 2 && ls[1].text === AUDIO_TEXT('input', '14:25:01'), `second line: ${ls.slice(1).map((l) => `"${l.text}"`).join(' | ') || 'none'}`);
+  check(ls.length === 2 && ls[1].text === AUDIO_TEXT('input', '06:25:01'), `second line: ${ls.slice(1).map((l) => `"${l.text}"`).join(' | ') || 'none'}`);
 });
 
 scenario('log-gone', 'run.json removed: cleared, no line', async () => {
@@ -445,7 +459,7 @@ scenario('log-restart', 'review 2: no modem, then a new one before its own log e
     append(f, [`14:41:00.000Z audio output error: ${ERR}`]);
     await waitFor(() => st.state.modemAudio, 3000, 'state.modemAudio').catch(() => null);
     const ls = audioLines(st).slice(n0);
-    check(ls.length === 1 && ls[0].text === AUDIO_TEXT('output', '14:41:00'), `its own log: ${ls.map((l) => `"${l.text}"`).join(' | ') || 'none'}`);
+    check(ls.length === 1 && ls[0].text === AUDIO_TEXT('output', '06:41:00'), `its own log: ${ls.map((l) => `"${l.text}"`).join(' | ') || 'none'}`);
   } finally { c2.kill(); fs.rmSync(path.join(st.dir, 'run.json'), { force: true }); }
 });
 
