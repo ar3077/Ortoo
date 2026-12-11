@@ -30,7 +30,8 @@
 //   fold-new   a second run: a second line; "Level test 1/4 from N3LO" sent by K9XYZ (the source
 //              is not the named call) is an ordinary Broadcast line
 //   fold-dup   (review 1) a burst heard twice (two direct copies, written raw into N3LO's KISS
-//              port: 1/2, 1/2, 2/2): still ONE line, "burst 2 of 2" with no "(n heard)"
+//              port: 1/3, 1/3, 3/3, burst 2 missed): ONE line, "burst 3 of 3 (2 heard)": the copy
+//              neither splits the run nor counts as a burst heard
 //   refuse     linked N3LO <-> K1ABC: 409 "Not while linked to K1ABC. Disconnect first.";
 //              connecting: linkBusyText; no KISS port: 409 noKissText; nothing sent
 //   stop       Stop after 2 frames (K9XYZ): "Level test stopped (you clicked Stop): 2 of 4
@@ -418,20 +419,20 @@ function kissUi(dest, src, text) {
   return Buffer.from(o);
 }
 
-scenario('fold-dup', '(review 1) a burst heard twice: still one line, "burst 2 of 2", no "(n heard)"', async () => {
+scenario('fold-dup', '(review 1) a burst heard twice, another missed: one line, "burst 3 of 3 (2 heard)"', async () => {
   await ensureMock();
   const b0 = K1ABC.logs.length;
   const sock = net.createConnection({ host: '127.0.0.1', port: N3LO.port + 2 });
   sock.on('error', () => {});
   await new Promise((r) => { sock.once('connect', r); });
   try {
-    for (const k of [1, 1, 2]) {
-      sock.write(kissUi('ALL', 'N3LO', `Level test ${k}/2 from N3LO`));
+    for (const k of [1, 1, 3]) {
+      sock.write(kissUi('ALL', 'N3LO', `Level test ${k}/3 from N3LO`));
       await sleep(1500);
     }
-    await becomes(() => foldLines(K1ABC, 'N3LO', b0).some((l) => /burst 2 of 2/.test(l.text)), 5000);
+    await becomes(() => foldLines(K1ABC, 'N3LO', b0).some((l) => /burst 3 of 3/.test(l.text)), 5000);
     const ls = foldLines(K1ABC, 'N3LO', b0);
-    check(ls.length === 1 && /^Level test, burst 2 of 2, S\/N /.test(ls[0].text), `one line: ${ls.map((l) => `"${l.text}"`).join(' | ') || 'none'}`);
+    check(ls.length === 1 && /^Level test, burst 3 of 3 \(2 heard\), S\/N /.test(ls[0].text), `one line, "burst 3 of 3 (2 heard)": ${ls.map((l) => `"${l.text}"`).join(' | ') || 'none'}`);
   } finally { sock.destroy(); }
 });
 
