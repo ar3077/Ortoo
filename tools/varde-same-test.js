@@ -648,16 +648,26 @@ function firstDiff(a, b) {
 }
 const clip = (s, n = 400) => (s === undefined ? '(none)' : s.length > n ? `${s.slice(0, n)}…` : s);
 
-// state.digi (digi 4, the status bar's "Digipeater") is new since the tag: null here,
-// as no digipeater runs. It is taken out of this build's /api/state answers before
-// comparing; missing or any other value fails.
+// State keys new since the tag, all null in these sessions, so they are taken out of this
+// build's /api/state answers before comparing; a key missing or with any other value fails:
+//   digi        (digi 4, the status bar's "Digipeater"): no digipeater runs
+//   pttStuck    (stuck TX A): no PTT ON without its PTT OFF
+//   modemAudio  (stuck TX B): no run.json, so no modem log is read
+//   levelTest   (level test bursts): none started
+// A change that adds a key to /api/state must add it here, and run varde-same.
 const STATE_LINE = 'state: GET /api/state -> 200 ';
+const NEW_STATE_KEYS = ['digi', 'pttStuck', 'modemAudio', 'levelTest'];
 function withoutDigi(api, fails) {
   return api.map((l) => {
     if (!l.startsWith(STATE_LINE)) return l;
     const j = JSON.parse(l.slice(STATE_LINE.length));
-    if (!j.state || j.state.digi !== null) { fails.push(`state.digi is ${j.state ? JSON.stringify(j.state.digi) : '(no state)'}, not null: ${clip(l)}`); return l; }
-    delete j.state.digi;
+    if (!j.state) { fails.push(`no state: ${clip(l)}`); return l; }
+    const bad = NEW_STATE_KEYS.filter((k) => j.state[k] !== null);
+    if (bad.length) {
+      fails.push(`${bad.map((k) => `state.${k} is ${k in j.state ? JSON.stringify(j.state[k]) : '(missing)'}`).join(', ')}, not null: ${clip(l)}`);
+      return l;
+    }
+    for (const k of NEW_STATE_KEYS) delete j.state[k];
     return STATE_LINE + JSON.stringify(j);
   });
 }

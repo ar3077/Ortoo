@@ -342,6 +342,7 @@ scenario('fold-sn', '(Q3) the S/N of the LAST burst; a line before its frame mat
   t.open();
   try {
     // K9XYZ: 4 bursts 2 s apart; the S/N changed after burst 2.
+    // Each run's last burst gets up to 15 s: under a full suite's load it can come late (f1211).
     mock.setSnr('K9XYZ', 'K1ABC', 18.5);
     const b0 = K1ABC.logs.length;
     const l0 = K9XYZ.logs.length;
@@ -351,7 +352,7 @@ scenario('fold-sn', '(Q3) the S/N of the LAST burst; a line before its frame mat
     mock.setSnr('K9XYZ', 'K1ABC', 7);
     await waitEnd(K9XYZ, l0, 12000);
     const want = 'Level test, burst 4 of 4, S/N 7.0 dB';
-    await becomes(() => foldLines(K1ABC, 'K9XYZ', b0).some((l) => l.text === want), 5000);
+    await becomes(() => foldLines(K1ABC, 'K9XYZ', b0).some((l) => l.text === want), 15000);
     let ls = foldLines(K1ABC, 'K9XYZ', b0);
     check(ls.length === 1 && ls[0].text === want, `the last burst's S/N: ${ls.map((l) => `"${l.text}"`).join(' | ')}`);
     mock.setSnr('K9XYZ', 'K1ABC', 18.5);
@@ -366,12 +367,12 @@ scenario('fold-sn', '(Q3) the S/N of the LAST burst; a line before its frame mat
       await waitEnd(N3LO, n1, 6000);
       await ta.close();
       const w2 = 'Level test, burst 2 of 2, S/N 18.5 dB';
-      await becomes(() => foldLines(K1ABC, 'N3LO', b1).some((l) => l.text === w2), 5000);
+      await becomes(() => foldLines(K1ABC, 'N3LO', b1).some((l) => l.text === w2), 15000);
       ls = foldLines(K1ABC, 'N3LO', b1);
       check(ls.length === 1 && ls[0].text === w2, `S/N line before its frame: ${ls.map((l) => `"${l.text}"`).join(' | ') || 'none'}`);
     } finally { mock.setUnprotoSnOrder('after'); }
     // K2NOS heard that run too, with no UNPROTO SN.
-    await becomes(() => foldLines(K2NOS, 'N3LO').some((l) => /burst 2 of 2/.test(l.text)), 5000);
+    await becomes(() => foldLines(K2NOS, 'N3LO').some((l) => /burst 2 of 2/.test(l.text)), 15000);
     const nos = foldLines(K2NOS, 'N3LO');
     const last = nos[nos.length - 1];
     check(last && last.text === 'Level test, burst 2 of 2, S/N -', `K2NOS (no UNPROTO SN): "${last ? last.text : 'none'}"`);
