@@ -257,8 +257,11 @@ Start:
 
 A digipeater (section 4): the modem window says "repeating for <your call>",
 and each repeat is an "rpt" line. Ortoo's status bar ends with "Digipeater".
-TX lights while the modem repeats for other stations. Section 9 says how
-other stations use it.
+TX lights while the modem repeats for other stations. While it repeats, the
+status bar says "Digipeater: repeating now", and the messages say "Repeating
+for other stations (digipeater)" and, 30 seconds after the last repeat,
+"Repeating ended: <n> repeats over <time>". Section 9 says how other stations
+use it.
 
 Stop:
 1. Click Stop Ortoo (Start menu or desktop).
@@ -345,7 +348,9 @@ Settings at the station in the middle
     and the sender for the receipt, need it on too.
   - Settings > Chat Setup..., "Relay broadcasts for other stations" (for
     CQ and Broadcast Vias, below). On by default.
-  While your station is repeating, don't start your own call or file.
+  While your station is repeating ("Digipeater: repeating now" in the status
+  bar), Ortoo asks before you call, send a file, CQ, Broadcast or level test
+  bursts: Wait, or Send anyway. Choose Wait. Queued files wait by themselves.
 
 Send a file through a relay
   1. Send File: choose the file (max 1 MB). To: the far station. Via 1:
@@ -379,6 +384,8 @@ At the relay station
   to K1ABC". The receipt passes back through your station too.
   - Ortoo calls when the channel is clear (no link, no other station
     sending), after a random 1 to 3 seconds.
+  - While your station is repeating for others, queued items wait until 30
+    seconds after the last repeat.
   - A call that fails is tried again after 2, 5, 10, 20 and 20 minutes:
     6 attempts, about an hour. After the 6th, the file is undeliverable and
     the sender is told.
@@ -452,6 +459,10 @@ its Logs folder) and C:\OrtooBundle are never deleted.
 Start says "This station is not set up yet ... Run Ortoo Station Setup first."
   Click Yes to open Station Setup. Fill it in and click Save (section 4).
   Then click Start Ortoo again.
+
+A box says "Your station is repeating for other stations right now".
+  Your modem is a digipeater and is repeating another session. Click Wait,
+  and send when "Digipeater: repeating now" has gone from the status bar.
 
 No COM port in Station Setup's PTT list.
   Many interfaces (for example Digirig) use a Silicon Labs CP210x USB chip.

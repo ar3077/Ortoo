@@ -406,7 +406,8 @@ scenario('relay', 'the Full Guide, 9. Relays and digipeaters (Via): the two kind
   has('"CQ repeated by N3LO-7"');
   // The links to it.
   check(flat(section(g, 4)).includes('The call sign must have no SSID, or -1 to -15. See section 9.'), 'section 4, Digipeater step: "See section 9."');
-  check(flat(section(g, 6)).includes('TX lights while the modem repeats for other stations. Section 9 says how other stations use it.'), 'section 6, the digipeater paragraph: "Section 9 says how other stations use it."');
+  // (digi indicator) the pointer ends the paragraph, after the lines shown while repeating.
+  check(flat(section(g, 6)).includes('"Repeating ended: <n> repeats over <time>". Section 9 says how other stations use it.'), 'section 6, the digipeater paragraph ends: "Section 9 says how other stations use it."');
   const s12 = flat(section(g, 12));
   check(s12.includes('Retry now and Cancel are at the relay station. See section 9.'), 'section 12, the "Relaying via" entry: "See section 9."');
   check(s12.includes('Or untick Digipeater. Then Start Ortoo again. See section 9.'), 'section 12, the digipeater call sign entry: "See section 9."');
