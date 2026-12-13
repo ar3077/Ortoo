@@ -27,6 +27,8 @@ const clock = (ts) => { const d = new Date(ts); return `${String(d.getHours()).p
 const inMin = (at) => `in ${Math.max(1, Math.ceil((at - Date.now()) / 60000))} min`;
 const nextTry = (e) => (e.nextAt && e.nextAt > Date.now() + 5000 ? ` · next try at ${clock(e.nextAt)} (${inMin(e.nextAt)})` : '');
 const viaText = (e) => (Array.isArray(e.via) && e.via.length ? ` via ${e.via.join(', ')}` : '');
+// A due item held while our modem (Digipeater) repeats for other stations (server.js relayHoldForRepeats).
+const REPEAT_WAIT = 'Waiting: your station is repeating';
 const noticeName = (e) => (e.notice === 'und' ? 'Undeliverable notice' : 'Receipt');
 // A sent file the first relay has (handed / relaying): who has it, and what happens now. The
 // countdown, Retry now and Cancel are at that relay, not here (relayrow).
@@ -42,7 +44,7 @@ function relayTip(e) {
 
 const STATUS = {
   // sent
-  queued: (e) => [`Queued for ${e.hop}${nextTry(e)}`, 'pending'],
+  queued: (e) => (e.held === 'repeating' ? [REPEAT_WAIT, 'pending'] : [`Queued for ${e.hop}${nextTry(e)}`, 'pending']),
   calling: (e) => [`Calling ${e.hop}…`, 'pending'],
   sending: () => ['Sending…', 'pending'],
   awaiting: () => ['Awaiting confirmation', 'pending'],
@@ -63,7 +65,8 @@ const STATUS = {
   // VardeFM: the receiving station stopped the transfer (server.js parkTxFile)
   stopped: (e) => [`Stopped by ${e.by}`, 'warn'],
   // relayed for other stations (dir 'relay')
-  rqueued: (e) => [e.notice ? `${noticeName(e)} queued for ${e.hop}${nextTry(e)}` : `Queued for ${e.hop}${nextTry(e)}`, 'pending'],
+  rqueued: (e) => (e.held === 'repeating' ? [REPEAT_WAIT, 'pending']
+    : [e.notice ? `${noticeName(e)} queued for ${e.hop}${nextTry(e)}` : `Queued for ${e.hop}${nextTry(e)}`, 'pending']),
   rcalling: (e) => [`Calling ${e.hop}…`, 'pending'],
   rsending: (e) => [e.notice ? `Passing ${noticeName(e).toLowerCase()} to ${e.hop}…` : `Forwarding to ${e.hop}…`, 'pending'],
   rforwarded: (e) => [`✓ Forwarded to ${e.hop} ${e.at || ''}`.trim(), 'ok'],
@@ -163,8 +166,10 @@ function createDeliveries({ dir, onChange = () => {}, log = () => {} }) {
     const e = id && entries.find((x) => x.id === id);
     if (!e) return null;
     if (patch.status !== undefined && !('parked' in patch)) delete e.parked; // no longer waiting for Retry now
+    if (patch.status !== undefined && !('held' in patch)) delete e.held; // no longer held while our modem repeats
     Object.assign(e, patch);
     if (!e.parked) delete e.parked;
+    if (!e.held) delete e.held;
     applyStatus(e);
     save(e.day);
     onChange(e);

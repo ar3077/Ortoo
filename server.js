@@ -275,6 +275,7 @@ let digiRun = null;     // { since, lastAt, lastEnd, count, timer }
 const digiPttOns = [];  // PTT ONs while state.digi, waiting for their tx/rpt line
 const digiBurstAts = []; // tx/rpt lines read before their PTT ON came (the same tick), waiting for it
 let lastKissTxAt = 0;
+const digiHeld = new Set(); // relay queue items held while repeating (their debug line said)
 
 // Capabilities of the connected modem (before detection: VardeFM's).
 function modemCaps() {
@@ -4192,12 +4193,34 @@ function pumpRelay() {
     return;
   }
   if (state.session !== 'idle' || state.busy || pendingConnect) { clearAt = 0; return; }
+  if (state.digiActive) { clearAt = 0; relayHoldForRepeats(now); return; } // our modem repeats for others: no call into it
   if (!clearAt) { clearAt = now; holdoff = HOLDOFF_MS[0] + Math.random() * (HOLDOFF_MS[1] - HOLDOFF_MS[0]); }
   const item = relay.items().filter(due).sort((a, b) => (a.nextAt || 0) - (b.nextAt || 0))[0];
   if (!item) return;
   // Our own new file goes at once; anything else waits the holdoff after the channel clears.
   if (!(item.own && !item.attempts) && now - clearAt < holdoff) return;
   callForRelay(item);
+}
+
+// Due items while our modem repeats for others (Digipeater repeats): not called, not counted; their
+// row says so (also after a Retry now). digiEnd() lets them go.
+function relayHoldForRepeats(now) {
+  for (const item of relay.items()) {
+    if (item.status !== 'queued' || (item.nextAt || 0) > now) continue;
+    const e = deliveries.get(item.deliveryId);
+    if (e && e.held !== 'repeating') relayRow(item, { status: 'queued', held: 'repeating' });
+    if (digiHeld.has(item.id)) continue;
+    digiHeld.add(item.id);
+    debug(`relay: ${relayLabel(item)} held: repeating for other stations; called ${DIGI_QUIET_MS / 1000} s after the last repeat`);
+  }
+}
+function relayReleaseRepeats() {
+  for (const id of digiHeld) {
+    const item = relay.get(id);
+    if (item && item.status === 'queued') relayRow(item, { status: 'queued' });
+  }
+  digiHeld.clear();
+  setImmediate(pumpRelay);
 }
 
 // What a queue item went through, for the 6 h give-up: its calls and sends, and
@@ -4903,7 +4926,9 @@ function nextDigiIsMe(f) {
   return i !== -1 && sameCall(f.digis[i], myCall()) ? i : -1;
 }
 
-function uiRelayBusy() { return state.session !== 'idle'; }
+// Held: our own session, or our modem repeating for others (Digipeater repeats).
+function uiRelayBusy() { return state.session !== 'idle' || !!state.digiActive; }
+const uiRelayHeldUntil = () => (state.session !== 'idle' ? `the session (${state.session}) ends` : 'repeating for other stations ends');
 
 // A whole KISS frame (type byte first, unescaped) as it goes on the wire.
 function kissWire(frame) {
@@ -4948,7 +4973,7 @@ function considerRelay(type, frame, f) {
   const first = !uiRelayPending.length;
   if (first) uiRelayDelayMs = RELAY_DELAY_MS[0] + Math.random() * (RELAY_DELAY_MS[1] - RELAY_DELAY_MS[0]);
   uiRelayPending.push({ key, frame: copy, f, at: now, blocked: uiRelayBusy() });
-  if (uiRelayBusy()) debug(`relay: ${uiSummary(f)}, key ${key}: held until the session (${state.session}) ends`);
+  if (uiRelayBusy()) debug(`relay: ${uiSummary(f)}, key ${key}: held until ${uiRelayHeldUntil()}`);
   else if (first) debug(`relay: ${uiSummary(f)}, key ${key}: repeating in ${Math.round(uiRelayDelayMs)} ms, once the channel has been quiet ${RELAY_QUIET_MS / 1000} s`);
   else debug(`relay: ${uiSummary(f)}, key ${key}: joins the batch waiting to go out`);
   scheduleUiRelays();
@@ -4981,7 +5006,7 @@ function uiRelaySessionStarted() {
   for (const p of uiRelayPending) p.blocked = true;
   clearTimeout(uiRelayTimer);
   uiRelayTimer = null;
-  debug(`relay: ${uiRelayPending.length} frame(s) held until the session (${state.session}) ends`);
+  debug(`relay: ${uiRelayPending.length} frame(s) held until ${uiRelayHeldUntil()}`);
 }
 function uiRelaySessionEnded() {
   uiRelaySessionEndAt = Date.now();
@@ -5009,10 +5034,10 @@ function sendUiRelays() {
   }
   if (uiRelayBusy()) {
     for (const p of uiRelayPending) p.blocked = true;
-    debug(`relay: ${uiRelayPending.length} frame(s) held until the session (${state.session}) ends`);
+    debug(`relay: ${uiRelayPending.length} frame(s) held until ${uiRelayHeldUntil()}`);
     return; // uiRelaySessionEnded() schedules them again
   }
-  dropStaleRelays(now, 'by a session');
+  dropStaleRelays(now, 'by a session or repeats');
   if (!kissReady()) {
     for (const p of uiRelayPending) p.blocked = true;
     dropStaleRelays(now, 'KISS port down');
@@ -5859,6 +5884,9 @@ function modemBurst(at, verb, kind, air) {
     digiRun = { since: at, lastAt: at, lastEnd: end, count: 0, timer: null };
     debug(`digi: repeating for other stations: rpt ${kind} at ${utcIso(at)}`);
     addLog('sys', 'Repeating for other stations (digipeater)');
+    setState({ digiActive: { since: at, lastAt: at, count: 0 } }); // before the holds below look at it
+    if (levelTest) levelTestStop('your station is repeating for other stations');
+    uiRelaySessionStarted(); // relay broadcasts wait, as during our own session
   }
   const r = digiRun;
   r.count++;
@@ -5879,6 +5907,8 @@ function digiEnd(why) {
   debug(`digi: repeating ended: ${r.count} repeats (${why}), ${utcIso(r.since)} to ${utcIso(r.lastEnd)}`);
   addLog('sys', `Repeating ended: ${r.count} repeat${r.count === 1 ? '' : 's'} over ${time}`);
   setState({ digiActive: null });
+  relayReleaseRepeats();
+  uiRelaySessionEnded();
 }
 
 // Takes the time in `list` nearest to `at`, within DIGI_MATCH_MS: true if there was one.
