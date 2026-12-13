@@ -94,7 +94,7 @@ the Power mode to Best performance:
   Windows 10: click the battery icon on the taskbar and drag the slider to
   Best performance (no battery icon: Control Panel > Power Options > High
   performance).
-Section 11, "buffer underrun or overrun now and then", says why.
+Section 12, "buffer underrun or overrun now and then", says why.
 
 
 3. MOVING FROM THE USB-STICK BUNDLE (C:\OrtooBundle)
@@ -337,10 +337,12 @@ Settings at the station in the middle
     up, or still keyed from the last burst, spoils the repeats. The call
     sign must have no SSID, or -1 to -15.
   - Settings > Chat Setup..., "Relay files for other stations" (for Send
-    File Via). On by default. Off: the sender's file is refused, "rejected
-    by <your call>: RELAY DISABLED".
+    File Via). On by default. Off, the file is refused. As Via 1 the
+    sender sees "rejected by <your call>: RELAY DISABLED"; as Via 2, for
+    example "<file> undeliverable: <Via 1>: RELAY DISABLED at <your call>".
   - Settings > Chat Setup..., "Accept incoming connections". On by
-    default. The sender calls the relay: leave it on.
+    default. The sender calls the relay: leave it on. The far station,
+    and the sender for the receipt, need it on too.
   - Settings > Chat Setup..., "Relay broadcasts for other stations" (for
     CQ and Broadcast Vias, below). On by default.
   While your station is repeating, don't start your own call or file.
@@ -381,8 +383,8 @@ At the relay station
     6 attempts, about an hour. After the 6th, the file is undeliverable and
     the sender is told.
   - "not counted: channel was busy": the channel was busy at the call, or
-    in the 35 seconds before it. That try does not count, and the same
-    wait comes again.
+    in the 35 seconds before it. That try does not count: the attempt
+    count stays, and the next try is planned as after a failed one.
   - A file still queued 6 hours after it came in is undeliverable.
   - Retry now: call at the next clear channel. If that call fails, it does
     not count, and the next try stays as it was.
