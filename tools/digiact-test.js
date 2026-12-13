@@ -54,6 +54,12 @@
 //   leveltest-stop a level test running when repeating starts: "Level test stopped (your station is
 //                 repeating for other stations): 1 of 4 sent."
 //
+// Part 4, the status bar (the page):
+//   status-digi   repeating: the status bar ends "  ·  Digipeater: repeating now", its tooltip
+//                 "Repeating for other stations since <local time of the first> (<n> repeats). Ask
+//                 before you send: they would be interrupted."; the TX dot lights on a repeat's PTT
+//                 ON; quiet: "  ·  Digipeater" again, no such tooltip
+//
 // Prints PASS/FAIL per scenario; exits 0 only if all pass.
 
 'use strict';
@@ -635,6 +641,37 @@ scenario('ask-box', 'the page: CQ while repeating: the box (text, Wait focused);
     check(sf.open && sf.to === 'K1ABC' && sf.send && !sf.err, `Send File, Wait: ${JSON.stringify(sf)}`);
     await evalIn("document.getElementById('dlg-sendfile').close()");
   } finally { rep.stop(); }
+});
+
+// ============================================================ Part 4 ==
+
+scenario('status-digi', 'the status bar: "Digipeater: repeating now" and its tooltip while repeating; the TX dot on a repeat; quiet: "Digipeater"', async () => {
+  await ensureMock();
+  const st = N3LO7;
+  await waitFor(() => st.state.session === 'idle' && !st.state.digiActive, 30000, 'idle, not repeating');
+  await ensureEdge(st);
+  const bar = () => evalIn("({ text: document.getElementById('status').textContent, title: document.getElementById('status').title, dot: document.getElementById('dot-rxtx').className, active: state.digiActive })");
+  let b = await bar();
+  check(/  ·  Digipeater$/.test(b.text) && !/Repeating/.test(b.title), `before: "${b.text}"`);
+  const rep = repeatLoop(st);
+  try {
+    await waitFor(async () => (await bar()).active && (await bar()).active.count >= 3, 6000, 'three repeats');
+    b = await bar();
+    const since = await evalIn('new Date(state.digiActive.since).toTimeString().slice(0, 8)');
+    const tip = `Repeating for other stations since ${since} (${b.active.count} repeats). Ask before you send: they would be interrupted.`;
+    check(/  ·  Digipeater: repeating now$/.test(b.text), `the status bar: "${b.text}"`);
+    check(b.title.includes(tip), `its tooltip: "${b.title}" (want "${tip}")`);
+  } finally { rep.stop(); }
+  await sleep(500);
+  mock.setPtt(st.call, true);
+  append(st.log, [burstLine(Date.now(), 'rpt', 'Data', 1.5)]);
+  await waitFor(async () => /\btx\b/.test((await bar()).dot), 2000, 'TX dot').catch(() => null);
+  b = await bar();
+  check(/\btx\b/.test(b.dot), `the TX dot on the repeat's PTT ON: "${b.dot}"`);
+  mock.setPtt(st.call, false);
+  await waitFor(async () => !(await bar()).active, 6000, 'quiet').catch(() => null);
+  b = await bar();
+  check(/  ·  Digipeater$/.test(b.text) && !/Repeating/.test(b.title), `quiet: "${b.text}", tooltip "${b.title}"`);
 });
 
 // ================================================================ run ==
