@@ -60,6 +60,15 @@
 //                 before you send: they would be interrupted."; the TX dot lights on a repeat's PTT
 //                 ON; quiet: "  ·  Digipeater" again, no such tooltip
 //
+// Part 5, the review's findings:
+//   quiet-from-end  the 30 s count from the end of the last repeat (line time + air), "last repeat
+//                   N s ago" too
+//   late-line       a repeat logged just before the quiet time, not read yet: the log is read before
+//                   the run ends: one run, no end line in between
+//   force-file      Send File, Send anyway: the file is called at once (pump-holds now queues its
+//                   file on a busy channel, without the box)
+//   refuse-order    a Broadcast refused anyway (too long, own call as Via): 400, not the 409 box
+//
 // Prints PASS/FAIL per scenario; exits 0 only if all pass.
 
 'use strict';
@@ -468,17 +477,22 @@ scenario('ask-api', 'repeating: the five sends answer 409 (the text, { repeating
 const rowsOf = async (st) => (await api(st, 'GET', '/api/deliveries')).json || [];
 const WAITING = 'Waiting: your station is repeating';
 
-scenario('pump-holds', 'a file queued while repeating: no call, "Waiting: your station is repeating", Retry now still waits, no attempt; quiet: called, delivered', async () => {
+scenario('pump-holds', 'a file queued (the channel busy) that is due while repeating: no call, "Waiting: your station is repeating", Retry now still waits, no attempt; quiet: called, delivered', async () => {
   await ensureMock();
   const st = N3LO7;
   await waitFor(() => st.state.session === 'idle' && !st.state.digiActive, 30000, 'idle, not repeating');
+  // (review 3) Queued with no box: the channel is busy, so it isn't called; then repeating starts.
+  mock.setForcedBusy(st.call, true);
+  await waitFor(() => st.state.busy, 5000, 'busy');
+  const i0 = mockLog.length;
+  const sf = await api(st, 'POST', '/api/sendfile', Buffer.from('held\n'), { 'Content-Type': 'application/octet-stream', 'X-Filename': 'held.txt', 'X-To': 'K1ABC' });
+  check(sf.status === 200, `queued (channel busy, not repeating yet): ${sf.status}`);
   const rep = repeatLoop(st);
   let row = null;
   try {
     await waitFor(() => st.state.digiActive, 4000, 'digiActive');
-    const i0 = mockLog.length;
-    const sf = await api(st, 'POST', '/api/sendfile', Buffer.from('held\n'), { 'Content-Type': 'application/octet-stream', 'X-Filename': 'held.txt', 'X-To': 'K1ABC', 'X-Force': '1' });
-    check(sf.status === 200, `queued (Send anyway): ${sf.status}`);
+    mock.setForcedBusy(st.call, false);
+    await waitFor(() => !st.state.busy, 5000, 'not busy');
     await sleep(3000);
     row = (await rowsOf(st)).find((d) => d.name === 'held.txt');
     check(!sentCmds(st.call, i0, /> CONNECT /).length, `no call while repeating (${sentCmds(st.call, i0, /> CONNECT /).length})`);
@@ -672,6 +686,86 @@ scenario('status-digi', 'the status bar: "Digipeater: repeating now" and its too
   await waitFor(async () => !(await bar()).active, 6000, 'quiet').catch(() => null);
   b = await bar();
   check(/  ·  Digipeater$/.test(b.text) && !/Repeating/.test(b.title), `quiet: "${b.text}", tooltip "${b.title}"`);
+});
+
+// ============================================================ Part 5 (review) ==
+
+// (review 1) The 30 s count from the END of the last repeat (its line's time plus its air), as the
+// guide says ("30 seconds after the last repeat"); "last repeat N s ago" too.
+scenario('quiet-from-end', 'a repeat with air 2.5 s: still repeating 3.6 s after its start (quiet 3 s from its end); "last repeat 0 s ago" 1.2 s after its start; quiet by 6.5 s', async () => {
+  await ensureMock();
+  const st = N3LO7;
+  await waitFor(() => st.state.session === 'idle' && !st.state.digiActive, 30000, 'idle, not repeating');
+  const at = Date.now();
+  await burst(st, burstLine(at, 'rpt', 'Data', 2.5), 250);
+  await sleep(at + 1200 - Date.now());
+  const r = await api(st, 'POST', '/api/cq', {});
+  check(r.status === 409 && r.json && r.json.repeating && r.json.repeating.lastAgoS === 0 && /last repeat 0 s ago/.test(r.json.error),
+    `CQ 1.2 s after the start of a 2.5 s repeat: 409, "last repeat 0 s ago" (${r.status} ${JSON.stringify(r.json)})`);
+  await sleep(at + 3600 - Date.now());
+  check(!!st.state.digiActive, `3.6 s after its start (1.1 s after its end): still repeating (${JSON.stringify(st.state.digiActive)})`);
+  await sleep(at + 6500 - Date.now());
+  check(st.state.digiActive === null, `6.5 s after its start: quiet (${JSON.stringify(st.state.digiActive)})`);
+});
+
+// (review 2) A repeat whose line is written just before the quiet time but not read yet: no end,
+// no new start: the run goes on (the log is read before the run is ended).
+scenario('late-line', 'a repeat logged 30 ms before the quiet time, before the next log read: one run, no "Repeating ended" in between, count 2', async () => {
+  await ensureMock();
+  const st = N3LO7;
+  await waitFor(() => st.state.session === 'idle' && !st.state.digiActive, 30000, 'idle, not repeating');
+  const s0 = startLines(st).length;
+  const e0 = endLines(st).length;
+  const at = Date.now();
+  await burst(st, burstLine(at, 'rpt', 'Data', 0.5), 100);
+  const quietAt = at + 500 + 3000;
+  await sleep(quietAt - 30 - Date.now());
+  append(st.log, [burstLine(Date.now(), 'rpt', 'Ack', 0.5)]);
+  await sleep(1200);
+  check(endLines(st).length === e0, `no "Repeating ended" in between (${endLines(st).slice(e0).map((l) => l.text).join(' | ')})`);
+  check(startLines(st).length === s0 + 1, `one start line (${startLines(st).length - s0})`);
+  check(st.state.digiActive && st.state.digiActive.count === 2, `one run, count 2 (${JSON.stringify(st.state.digiActive)})`);
+  await waitFor(() => !st.state.digiActive, 8000, 'quiet').catch(() => null);
+  const ls = endLines(st).slice(e0);
+  check(ls.length === 1 && /^Repeating ended: 2 repeats/.test(ls[0].text), `then one end line: ${ls.map((l) => `"${l.text}"`).join(' | ') || 'none'}`);
+});
+
+// (review 3) Send anyway in Send File sends: the forced file is called at once, not held.
+scenario('force-file', 'Send File, Send anyway (X-Force: 1) while repeating: called at once (still repeating), delivered', async () => {
+  await ensureMock();
+  const st = N3LO7;
+  await waitFor(() => st.state.session === 'idle' && !st.state.digiActive && !st.state.busy, 30000, 'idle, not repeating');
+  const rep = repeatLoop(st);
+  try {
+    await waitFor(() => st.state.digiActive, 4000, 'digiActive');
+    const i0 = mockLog.length;
+    const sf = await api(st, 'POST', '/api/sendfile', Buffer.from('forced\n'), { 'Content-Type': 'application/octet-stream', 'X-Filename': 'forced.txt', 'X-To': 'K1ABC', 'X-Force': '1' });
+    check(sf.status === 200, `Send anyway: ${sf.status}`);
+    await waitFor(() => sentCmds(st.call, i0, /> CONNECT /).length, 4000, 'the call').catch(() => null);
+    check(sentCmds(st.call, i0, /> CONNECT /).length === 1 && !!st.state.digiActive, `called at once while repeating (${sentCmds(st.call, i0, /> CONNECT /).length} calls, digiActive ${!!st.state.digiActive})`);
+    const row = (await rowsOf(st)).find((d) => d.name === 'forced.txt');
+    check(row && row.text !== WAITING, `its row not "${WAITING}" ("${row && row.text}")`);
+  } finally { rep.stop(); }
+  await waitFor(() => fs.existsSync(path.join(K1ABC.files, 'forced.txt')), 60000, 'delivered').catch(() => null);
+  check(fs.existsSync(path.join(K1ABC.files, 'forced.txt')), 'delivered to K1ABC');
+  await waitFor(() => st.state.session === 'idle', 30000, 'idle').catch(() => null);
+});
+
+// (review 4) What would be refused anyway is refused first: no box for it.
+scenario('refuse-order', 'repeating: a Broadcast too long for one unconnected broadcast, or with our own call as Via: 400 with that reason, not 409 repeating', async () => {
+  await ensureMock();
+  const st = N3LO7;
+  await waitFor(() => st.state.session === 'idle' && !st.state.digiActive && st.state.kiss === 'online', 30000, 'idle, not repeating');
+  const rep = repeatLoop(st);
+  try {
+    await waitFor(() => st.state.digiActive, 4000, 'digiActive');
+    const long = Array.from({ length: 11 }, (_, i) => `line ${i + 1}`).join('\n');
+    const b1 = await api(st, 'POST', '/api/broadcast', { text: long });
+    check(b1.status === 400 && /Too long for an unconnected broadcast/.test(b1.json && b1.json.error), `11 packets: 400 "Too long ..." (${b1.status} ${JSON.stringify(b1.json)})`);
+    const b2 = await api(st, 'POST', '/api/broadcast', { text: 'hello', via1: st.call });
+    check(b2.status === 400 && /own callsign can't be a Via/.test(b2.json && b2.json.error), `own call as Via: 400 (${b2.status} ${JSON.stringify(b2.json)})`);
+  } finally { rep.stop(); }
+  await waitFor(() => !st.state.digiActive, 8000, 'quiet').catch(() => null);
 });
 
 // ================================================================ run ==
