@@ -5713,6 +5713,9 @@ setInterval(refreshDigi, 3000).unref();
 const MODEM_LOG_MS = envMs('ORTOO_MODEM_LOG_MS', 3000);
 const MODEM_LOG_FIRST_MAX = 1024 * 1024; // also the most read in one tick
 const MODEM_AUDIO_RE = /^(\d\d:\d\d:\d\d)(?:\.\d+)?Z audio (input|output) error: (.*)$/;
+// An underrun or overrun ("A buffer underrun or overrun occurred.") is no dead stream: N3LO-7 logs
+// a burst of them at every modem start, the audio still running (12-13). Not warned about.
+const MODEM_AUDIO_IGNORE_RE = /underrun or overrun/i;
 let modemLog = null; // { pid, file, prevFile, offset, decoder, rest, reported }
 let lastModemLogFile = null;
 function runningModemPid() {
@@ -5771,7 +5774,7 @@ function checkModemLog() {
   modemLog.rest = lines.pop();
   for (const line of lines) {
     const m = MODEM_AUDIO_RE.exec(line);
-    if (!m) continue;
+    if (!m || MODEM_AUDIO_IGNORE_RE.test(line)) continue;
     const [, at, which, why] = m;
     debug(`modem log: audio ${which} error at ${at} UTC: ${why}`);
     if (modemLog.reported) continue;
