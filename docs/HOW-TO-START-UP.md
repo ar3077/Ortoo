@@ -22,9 +22,10 @@ Contents
   6. Start and stop Ortoo
   7. Antivirus messages
   8. Forms
-  9. Update and roll back
-  10. Uninstall
-  11. If something goes wrong
+  9. Relays and digipeaters (Via)
+  10. Update and roll back
+  11. Uninstall
+  12. If something goes wrong
 
 Where things are
   Program:        %LOCALAPPDATA%\Programs\Ortoo
@@ -66,7 +67,7 @@ user only.
 
 Before you start: stop the USB-stick bundle if it runs (Ctrl+C in both of its
 windows). Setup refuses while the bundle or any modem runs. (On an update,
-Setup stops the installed Ortoo itself: section 9.)
+Setup stops the installed Ortoo itself: section 10.)
 
 1. Double-click Ortoo-<version>-Setup.exe.
 2. Windows may show "Windows protected your PC". This is normal: the file is
@@ -178,7 +179,7 @@ Steps:
    other stations use this station as a Via (Connect ... Via <your call>).
    Ticked, the modem repeats their sessions for your call sign. Use a PTT
    line (rts:, dtr:, cm108), not vox. The call sign must have no SSID, or
-   -1 to -15.
+   -1 to -15. See section 9.
 7. Click Test PTT, then Yes. The radio transmits for 2 seconds. Check that
    it keyed.
 8. Leave "Test tone length" at 10 s. Click Test tone, then Yes. The radio
@@ -256,7 +257,8 @@ Start:
 
 A digipeater (section 4): the modem window says "repeating for <your call>",
 and each repeat is an "rpt" line. Ortoo's status bar ends with "Digipeater".
-TX lights while the modem repeats for other stations.
+TX lights while the modem repeats for other stations. Section 9 says how
+other stations use it.
 
 Stop:
 1. Click Stop Ortoo (Start menu or desktop).
@@ -301,8 +303,109 @@ name that came with Ortoo. The move from the bundle (section 3) copies your
 forms there.
 
 
-9. UPDATE AND ROLL BACK
------------------------
+9. RELAYS AND DIGIPEATERS (VIA)
+-------------------------------
+A Via is a station between you and the station you want to reach. Ortoo
+has two kinds of Via. They work differently, and each needs its own
+setting at the station in the middle.
+
+Connect ... Via: a live link through a digipeater.
+  The middle station's MODEM repeats your link as it happens. That station
+  has "Digipeater: repeat for other stations" ticked in Station Setup
+  (section 4). Its operator needn't do anything. You chat with the far
+  station live, as on a direct link.
+
+Send File ... Via: store and forward through another Ortoo station.
+  Ortoo calls the relay, hands the file over and hangs up. The relay's
+  Ortoo stores the file and calls the next station when the channel is
+  clear. A receipt comes back the same way. The relay has "Relay files for
+  other stations" on (Settings > Chat Setup...). Its modem needs nothing
+  special.
+
+Which one?
+  - Connect Via: the far station is on the air now, you want to chat, and
+    a station between you is a digipeater.
+  - Send File Via: a file that should get there even if the far station is
+    not listening now. The relay keeps trying (see "At the relay station").
+  Each takes up to 2 Vias: Via 1 and Via 2.
+
+Settings at the station in the middle
+  - Station Setup, "Digipeater: repeat for other stations" (for Connect
+    Via). Off by default. Ticked, Start Ortoo runs the modem as a
+    digipeater. Use a PTT line (rts:, dtr:, cm108). With vox, Save asks
+    first ("Save anyway?", No is the default): a vox that is slow to key
+    up, or still keyed from the last burst, spoils the repeats. The call
+    sign must have no SSID, or -1 to -15.
+  - Settings > Chat Setup..., "Relay files for other stations" (for Send
+    File Via). On by default. Off: the sender's file is refused, "rejected
+    by <your call>: RELAY DISABLED".
+  - Settings > Chat Setup..., "Accept incoming connections". On by
+    default. The sender calls the relay: leave it on.
+  - Settings > Chat Setup..., "Relay broadcasts for other stations" (for
+    CQ and Broadcast Vias, below). On by default.
+  While your station is repeating, don't start your own call or file.
+
+Send a file through a relay
+  1. Send File: choose the file (max 1 MB). To: the far station. Via 1:
+     the relay. Via 2: a second relay, only if needed.
+  2. The line under the fields says what happens, for example "Ortoo calls
+     N3LO-7, hands the file over and hangs up; the relays pass it on to
+     K1ABC and a receipt comes back."
+  3. Click Send.
+  Linked with another station? Make it Via 1, or disconnect first.
+
+What the sender sees
+  - In the chat: "<file> handed to N3LO-7 for relay to K1ABC. N3LO-7 now
+    delivers it and will tell you if it can't."
+  - In Deliveries: "Handed to N3LO-7", then "Relaying via N3LO-7" once the
+    link is closed. Its tooltip: the relay now delivers it, retries for up
+    to 6 hours and tells you if it can't.
+  - Retry now and Cancel are at the relay station, not on your row.
+  - Then the outcome comes back, for example:
+      "Delivered: <file> to K1ABC via N3LO-7 at 14:05"
+      "<file> undeliverable: N3LO-7: no answer (6 attempts)"
+      "<file> undeliverable: N3LO-7: not delivered in 6 h"
+      "<file> undeliverable: cancelled at N3LO-7"
+  - No word after 30 minutes: "? No receipt yet". It is not final: the
+    receipt can still come.
+  - Via 1 did not answer? Your own row says "Queued for N3LO-7" and the
+    next try. It has Retry now and Cancel, and is retried as below.
+
+At the relay station
+  Each file you relay has a row in Deliveries: "Queued for K1ABC" and the
+  next try, "Calling K1ABC...", "Forwarding to K1ABC...", then "Forwarded
+  to K1ABC". The receipt passes back through your station too.
+  - Ortoo calls when the channel is clear (no link, no other station
+    sending), after a random 1 to 3 seconds.
+  - A call that fails is tried again after 2, 5, 10, 20 and 20 minutes:
+    6 attempts, about an hour. After the 6th, the file is undeliverable and
+    the sender is told.
+  - "not counted: channel was busy": the channel was busy at the call, or
+    in the 35 seconds before it. That try does not count, and the same
+    wait comes again.
+  - A file still queued 6 hours after it came in is undeliverable.
+  - Retry now: call at the next clear channel. If that call fails, it does
+    not count, and the next try stays as it was.
+  - Cancel: take it out of the queue. The sender is told "cancelled at
+    <your call>".
+  - Stop and Start keep the queue: it is tried again after Start.
+
+CQ and Broadcast through a digipeater
+  The Broadcast dialog has Via 1 and Via 2. They are kept for next time,
+  and CQ (with no link) uses them too. They need the modem's KISS port.
+  The station you name repeats each line once. Its Ortoo does it, not its
+  modem: it needs "Relay broadcasts for other stations" on, and its
+  Digipeater setting doesn't matter. Its call sign must match exactly: a
+  line sent via N3LO-5 is not repeated by N3LO.
+  - It waits a random 1 to 3 seconds and for a quiet channel. It never
+    repeats while it has a link.
+  - You see "Broadcast repeated by N3LO-7: 3 of 5 packets" (one line per
+    station, counting up), or "CQ repeated by N3LO-7". With 2 Vias you
+    usually hear only the first one.
+  - A broadcast has no receipt.
+
+10. UPDATE AND ROLL BACK
+------------------------
 Update:
 1. Download and check the new Setup.exe (section 1).
 2. Run it. You do not have to uninstall first.
@@ -324,7 +427,7 @@ be put back, run Setup again before you start Ortoo: it puts them back first.
 Your data is kept. The old program is also in %LOCALAPPDATA%\Ortoo\backups.
 
 
-10. UNINSTALL
+11. UNINSTALL
 -------------
 1. Windows 11: Settings > Apps > Installed apps > Ortoo > Uninstall.
    Windows 10: Settings > Apps > Apps & features > Ortoo > Uninstall.
@@ -342,7 +445,7 @@ Received files and chat logs (Documents\Ortoo\Received, the chat logs in
 its Logs folder) and C:\OrtooBundle are never deleted.
 
 
-11. IF SOMETHING GOES WRONG
+12. IF SOMETHING GOES WRONG
 ---------------------------
 Start says "This station is not set up yet ... Run Ortoo Station Setup first."
   Click Yes to open Station Setup. Fill it in and click Save (section 4).
@@ -410,6 +513,7 @@ A file you sent through a relay (Via) shows "Relaying via" that station in
 Deliveries.
   The relay has your file now. It delivers it, retries for up to 6 hours and
   tells you if it can't. Retry now and Cancel are at the relay station.
+  See section 9.
 
 "Send level test bursts" is greyed out.
   A link is up, being set up or closing: the line under the button says
@@ -425,4 +529,4 @@ have stopped.
 Start says "the digipeater needs this station's call sign", or "the modem
 takes a digipeater's call sign with no SSID or with -1 to -15".
   Open Station Setup. Enter the call sign, or one with no SSID or -1 to -15.
-  Or untick Digipeater. Then Start Ortoo again.
+  Or untick Digipeater. Then Start Ortoo again. See section 9.

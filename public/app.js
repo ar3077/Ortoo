@@ -294,7 +294,7 @@ function applyViaCaps() {
   const varde = !!state.modem && !!c.nativeVia;
   note.hidden = !varde;
   note.textContent = varde
-    ? 'Via: stations whose modem runs vardefm modem --digi (no Ortoo needed there), up to 2, for a live link. To relay a file through Ortoo stations, use Send File → Via.'
+    ? 'Via: stations with Digipeater ticked in Station Setup, up to 2, for a live link. To relay a file through Ortoo stations, use Send File → Via.'
     : '';
 }
 // Our own call sign, SSID included (N3LO may call N3LO-5), in any case.

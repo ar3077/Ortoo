@@ -34,7 +34,8 @@ windows). Setup refuses while it runs.
      click Refresh devices; the COM port that went away is the Digirig.
      Plug it in again and click Refresh devices.
    - Click Test PTT, then Yes. The radio keys for 2 seconds.
-   - Digipeater: leave it off, unless other stations use you as a Via.
+   - Digipeater: leave it off, unless other stations use you as a Via
+     (Full Guide, section 9).
    - Click Save. "Start Ortoo now?": click Yes (step 3 is then done).
    Moving from the USB-stick bundle? The values are already filled in.
    Check them and click Save.
@@ -72,6 +73,8 @@ GOOD TO KNOW
      expected: don't end it.
    - If the other station hears you weakly or can't decode you:
      Full Guide, section 4, "Set the transmit level".
+   - Relays: Send File can go through other Ortoo stations (Via). See the
+     Full Guide, section 9.
 
 Problem, or something not covered here? Start menu > Ortoo Full Guide,
 or Help > Full Guide in Ortoo.
