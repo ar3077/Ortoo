@@ -361,7 +361,11 @@ scenario('relay', 'the Full Guide, 9. Relays and digipeaters (Via): the two kind
   check(/function Get-OrtooDigiVoxQuestion[\s\S]*?Save anyway\?'/.test(common) && /Get-OrtooDigiVoxQuestion \$ptt[^\n]*\n[^\n]*'YesNo' 'Warning' 'Button2'\) -ne 'Yes'/.test(setup),
     'bin\\: Digipeater with vox asks "... Save anyway?", Button2 (No) the default, and only Yes saves');
   for (const box of ['"Relay files for other stations"', '"Accept incoming connections"', '"Relay broadcasts for other stations"', '"Digipeater: repeat for other stations"']) has(box);
-  has('"rejected by <your call>: RELAY DISABLED"');
+  // (review) As Via 1 the sender's own FWD is refused (relayRefused); as Via 2, Via 1 gives up and the sender gets its notice.
+  has('As Via 1 the sender sees "rejected by <your call>: RELAY DISABLED"; as Via 2, for example "<file> undeliverable: <Via 1>: RELAY DISABLED at <your call>".');
+  check(/relayFail\(`\$\{what\} at \$\{e\.peer\}`, \{ final: true \}\)/.test(srv), 'server.js: a relayed file refused further on: "<what> at <peer>", final');
+  // (review) LISTEN OFF: nobody can call in, so the far station and the sender (for the receipt) need it on too.
+  has('The far station, and the sender for the receipt, need it on too.');
   has('While your station is repeating, don\'t start your own call or file.');
   // The sender.
   const handoff = /addLog\('sys', `\$\{item\.name\} handed to \$\{item\.nextHop\} for relay to \$\{item\.dest\}\. \$\{item\.nextHop\} now delivers it and will tell you if it can't\.`/.test(srv);
@@ -383,7 +387,9 @@ scenario('relay', 'the Full Guide, 9. Relays and digipeaters (Via): the two kind
   has(`after a random ${hold[0]} to ${hold[1]} seconds.`);
   check(/addLog\('sys', `[^`]*not counted: channel was busy/.test(srv), 'server.js: "not counted: channel was busy"');
   const busyS = Number((/const BUSY_LOOKBACK_MS = (\d+);/.exec(srv) || [])[1]) / 1000;
-  has(`"not counted: channel was busy": the channel was busy at the call, or in the ${busyS} seconds before it. That try does not count`);
+  // (review) A busy try waits RETRY_DELAYS_MS[attempts]: the wait a failed try would get, not the last wait again.
+  has(`"not counted: channel was busy": the channel was busy at the call, or in the ${busyS} seconds before it. That try does not count: the attempt count stays, and the next try is planned as after a failed one.`);
+  check(/const step = Math\.min\(item\.attempts \|\| 0, RETRY_DELAYS_MS\.length - 1\);/.test(srv), 'server.js: a busy try\'s wait is RETRY_DELAYS_MS[attempts]');
   const maxH = Number((/const QUEUE_MAX_AGE_MS = (\d+) \* 60 \* MINUTE_MS;/.exec(srv) || [])[1]);
   has(`A file still queued ${maxH} hours after it came in is undeliverable.`);
   has('Retry now: call at the next clear channel. If that call fails, it does not count, and the next try stays as it was.');
@@ -406,6 +412,8 @@ scenario('relay', 'the Full Guide, 9. Relays and digipeaters (Via): the two kind
   const wr = '- Relays: Send File can go through other Ortoo stations (Via). See the Full Guide, section 9.';
   check(qg.includes(wr), `Quick Start, GOOD TO KNOW: "${wr}"`);
   check(flat(g).includes('(On an update, Setup stops the installed Ortoo itself: section 10.)'), 'section 2: the update reference is now section 10');
+  // (review) The install section's pointer to the underrun entry, now in section 12.
+  check(flat(section(g, 2)).includes('Section 12, "buffer underrun or overrun now and then", says why.'), 'section 2: "Section 12, "buffer underrun or overrun now and then", says why."');
 });
 
 scenario('width','no line of either guide over 80 columns (command lines, indented 5 or more, excepted)', () => {
