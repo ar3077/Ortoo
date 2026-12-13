@@ -54,11 +54,14 @@
 // relay       (relay docs) the Full Guide's section 9 "Relays and digipeaters (Via)": in the contents
 //             (and 10-12 after it); the two kinds of Via and their settings (the operator of a
 //             digipeater needn't do anything; vox: Save asks, default No, as ortoo-setup.ps1 does;
-//             don't start your own call or file while repeating); what the sender sees (the hand-off
+//             while repeating, Ortoo asks before your own call or file); what the sender sees (the hand-off
 //             line as server.js writes it, "Relaying via", the outcomes, "cancelled at"); the relay's
 //             retries, its 6 h, "not counted: channel was busy", Retry now and Cancel, with the
 //             numbers read from server.js; CQ/Broadcast Vias and "repeated by"; the links to it from
 //             sections 4, 6 and 12 and from the Quick Start
+// digiactive  (digi indicator) the Full Guide, 6: "Digipeater: repeating now" and the two message
+//             lines, as server.js logs them; 9: Ortoo asks while repeating (Wait or Send anyway), queued
+//             items wait until 30 s (server.js DIGI_QUIET_MS) after the last repeat; 12: the box.
 // width       no line of either guide is over 80 columns, but a command line (indented 5 or more).
 
 'use strict';
@@ -366,7 +369,7 @@ scenario('relay', 'the Full Guide, 9. Relays and digipeaters (Via): the two kind
   check(/relayFail\(`\$\{what\} at \$\{e\.peer\}`, \{ final: true \}\)/.test(srv), 'server.js: a relayed file refused further on: "<what> at <peer>", final');
   // (review) LISTEN OFF: nobody can call in, so the far station and the sender (for the receipt) need it on too.
   has('The far station, and the sender for the receipt, need it on too.');
-  has('While your station is repeating, don\'t start your own call or file.');
+  check(!s.includes('don\'t start your own call or file'), 'section 9: no "don\'t start your own call or file" (Ortoo asks now)');
   // The sender.
   const handoff = /addLog\('sys', `\$\{item\.name\} handed to \$\{item\.nextHop\} for relay to \$\{item\.dest\}\. \$\{item\.nextHop\} now delivers it and will tell you if it can't\.`/.test(srv);
   check(handoff, 'server.js: the hand-off line as quoted');
@@ -414,6 +417,33 @@ scenario('relay', 'the Full Guide, 9. Relays and digipeaters (Via): the two kind
   check(flat(g).includes('(On an update, Setup stops the installed Ortoo itself: section 10.)'), 'section 2: the update reference is now section 10');
   // (review) The install section's pointer to the underrun entry, now in section 12.
   check(flat(section(g, 2)).includes('Section 12, "buffer underrun or overrun now and then", says why.'), 'section 2: "Section 12, "buffer underrun or overrun now and then", says why."');
+});
+
+scenario('digiactive', 'digi indicator: the Full Guide, 6 (the status bar and the messages while repeating), 9 (Ortoo asks; queued items wait), 12 (the box)', () => {
+  const g = readText(GUIDE);
+  const srv = fs.readFileSync(path.join(REPO, 'server.js'), 'utf8');
+  const app = fs.readFileSync(path.join(REPO, 'public', 'app.js'), 'utf8');
+  const html = fs.readFileSync(path.join(REPO, 'public', 'index.html'), 'utf8');
+  const quietS = Number((/const DIGI_QUIET_MS = envMs\('ORTOO_DIGI_QUIET_MS', (\d+) \* 1000\);/.exec(srv) || [])[1]);
+  check(quietS === 30, `server.js: DIGI_QUIET_MS 30 s (${quietS})`);
+  check(app.includes("'Digipeater: repeating now'"), 'app.js: the status bar says "Digipeater: repeating now"');
+  check(srv.includes("addLog('sys', 'Repeating for other stations (digipeater)')"), 'server.js: "Repeating for other stations (digipeater)"');
+  check(/addLog\('sys', `Repeating ended: \$\{[^`]*repeat/.test(srv), 'server.js: "Repeating ended: <n> repeats over <time>"');
+  check(srv.includes('Your station is repeating for other stations right now'), 'server.js: the refusal "Your station is repeating for other stations right now"');
+  check(/id="rp-send">Send anyway<\/button>/.test(html) && /id="rp-wait"[^>]*>Wait<\/button>/.test(html), 'index.html: the box\'s buttons Send anyway and Wait');
+  const s6 = flat(section(g, 6));
+  const w6 = 'TX lights while the modem repeats for other stations. While it repeats, the status bar says "Digipeater: repeating now", and the messages say "Repeating for other stations (digipeater)" and, 30 seconds after the last repeat, "Repeating ended: <n> repeats over <time>".';
+  check(s6.includes(w6), `Full Guide, 6: "${w6}"`);
+  const s9 = flat(section(g, 9));
+  const w9 = 'While your station is repeating ("Digipeater: repeating now" in the status bar), Ortoo asks before you call, send a file, CQ, Broadcast or level test bursts: Wait, or Send anyway. Choose Wait. Queued files wait by themselves.';
+  const mid = s9.slice(s9.indexOf('Settings at the station in the middle'), s9.indexOf('Send a file through a relay'));
+  check(mid.includes(w9), `Full Guide, 9, Settings at the station in the middle: "${w9}"`);
+  const w95 = '- While your station is repeating for others, queued items wait until 30 seconds after the last repeat.';
+  const relay = s9.slice(s9.indexOf('At the relay station'), s9.indexOf('CQ and Broadcast through a digipeater'));
+  check(relay.includes(w95), `Full Guide, 9, At the relay station: "${w95}"`);
+  const s12 = flat(section(g, 12));
+  const w12 = 'A box says "Your station is repeating for other stations right now". Your modem is a digipeater and is repeating another session. Click Wait, and send when "Digipeater: repeating now" has gone from the status bar.';
+  check(s12.includes(w12), `Full Guide, 12: "${w12}"`);
 });
 
 scenario('width','no line of either guide over 80 columns (command lines, indented 5 or more, excepted)', () => {
