@@ -33,6 +33,18 @@
 //   cross-check   N3LO-7: a PTT ON with no line within 3 s: a debug line; a "tx " line with nothing
 //                 of ours going: a debug line
 //
+// Part 2, ask before sending on top of them (DIGI_QUIET_MS of the last rpt line):
+//   ask-api       N3LO-7 repeating (an rpt line and a PTT pair every 0.8 s): POST /api/connect,
+//                 /api/cq, /api/broadcast, /api/leveltest (start), /api/sendfile (a call) answer
+//                 409 "Your station is repeating for other stations right now (last repeat N s
+//                 ago). Sending now would interrupt them." with { repeating: { lastAgoS } }; nothing
+//                 goes (no CONNECT, no KISS frame, no level test, no queued file), a debug line
+//                 each; with force (X-Force: 1 for Send File) each goes; once quiet, Connect goes
+//                 without it
+//   ask-box       the page (headless Edge, CDP 9391): CQ while repeating: the box, its text, Wait
+//                 focused; Wait: no CQ; again, Send anyway: the CQ goes; Esc = Wait; Connect and
+//                 Send File: Wait leaves their dialog open with what was typed and sends nothing
+//
 // Prints PASS/FAIL per scenario; exits 0 only if all pass.
 
 'use strict';
@@ -43,6 +55,7 @@ const path = require('path');
 const http = require('http');
 const { spawn, spawnSync } = require('child_process');
 const { startMockNet } = require('./mock-net');
+const { launchEdge } = require('./edge'); // headless Edge, closed by snapshot (never other Edges)
 
 const REPO = path.join(__dirname, '..');
 const SERVER_JS = path.join(REPO, 'server.js');
@@ -75,6 +88,8 @@ const scenario = (name, title, fn) => scenarios.push({ name, title, fn });
 const TEST_TZ = 'America/Los_Angeles';
 const START_LINE = 'Repeating for other stations (digipeater)';
 const ENDED_RE = /^Repeating ended: (\d+) repeats? over (?:(\d+) min )?(\d+) s$/;
+const ASK_RE = /^Your station is repeating for other stations right now \(last repeat (\d+) s ago\)\. Sending now would interrupt them\.$/;
+const CDP = 9391;
 
 // ------------------------------------------------------------ Ortoo servers --
 
@@ -204,6 +219,8 @@ const ALL = [N3LO7, W7LNG, W7QUI, N0DIG, K1ABC];
 
 let mock = null;
 const mockLog = [];
+const kissOut = []; // KISS frames a station wrote to its modem
+const sentCmds = (call, i0, re) => mockLog.slice(i0).filter((x) => x.l.includes(`  ${call.padEnd(7)} > `) && re.test(x.l));
 async function ensureMock() {
   if (mock) return;
   mock = startMockNet({
@@ -213,6 +230,7 @@ async function ensureMock() {
     versions: Object.fromEntries(ALL.map((s) => [s.call, 'VardeFM 0.3.2-ortoo.6'])),
   }, { quiet: true });
   mock.events.on('log', (l) => mockLog.push({ at: Date.now(), l }));
+  mock.events.on('kiss', (k) => kissOut.push({ at: Date.now(), ...k }));
   for (const st of ALL) startOrtoo(st);
   await waitFor(() => ALL.every((s) => s.state && s.state.vara === 'online'), 30000, 'Ortoo servers online');
   await waitFor(() => [N3LO7, W7LNG, W7QUI].every((s) => s.state.digi === s.call), 8000, 'state.digi on the digipeaters');
@@ -358,6 +376,172 @@ scenario('cross-check', 'N3LO-7: a PTT ON with no line within 3 s: a debug line;
   check(!st.state.digiActive, 'no digiActive from either');
 });
 
+// ============================================================ Part 2 ==
+
+// The modem repeating for others: an rpt line and a PTT pair every 0.8 s until stop().
+function repeatLoop(st) {
+  let on = true;
+  (async () => { while (on) { await burst(st, burstLine(Date.now(), 'rpt', 'Data', 0.6), 200); await sleep(600); } })();
+  return { stop: () => { on = false; } };
+}
+const kissFrom = (call, k0) => kissOut.slice(k0).filter((k) => k.from === call);
+async function toIdle(st) {
+  if (st.state.session !== 'idle') await api(st, 'POST', '/api/disconnect', { force: true }).catch(() => null);
+  await waitFor(() => st.state.session === 'idle', 30000, `${st.call} idle`);
+}
+
+scenario('ask-api', 'repeating: the five sends answer 409 (the text, { repeating }), nothing goes; with force each goes; quiet: Connect goes without it', async () => {
+  await ensureMock();
+  const st = N3LO7;
+  await waitFor(() => st.state.kiss === 'online' && st.state.session === 'idle' && !st.state.digiActive, 15000, 'KISS online, idle, not repeating');
+  const rep = repeatLoop(st);
+  try {
+    await waitFor(() => st.state.digiActive, 4000, 'digiActive');
+    const i0 = mockLog.length; const k0 = kissOut.length;
+    const d0 = debugLines(st, /digi: .*: not sent, repeating for other stations/).length;
+    const tries = [
+      ['Connect', () => api(st, 'POST', '/api/connect', { callsign: 'K1ABC' })],
+      ['CQ', () => api(st, 'POST', '/api/cq', {})],
+      ['Broadcast', () => api(st, 'POST', '/api/broadcast', { text: 'hello all' })],
+      ['level test', () => api(st, 'POST', '/api/leveltest', { id: 'tab-ask', action: 'start', seconds: 15 })],
+      ['Send File', () => api(st, 'POST', '/api/sendfile', Buffer.from('ask test\n'), { 'Content-Type': 'application/octet-stream', 'X-Filename': 'ask.txt', 'X-To': 'K1ABC' })],
+    ];
+    for (const [what, go] of tries) {
+      const r = await go();
+      const ago = r.json && r.json.repeating ? r.json.repeating.lastAgoS : null;
+      check(r.status === 409 && r.json && ASK_RE.test(r.json.error) && Number.isInteger(ago) && ago >= 0 && ago <= 3,
+        `${what}: ${r.status} ${JSON.stringify(r.json)}`);
+    }
+    await sleep(1200);
+    check(!sentCmds(st.call, i0, /> CONNECT /).length && !kissFrom(st.call, k0).length, `nothing on the air: CONNECT ${sentCmds(st.call, i0, /> CONNECT /).length}, KISS ${kissFrom(st.call, k0).length}`);
+    check(!st.state.levelTest && !sysLines(st, /^Calling K1ABC/).length, `no level test (${JSON.stringify(st.state.levelTest)}), no call`);
+    check(debugLines(st, /digi: .*: not sent, repeating for other stations \(last repeat \d+ s ago\)/).length - d0 === 5, 'a debug line for each');
+    // Send anyway.
+    const cq = await api(st, 'POST', '/api/cq', { force: true });
+    await waitFor(() => kissFrom(st.call, k0).length >= 1, 3000, 'the CQ').catch(() => null);
+    check(cq.status === 200 && kissFrom(st.call, k0).length === 1, `CQ force: ${cq.status}, ${kissFrom(st.call, k0).length} KISS write(s)`);
+    const bc = await api(st, 'POST', '/api/broadcast', { text: 'hello all', force: true });
+    check(bc.status === 200, `Broadcast force: ${bc.status} ${JSON.stringify(bc.json)}`);
+    const lt = await api(st, 'POST', '/api/leveltest', { id: 'tab-ask', action: 'start', seconds: 15, force: true });
+    check(lt.status === 200 && st.state && (await waitFor(() => st.state.levelTest, 2000, 'levelTest').catch(() => null)), `level test force: ${lt.status}`);
+    await api(st, 'POST', '/api/leveltest', { id: 'tab-ask', action: 'stop' });
+    const c = await api(st, 'POST', '/api/connect', { callsign: 'K1ABC', force: true });
+    check(c.status === 200, `Connect force: ${c.status} ${JSON.stringify(c.json)}`);
+    await waitFor(() => st.state.session === 'connected', 20000, 'connected').catch(() => null);
+    check(st.state.session === 'connected', `linked to K1ABC (${st.state.session})`);
+    await toIdle(st);
+  } finally { rep.stop(); }
+  await waitFor(() => st.state.digiActive === null, 6000, 'quiet');
+  const c2 = await api(st, 'POST', '/api/connect', { callsign: 'K1ABC' });
+  check(c2.status === 200, `quiet: Connect without force: ${c2.status} ${JSON.stringify(c2.json)}`);
+  await waitFor(() => st.state.session === 'connected', 20000, 'connected').catch(() => null);
+  await toIdle(st);
+  // Send File with X-Force: queued for K1ABC (delivered later).
+  const rep2 = repeatLoop(st);
+  try {
+    await waitFor(() => st.state.digiActive, 4000, 'digiActive');
+    const sf = await api(st, 'POST', '/api/sendfile', Buffer.from('ask test\n'), { 'Content-Type': 'application/octet-stream', 'X-Filename': 'ask.txt', 'X-To': 'K1ABC', 'X-Force': '1' });
+    check(sf.status === 200 && sf.json && sf.json.queued, `Send File X-Force: ${sf.status} ${JSON.stringify(sf.json)}`);
+  } finally { rep2.stop(); }
+  await waitFor(() => fs.existsSync(path.join(K1ABC.files, 'ask.txt')), 60000, 'K1ABC has ask.txt').catch(() => null);
+  check(fs.existsSync(path.join(K1ABC.files, 'ask.txt')), 'the queued file reached K1ABC');
+  await waitFor(() => st.state.session === 'idle', 30000, 'idle').catch(() => null);
+});
+
+// ------------------------------------------------------------------ CDP --
+let edge = null; let ws = null; let cdpId = 0;
+const pend = new Map();
+function send(method, params = {}) {
+  return new Promise((res) => { const i = ++cdpId; pend.set(i, res); ws.send(JSON.stringify({ id: i, method, params })); });
+}
+async function evalIn(expr) {
+  const r = await send('Runtime.evaluate', { expression: expr, returnByValue: true, awaitPromise: true });
+  if (r.exceptionDetails) throw new Error(`eval: ${JSON.stringify(r.exceptionDetails).slice(0, 300)}`);
+  return r.result.value;
+}
+async function ensureEdge(st) {
+  if (!edge) {
+    edge = launchEdge({ cdp: CDP, profile: path.join(workdir, 'edge') });
+    await waitFor(async () => {
+      try {
+        const p = (await (await fetch(`http://127.0.0.1:${CDP}/json/list`)).json()).find((x) => x.type === 'page');
+        if (!p) return false;
+        ws = new WebSocket(p.webSocketDebuggerUrl);
+        await new Promise((r, j) => { ws.onopen = r; ws.onerror = j; });
+        return true;
+      } catch { return false; }
+    }, 20000, 'Edge');
+    ws.onmessage = (e) => {
+      const m = JSON.parse(e.data);
+      if (m.id && pend.has(m.id)) { pend.get(m.id)(m.result || { exceptionDetails: m.error }); pend.delete(m.id); }
+    };
+    await send('Page.enable'); await send('Runtime.enable'); await send('DOM.enable');
+  }
+  await send('Page.navigate', { url: `http://127.0.0.1:${st.http}/` });
+  await waitFor(async () => { try { return await evalIn('typeof state === \'object\' && state.vara === \'online\' && state.kiss === \'online\''); } catch { return false; } }, 20000, 'the page online');
+}
+const box = () => evalIn(`(() => { const d = document.getElementById('dlg-repeating'); return d ? { open: d.open, text: document.getElementById('rp-text').textContent, focus: document.activeElement && document.activeElement.id } : null; })()`);
+const pressEsc = async () => {
+  await send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
+  await send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
+};
+
+scenario('ask-box', 'the page: CQ while repeating: the box (text, Wait focused); Wait: no CQ; Send anyway: the CQ; Esc = Wait; Connect and Send File keep their dialog after Wait', async () => {
+  await ensureMock();
+  const st = N3LO7;
+  await waitFor(() => st.state.session === 'idle' && !st.state.digiActive, 30000, 'idle, not repeating');
+  await ensureEdge(st);
+  const rep = repeatLoop(st);
+  try {
+    await waitFor(() => evalIn('!!state.digiActive'), 5000, 'the page: digiActive');
+    let k0 = kissOut.length;
+    await evalIn("document.getElementById('m-cq').click()");
+    await waitFor(async () => (await box())?.open, 3000, 'the box').catch(() => null);
+    let b = await box();
+    check(b && b.open && ASK_RE.test(b.text) && b.focus === 'rp-wait', `CQ: the box ${JSON.stringify(b)}`);
+    await evalIn("document.getElementById('rp-wait').click()");
+    await sleep(800);
+    b = await box();
+    check(b && !b.open && !kissFrom(st.call, k0).length, `Wait: closed (${b && b.open}), no CQ (${kissFrom(st.call, k0).length})`);
+    await evalIn("document.getElementById('m-cq').click()");
+    await waitFor(async () => (await box())?.open, 3000, 'the box');
+    await evalIn("document.getElementById('rp-send').click()");
+    await waitFor(() => kissFrom(st.call, k0).length, 3000, 'the CQ').catch(() => null);
+    check(kissFrom(st.call, k0).length === 1 && !(await box()).open, `Send anyway: the CQ went (${kissFrom(st.call, k0).length}), the box closed`);
+    k0 = kissOut.length;
+    await evalIn("document.getElementById('m-cq').click()");
+    await waitFor(async () => (await box())?.open, 3000, 'the box');
+    await pressEsc();
+    await sleep(800);
+    check(!(await box()).open && !kissFrom(st.call, k0).length, `Esc: closed, no CQ (${kissFrom(st.call, k0).length})`);
+    // Connect: Wait leaves the dialog open with the call typed.
+    const i0 = mockLog.length;
+    await evalIn("openConnect(), document.getElementById('target').value = 'K1ABC', document.getElementById('form-connect').requestSubmit(), true");
+    await waitFor(async () => (await box())?.open, 3000, 'the box');
+    await evalIn("document.getElementById('rp-wait').click()");
+    await sleep(800);
+    const cn = await evalIn("({ open: document.getElementById('dlg-connect').open, target: document.getElementById('target').value, err: document.getElementById('connect-error').hidden ? '' : document.getElementById('connect-error').textContent })");
+    check(cn.open && cn.target === 'K1ABC' && !cn.err && !sentCmds(st.call, i0, /> CONNECT /).length, `Connect, Wait: ${JSON.stringify(cn)}, no CONNECT`);
+    await evalIn("document.getElementById('dlg-connect').close()");
+    // Send File: the same.
+    await evalIn("document.getElementById('m-sendfile').click()");
+    const f = path.join(workdir, 'box.txt');
+    fs.writeFileSync(f, 'box test\n');
+    const doc = await send('DOM.getDocument');
+    const q = await send('DOM.querySelector', { nodeId: doc.root.nodeId, selector: '#sf-file' });
+    await send('DOM.setFileInputFiles', { nodeId: q.nodeId, files: [f] });
+    await evalIn("document.getElementById('sf-to').value = 'K1ABC', document.getElementById('sf-to').dispatchEvent(new Event('input')), true");
+    await waitFor(() => evalIn("!document.getElementById('sf-send').disabled"), 3000, 'Send enabled');
+    await evalIn("document.getElementById('sf-send').click()");
+    await waitFor(async () => (await box())?.open, 3000, 'the box');
+    await evalIn("document.getElementById('rp-wait').click()");
+    await sleep(800);
+    const sf = await evalIn("({ open: document.getElementById('dlg-sendfile').open, to: document.getElementById('sf-to').value, send: !document.getElementById('sf-send').disabled, err: document.getElementById('sf-error').hidden ? '' : document.getElementById('sf-error').textContent })");
+    check(sf.open && sf.to === 'K1ABC' && sf.send && !sf.err, `Send File, Wait: ${JSON.stringify(sf)}`);
+    await evalIn("document.getElementById('dlg-sendfile').close()");
+  } finally { rep.stop(); }
+});
+
 // ================================================================ run ==
 
 (async () => {
@@ -375,6 +559,7 @@ scenario('cross-check', 'N3LO-7: a PTT ON with no line within 3 s: a debug line;
     finished = true;
     for (const st of procs) { st.watching = false; if (st.proc) st.proc.kill(); }
     if (mock) mock.stop();
+    if (edge) { try { ws.close(); } catch { /* gone */ } await edge.close(); }
   }
   console.log('');
   for (const r of results) console.log(`${r.ok ? 'PASS' : 'FAIL'}  ${r.name.padEnd(12)} ${r.title}  (${r.s} s)`);
