@@ -5894,6 +5894,16 @@ function digiPttOn() {
   if (!digiTakeNearest(digiBurstAts, now)) digiPttOns.push(now);
 }
 
+// Connect, Send File (a call), CQ, Broadcast and level test bursts while repeating
+// (state.digiActive: within DIGI_QUIET_MS of the last repeat): 409 with this, unless the
+// operator chose Send anyway (force). The page shows the text in a box: Wait or Send anyway.
+function repeatingRefusal(force, what) {
+  if (force || !state.digiActive) return null;
+  const ago = Math.max(0, Math.round((Date.now() - state.digiActive.lastAt) / 1000));
+  debug(`digi: ${what}: not sent, repeating for other stations (last repeat ${ago} s ago)`);
+  return { error: `Your station is repeating for other stations right now (last repeat ${ago} s ago). Sending now would interrupt them.`, repeating: { lastAgoS: ago } };
+}
+
 // PTT ONs that got no tx/rpt line in the modem log.
 function digiCrossCheck() {
   const now = Date.now();
@@ -6066,7 +6076,7 @@ const routes = {
   },
 
   'POST /api/connect': async (req, res) => {
-    const { callsign, via1, via2 } = await readBody(req);
+    const { callsign, via1, via2, force } = await readBody(req);
     const target = String(callsign || '').trim().toUpperCase();
     if (!CALLSIGN_RE.test(target)) return sendJson(res, 400, { error: 'Invalid callsign' });
     // Our own call, SSID included (N3LO may call N3LO-5): nothing goes to the modem.
@@ -6089,6 +6099,8 @@ const routes = {
       addLog('sys', why, { tone: 'fail' });
       return sendJson(res, 409, { error: why });
     }
+    const repeating = repeatingRefusal(force, `Connect ${target}`);
+    if (repeating) return sendJson(res, 409, repeating);
     varaSend(vias.length
       ? `CONNECT ${settings.callsign} ${target} VIA ${vias.join(' ')}`
       : `CONNECT ${settings.callsign} ${target}`);
@@ -6167,7 +6179,8 @@ const routes = {
   // CQ: connected → "CQ DE <call> K" over the data link to that station;
   // otherwise an AX.25 UI frame to "CQ", no info, on the KISS port
   // (vardeUiFrame), through the Broadcast Vias if any.
-  'POST /api/cq': (req, res) => {
+  'POST /api/cq': async (req, res) => {
+    const body = await readBody(req).catch(() => ({}));
     if (linkReady()) {
       const text = `CQ DE ${settings.callsign} K`;
       sendLine(text);
@@ -6179,6 +6192,8 @@ const routes = {
       return sendJson(res, 409, { error: linkBusyText() });
     }
     if (!kissUsable()) return sendJson(res, 409, { error: noKissText() });
+    const repeating = repeatingRefusal(body && body.force, 'CQ');
+    if (repeating) return sendJson(res, 409, repeating);
     // The Broadcast Vias are the CQ's digipeater path.
     const vias = cleanVias(settings.broadcastVias);
     let frame;
@@ -6197,7 +6212,7 @@ const routes = {
   // Level test bursts (see "Level test bursts"): { id: <the dialog's tab id>, action: 'start',
   // seconds: 15 | 30 | 60 } or { id, action: 'stop' } (any tab).
   'POST /api/leveltest': async (req, res) => {
-    const { id, action, seconds } = await readBody(req);
+    const { id, action, seconds, force } = await readBody(req);
     if (typeof id !== 'string' || !id || id.length > 64) return sendJson(res, 400, { error: 'Invalid id' });
     if (action === 'stop') {
       const running = !!levelTest;
@@ -6211,6 +6226,8 @@ const routes = {
     if (no) return sendJson(res, 409, { error: no });
     // A call sign no frame can carry: refused now, not after a 200 (review 5).
     try { vardeUiFrame('ALL', settings.callsign, Buffer.from(`Level test 1/2 from ${myCall()}`, 'utf8')); } catch (err) { return sendJson(res, 400, { error: err.message }); }
+    const repeating = repeatingRefusal(force, 'level test');
+    if (repeating) return sendJson(res, 409, repeating);
     levelsHold(id, true); // its dialog is open: the start is a keepalive too
     const lt = levelTestStart(id, seconds);
     return sendJson(res, 200, { ok: true, total: lt.total });
@@ -6220,7 +6237,7 @@ const routes = {
   // packet/message, nothing in between. A line too long for one packet/message
   // is split between words into several.
   'POST /api/broadcast': async (req, res) => {
-    const { text, via1, via2 } = await readBody(req);
+    const { text, via1, via2, force } = await readBody(req);
     const vias = [via1, via2].map((v) => String(v || '').trim().toUpperCase()).filter(Boolean);
     // Refuse a bad Via instead of quietly sending the frame without it.
     const badVia = vias.find((v) => !CALLSIGN_RE.test(v));
@@ -6237,6 +6254,8 @@ const routes = {
         return sendJson(res, 409, { error: linkBusyText() });
       }
       if (!kissUsable()) return sendJson(res, 409, { error: noKissText() });
+      const repeating = repeatingRefusal(force, 'Broadcast');
+      if (repeating) return sendJson(res, 409, repeating);
       const linePackets = lines.map((l) => splitUtf8(l, UI_MAX_INFO)); // ≤77 bytes each
       const contentCount = linePackets.reduce((n, p) => n + p.length, 0);
       if (contentCount > MAX_UI_PACKETS) {
@@ -6313,6 +6332,11 @@ const routes = {
         return sendJson(res, 409, { error: relayHint
           ? `You're linked with ${state.peer}. To relay to ${to}, make ${state.peer} Via 1, or disconnect first.`
           : `Linked with ${state.peer}. Disconnect first, or send through ${state.peer} (Via 1).` });
+      }
+      // A call to come (not on the link with Via 1 / To): asked while repeating. X-Force: 1 = Send anyway.
+      if (state.session === 'idle') {
+        const repeating = repeatingRefusal(req.headers['x-force'] === '1', `Send File to ${to}`);
+        if (repeating) return sendJson(res, 409, repeating);
       }
     } else {
       if (!linkReady()) return sendJson(res, 409, { error: 'No active link' });

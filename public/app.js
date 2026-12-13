@@ -80,8 +80,37 @@ async function api(path, body) {
     body: body === undefined ? undefined : JSON.stringify(body),
   });
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+  if (!res.ok) throw apiError(data, res.status);
   return data;
+}
+// A refusal as an Error; while repeating for other stations it carries { lastAgoS } (askIfRepeating).
+function apiError(data, status) {
+  const err = new Error(data.error || `HTTP ${status}`);
+  if (data.repeating) err.repeating = data.repeating;
+  return err;
+}
+
+// Our modem (Digipeater) is repeating for other stations: the server refuses Connect, Send File,
+// CQ, Broadcast and level test bursts with its text (server.js repeatingRefusal). The box asks:
+// Wait (the default, and Esc) sends nothing; Send anyway sends again with force.
+function repeatingBox(text) {
+  const d = $('dlg-repeating');
+  $('rp-text').textContent = text;
+  d.returnValue = '';
+  return new Promise((resolve) => {
+    d.addEventListener('close', () => resolve(d.returnValue === 'send' ? 'send' : 'wait'), { once: true });
+    d.showModal();
+  });
+}
+// send(force): the request. Its answer, or null when the operator chose Wait.
+async function askIfRepeating(send) {
+  try {
+    return await send(false);
+  } catch (err) {
+    if (!err.repeating) throw err;
+    if (await repeatingBox(err.message) !== 'send') return null;
+    return send(true);
+  }
 }
 
 let toastTimer;
@@ -1328,7 +1357,8 @@ $('form-connect').addEventListener('submit', async (e) => {
   const via1 = $('via1').disabled ? '' : $('via1').value.trim().toUpperCase();
   const via2 = $('via2').disabled ? '' : $('via2').value.trim().toUpperCase();
   try {
-    await api('/api/connect', { callsign, via1, via2 });
+    const r = await askIfRepeating((force) => api('/api/connect', { callsign, via1, via2, ...(force ? { force } : {}) }));
+    if (r === null) return; // Wait: the dialog stays, as typed
     ui.dlgConnect.close();
     ui.message.focus();
   } catch (err) {
@@ -1431,7 +1461,7 @@ $('btn-pick-folder').addEventListener('click', async () => {
 });
 
 // CQ
-$('m-cq').addEventListener('click', () => api('/api/cq', {}).catch((err) => toast(err.message)));
+$('m-cq').addEventListener('click', () => askIfRepeating((force) => api('/api/cq', force ? { force } : {})).catch((err) => toast(err.message)));
 
 // Broadcast (page count mirrors the server's paginate(): ≤500 chars, break at a
 // nearby space; a hard cut inside an emoji moves back to its start, as charCut())
@@ -1540,7 +1570,8 @@ $('form-broadcast').addEventListener('submit', async (e) => {
   const via2 = viaOk ? $('bc-via2').value.trim().toUpperCase() : '';
   if (viaOk) saveBroadcastVias(); // disabled fields must not wipe the saved Vias (the server also saves the Vias it sends with)
   try {
-    await api('/api/broadcast', { text: $('bc-text').value, via1, via2 });
+    const r = await askIfRepeating((force) => api('/api/broadcast', { text: $('bc-text').value, via1, via2, ...(force ? { force } : {}) }));
+    if (r === null) return; // Wait: the dialog stays, as typed
     $('bc-text').value = '';
     $('dlg-broadcast').close();
   } catch (err) {
@@ -1639,21 +1670,26 @@ $('form-sendfile').addEventListener('submit', async (e) => {
   }
   $('sf-send').disabled = true;
   try {
-    const res = await fetch('/api/sendfile', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/octet-stream',
-        'X-Filename': encodeURIComponent(file.name),
-        ...(storeForward() ? {
-          'X-To': encodeURIComponent($('sf-to').value.trim()),
-          'X-Via1': encodeURIComponent($('sf-via1').value.trim()),
-          'X-Via2': encodeURIComponent($('sf-via2').value.trim()),
-        } : {}),
-      },
-      body: file,
+    const r = await askIfRepeating(async (force) => {
+      const res = await fetch('/api/sendfile', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/octet-stream',
+          'X-Filename': encodeURIComponent(file.name),
+          ...(storeForward() ? {
+            'X-To': encodeURIComponent($('sf-to').value.trim()),
+            'X-Via1': encodeURIComponent($('sf-via1').value.trim()),
+            'X-Via2': encodeURIComponent($('sf-via2').value.trim()),
+          } : {}),
+          ...(force ? { 'X-Force': '1' } : {}),
+        },
+        body: file,
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw apiError(data, res.status);
+      return data;
     });
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+    if (r === null) { $('sf-send').disabled = false; return; } // Wait: the dialog stays, as chosen
     $('dlg-sendfile').close();
   } catch (err) {
     $('sf-error').textContent = err.message;
@@ -2309,7 +2345,7 @@ $('lv-send').addEventListener('click', async () => {
   ltRender();
   try {
     if (state.levelTest) await api('/api/leveltest', { id: lvTab, action: 'stop' });
-    else await api('/api/leveltest', { id: lvTab, action: 'start', seconds: Number($('lv-secs').value) });
+    else await askIfRepeating((force) => api('/api/leveltest', { id: lvTab, action: 'start', seconds: Number($('lv-secs').value), ...(force ? { force } : {}) }));
   } catch (err) {
     toast(err.message);
   } finally {

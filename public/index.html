@@ -270,6 +270,18 @@
     </form>
   </dialog>
 
+  <!-- Repeating for other stations (Digipeater): asked before sending on top of them (app.js askIfRepeating) -->
+  <dialog id="dlg-repeating">
+    <form method="dialog">
+      <h2>Repeating for other stations</h2>
+      <p id="rp-text"></p>
+      <div class="buttons">
+        <button value="send" id="rp-send">Send anyway</button>
+        <button value="wait" id="rp-wait" class="primary" autofocus>Wait</button>
+      </div>
+    </form>
+  </dialog>
+
   <!-- Send File -->
   <dialog id="dlg-sendfile">
     <form id="form-sendfile">
