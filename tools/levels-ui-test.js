@@ -390,7 +390,7 @@ const DIGIRIG_HELP = 'Plug the radio interface (Digirig, SignaLink, AIOC) into t
       fs.writeFileSync(path.join(dir, 'run.json'), JSON.stringify({ modem: { pid: process.pid }, station: { mode: 'narrow', txDelay: 0.25 } }));
       try {
       fs.mkdirSync(path.join(dir, 'logs'), { recursive: true });
-      fs.writeFileSync(path.join(dir, 'logs', 'modem-20261211-091000.txt'), '14:10:00.100Z VardeFM narrow mode\r\n14:17:50.312Z audio output error: The requested device is no longer available. (os error -2004287484)\r\n');
+      fs.writeFileSync(path.join(dir, 'logs', 'modem-20261211-091000.txt'), '14:10:00.100Z VardeFM narrow mode\r\n14:17:50.695Z audio output error: Failed to get current padding: OS Error -2004287484 (FormatMessageW() returned error 317) (os error -2004287484)\r\n');
       await waitFor(async () => (await dot()).cls.includes('stuck'), 5000, 'the grey dot').catch(() => null);
       let d = await dot();
       check(d.cls === 'dot stuck' && d.label === 'Audio?', `audio error: class "${d.cls}", label "${d.label}"`);

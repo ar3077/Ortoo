@@ -372,7 +372,12 @@ function forkAudioFormats() {
   const fmts = [...r.stdout.matchAll(/eprintln!\("(audio (input|output) error: )\{e\}"\)/g)].map((m) => ({ which: m[2], prefix: m[1] }));
   return { ver, fmts, from: `the fork at v${ver}` };
 }
-const ERR = 'The requested device is no longer available. For example, it has been unplugged. (os error -2004287484)';
+// The Go Box's real modem log, 12-11 (modem-20261211-061556.txt): the Digirig gone, os error
+// -2004287484 = 0x88890004 AUDCLNT_E_DEVICE_INVALIDATED; each stream its own text.
+const ERR = {
+  output: 'Failed to get current padding: OS Error -2004287484 (FormatMessageW() returned error 317) (os error -2004287484)',
+  input: 'OS Error -2004287484 (FormatMessageW() returned error 317) (os error -2004287484)',
+};
 const logDir = (st) => path.join(st.dir, 'logs');
 function newLog(st, name) {
   fs.mkdirSync(logDir(st), { recursive: true });
@@ -408,7 +413,9 @@ scenario('log-error', 'the fork\'s eprintln text in the running modem\'s log: on
     `14:13:12.100Z ${out_.prefix}${UNDERRUN}`, `14:13:13.200Z ${in_.prefix}${UNDERRUN}`]);
   await sleep(1500);
   check(!st.state.modemAudio && !audioLines(st).length, `underrun or overrun lines: nothing (modemAudio ${JSON.stringify(st.state.modemAudio)}, ${audioLines(st).map((l) => `"${l.text}"`).join(' | ') || 'no line'})`);
-  append(f, [`14:17:50.312Z ${out_.prefix}${ERR}`, `14:17:50.313Z ${in_.prefix}${ERR}`]);
+  // The real 12-11 lines, its underrun first as in that log (ignored in the same read as the error).
+  append(f, [`14:16:06.945Z ${in_.prefix}${UNDERRUN}`,
+    `14:17:50.695Z ${out_.prefix}${ERR.output}`, `14:17:50.710Z ${in_.prefix}${ERR.input}`]);
   await waitFor(() => st.state.modemAudio, 3000, 'state.modemAudio').catch(() => null);
   await sleep(300);
   const ls = audioLines(st);
@@ -422,7 +429,7 @@ scenario('log-once', 'more error lines for the same modem: no second line', asyn
   await ensureMock();
   const st = N0LOG;
   const f = path.join(logDir(st), 'modem-20261211-091000.txt');
-  append(f, [`14:18:20.000Z audio output error: ${ERR}`, '14:18:21.000Z some other line']);
+  append(f, [`14:18:20.000Z audio output error: ${ERR.output}`, '14:18:21.000Z some other line']);
   await sleep(1500);
   check(audioLines(st).length === 1 && st.state.modemAudio, `still one line (${audioLines(st).length})`);
 });
@@ -437,7 +444,7 @@ scenario('log-new', 'another modem (run.json pid): cleared; an error in its new 
   const f = newLog(st, 'modem-20261211-092000.txt');
   await sleep(1200);
   check(audioLines(st).length === 1, 'its startup lines: nothing new');
-  append(f, [`14:25:01.000Z audio input error: ${ERR}`]);
+  append(f, [`14:25:01.000Z audio input error: ${ERR.input}`]);
   await waitFor(() => st.state.modemAudio, 3000, 'state.modemAudio').catch(() => null);
   const ls = audioLines(st);
   check(ls.length === 2 && ls[1].text === AUDIO_TEXT('input', '06:25:01'), `second line: ${ls.slice(1).map((l) => `"${l.text}"`).join(' | ') || 'none'}`);
@@ -463,7 +470,7 @@ scenario('log-restart', 'review 2: no modem, then a new one before its own log e
     await sleep(1500);
     check(!st.state.modemAudio && audioLines(st).length === n0, `before its own log: nothing (${audioLines(st).length - n0} lines, modemAudio ${JSON.stringify(st.state.modemAudio)})`);
     const f = newLog(st, 'modem-20261211-094000.txt');
-    append(f, [`14:41:00.000Z audio output error: ${ERR}`]);
+    append(f, [`14:41:00.000Z audio output error: ${ERR.output}`]);
     await waitFor(() => st.state.modemAudio, 3000, 'state.modemAudio').catch(() => null);
     const ls = audioLines(st).slice(n0);
     check(ls.length === 1 && ls[0].text === AUDIO_TEXT('output', '06:41:00'), `its own log: ${ls.map((l) => `"${l.text}"`).join(' | ') || 'none'}`);
@@ -474,12 +481,12 @@ scenario('log-off', 'no run.json, or a dead modem pid: an error in logs\\ shows 
   await ensureMock();
   const st = N0OFF;
   const f = newLog(st, 'modem-20261211-093000.txt');
-  append(f, [`14:30:00.000Z audio output error: ${ERR}`]);
+  append(f, [`14:30:00.000Z audio output error: ${ERR.output}`]);
   await sleep(1500);
   check(!st.state.modemAudio && !audioLines(st).length, 'no run.json: nothing');
   const dead = spawnSync(process.execPath, ['-e', '0']).pid; // exited
   writeRun(st, { modem: { pid: dead }, station: {} });
-  append(f, [`14:30:05.000Z audio output error: ${ERR}`]);
+  append(f, [`14:30:05.000Z audio output error: ${ERR.output}`]);
   await sleep(1500);
   check(!st.state.modemAudio && !audioLines(st).length, `dead modem pid ${dead}: nothing`);
   check(!debugLines(st, /modem log/).length, `no "modem log" debug line (${debugLines(st, /modem log/).pop() || 'none'})`);
