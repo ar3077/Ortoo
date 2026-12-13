@@ -3971,7 +3971,7 @@ function ensureRow(item) {
 
 // ---- origin: Send File with To / Via (or To only, while not connected) --
 
-function queueOwnFile({ name, data, to, vias, localPath }) {
+function queueOwnFile({ name, data, to, vias, localPath, forced = false }) {
   const msgid = newMsgId();
   const crc = zlib.crc32(data);
   const firstHop = vias[0] || to;
@@ -3980,6 +3980,7 @@ function queueOwnFile({ name, data, to, vias, localPath }) {
     kind: 'file', own: true, msgid, origin: myCall(), dest: to,
     route: vias.map((call) => ({ call, done: false })),
     nextHop: firstHop, prevHop: null, name, size: data.length, crc, nextAt: Date.now(), deliveryId: dl.id,
+    ...(forced ? { forced: true } : {}), // Send anyway while repeating: its first call isn't held
   }, data);
   if (vias.length) relay.sent.set(msgid, { deliveryId: dl.id, name, crc, size: data.length, dest: to, vias, status: 'queued' });
   debug(`relay: queued own file "${name}" msgid ${msgid} to ${to}${vias.length ? ` via ${vias.join(',')}` : ''} (item ${item.id})`);
@@ -4193,7 +4194,13 @@ function pumpRelay() {
     return;
   }
   if (state.session !== 'idle' || state.busy || pendingConnect) { clearAt = 0; return; }
-  if (state.digiActive) { clearAt = 0; relayHoldForRepeats(now); return; } // our modem repeats for others: no call into it
+  if (state.digiActive) {
+    // Our modem repeats for others: no call into it, but for our own file sent with Send anyway.
+    const forced = relay.items().find((i) => due(i) && i.own && i.forced && !i.attempts);
+    if (!forced) { clearAt = 0; relayHoldForRepeats(now); return; }
+    callForRelay(forced);
+    return;
+  }
   if (!clearAt) { clearAt = now; holdoff = HOLDOFF_MS[0] + Math.random() * (HOLDOFF_MS[1] - HOLDOFF_MS[0]); }
   const item = relay.items().filter(due).sort((a, b) => (a.nextAt || 0) - (b.nextAt || 0))[0];
   if (!item) return;
@@ -4242,7 +4249,7 @@ function callForRelay(item) {
   const job = { item, phase: 'calling' };
   relayJob = job;
   relayLinkOurs = item.nextHop;
-  relay.update(item.id, { status: 'sending' });
+  relay.update(item.id, { status: 'sending', forced: undefined }); // Send anyway: this call only
   relayRow(item, { status: 'calling' });
   // Queued before our call sign changed to the next hop's: never call ourselves.
   if (sameCall(item.nextHop, myCall())) { relayLinkOurs = null; relayFail(ownCallText(), { final: true }); return; }
@@ -5878,8 +5885,8 @@ function modemBurst(at, verb, kind, air) {
     if (!ownTxGoing()) debug(`digi: cross-check: a tx line at ${utcIso(at)} with nothing of ours going (no link, call, abort hold or KISS write): ${kind}`);
     return;
   }
-  if (Date.now() - at > DIGI_QUIET_MS) return;
   const end = at + Math.round(air * 1000);
+  if (Date.now() - end > DIGI_QUIET_MS) return; // over: its 30 s after the end are up
   if (!digiRun) {
     digiRun = { since: at, lastAt: at, lastEnd: end, count: 0, timer: null };
     debug(`digi: repeating for other stations: rpt ${kind} at ${utcIso(at)}`);
@@ -5893,8 +5900,19 @@ function modemBurst(at, verb, kind, air) {
   r.lastAt = Math.max(r.lastAt, at);
   r.lastEnd = Math.max(r.lastEnd, end);
   clearTimeout(r.timer);
-  r.timer = setTimeout(() => digiEnd('quiet'), Math.max(0, r.lastAt + DIGI_QUIET_MS - Date.now()));
+  r.timer = setTimeout(digiQuiet, Math.max(0, r.lastEnd + DIGI_QUIET_MS - Date.now())); // 30 s after the END of the last repeat
   setState({ digiActive: { since: r.since, lastAt: r.lastAt, count: r.count } });
+}
+
+// DIGI_QUIET_MS after the end of the last repeat. A repeat written to the log but not read yet (the
+// log is read every second) goes on with the run: read it first.
+function digiQuiet() {
+  checkModemLog();
+  const r = digiRun;
+  if (!r) return;
+  const left = r.lastEnd + DIGI_QUIET_MS - Date.now();
+  if (left > 0) { clearTimeout(r.timer); r.timer = setTimeout(digiQuiet, left); return; }
+  digiEnd('quiet');
 }
 
 function digiEnd(why) {
@@ -5929,7 +5947,8 @@ function digiPttOn() {
 // operator chose Send anyway (force). The page shows the text in a box: Wait or Send anyway.
 function repeatingRefusal(force, what) {
   if (force || !state.digiActive) return null;
-  const ago = Math.max(0, Math.round((Date.now() - state.digiActive.lastAt) / 1000));
+  const last = digiRun ? digiRun.lastEnd : state.digiActive.lastAt; // the end of the last repeat
+  const ago = Math.max(0, Math.round((Date.now() - last) / 1000));
   debug(`digi: ${what}: not sent, repeating for other stations (last repeat ${ago} s ago)`);
   return { error: `Your station is repeating for other stations right now (last repeat ${ago} s ago). Sending now would interrupt them.`, repeating: { lastAgoS: ago } };
 }
@@ -6222,8 +6241,6 @@ const routes = {
       return sendJson(res, 409, { error: linkBusyText() });
     }
     if (!kissUsable()) return sendJson(res, 409, { error: noKissText() });
-    const repeating = repeatingRefusal(body && body.force, 'CQ');
-    if (repeating) return sendJson(res, 409, repeating);
     // The Broadcast Vias are the CQ's digipeater path.
     const vias = cleanVias(settings.broadcastVias);
     let frame;
@@ -6232,6 +6249,8 @@ const routes = {
     } catch (err) {
       return sendJson(res, 400, { error: err.message });
     }
+    const repeating = repeatingRefusal(body && body.force, 'CQ'); // after the frame: the box only for what would go
+    if (repeating) return sendJson(res, 409, repeating);
     debug(`KISS > CQ${vias.length ? ` via ${vias.join(',')}` : ''} ${frame.length} bytes: ${frame.toString('hex')}`);
     kissTx(frame);
     if (vias.length) addLog('sys', `CQ sent via ${vias.join(', ')}`);
@@ -6284,8 +6303,6 @@ const routes = {
         return sendJson(res, 409, { error: linkBusyText() });
       }
       if (!kissUsable()) return sendJson(res, 409, { error: noKissText() });
-      const repeating = repeatingRefusal(force, 'Broadcast');
-      if (repeating) return sendJson(res, 409, repeating);
       const linePackets = lines.map((l) => splitUtf8(l, UI_MAX_INFO)); // ≤77 bytes each
       const contentCount = linePackets.reduce((n, p) => n + p.length, 0);
       if (contentCount > MAX_UI_PACKETS) {
@@ -6306,6 +6323,9 @@ const routes = {
       } catch (err) {
         return sendJson(res, 400, { error: err.message });
       }
+      // Asked last, so the box comes only for what would go (review 4).
+      const repeating = repeatingRefusal(force, 'Broadcast');
+      if (repeating) return sendJson(res, 409, repeating);
       const summary = `${plural(lines.length, 'line')} = ${plural(contentCount, 'packet')}`;
       debug(`BROADCAST to ALL: ${summary}`);
       frames.forEach((fr, i) => {
@@ -6386,7 +6406,7 @@ const routes = {
     if (queued) {
       const safeName = name.replace(/#/g, '_'); // as encodeFileFrame() names it on the air
       const localPath = saveSentCopy(safeName, data);
-      queueOwnFile({ name: safeName, data, to, vias, localPath });
+      queueOwnFile({ name: safeName, data, to, vias, localPath, forced: !!state.digiActive && req.headers['x-force'] === '1' });
       return sendJson(res, 200, { ok: true, queued: true });
     }
     if (!linkReady()) return sendJson(res, 409, { error: 'Link dropped during upload' });

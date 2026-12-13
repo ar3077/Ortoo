@@ -22,7 +22,7 @@
 //   idle-repeat   the 12-13 line ("16:11:37.173Z  1554.17s rpt ConnectReq BPSK 1/2 ... air 1.99 s",
 //                 the time made now) and a PTT pair: ONE "Repeating for other stations (digipeater)",
 //                 state.digiActive count 1; 5 more: no second line, count 6
-//   ended         3 s with no rpt line: "Repeating ended: 6 repeats over <s> s" (from the lines'
+//   ended         3 s after the end of the last repeat (not before): "Repeating ended: 6 repeats over <s> s" (from the lines'
 //                 times and the last one's air), digiActive null
 //   own-tx        "tx " lines (our own bursts) and their PTT pairs: nothing
 //   old-lines     the 12-13 line as it was (16:11:37Z) and a line 10 s old: nothing
@@ -303,10 +303,13 @@ scenario('idle-repeat', 'the 12-13 line (time now) and a PTT pair: one start lin
   check(st.state.digiActive && st.state.digiActive.count === 6, `count 6: ${JSON.stringify(st.state.digiActive)}`);
 });
 
-scenario('ended', '3 s with no rpt line: "Repeating ended: 6 repeats over <s> s", digiActive null', async () => {
+scenario('ended', '3 s after the end of the last repeat (its time plus air): "Repeating ended: 6 repeats over <s> s", digiActive null; not before', async () => {
   await ensureMock();
   const st = N3LO7;
-  await waitFor(() => st.state.digiActive === null, 6000, 'digiActive null').catch(() => null);
+  const quietAt = st.lastAt + st.lastAir * 1000 + 3000; // (review 1) from the end of the last repeat
+  await sleep(quietAt - 500 - Date.now());
+  check(!!st.state.digiActive && !endLines(st).length, `0.5 s before the end's quiet time: still repeating (${JSON.stringify(st.state.digiActive)})`);
+  await waitFor(() => st.state.digiActive === null, 3000, 'digiActive null').catch(() => null);
   await sleep(200);
   // From the first line's time to the last one's, plus that burst's air time.
   const want = `Repeating ended: 6 repeats over ${Math.round((st.lastAt + st.lastAir * 1000 - st.firstAt) / 1000)} s`;
