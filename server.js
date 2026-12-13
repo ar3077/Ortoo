@@ -266,9 +266,15 @@ const state = {
   pttStuck: null,         // PTT ON with no PTT OFF past the longest burst: { since, ms, text }, or null: see "Stuck TX"
   modemAudio: null,       // the running modem's log has an audio stream error: { which, at, text }, or null: see "Stuck TX"
   levelTest: null,        // our level test bursts while they run: { seconds, total, sent, startedAt, endsAt }: see "Level test bursts"
+  digiActive: null,       // the running modem (Digipeater) repeating for others now: { since, lastAt, count }, or null: see "Digipeater repeats"
 };
 // The running level test (server side: its timers and the tab that started it); see "Level test bursts".
 let levelTest = null;
+// Digipeater repeats (see there): up here, as refreshDigi() runs at load.
+let digiRun = null;     // { since, lastAt, lastEnd, count, timer }
+const digiPttOns = [];  // PTT ONs while state.digi, waiting for their tx/rpt line
+const digiBurstAts = []; // tx/rpt lines read before their PTT ON came (the same tick), waiting for it
+let lastKissTxAt = 0;
 
 // Capabilities of the connected modem (before detection: VardeFM's).
 function modemCaps() {
@@ -1047,6 +1053,7 @@ function handleVaraLine(line) {
       // The call's first burst, the modem started it; not our Disc repeats in the hold.
       if (on && call && !call.airAt && !inAbortHold()) call.airAt = Date.now();
       setState({ ptt: on });
+      if (on && state.digi) digiPttOn(); // its modem log line (Digipeater repeats)
       if (on) pttStuckStart(); else pttStuckClear('PTT OFF');
       if (on) stopOnOwnBusy(); else stopOnPttOff();
       break;
@@ -5025,7 +5032,7 @@ function sendUiRelays() {
     const what = `${p.f.dest === 'CQ' ? 'CQ' : 'broadcast'} from ${p.f.src}`;
     counts.set(what, (counts.get(what) || 0) + 1);
   }
-  kissSock.write(Buffer.concat(sent.map((p) => kissWire(p.frame)))); // the whole type byte too, port nibble included
+  kissTx(Buffer.concat(sent.map((p) => kissWire(p.frame)))); // the whole type byte too, port nibble included
   for (const [what, n] of counts) addLog('sys', `Repeated ${what}${n > 1 ? ` (${n} packets)` : ''}`);
 }
 
@@ -5297,7 +5304,7 @@ function levelTestBurst(lt) {
     return;
   }
   debug(`LEVELTEST ${k}/${lt.total} > KISS ${frame.length} bytes: ${frame.toString('hex')}`);
-  kissSock.write(frame);
+  kissTx(frame);
   lt.sent = k;
   levelTestPublish();
 }
@@ -5694,6 +5701,7 @@ function refreshDigi() {
   const rs = runningStation();
   const d = rs && rs.digi === true ? String(rs.digiCall || '') || null : null;
   if (d !== state.digi) setState({ digi: d });
+  if (!d) digiEnd('Digipeater off');
 }
 refreshDigi();
 setInterval(refreshDigi, 3000).unref();
@@ -5743,10 +5751,14 @@ function modemAudioClear(why) {
 }
 function checkModemLog() {
   const pid = runningModemPid();
-  if (!pid) { if (modemLog) modemAudioClear('run.json names no running modem'); modemLog = null; return; }
+  if (!pid) {
+    if (modemLog) { modemAudioClear('run.json names no running modem'); digiEnd('the modem stopped'); }
+    modemLog = null;
+    return;
+  }
   if (!modemLog || modemLog.pid !== pid) {
-    if (modemLog) modemAudioClear(`another modem, pid ${pid}`);
-    modemLog = { pid, file: null, prevFile: lastModemLogFile, offset: 0, decoder: null, rest: '', reported: false };
+    if (modemLog) { modemAudioClear(`another modem, pid ${pid}`); digiEnd(`another modem, pid ${pid}`); }
+    modemLog = { pid, file: null, prevFile: lastModemLogFile, offset: 0, decoder: null, rest: '', reported: false, burstSeen: false, quietSaid: false };
   }
   const file = newestModemLog();
   if (!file || file === modemLog.prevFile) return;
@@ -5754,7 +5766,7 @@ function checkModemLog() {
   try { size = fs.statSync(file).size; } catch { return; }
   if (file !== modemLog.file) {
     // A log of its own (again): its first error is said (once per file of this modem).
-    Object.assign(modemLog, { file, offset: Math.max(0, size - MODEM_LOG_FIRST_MAX), decoder: new StringDecoder('utf8'), rest: '', reported: false });
+    Object.assign(modemLog, { file, offset: Math.max(0, size - MODEM_LOG_FIRST_MAX), decoder: new StringDecoder('utf8'), rest: '', reported: false, burstSeen: false, quietSaid: false });
     lastModemLogFile = file;
     debug(`modem log: watching ${file} (modem pid ${pid})`);
   }
@@ -5773,6 +5785,8 @@ function checkModemLog() {
   const lines = text.split(/\r?\n/);
   modemLog.rest = lines.pop();
   for (const line of lines) {
+    const b = MODEM_BURST_RE.exec(line);
+    if (b) { modemBurst(utcTimeToMs(b[1]), b[2].trim(), b[3], Number(b[4]) || 0); continue; }
     const m = MODEM_AUDIO_RE.exec(line);
     if (!m || MODEM_AUDIO_IGNORE_RE.test(line)) continue;
     const [, at, which, why] = m;
@@ -5788,14 +5802,118 @@ function checkModemLog() {
 // The modem log's "HH:MM:SS" (UTC, no date) as local "HH:MM:SS": the last such moment up to now
 // (a minute's grace for the clocks), so a line from just before midnight UTC gets yesterday's date.
 function utcTimeToLocal(utc) {
+  return hms(utcTimeToMs(utc));
+}
+// The same, as a time (ms): "HH:MM:SS" or "HH:MM:SS.fff".
+function utcTimeToMs(utc) {
   const [h, m, s] = utc.split(':').map(Number);
   const now = new Date();
-  let t = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate(), h, m, s);
+  let t = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate(), h, m) + Math.round(s * 1000);
   if (t > now.getTime() + 60 * 1000) t -= 24 * 3600 * 1000;
-  return hms(t);
+  return t;
 }
-checkModemLog();
-setInterval(checkModemLog, MODEM_LOG_MS).unref();
+
+// ------------------------------------------------------- Digipeater repeats --
+//
+// A modem run as a digipeater (Station Setup's Digipeater: run.json digi, state.digi) repeats
+// other stations' routed sessions. Its host port says nothing of them but PTT ON / OFF (the
+// same lines as ours), so Ortoo reads them from the modem's own log: vardefm logs each burst it
+// sends, "<t>s tx  <kind> ..." for its own and "<t>s rpt <kind> ..." for a repeat (vardefm-engine
+// engine.rs Report::log_line; printed unless --quiet), which run-modem.ps1 writes with the time
+// of day in UTC in front (12-13, N3LO-7: "16:11:37.173Z  1554.17s rpt ConnectReq BPSK 1/2 ...
+// air 1.99 s"). The log is read every MODEM_LOG_DIGI_MS (1 s) while state.digi is set.
+//   - The first rpt line after DIGI_QUIET_MS without one: "Repeating for other stations
+//     (digipeater)", state.digiActive; each one counts; DIGI_QUIET_MS after the last:
+//     "Repeating ended: <n> repeats over <time>" (from the lines' times, the last one's air
+//     included). Ended at once when the modem stops or changes, or Digipeater goes off.
+//   - A line older than DIGI_QUIET_MS (a log read the first time, up to its last 1 MB) counts
+//     for nothing. The line has no call signs: whose session it is can't be said.
+//   - Cross-check, debug only: a PTT ON with no tx/rpt line within DIGI_MATCH_MS (a --quiet
+//     modem: one line per log; else one per PTT ON), and a tx line with nothing of ours going.
+const MODEM_BURST_RE = /^(\d\d:\d\d:\d\d(?:\.\d+)?)Z\s+\d+(?:\.\d+)?s (rpt|tx ) (\S+).*?(?: air (\d+(?:\.\d+)?) s)?$/;
+const DIGI_QUIET_MS = envMs('ORTOO_DIGI_QUIET_MS', 30 * 1000);
+const MODEM_LOG_DIGI_MS = 1000;
+const DIGI_MATCH_MS = 3000;
+const DIGI_OWN_KISS_MS = 60 * 1000; // a KISS write of ours this recent: its bursts may still be going
+const utcIso = (t) => `${new Date(t).toISOString().slice(11, 23)}Z`;
+
+function kissTx(buf) {
+  lastKissTxAt = Date.now();
+  kissSock.write(buf);
+}
+// Something of ours that keys the modem: a link, a call, our ABORT's hold, a recent KISS write.
+const ownTxGoing = () => state.session !== 'idle' || !!call || inAbortHold() || Date.now() - lastKissTxAt < DIGI_OWN_KISS_MS;
+
+function modemBurst(at, verb, kind, air) {
+  modemLog.burstSeen = true;
+  // Its PTT ON: the nearest one waiting; or it comes just after (the line was read first).
+  if (!digiTakeNearest(digiPttOns, at) && state.digi) digiBurstAts.push(at);
+  if (!state.digi) return;
+  if (verb === 'tx') {
+    if (!ownTxGoing()) debug(`digi: cross-check: a tx line at ${utcIso(at)} with nothing of ours going (no link, call, abort hold or KISS write): ${kind}`);
+    return;
+  }
+  if (Date.now() - at > DIGI_QUIET_MS) return;
+  const end = at + Math.round(air * 1000);
+  if (!digiRun) {
+    digiRun = { since: at, lastAt: at, lastEnd: end, count: 0, timer: null };
+    debug(`digi: repeating for other stations: rpt ${kind} at ${utcIso(at)}`);
+    addLog('sys', 'Repeating for other stations (digipeater)');
+  }
+  const r = digiRun;
+  r.count++;
+  r.lastAt = Math.max(r.lastAt, at);
+  r.lastEnd = Math.max(r.lastEnd, end);
+  clearTimeout(r.timer);
+  r.timer = setTimeout(() => digiEnd('quiet'), Math.max(0, r.lastAt + DIGI_QUIET_MS - Date.now()));
+  setState({ digiActive: { since: r.since, lastAt: r.lastAt, count: r.count } });
+}
+
+function digiEnd(why) {
+  const r = digiRun;
+  if (!r) return;
+  clearTimeout(r.timer);
+  digiRun = null;
+  const secs = Math.max(0, Math.round((r.lastEnd - r.since) / 1000));
+  const time = secs >= 60 ? `${Math.floor(secs / 60)} min ${secs % 60} s` : `${secs} s`;
+  debug(`digi: repeating ended: ${r.count} repeats (${why}), ${utcIso(r.since)} to ${utcIso(r.lastEnd)}`);
+  addLog('sys', `Repeating ended: ${r.count} repeat${r.count === 1 ? '' : 's'} over ${time}`);
+  setState({ digiActive: null });
+}
+
+// Takes the time in `list` nearest to `at`, within DIGI_MATCH_MS: true if there was one.
+function digiTakeNearest(list, at) {
+  let best = -1;
+  list.forEach((p, i) => { if (Math.abs(p - at) <= DIGI_MATCH_MS && (best < 0 || Math.abs(p - at) < Math.abs(list[best] - at))) best = i; });
+  if (best >= 0) list.splice(best, 1);
+  return best >= 0;
+}
+// A PTT ON while state.digi: its line may have been read already.
+function digiPttOn() {
+  const now = Date.now();
+  if (!digiTakeNearest(digiBurstAts, now)) digiPttOns.push(now);
+}
+
+// PTT ONs that got no tx/rpt line in the modem log.
+function digiCrossCheck() {
+  const now = Date.now();
+  while (digiBurstAts.length && now - digiBurstAts[0] > DIGI_MATCH_MS) digiBurstAts.shift(); // a line whose PTT ON never came: fine
+  while (digiPttOns.length && now - digiPttOns[0] > DIGI_MATCH_MS) {
+    const p = digiPttOns.shift();
+    if (!modemLog || !modemLog.file) continue;
+    if (modemLog.burstSeen) debug(`digi: cross-check: PTT ON at ${utcIso(p)} with no tx/rpt line in the modem log within ${DIGI_MATCH_MS / 1000} s`);
+    else if (!modemLog.quietSaid) {
+      modemLog.quietSaid = true;
+      debug(`modem log: PTT ON with no tx/rpt line in ${modemLog.file} (--quiet?): repeats can't be shown`);
+    }
+  }
+}
+
+function modemLogTick() {
+  try { checkModemLog(); digiCrossCheck(); } catch (err) { debug(`modem log: ${err.message}`); }
+  setTimeout(modemLogTick, state.digi ? Math.min(MODEM_LOG_MS, MODEM_LOG_DIGI_MS) : MODEM_LOG_MS).unref();
+}
+modemLogTick();
 function stationInfo() {
   const st = readDataJson('station.json');
   const saved = {};
@@ -6070,7 +6188,7 @@ const routes = {
       return sendJson(res, 400, { error: err.message });
     }
     debug(`KISS > CQ${vias.length ? ` via ${vias.join(',')}` : ''} ${frame.length} bytes: ${frame.toString('hex')}`);
-    kissSock.write(frame);
+    kissTx(frame);
     if (vias.length) addLog('sys', `CQ sent via ${vias.join(', ')}`);
     addLog('tx', `CQ DE ${settings.callsign}`, { peer: null, via: 'cqframe', digis: vias.length ? vias : undefined });
     return sendJson(res, 200, { ok: true, via: 'kiss', digis: vias });
@@ -6144,7 +6262,7 @@ const routes = {
       frames.forEach((fr, i) => {
         debug(wire[i].label);
         debug(`KISS > ${fr.length} bytes: ${fr.toString('hex')}`);
-        kissSock.write(fr);
+        kissTx(fr);
       });
       if (vias.length) countOwnBroadcast(frames); // "Broadcast repeated by …: n of m packets"
       // The Vias sent are the Broadcast Vias from now on (CQ's digipeater path
