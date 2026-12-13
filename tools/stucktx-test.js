@@ -401,6 +401,13 @@ scenario('log-error', 'the fork\'s eprintln text in the running modem\'s log: on
   await sleep(1200);
   check(!st.state.modemAudio && !audioLines(st).length, 'startup lines only: nothing');
   const out_ = fmts.find((x) => x.which === 'output'); const in_ = fmts.find((x) => x.which === 'input');
+  // (underrun) N3LO-7 on air 12-13: a burst of these at every modem start, the streams still
+  // running: harmless, so no warning, no state.modemAudio (the page's "Audio?" dot), on both streams.
+  const UNDERRUN = 'A buffer underrun or overrun occurred.';
+  append(f, [`14:12:38.916Z ${in_.prefix}${UNDERRUN}`, `14:12:38.916Z ${in_.prefix}${UNDERRUN}`,
+    `14:13:12.100Z ${out_.prefix}${UNDERRUN}`, `14:13:13.200Z ${in_.prefix}${UNDERRUN}`]);
+  await sleep(1500);
+  check(!st.state.modemAudio && !audioLines(st).length, `underrun or overrun lines: nothing (modemAudio ${JSON.stringify(st.state.modemAudio)}, ${audioLines(st).map((l) => `"${l.text}"`).join(' | ') || 'no line'})`);
   append(f, [`14:17:50.312Z ${out_.prefix}${ERR}`, `14:17:50.313Z ${in_.prefix}${ERR}`]);
   await waitFor(() => st.state.modemAudio, 3000, 'state.modemAudio').catch(() => null);
   await sleep(300);
