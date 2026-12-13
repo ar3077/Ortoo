@@ -31,14 +31,14 @@
 // reload-keys (orange2 11) a reload is written "Ctrl+R (or Ctrl+F5)" in docs\, bundle\, public\ and
 //             bin\: F5 needs Fn on a Surface keyboard.
 // orange4     (orange4 d) the Full Guide's SmartScreen step says why it may show only on some PCs or from
-//             some day on; its section 9 says a stopped update puts the old program back and starts
+//             some day on; its section 10 says a stopped update puts the old program back and starts
 //             Ortoo again (no "Ortoo will not start"); installer\README.md's unattended line
 //             (/VERYSILENT /SUPPRESSMSGBOXES, exit 0 / 7 / 5; /VERYSILENT alone still shows a box).
 // ten         (the Windows 10 pass, PC "Ten") both guides give the power mode for "Windows 11:" and
 //             "Windows 10:" (the battery icon's slider; no battery icon: Control Panel > Power Options >
 //             High performance), in the Quick Start, the Full Guide's install and its underrun entry;
 //             "Other browsers may not ask; Windows may still show "Windows protected your PC"." (Brave
-//             showed nothing); section 11's port "is in use" entry: close the program the box names,
+//             showed nothing); section 12's port "is in use" entry: close the program the box names,
 //             no "Ctrl+C in its window"; neither guide quotes Start's old box.
 // f1          (migrate dry run 12-09) the Full Guide's section 3: received files saved in the bundle
 //             (C:\OrtooBundle\Received) stay there: keep that folder, or choose another one in
@@ -46,11 +46,19 @@
 // desktop-stop the desktop "Stop Ortoo" shortcut: the Full Guide's install step names the one box
 //             "Desktop shortcuts to start and stop Ortoo"; its Stop step and the Quick Start's 6. STOP
 //             say Stop Ortoo is on the desktop too (as Start Ortoo)
-// stucktx     the Full Guide's section 11 entry for the grey dot ("TX?" / "Audio?"): the radio
+// stucktx     the Full Guide's section 12 entry for the grey dot ("TX?" / "Audio?"): the radio
 //             interface dropped out; check the radio is not transmitting; Stop, then Start
 // leveltest   "Send level test bursts": the Full Guide's method A steps 1 and 3 (the S/N on the Level
-//             test line, or in Heard), section 5 step 2, the Quick Start's 4. and section 11's entry
-// relayrow    the Full Guide's section 11 entry for a sent file's "Relaying via" row
+//             test line, or in Heard), section 5 step 2, the Quick Start's 4. and section 12's entry
+// relayrow    the Full Guide's section 12 entry for a sent file's "Relaying via" row
+// relay       (relay docs) the Full Guide's section 9 "Relays and digipeaters (Via)": in the contents
+//             (and 10-12 after it); the two kinds of Via and their settings (the operator of a
+//             digipeater needn't do anything; vox: Save asks, default No, as ortoo-setup.ps1 does;
+//             don't start your own call or file while repeating); what the sender sees (the hand-off
+//             line as server.js writes it, "Relaying via", the outcomes, "cancelled at"); the relay's
+//             retries, its 6 h, "not counted: channel was busy", Retry now and Cancel, with the
+//             numbers read from server.js; CQ/Broadcast Vias and "repeated by"; the links to it from
+//             sections 4, 6 and 12 and from the Quick Start
 // width       no line of either guide is over 80 columns, but a command line (indented 5 or more).
 
 'use strict';
@@ -103,9 +111,9 @@ scenario('ascii', 'every tracked file in bin\\, installer\\ and docs\\ is ASCII 
   check(!bad.length, `all ASCII (${bad.join(', ') || 'none other'})`);
 });
 
-scenario('uninstall', 'the Full Guide, 10. Uninstall: received files and chat logs are kept either way', () => {
-  const s = flat(section(readText(GUIDE), 10));
-  check(s.length > 200, 'section 10 found');
+scenario('uninstall', 'the Full Guide, 11. Uninstall: received files and chat logs are kept either way', () => {
+  const s = flat(section(readText(GUIDE), 11));
+  check(s.length > 200, 'section 11 found');
   check(/Received files and chat logs\b[^.]*\bnever deleted\b/.test(s), `received files and chat logs are never deleted (${(s.match(/Received files[^.]*\./) || ['none'])[0]})`);
   check(/Documents\\Ortoo\\Received/.test(s), 'where they are: Documents\\Ortoo\\Received');
 });
@@ -128,9 +136,9 @@ scenario('power', 'Power mode "Best performance": the Quick Start, the Full Guid
   check(/Best performance/.test(q), 'Quick Start says "Best performance"');
   const install = flat(section(g, 2));
   check(/Best performance/.test(install) && /Power mode/.test(install), `Full Guide, 2. Install: Power mode, Best performance (${(install.match(/[^.]*Best performance[^.]*\./) || ['none'])[0].trim()})`);
-  const trouble = section(g, 11);
+  const trouble = section(g, 12);
   const entry = flat((/^"buffer underrun or overrun" now and then[^\n]*\n([\s\S]*?)(?=\n\S|\n*(?![\s\S]))/m.exec(trouble) || ['', ''])[1]);
-  check(entry.length > 50, `section 11's "buffer underrun or overrun now and then" entry found (${entry.length} chars)`);
+  check(entry.length > 50, `section 12's "buffer underrun or overrun now and then" entry found (${entry.length} chars)`);
   check(/Settings > System > Power & battery > Power mode/.test(entry) && /Best performance/.test(entry), 'the entry: Windows 11, Settings > System > Power & battery > Power mode, Best performance');
   check(/Windows 10\b[^.]*battery icon[^.]*Best performance/.test(entry), 'the entry: Windows 10, the battery icon\'s slider to Best performance');
   check(/about 6 underruns a minute/.test(entry) && /less than 1 a minute/.test(entry), `the entry: the numbers measured (about 6 a minute on Recommended, less than 1 on Best performance)`);
@@ -213,15 +221,15 @@ scenario('reload-keys', 'a reload is "Ctrl+R (or Ctrl+F5)": no bare Ctrl+F5 (F5 
   check(!bare.length, `every Ctrl+F5 reads "Ctrl+R (or Ctrl+F5)" (${seen} found${bare.length ? `; bare: ${bare.join(' | ')}` : ''})`);
 });
 
-scenario('orange4', 'orange4 d: the SmartScreen sentence, section 9 after a stopped update, installer\\README.md\'s unattended install', () => {
+scenario('orange4', 'orange4 d: the SmartScreen sentence, section 10 after a stopped update, installer\\README.md\'s unattended install', () => {
   const g = readText(GUIDE);
   const s2 = flat(section(g, 2));
   check(/may show on one PC and not on another, or only from some day on: Windows decides by the file's download history\./.test(s2),
     `Full Guide, 2: SmartScreen may show on one PC and not another, or from some day on (download history) (${(s2.match(/[^.]*download history[^.]*\./) || ['none'])[0].trim()})`);
-  const s9 = flat(section(g, 9));
-  check(!/Ortoo will not start/.test(s9), 'Full Guide, 9: no "Ortoo will not start" (Setup starts it again since orange3 D)');
-  check(/Setup puts the old program back, and if Setup had stopped Ortoo, it starts it again\./.test(s9) && /not every old file could be put back, run Setup again before you start Ortoo/.test(s9),
-    `Full Guide, 9: a stopped update puts the old program back and starts Ortoo again; "not every old file" -> run Setup again first (${(s9.match(/If an update stops half-way[^]*?\.\s[^.]*\./) || ['none'])[0]})`);
+  const s10 = flat(section(g, 10));
+  check(!/Ortoo will not start/.test(s10), 'Full Guide, 10: no "Ortoo will not start" (Setup starts it again since orange3 D)');
+  check(/Setup puts the old program back, and if Setup had stopped Ortoo, it starts it again\./.test(s10) && /not every old file could be put back, run Setup again before you start Ortoo/.test(s10),
+    `Full Guide, 10: a stopped update puts the old program back and starts Ortoo again; "not every old file" -> run Setup again first (${(s10.match(/If an update stops half-way[^]*?\.\s[^.]*\./) || ['none'])[0]})`);
   const rd = flat(readText(path.join(REPO, 'installer', 'README.md')));
   check(/\/VERYSILENT \/SUPPRESSMSGBOXES/.test(rd) && /\b0\b[^.]*installed/.test(rd) && /\b7\b[^.]*refused/.test(rd) && /\b5\b[^.]*undone/.test(rd) && /\/VERYSILENT`? alone/.test(rd),
     'installer\\README.md: unattended = /VERYSILENT /SUPPRESSMSGBOXES; exit 0 installed, 7 refused, 5 undone; /VERYSILENT alone still shows a box');
@@ -231,11 +239,11 @@ scenario('ten', 'Ten 1-3 (the Windows 10 pass): the power mode for Windows 11 an
   const g = readText(GUIDE);
   const qInstall = flat((/^1\. INSTALL\n([\s\S]*?)^2\. /m.exec(readText(QS)) || ['', ''])[1]);
   const install = flat(section(g, 2));
-  const trouble = section(g, 11);
+  const trouble = section(g, 12);
   const entry = flat((/^"buffer underrun or overrun" now and then[^\n]*\n([\s\S]*?)(?=\n\S|\n*(?![\s\S]))/m.exec(trouble) || ['', ''])[1]);
   const W11 = /Windows 11: Settings > System > Power & battery > Power mode\b/;
   const W10 = 'Windows 10: click the battery icon on the taskbar and drag the slider to Best performance (no battery icon: Control Panel > Power Options > High performance).';
-  for (const [name, t] of [['Quick Start, 1. INSTALL', qInstall], ['Full Guide, 2. Install', install], ['Full Guide, 11, the underrun entry', entry]]) {
+  for (const [name, t] of [['Quick Start, 1. INSTALL', qInstall], ['Full Guide, 2. Install', install], ['Full Guide, 12, the underrun entry', entry]]) {
     check(W11.test(t) && t.includes(W10), `${name}: "Windows 11: Settings > System > Power & battery > Power mode" and "${W10}"`);
   }
   const OB = 'Other browsers may not ask; Windows may still show "Windows protected your PC".';
@@ -244,7 +252,7 @@ scenario('ten', 'Ten 1-3 (the Windows 10 pass): the power mode for Windows 11 an
   check(!/Other browsers show a similar warning/.test(flat(g)), 'Full Guide: no "Other browsers show a similar warning" (Brave showed none)');
   const portEntry = flat((/^Start says a port "is in use"[^\n]*\n([\s\S]*?)(?=\n\S|\n*(?![\s\S]))/m.exec(trouble) || ['', ''])[1]);
   check(/close the program the box names/i.test(portEntry) && !/Ctrl\+C in its window/.test(portEntry),
-    `Full Guide, 11, 'Start says a port "is in use"': close the program the box names, no "Ctrl+C in its window" (${portEntry.trim()})`);
+    `Full Guide, 12, 'Start says a port "is in use"': close the program the box names, no "Ctrl+C in its window" (${portEntry.trim()})`);
   check(![g, readText(QS)].some((t) => /did not start for this station|Stop it first \(Ctrl\+C in its window\)/.test(flat(t))), 'neither guide quotes the old box ("did not start for this station", "Stop it first (Ctrl+C in its window)")');
 });
 
@@ -259,7 +267,7 @@ scenario('f1', 'F1 (migrate dry run 12-09): the Full Guide\'s section 3 says rec
 
 scenario('digi', 'digi: the Full Guide has no "Not in this version" (its one item, --digi, is in now); Station Setup\'s Digipeater step (Via, not vox, the SSID rule); the bundle line; the modem window and the status bar; Start\'s two refusals; the Quick Start bullet', () => {
   const g = readText(GUIDE);
-  check(!/--digi/.test(g) && !/NOT IN THIS VERSION/.test(g) && !/Not in this version/.test(g) && section(g, 12) === '', 'Full Guide: no "--digi", no section 12 "Not in this version", nor its line in the contents');
+  check(!/--digi/.test(g) && !/NOT IN THIS VERSION/.test(g) && !/Not in this version/.test(g) && !/^\d+\. NOT IN THIS VERSION\n-+\n/m.test(g), 'Full Guide: no "--digi", no section "Not in this version", nor its line in the contents');
   const s4 = flat(section(g, 4));
   for (const want of ['Station Setup saves your call sign, sound devices, PTT, TX delay and whether the modem is a digipeater.',
     'Digipeater: leave "Digipeater: repeat for other stations" off, unless other stations use this station as a Via (Connect ... Via <your call>).',
@@ -273,11 +281,11 @@ scenario('digi', 'digi: the Full Guide has no "Not in this version" (its one ite
   const s6 = flat(section(g, 6));
   const w6 = 'A digipeater (section 4): the modem window says "repeating for <your call>", and each repeat is an "rpt" line. Ortoo\'s status bar ends with "Digipeater". TX lights while the modem repeats for other stations.';
   check(s6.includes(w6), `Full Guide, 6: "${w6}"`);
-  const s11 = flat(section(g, 11));
+  const s12 = flat(section(g, 12));
   const w11 = 'Start says "the digipeater needs this station\'s call sign", or "the modem takes a digipeater\'s call sign with no SSID or with -1 to -15". Open Station Setup. Enter the call sign, or one with no SSID or -1 to -15. Or untick Digipeater. Then Start Ortoo again.';
-  check(s11.includes(w11), `Full Guide, 11: "${w11}"`);
+  check(s12.includes(w11), `Full Guide, 12: "${w11}"`);
   const q = flat(readText(QS));
-  const wq = '- Digipeater: leave it off, unless other stations use you as a Via.';
+  const wq = '- Digipeater: leave it off, unless other stations use you as a Via (Full Guide, section 9).';
   const q2 = q.slice(q.indexOf('2. STATION SETUP'), q.indexOf('3. START'));
   check(q2.includes(wq) && q2.indexOf(wq) > q2.indexOf('Click Test PTT') && q2.indexOf(wq) < q2.indexOf('Click Save'), `Quick Start, 2: "${wq}", after Test PTT, before Save`);
 });
@@ -295,15 +303,15 @@ scenario('desktop-stop', 'the desktop "Stop Ortoo": the install step\'s one box 
   check(q6.includes(w3) && !q6.includes('Start menu > Stop Ortoo.'), `Quick Start, 6. STOP: "${w3}"`);
 });
 
-scenario('stucktx', 'the Full Guide, 11: the grey dot ("TX?" or "Audio?") after the radio interface dropped out: check the radio is not transmitting, Stop, then Start', () => {
-  const s11 = flat(section(readText(GUIDE), 11));
+scenario('stucktx', 'the Full Guide, 12: the grey dot ("TX?" or "Audio?") after the radio interface dropped out: check the radio is not transmitting, Stop, then Start', () => {
+  const s12 = flat(section(readText(GUIDE), 12));
   const w = 'The left dot in Ortoo\'s status bar is grey ("TX?" or "Audio?"). A message says the modem keyed PTT and has not released it, or that its sound card may have stopped. '
     + 'The radio interface (for example a Digirig) dropped out for a moment. Check the radio is not transmitting. Stop Ortoo, then Start Ortoo again. '
     + 'If it happens again, check the interface\'s USB cable and port.';
-  check(s11.includes(w), `Full Guide, 11: "${w}"`);
+  check(s12.includes(w), `Full Guide, 12: "${w}"`);
 });
 
-scenario('leveltest', '"Send level test bursts": the Full Guide\'s method A (steps 1 and 3: where to read the S/N), section 5 step 2, the Quick Start\'s 4. SET THE RECEIVE LEVEL and section 11\'s greyed-out entry', () => {
+scenario('leveltest', '"Send level test bursts": the Full Guide\'s method A (steps 1 and 3: where to read the S/N), section 5 step 2, the Quick Start\'s 4. SET THE RECEIVE LEVEL and section 12\'s greyed-out entry', () => {
   const g = readText(GUIDE);
   const s4 = flat(section(g, 4));
   const a1 = '1. Start Ortoo. Agree with another station. You open Settings > Audio Level Check..., choose 1 min and click "Send level test bursts": Ortoo sends a short Broadcast every 10 s. They read your S/N.';
@@ -318,15 +326,86 @@ scenario('leveltest', '"Send level test bursts": the Full Guide\'s method A (ste
   const q4 = q.slice(q.indexOf('4. SET THE RECEIVE LEVEL'), q.indexOf('5. MAKE A CONTACT'));
   const qb = '- Ask another station to send level test bursts (Settings > Audio Level Check... > Send level test bursts), or a Broadcast every 15-20 seconds.';
   check(q4.includes(qb), `Quick Start, 4.: "${qb}"`);
-  const s11 = flat(section(g, 11));
+  const s12 = flat(section(g, 12));
   const e = '"Send level test bursts" is greyed out. A link is up, being set up or closing: the line under the button says which. Or the modem has no KISS port: Stop Ortoo, then Start Ortoo.';
-  check(s11.includes(e), `Full Guide, 11: "${e}"`);
+  check(s12.includes(e), `Full Guide, 12: "${e}"`);
 });
 
-scenario('relayrow', 'the Full Guide, 11: a file sent through a relay shows "Relaying via ...": the relay delivers it, retries, tells you; Retry now and Cancel are there', () => {
-  const s11 = flat(section(readText(GUIDE), 11));
+scenario('relayrow', 'the Full Guide, 12: a file sent through a relay shows "Relaying via ...": the relay delivers it, retries, tells you; Retry now and Cancel are there', () => {
+  const s12 = flat(section(readText(GUIDE), 12));
   const w = 'A file you sent through a relay (Via) shows "Relaying via" that station in Deliveries. The relay has your file now. It delivers it, retries for up to 6 hours and tells you if it can\'t. Retry now and Cancel are at the relay station.';
-  check(s11.includes(w), `Full Guide, 11: "${w}"`);
+  check(s12.includes(w), `Full Guide, 12: "${w}"`);
+});
+
+scenario('relay', 'the Full Guide, 9. Relays and digipeaters (Via): the two kinds, their settings, what the sender and the relay see, CQ/Broadcast Vias; the links to it', () => {
+  const g = readText(GUIDE);
+  const srv = fs.readFileSync(path.join(REPO, 'server.js'), 'utf8');
+  const common = fs.readFileSync(path.join(REPO, 'bin', 'ortoo-common.ps1'), 'utf8');
+  const setup = fs.readFileSync(path.join(REPO, 'bin', 'ortoo-setup.ps1'), 'utf8');
+  const contents = flat((/^Contents\n([\s\S]*?)\n\n/m.exec(g) || ['', ''])[1]);
+  check(contents.includes('8. Forms 9. Relays and digipeaters (Via) 10. Update and roll back 11. Uninstall 12. If something goes wrong'),
+    `contents: 9. Relays and digipeaters (Via), then 10-12 (${contents})`);
+  check(/^9\. RELAYS AND DIGIPEATERS \(VIA\)\n-+\n/m.test(g), 'the heading "9. RELAYS AND DIGIPEATERS (VIA)"');
+  const s = flat(section(g, 9));
+  const has = (w, what = w) => check(s.includes(w), `section 9: "${what}"`);
+  // The two kinds.
+  has('Connect ... Via: a live link through a digipeater.');
+  has('The middle station\'s MODEM repeats your link as it happens. That station has "Digipeater: repeat for other stations" ticked in Station Setup (section 4). Its operator needn\'t do anything.');
+  check(!/need not be open|needn't be open|not be watched/.test(s), 'section 9: no "need not be open or watched" (bundle era)');
+  has('Send File ... Via: store and forward through another Ortoo station.');
+  has('The relay has "Relay files for other stations" on (Settings > Chat Setup...). Its modem needs nothing special.');
+  has('Each takes up to 2 Vias: Via 1 and Via 2.');
+  check(/const MAX_VIAS = 2;/.test(srv), 'server.js: MAX_VIAS = 2');
+  // Settings; vox as Station Setup does it (a Yes/No question ending "Save anyway?", No the default button).
+  has('With vox, Save asks first ("Save anyway?", No is the default)');
+  check(/function Get-OrtooDigiVoxQuestion[\s\S]*?Save anyway\?'/.test(common) && /Get-OrtooDigiVoxQuestion \$ptt[^\n]*\n[^\n]*'YesNo' 'Warning' 'Button2'\) -ne 'Yes'/.test(setup),
+    'bin\\: Digipeater with vox asks "... Save anyway?", Button2 (No) the default, and only Yes saves');
+  for (const box of ['"Relay files for other stations"', '"Accept incoming connections"', '"Relay broadcasts for other stations"', '"Digipeater: repeat for other stations"']) has(box);
+  has('"rejected by <your call>: RELAY DISABLED"');
+  has('While your station is repeating, don\'t start your own call or file.');
+  // The sender.
+  const handoff = /addLog\('sys', `\$\{item\.name\} handed to \$\{item\.nextHop\} for relay to \$\{item\.dest\}\. \$\{item\.nextHop\} now delivers it and will tell you if it can't\.`/.test(srv);
+  check(handoff, 'server.js: the hand-off line as quoted');
+  has('"<file> handed to N3LO-7 for relay to K1ABC. N3LO-7 now delivers it and will tell you if it can\'t."');
+  has('"Handed to N3LO-7", then "Relaying via N3LO-7" once the link is closed.');
+  has('Retry now and Cancel are at the relay station, not on your row.');
+  has('"Delivered: <file> to K1ABC via N3LO-7 at 14:05"');
+  has('"<file> undeliverable: N3LO-7: no answer (6 attempts)"');
+  has('"<file> undeliverable: cancelled at N3LO-7"');
+  check(/const r = `cancelled at \$\{myCall\(\)\}`;/.test(srv), 'server.js: "cancelled at <call>"');
+  const receiptMin = Number((/const RECEIPT_TIMEOUT_MS = (\d+) \* MINUTE_MS;/.exec(srv) || [])[1]);
+  has(`No word after ${receiptMin} minutes: "? No receipt yet". It is not final`);
+  // The relay: the numbers from server.js.
+  const delays = JSON.parse((/const RETRY_DELAYS_MS = (\[[\d, ]+\])\.map/.exec(srv) || [, 'null'])[1]);
+  const said = `${delays.slice(0, -1).join(', ')} and ${delays[delays.length - 1]} minutes: ${delays.length + 1} attempts, about an hour.`;
+  has(`A call that fails is tried again after ${said}`);
+  const hold = (/const HOLDOFF_MS = \[(\d+), (\d+)\];/.exec(srv) || []).slice(1).map((n) => Number(n) / 1000);
+  has(`after a random ${hold[0]} to ${hold[1]} seconds.`);
+  check(/addLog\('sys', `[^`]*not counted: channel was busy/.test(srv), 'server.js: "not counted: channel was busy"');
+  const busyS = Number((/const BUSY_LOOKBACK_MS = (\d+);/.exec(srv) || [])[1]) / 1000;
+  has(`"not counted: channel was busy": the channel was busy at the call, or in the ${busyS} seconds before it. That try does not count`);
+  const maxH = Number((/const QUEUE_MAX_AGE_MS = (\d+) \* 60 \* MINUTE_MS;/.exec(srv) || [])[1]);
+  has(`A file still queued ${maxH} hours after it came in is undeliverable.`);
+  has('Retry now: call at the next clear channel. If that call fails, it does not count, and the next try stays as it was.');
+  has('Cancel: take it out of the queue. The sender is told "cancelled at <your call>".');
+  // CQ / Broadcast.
+  has('The Broadcast dialog has Via 1 and Via 2. They are kept for next time, and CQ (with no link) uses them too.');
+  has('Its Ortoo does it, not its modem: it needs "Relay broadcasts for other stations" on, and its Digipeater setting doesn\'t matter.');
+  const rd = (/const RELAY_DELAY_MS = \[(\d+), (\d+)\];/.exec(srv) || []).slice(1).map((n) => Number(n) / 1000);
+  has(`It waits a random ${rd[0]} to ${rd[1]} seconds and for a quiet channel. It never repeats while it has a link.`);
+  has('"Broadcast repeated by N3LO-7: 3 of 5 packets"');
+  has('"CQ repeated by N3LO-7"');
+  // The links to it.
+  check(flat(section(g, 4)).includes('The call sign must have no SSID, or -1 to -15. See section 9.'), 'section 4, Digipeater step: "See section 9."');
+  check(flat(section(g, 6)).includes('TX lights while the modem repeats for other stations. Section 9 says how other stations use it.'), 'section 6, the digipeater paragraph: "Section 9 says how other stations use it."');
+  const s12 = flat(section(g, 12));
+  check(s12.includes('Retry now and Cancel are at the relay station. See section 9.'), 'section 12, the "Relaying via" entry: "See section 9."');
+  check(s12.includes('Or untick Digipeater. Then Start Ortoo again. See section 9.'), 'section 12, the digipeater call sign entry: "See section 9."');
+  const q = flat(readText(QS));
+  const qg = q.slice(q.indexOf('GOOD TO KNOW'));
+  const wr = '- Relays: Send File can go through other Ortoo stations (Via). See the Full Guide, section 9.';
+  check(qg.includes(wr), `Quick Start, GOOD TO KNOW: "${wr}"`);
+  check(flat(g).includes('(On an update, Setup stops the installed Ortoo itself: section 10.)'), 'section 2: the update reference is now section 10');
 });
 
 scenario('width','no line of either guide over 80 columns (command lines, indented 5 or more, excepted)', () => {

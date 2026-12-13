@@ -555,6 +555,14 @@ let edge;
       const dlDd = await evalIn("(() => { const d = [...document.querySelectorAll('#dlg-help dt')].find((x) => x.textContent.trim() === 'Deliveries'); return d ? d.nextElementSibling.textContent.replace(/\\s+/g, ' ') : ''; })()");
       check(/in the queue/.test(dlDd) && /stopped/.test(dlDd) && /Retry now/.test(dlDd), `Deliveries: Retry now for a file in the queue or stopped ("${dlDd.slice(0, 160)}")`);
       check(/Quick Start/.test(t) && /Full Guide/.test(t), 'names the Quick Start and the Full Guide');
+      // (relay docs) Connect's Via and Broadcast's Vias, in a sentence each.
+      const ddOf = (name) => evalIn(`(() => { const d = [...document.querySelectorAll('#dlg-help dt')].find((x) => x.textContent.trim() === ${JSON.stringify(name)}); return d ? d.nextElementSibling.textContent.replace(/\\s+/g, ' ') : ''; })()`);
+      const cn = await ddOf('Connect');
+      const wc = 'Via 1 / Via 2: a live link through up to 2 stations with Digipeater ticked in Station Setup. To relay a file through Ortoo stations, use Send File → Via.';
+      check(cn.includes(wc), `Connect: "${wc}" ("${cn.slice(-200)}")`);
+      const bc = await ddOf('Broadcast');
+      const wb = 'With no link, Via 1 / Via 2 have those stations repeat it (they need Relay broadcasts for other stations on); you see Broadcast repeated by <call>: n of m packets. CQ uses the same Vias.';
+      check(bc.includes(wb), `Broadcast: "${wb}" ("${bc.slice(-240)}")`);
       for (const d of ['Settings', 'Audio Level Check', 'Connect', 'Heard', 'CQ', 'Broadcast', 'Files', 'Clear', 'Send File']) check(dts.includes(d), `still has "${d}"`);
       await evalIn("document.getElementById('dlg-help').close(), true");
     });

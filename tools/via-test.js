@@ -532,7 +532,9 @@ async function run() {
     got = await pickRecent('K1VAR (target only)');
     check(JSON.stringify(got) === '["K1VAR","",""]', `a VARA FM-era path fills the target only: ${JSON.stringify(got)}`);
     const note = await evalIn("(() => { const n = document.getElementById('connect-via-note'); return { hidden: n.hidden, text: n.textContent }; })()");
-    check(!note.hidden && /vardefm modem --digi/.test(note.text) && /no Ortoo needed/.test(note.text) && /Send File → Via/.test(note.text), `Connect Via note: ${JSON.stringify(note)}`);
+    // (relay docs) The operator's words: the Station Setup check box, no "vardefm modem --digi".
+    const wantNote = 'Via: stations with Digipeater ticked in Station Setup, up to 2, for a live link. To relay a file through Ortoo stations, use Send File → Via.';
+    check(!note.hidden && note.text === wantNote && !/vardefm|--digi/.test(note.text), `Connect Via note: ${JSON.stringify(note)}`);
     await evalIn("document.getElementById('dlg-connect').close(); document.getElementById('m-sendfile').click()");
     const sf = await evalIn("(() => { const n = document.getElementById('sf-via-note'); return { shown: !document.getElementById('sf-route').hidden, text: n.textContent }; })()");
     check(sf.shown && /Ortoo stations with relaying on/.test(sf.text) && /stored and forwarded/.test(sf.text) && /nothing special is needed on their modem/.test(sf.text), `Send File Via note: ${JSON.stringify(sf)}`);
