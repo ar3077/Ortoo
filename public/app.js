@@ -246,9 +246,17 @@ function statusText() {
   if (state.vara !== 'online') return state.varaError
     ? `Modem offline: ${state.varaError}`
     : 'Modem offline. Is VardeFM running? Retrying every 5 s.';
-  // The modem was started as a digipeater (run.json): its repeats light TX too.
+  // The modem was started as a digipeater (run.json): its repeats light TX too; while it repeats
+  // for other stations (server.js "Digipeater repeats"): "Digipeater: repeating now".
   const t = onlineStatusText();
-  return state.digi ? `${t}  ·  Digipeater` : t;
+  if (!state.digi) return t;
+  return `${t}  ·  ${state.digiActive && serverUp && state.vara === 'online' ? 'Digipeater: repeating now' : 'Digipeater'}`;
+}
+// The status bar's tooltip while repeating: since when (local time), how many.
+function repeatingTip() {
+  const a = state.digi && state.vara === 'online' && serverUp ? state.digiActive : null;
+  if (!a) return '';
+  return `Repeating for other stations since ${new Date(a.since).toTimeString().slice(0, 8)} (${a.count} repeat${a.count === 1 ? '' : 's'}). Ask before you send: they would be interrupted.`;
 }
 function onlineStatusText() {
   const closing = state.session !== 'idle' && state.closing ? closingText(state.closing, state) : '';
@@ -403,7 +411,7 @@ function renderState() {
     + (state.modem ? ` (${state.modem.label})` : '');
 
   ui.status.textContent = statusText();
-  ui.status.title = ui.status.textContent; // full text on hover when it's cut off
+  ui.status.title = [ui.status.textContent, repeatingTip()].filter(Boolean).join('\n'); // full text on hover when it's cut off
   ui.buffer.textContent = connected && state.buffer > 0 && !state.transfer ? `${state.buffer} B queued` : '';
   renderSnr(connected);
   $('relayq').hidden = !state.relayQueue;
