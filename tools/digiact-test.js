@@ -45,6 +45,15 @@
 //                 focused; Wait: no CQ; again, Send anyway: the CQ goes; Esc = Wait; Connect and
 //                 Send File: Wait leaves their dialog open with what was typed and sends nothing
 //
+// Part 3, our own automatic traffic waits while repeating:
+//   pump-holds    a file queued (Send anyway) while repeating: no call; its row "Waiting: your
+//                 station is repeating"; a debug line; Retry now: still waiting, no call; no attempt
+//                 counted; once quiet: called, delivered
+//   relay-bc      K1ABC's Broadcast via N3LO-7 while N3LO-7 repeats for 4 s: not repeated then; after
+//                 (quiet): repeated; one while it repeats for 35 s: dropped (held over 30 s)
+//   leveltest-stop a level test running when repeating starts: "Level test stopped (your station is
+//                 repeating for other stations): 1 of 4 sent."
+//
 // Prints PASS/FAIL per scenario; exits 0 only if all pass.
 
 'use strict';
@@ -446,6 +455,92 @@ scenario('ask-api', 'repeating: the five sends answer 409 (the text, { repeating
   await waitFor(() => fs.existsSync(path.join(K1ABC.files, 'ask.txt')), 60000, 'K1ABC has ask.txt').catch(() => null);
   check(fs.existsSync(path.join(K1ABC.files, 'ask.txt')), 'the queued file reached K1ABC');
   await waitFor(() => st.state.session === 'idle', 30000, 'idle').catch(() => null);
+});
+
+// ============================================================ Part 3 ==
+
+const rowsOf = async (st) => (await api(st, 'GET', '/api/deliveries')).json || [];
+const WAITING = 'Waiting: your station is repeating';
+
+scenario('pump-holds', 'a file queued while repeating: no call, "Waiting: your station is repeating", Retry now still waits, no attempt; quiet: called, delivered', async () => {
+  await ensureMock();
+  const st = N3LO7;
+  await waitFor(() => st.state.session === 'idle' && !st.state.digiActive, 30000, 'idle, not repeating');
+  const rep = repeatLoop(st);
+  let row = null;
+  try {
+    await waitFor(() => st.state.digiActive, 4000, 'digiActive');
+    const i0 = mockLog.length;
+    const sf = await api(st, 'POST', '/api/sendfile', Buffer.from('held\n'), { 'Content-Type': 'application/octet-stream', 'X-Filename': 'held.txt', 'X-To': 'K1ABC', 'X-Force': '1' });
+    check(sf.status === 200, `queued (Send anyway): ${sf.status}`);
+    await sleep(3000);
+    row = (await rowsOf(st)).find((d) => d.name === 'held.txt');
+    check(!sentCmds(st.call, i0, /> CONNECT /).length, `no call while repeating (${sentCmds(st.call, i0, /> CONNECT /).length})`);
+    check(row && row.text === WAITING, `its row: "${row && row.text}"`);
+    check(debugLines(st, /relay: .*held\.txt.* held: repeating for other stations/).length === 1, 'one debug line');
+    const rt = await api(st, 'POST', '/api/relay/retry', { id: row && row.id });
+    await sleep(2000);
+    const row2 = (await rowsOf(st)).find((d) => d.name === 'held.txt');
+    check(rt.status === 200 && row2 && row2.text === WAITING && !sentCmds(st.call, i0, /> CONNECT /).length, `Retry now: ${rt.status}, still "${row2 && row2.text}", no call`);
+    const q = JSON.parse(fs.readFileSync(path.join(st.dir, 'relay-queue.json'), 'utf8'));
+    const item = (q.items || q).find ? (q.items || q).find((i) => i.name === 'held.txt') : null;
+    check(item && !item.attempts, `no attempt counted (${item ? item.attempts : 'no item'})`);
+  } finally { rep.stop(); }
+  const i1 = mockLog.length;
+  await waitFor(() => sentCmds(st.call, i1, /> CONNECT /).length, 15000, 'the call').catch(() => null);
+  check(sentCmds(st.call, i1, /> CONNECT /).length >= 1, 'quiet: it calls');
+  await waitFor(() => fs.existsSync(path.join(K1ABC.files, 'held.txt')), 60000, 'delivered').catch(() => null);
+  check(fs.existsSync(path.join(K1ABC.files, 'held.txt')), 'delivered to K1ABC');
+  await waitFor(() => st.state.session === 'idle', 30000, 'idle').catch(() => null);
+});
+
+scenario('relay-bc', 'K1ABC\'s Broadcast via N3LO-7 while it repeats: not repeated then; after: repeated; held over 30 s: dropped', async () => {
+  await ensureMock();
+  const st = N3LO7;
+  await waitFor(() => st.state.session === 'idle' && !st.state.digiActive && K1ABC.state.kiss === 'online', 30000, 'idle, not repeating');
+  // Short: held, then repeated.
+  let rep = repeatLoop(st);
+  try {
+    await waitFor(() => st.state.digiActive, 4000, 'digiActive');
+    const k0 = kissOut.length;
+    const b = await api(K1ABC, 'POST', '/api/broadcast', { text: 'through the digi', via1: 'N3LO-7' });
+    check(b.status === 200, `K1ABC's Broadcast via N3LO-7: ${b.status}`);
+    await waitFor(() => debugLines(st, /relay: .*held until repeating for other stations ends/).length, 5000, 'held').catch(() => null);
+    await sleep(3000);
+    check(!kissFrom(st.call, k0).length, `not repeated while repeating (${kissFrom(st.call, k0).length})`);
+    check(debugLines(st, /relay: .*held until repeating for other stations ends/).length >= 1, 'debug: held until repeating ends');
+    rep.stop(); rep = null;
+    await waitFor(() => kissFrom(st.call, k0).length, 15000, 'repeated').catch(() => null);
+    check(kissFrom(st.call, k0).length === 1, `after: repeated (${kissFrom(st.call, k0).length})`);
+  } finally { if (rep) rep.stop(); }
+  // Long: dropped.
+  await waitFor(() => !st.state.digiActive, 6000, 'quiet');
+  rep = repeatLoop(st);
+  try {
+    await waitFor(() => st.state.digiActive, 4000, 'digiActive');
+    const k0 = kissOut.length;
+    const b = await api(K1ABC, 'POST', '/api/broadcast', { text: 'too long held', via1: 'N3LO-7' });
+    check(b.status === 200, `K1ABC's second Broadcast: ${b.status}`);
+    await sleep(34000);
+    rep.stop(); rep = null;
+    await sleep(8000);
+    check(!kissFrom(st.call, k0).length, `held over 30 s: not repeated (${kissFrom(st.call, k0).length})`);
+    check(debugLines(st, /relay: dropped .*too long held.*: held 3\d s/).length === 1 || debugLines(st, /relay: dropped .*held 3\d s/).length >= 1, `debug: dropped (${debugLines(st, /relay: dropped/).pop() || 'none'})`);
+  } finally { if (rep) rep.stop(); }
+});
+
+scenario('leveltest-stop', 'a level test running when repeating starts: "Level test stopped (your station is repeating for other stations): 1 of 4 sent."', async () => {
+  await ensureMock();
+  const st = N3LO7;
+  await waitFor(() => st.state.session === 'idle' && !st.state.digiActive, 30000, 'idle, not repeating');
+  const r = await api(st, 'POST', '/api/leveltest', { id: 'tab-stop', action: 'start', seconds: 30 });
+  check(r.status === 200, `started: ${r.status} ${JSON.stringify(r.json)}`);
+  await sleep(1000);
+  await burst(st, burstLine(Date.now(), 'rpt', 'Data', 2.1));
+  await waitFor(() => !st.state.levelTest, 4000, 'stopped').catch(() => null);
+  const want = 'Level test stopped (your station is repeating for other stations): 1 of 4 sent.';
+  check(!st.state.levelTest && sysLines(st, /^Level test stopped/).some((l) => l.text === want), `"${want}": ${sysLines(st, /^Level test stopped/).map((l) => l.text).pop() || 'none'}`);
+  await waitFor(() => !st.state.digiActive, 6000, 'quiet').catch(() => null);
 });
 
 // ------------------------------------------------------------------ CDP --
