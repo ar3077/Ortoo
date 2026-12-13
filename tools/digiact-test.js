@@ -19,7 +19,8 @@
 //   fork-format   the fork's Report::log_line at the tag the installer ships (git show, read only,
 //                 when the fork is next to this repo) still writes "rpt" / "tx " and "air <s> s" as
 //                 the lines below; its radio.rs prints them unless --quiet
-//   idle-repeat   the 12-13 line ("16:11:37.173Z  1554.17s rpt ConnectReq BPSK 1/2 ... air 1.99 s",
+//   idle-repeat   the 12-13 line ("16:11:37.173Z  1554.17s rpt ConnectReq BPSK 1/2  cw  1     0 B
+//                 (resent    0) retry 0 air 1.99 s",
 //                 the time made now) and a PTT pair: ONE "Repeating for other stations (digipeater)",
 //                 state.digiActive count 1; 5 more: no second line, count 6
 //   ended         3 s after the end of the last repeat (not before): "Repeating ended: 6 repeats over <s> s" (from the lines'
@@ -205,8 +206,9 @@ function burstLine(at, verb, kind, air, level = 'QPSK 1/2') {
   engineT += 3.1;
   return `${utcStamp(at)} ${engineT.toFixed(2).padStart(8)}s ${verb === 'rpt' ? 'rpt' : 'tx '} ${kind.padEnd(10)} ${level.padEnd(9)} cw  1   120 B (resent    0) retry 0 air ${air.toFixed(2)} s`;
 }
-// The 12-13 N3LO-7 line as the operator copied it ("..." is theirs: the middle of the line).
-const REAL_1213 = '16:11:37.173Z  1554.17s rpt ConnectReq BPSK 1/2 ... air 1.99 s';
+// The 12-13 N3LO-7 line, verbatim from its modem log (run-modem.ps1's "HH:mm:ss.fffZ " and the
+// modem's Report::log_line).
+const REAL_1213 = '16:11:37.173Z  1554.17s rpt ConnectReq BPSK 1/2  cw  1     0 B (resent    0) retry 0 air 1.99 s';
 const real1213At = (ms) => `${utcStamp(ms)}${REAL_1213.slice(13)}`;
 
 const RUN_PID = process.pid; // a live pid: run.json's modem "runs" while this test does
