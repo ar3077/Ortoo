@@ -16,7 +16,8 @@
 //                .sha256; the payload: node\ = node.exe (v24.23.0, the bytes from the zip whose
 //                SHA256 is pinned) + LICENSE; modem\ = the fork's dist vardefm.exe (0.3.2-ortoo.6),
 //                LICENSE-MIT / -APACHE and cargo-about's THIRD-PARTY-LICENSES.html; app\ = the
-//                allowlist from HEAD, no LAXNORTHEAST form (files, or entries in forms.json);
+//                allowlist from HEAD with HEAD's forms\ whole (forms ship 3: K6OLI's LAXNORTHEAST
+//                forms, their licence and pin file, forms.json unstripped; no "Stripped:" in build.log);
 //                bin\ = HEAD's bin\, ASCII; README.txt and QUICK-START.txt when HEAD has the docs (a
 //                WARNING in build.log when it has no docs\QUICK-START.md); version.txt; THIRD-PARTY-NOTICES.txt filled in;
 //                build.log lists every input and payload file with its SHA256; the repo's git
@@ -146,8 +147,10 @@ const NODE_VERSION = '24.23.0';
 const NODE_ZIP = `node-v${NODE_VERSION}-win-x64.zip`;
 const NODE_ZIP_SHA256 = '7f8cb5585b380e593928948c25f94dedea987f5f5a8d51fbbf3b2a1511cc8772';
 const VARDEFM_VERSION = '0.3.2-ortoo.6';
-const APP_ALLOWLIST = ['LICENSE', 'console-writer.js', 'deliveries.js', 'form-loader.js', 'forms/README.md', 'forms/forms.json',
+// app\: these files, and HEAD's forms\ whole (forms ship 3: the LAXNORTHEAST forms ship).
+const APP_ALLOWLIST = ['LICENSE', 'console-writer.js', 'deliveries.js', 'form-loader.js',
   'package.json', 'public/app.js', 'public/index.html', 'public/style.css', 'relay-store.js', 'server.js', 'settings.default.json'];
+const HIS_FORMS_REPO = 'https://github.com/K6OLI/LAXNORTHEAST-FORMS';
 
 const args = process.argv.slice(2);
 const onlyAt = args.indexOf('--only');
@@ -259,7 +262,7 @@ function forkAtTag() {
 }
 
 async function run() {
-  await scenario('build', 'build-installer.ps1 -Test on HEAD: Setup.exe + .sha256; the payload (pinned Node, the fork\'s vardefm with its licences, the app\\ allowlist without LAXNORTHEAST, bin\\ ASCII); version.txt, notices, build.log; nothing written to the repo or the fork', async () => {
+  await scenario('build', 'build-installer.ps1 -Test on HEAD: Setup.exe + .sha256; the payload (pinned Node, the fork\'s vardefm with its licences, the app\\ allowlist with the LAXNORTHEAST forms, bin\\ ASCII); version.txt, notices, build.log; nothing written to the repo or the fork', async () => {
     const wd = path.join(workdir, 'build');
     fs.mkdirSync(wd, { recursive: true });
     const head = git('rev-parse', 'HEAD').stdout.trim();
@@ -323,20 +326,18 @@ async function run() {
     const tpl = readText(path.join(pay, 'modem', 'THIRD-PARTY-LICENSES.html')) || '';
     check(/Third-party licenses/.test(tpl) && /Apache License/.test(tpl) && (tpl.match(/<li/g) || []).length >= 5, `THIRD-PARTY-LICENSES.html from cargo-about (${tpl.length} chars)`);
 
-    // app\: the allowlist, each file HEAD's (line ends aside); forms.json without the LAXNORTHEAST entries
+    // app\: the allowlist and HEAD's forms\ whole, each file HEAD's (line ends aside). (forms ship 3)
+    const headFormsFiles = git('ls-tree', '--name-only', 'HEAD', 'forms/').stdout.split('\n').filter(Boolean);
+    const appWant = [...APP_ALLOWLIST, ...headFormsFiles].sort();
     const appFiles = files.filter((f) => f.startsWith('app/')).map((f) => f.slice(4));
-    check(JSON.stringify(appFiles) === JSON.stringify([...APP_ALLOWLIST].sort()), `app\\ = the allowlist (${JSON.stringify(appFiles)})`);
-    const differ = APP_ALLOWLIST.filter((f) => f !== 'forms/forms.json' &&
-      noCr(readText(path.join(pay, 'app', f))) !== noCr(git('show', `HEAD:${f}`).stdout));
-    check(differ.length === 0, `app\\ files = HEAD's (${JSON.stringify(differ)})`);
-    check(files.every((f) => !/LAXNORTHEAST/i.test(f)), 'no LAXNORTHEAST file anywhere in the payload');
-    let forms = null;
-    try { forms = JSON.parse(readText(path.join(pay, 'app', 'forms', 'forms.json'))); } catch { /* checked below */ }
-    const headForms = JSON.parse(git('show', 'HEAD:forms/forms.json').stdout);
-    check(forms && Array.isArray(forms.forms) && forms.forms.every((e) => !/LAXNORTHEAST/i.test(String(e.file))) &&
-      forms.comment === headForms.comment &&
-      JSON.stringify(forms.forms) === JSON.stringify(headForms.forms.filter((e) => !/LAXNORTHEAST/i.test(String(e.file)))),
-    `forms.json: HEAD's, without the LAXNORTHEAST entries (${forms ? forms.forms.length : 'unreadable'} left)`);
+    check(JSON.stringify(appFiles) === JSON.stringify(appWant), `app\\ = the allowlist and HEAD's forms\\ (${JSON.stringify(appFiles)})`);
+    const differ = appWant.filter((f) => noCr(readText(path.join(pay, 'app', f)) || '') !== noCr(git('show', `HEAD:${f}`).stdout));
+    check(differ.length === 0, `app\\ files = HEAD's, forms.json not stripped (${JSON.stringify(differ)})`);
+    const headForms = JSON.parse(git('show', 'HEAD:forms/forms.json').stdout).forms;
+    const lax = headForms.map((e) => `app/forms/${e.file}`);
+    check(lax.length >= 6 && lax.every((f) => files.includes(f)) && ['app/forms/LICENSE-LAXNORTHEAST.txt', 'app/forms/LAXNORTHEAST-SOURCE.txt'].every((f) => files.includes(f)),
+      `the LAXNORTHEAST forms ship: every forms.json file (${lax.length}), LICENSE-LAXNORTHEAST.txt, LAXNORTHEAST-SOURCE.txt`);
+    check(!/Stripped:/.test(bLog) && !/LAXNORTHEAST forms must not ship/.test(bLog), 'build.log: nothing stripped');
 
     // bin\: HEAD's bin\, ASCII
     const binHead = git('ls-tree', '--name-only', 'HEAD', 'bin/').stdout.split('\n').filter(Boolean).sort();
@@ -355,6 +356,11 @@ async function run() {
       notices.includes(`Node.js ${NODE_VERSION}`) && notices.includes(`VardeFM ${VARDEFM_VERSION}`) && notices.includes(`tag ${forkTag}`) &&
       notices.includes(head) && notices.includes('GPL-3.0-or-later') && notices.includes('MIT OR Apache-2.0') && notices.includes('THIRD-PARTY-LICENSES.html') && notices.includes('Rust standard library'),
     'THIRD-PARTY-NOTICES.txt: filled in, ASCII, the three parts with versions and sources');
+    // (forms ship 3) The forms' entry: by Oliver K6OLI, MIT, his repo, the pinned commit.
+    const pinCommit = (/^commit\s+([0-9a-f]{40})/m.exec(git('show', 'HEAD:forms/LAXNORTHEAST-SOURCE.txt').stdout) || [])[1];
+    check(pinCommit && /LAXNORTHEAST forms/.test(notices) && notices.includes('By Oliver K6OLI') && notices.includes('License: MIT')
+      && notices.includes('app\\forms\\LICENSE-LAXNORTHEAST.txt') && notices.includes(HIS_FORMS_REPO) && notices.includes(pinCommit.slice(0, 7)),
+    `THIRD-PARTY-NOTICES.txt: the LAXNORTHEAST forms, by Oliver K6OLI, License: MIT, app\\forms\\LICENSE-LAXNORTHEAST.txt, ${HIS_FORMS_REPO}, commit ${pinCommit ? pinCommit.slice(0, 7) : '?'} (the pin file's)`);
 
     // build.log: the inputs, and every payload file with its SHA256
     const log = noCr(readText(path.join(outDir, 'build.log')) || '');
