@@ -19,3 +19,8 @@ VardeFM {{VARDEFM_VERSION}} (modem\vardefm.exe)
   The Rust standard library, also built into it: MIT OR Apache-2.0 (the same two texts),
   https://github.com/rust-lang/rust.
   Source: https://github.com/ar3077/vardeFM, tag {{VARDEFM_TAG}} (commit {{VARDEFM_COMMIT}}).
+
+LAXNORTHEAST forms V10 (app\forms\LAXNORTHEAST_*.html)
+  By Oliver K6OLI. License: MIT. The text is in app\forms\LICENSE-LAXNORTHEAST.txt.
+  Source: https://github.com/K6OLI/LAXNORTHEAST-FORMS, commit f4177c8 (app\forms\LAXNORTHEAST-SOURCE.txt
+  lists each file). Shipped unchanged: Ortoo's viewer adds its loader in the browser only.

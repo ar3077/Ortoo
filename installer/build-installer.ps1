@@ -20,7 +20,8 @@
 #
 # Steps: the commit and version; the modem (version, static CRT); Node (the pinned zip, SHA256 against the
 # pinned hash AND nodejs.org's SHASUMS256.txt; node.exe + LICENSE only); the Ortoo files from git archive
-# (bin\ all, ASCII only; app\ the allowlist; the LAXNORTHEAST forms stripped, refused if one remains);
+# (bin\ all, ASCII only; app\ the allowlist, forms\ whole: refused without a form forms.json lists, the
+# LAXNORTHEAST forms' licence or their pin file);
 # the fork's licences and cargo-about's THIRD-PARTY-LICENSES.html; THIRD-PARTY-NOTICES.txt and
 # version.txt; the text files a user may open in Notepad made CRLF (refused if one is not); ISCC.
 # Output: <WorkDir>\output\Ortoo-<version>-Setup.exe, its .sha256 and build.log (every input and
@@ -38,7 +39,8 @@ $ErrorActionPreference = 'Stop'
 $NodeVersion = '24.23.0'
 $NodeZipSha256 = '7f8cb5585b380e593928948c25f94dedea987f5f5a8d51fbbf3b2a1511cc8772'   # nodejs.org SHASUMS256.txt, 2026-11-30
 $VardefmVersion = '0.3.2-ortoo.6'
-# app\: Ortoo's runtime files (DECISIONS 2c #8). forms\ without the LAXNORTHEAST forms (#16).
+# app\: Ortoo's runtime files (DECISIONS 2c #8). forms\ whole: K6OLI's LAXNORTHEAST forms ship (12-13,
+# MIT; forms\LAXNORTHEAST-SOURCE.txt), #16 superseded.
 $AppFiles = @('server.js', 'console-writer.js', 'deliveries.js', 'form-loader.js', 'relay-store.js',
     'package.json', 'settings.default.json', 'LICENSE', 'public', 'forms')
 
@@ -202,7 +204,7 @@ try {
 
     # 3. A clean payload (the cache is kept).
     foreach ($d in $files, (Join-Path $payload 'src'), (Join-Path $payload 'fork'), $building) { Remove-Tree $d }
-    foreach ($f in 'src.tar', 'fork.tar', 'SHASUMS256.txt', 'strip-forms.js') { Remove-Tree (Join-Path $payload $f) }
+    foreach ($f in 'src.tar', 'fork.tar', 'SHASUMS256.txt') { Remove-Tree (Join-Path $payload $f) }
     foreach ($d in $files, (Join-Path $files 'modem'), (Join-Path $files 'node'), (Join-Path $files 'app'), $Cache) { $null = New-Item -ItemType Directory -Force -Path $d }
 
     # 4. The modem: the pinned version, a static CRT. Run as the copy in the payload (nothing runs in the fork).
@@ -271,23 +273,15 @@ try {
         Copy-Item -LiteralPath $p -Destination (Join-Path $files "app\$a") -Recurse
     }
     $forms = Join-Path $files 'app\forms'
-    $stripped = @(Get-ChildItem -LiteralPath $forms -File | Where-Object { $_.Name -like 'LAXNORTHEAST*' })
-    foreach ($f in $stripped) { Remove-Item -LiteralPath $f.FullName -Force }
-    $js = Join-Path $payload 'strip-forms.js'
-    [IO.File]::WriteAllText($js, @'
-// forms.json without the entries whose file is a LAXNORTHEAST form; prints how many went.
-const fs = require('fs');
-const f = process.argv[2];
-const j = JSON.parse(fs.readFileSync(f, 'utf8').replace(/^\uFEFF/, ''));
-const before = j.forms.length;
-j.forms = j.forms.filter((e) => !/LAXNORTHEAST/i.test(String(e.file)));
-fs.writeFileSync(f, JSON.stringify(j, null, 2) + '\n');
-console.log(before - j.forms.length);
-'@, (New-Object Text.UTF8Encoding $false))
-    $r = Invoke-Native $nodeExe @($js, (Join-Path $forms 'forms.json'))
-    Remove-Item -LiteralPath $js -Force
-    if ($r.Code -ne 0) { Stop-Build "forms.json could not be stripped ($($r.Text))." }
-    Log "Stripped: $($stripped.Count) LAXNORTHEAST form files, $($r.Text) forms.json entries"
+    # The forms ship as they are: every file forms.json lists, and the LAXNORTHEAST forms' licence
+    # and pin file (forms\README.md).
+    $formsList = $null
+    try { $formsList = @(([IO.File]::ReadAllText((Join-Path $forms 'forms.json')).TrimStart([char]0xFEFF) | ConvertFrom-Json).forms) } catch { }
+    if (-not $formsList -or -not $formsList.Count) { Stop-Build "app\forms\forms.json at $rev lists no forms (or could not be read)." }
+    $missing = @(@($formsList | ForEach-Object { [string]$_.file }) + @('LICENSE-LAXNORTHEAST.txt', 'LAXNORTHEAST-SOURCE.txt') |
+        Where-Object { -not $_ -or -not (Test-Path -LiteralPath (Join-Path $forms $_) -PathType Leaf) })
+    if ($missing.Count) { Stop-Build "app\forms at $rev is missing: $($missing -join ', ') (the forms ship with Ortoo)." }
+    Log "Forms: $($formsList.Count) in forms.json, all present, with LICENSE-LAXNORTHEAST.txt and LAXNORTHEAST-SOURCE.txt"
     Copy-Item -LiteralPath (Join-Path $src 'LICENSE') -Destination (Join-Path $files 'LICENSE')
     Copy-Item -LiteralPath (Join-Path $src 'assets\icon.ico') -Destination (Join-Path $files 'ortoo.ico')
     # The guides: docs\HOW-TO-START-UP.md becomes README.txt (the Full Guide), docs\QUICK-START.md
@@ -303,9 +297,6 @@ console.log(before - j.forms.length);
         else { Log "WARNING: no docs\$($g[0]) at this commit: no $($g[1])." }
     }
     Remove-Tree $src
-    $lax = @(Get-ChildItem -LiteralPath $files -Recurse | Where-Object { $_.Name -match 'LAXNORTHEAST' } | ForEach-Object FullName)
-    if ((Get-Content -Raw -LiteralPath (Join-Path $forms 'forms.json')) -match 'LAXNORTHEAST_') { $lax += 'app\forms\forms.json' }
-    if ($lax.Count) { Stop-Build "LAXNORTHEAST forms must not ship (DECISIONS 2c #16): $($lax -join ', ')." }
 
     # 7. The fork at the modem's tag (checked in step 2): its licences and the crates' (cargo-about), in
     # the work folder only.

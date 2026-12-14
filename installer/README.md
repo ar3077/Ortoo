@@ -60,8 +60,9 @@ an older Setup.exe next to its log.
    Only `node.exe` and `LICENSE` are taken; `node --version` must say the pinned version.
 5. Ortoo: `bin\` whole and ASCII only; `app\` = the allowlist (`server.js`, `console-writer.js`,
    `deliveries.js`, `form-loader.js`, `relay-store.js`, `package.json`, `settings.default.json`,
-   `LICENSE`, `public\`, `forms\`); the `LAXNORTHEAST_*` forms and their `forms.json` entries
-   stripped (the stations keep theirs in `<data>\forms`), and none left anywhere.
+   `LICENSE`, `public\`, `forms\`). `forms\` ships whole: Oliver K6OLI's LAXNORTHEAST forms (MIT),
+   unchanged, with `LICENSE-LAXNORTHEAST.txt` and `LAXNORTHEAST-SOURCE.txt`; the build is refused if
+   a file `forms.json` lists, or either of those two, is missing.
    `docs\HOW-TO-START-UP.md` becomes `README.txt` (the Full Guide) and `docs\QUICK-START.md`
    `QUICK-START.txt`: a release without either is refused, a test build only warns; both must be
    ASCII (refused otherwise).
