@@ -277,7 +277,7 @@ async function directTo(st, f, name, data, { vias = [] } = {}) {
   check(r.status === 200 && r.json && !r.json.queued, `sent on the link: ${r.status} ${JSON.stringify(r.json)}`);
   await waitFor(() => f.pending > 20000 && st.state.buffer > 0, 5000, 'the file in the modem buffer');
 }
-// Our Stop during the transfer: ABORT on the SN of the peer's ACK (50c1136).
+// Our Stop during the transfer: ABORT on the SN of the peer's ACK (d65a219).
 async function ourStop(st, f) {
   const script = f.txScript();
   await waitFor(() => pttOns(f) >= 2 && f.ptt, 15000, 'our 2nd data burst on the air');

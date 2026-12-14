@@ -1,11 +1,11 @@
-> Historical note: reflects Ortoo as of commit 28d5daa. Several items (VERSION handshake, DISCONNECTED race, in-session ACK/NACK) have since been fixed.
+> Historical note: reflects Ortoo as of commit 1cf3e69. Several items (VERSION handshake, DISCONNECTED race, in-session ACK/NACK) have since been fixed.
 
 # Ortoo on VardeFM: host-interface analysis
 
 Read-only analysis of `server.js` (and `public/app.js` where the UI matters)
 against the VardeFM host interface (VardeFM `docs/PROTOCOL.md` §4).
 Line numbers refer to `server.js` unless a file is named, as of commit
-`28d5daa`.
+`1cf3e69`.
 
 ## a) Startup handshake
 

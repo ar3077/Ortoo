@@ -47,7 +47,7 @@ const { baselineAt } = require('./baseline');
 
 const REPO = path.join(__dirname, '..');
 const SERVER_JS = path.join(REPO, 'server.js');
-const BASELINE_REV = '0dffb7b'; // the last build where both ends of a call sent the hello at connect
+const BASELINE_REV = '87763b8'; // the last build where both ends of a call sent the hello at connect
 const AFTER_FILE_QUIET_MS = 2000; // ORTOO_AFTER_FILE_QUIET_MS (first-quick): the 10 s would outlast the report timer
 const args = process.argv.slice(2);
 const onlyArg = args.indexOf('--only');
@@ -594,7 +594,7 @@ scenario('no-sn-modem', 'a VardeFM that sends no SN lines (fake, WRONG to UNPROT
 // each reply when a report is in. Kept: no reply while its own report is under
 // SNR_REPLY_FRESH_MS old; a reply held by data of ours in the modem goes the
 // moment BUFFER 0 comes; a hello that comes with the start of a file rides in
-// the file's ACK write (55a5c59), also from a caller not remembered yet, and
+// the file's ACK write (7a4dbc7), also from a caller not remembered yet, and
 // when BUFFER 0 comes just before the data of the same burst.
 scenario('reply-slot', 'a remembered Ortoo calls us (fake VardeFM): our hello + report, and each reply, written at once when its \\x01 is in; fresh skip; BUFFER hold; no SN yet: at the SN line; hello with a file: in the ACK write', async () => {
   const fake = fakeVardeFM();

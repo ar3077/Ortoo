@@ -65,7 +65,7 @@ const { launchEdge } = require('./edge');
 
 const REPO = path.join(__dirname, '..');
 const SERVER_JS = path.join(REPO, 'server.js');
-const BASELINE_REV = '6b61665'; // server.js before this change
+const BASELINE_REV = 'd86d3ab'; // server.js before this change
 const CDP = 9271;
 const ME = 'N0CHT';
 const PEER = 'K1PER';
