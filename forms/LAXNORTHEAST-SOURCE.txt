@@ -1,0 +1,19 @@
+LAXNORTHEAST forms shipped with Ortoo: where they come from.
+
+repo    https://github.com/K6OLI/LAXNORTHEAST-FORMS
+commit  f4177c80f8a69d15c118b1a637636f258e1d0c6b  (V10, 2026-12-04)
+author  Oliver K6OLI. License: MIT (LICENSE-LAXNORTHEAST.txt, his LICENSE verbatim).
+
+The files are his, unchanged: each git blob id below is the one in his repo at
+that commit (tools/forms-test.js, scenario shipped, checks it). To update: copy
+the new files from his repo, write the new commit and blob ids here, update
+forms.json (version, token = the form's FORM_NAME) and run forms-test.
+
+<git blob id>                             <file>
+22bf994ef1805c76c0a5c589e414190e491a0bfc  LAXNORTHEAST_EDCAPACITYPOLL.html
+46d5eeacffca8ac03e6f5497420613b1253a3e2c  LAXNORTHEAST_HAvBED.html
+a1037fc350e7540a0d19210265624b3ea47928be  LAXNORTHEAST_ICS213.html
+ada02d17631791240283bf5cf30ec5bb84c16783  LAXNORTHEAST_ICS214.html
+0a0da2caa9ddbaafb45378bdb5ce5fac6a440c03  LAXNORTHEAST_ResourceRequest.html
+f290284802380db3059cdf41beacf0878419bb5d  LAXNORTHEAST_SitRep.html
+613a926949e89aaebe8a2d7a43db5cc901909c3b  LICENSE-LAXNORTHEAST.txt

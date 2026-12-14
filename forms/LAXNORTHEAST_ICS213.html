@@ -3,10 +3,10 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>ICS 213 General Message V08</title>
+    <title>ICS 213 — General Message</title>
     <style>
         /* ═══════════════════════════════════════════
-           LAXNORTHEAST ARES DESIGN SYSTEM v08
+           LA COUNTY HOSPITAL FORMS DESIGN SYSTEM v10
            ─────────────────────────────────────────── */
         :root {
             --navy:        #1B2A4A;
@@ -207,27 +207,12 @@
         .export-section   { border-top: 3px solid var(--gold); }
         .import-section   { background: var(--navy-light); border-top: 3px solid var(--text-muted); }
 
-        .header-toggle {
-            display: flex; align-items: center; gap: 8px; margin-bottom: 12px;
+        .purpose-bar {
+            background: var(--navy-light); border: 1px solid var(--border);
+            padding: 10px 16px; font-size: 0.76rem; color: var(--text-muted); line-height: 1.5;
+            border-radius: var(--radius); margin-top: 16px;
         }
-        .header-toggle input[type="checkbox"] {
-            width: 18px; height: 18px; accent-color: var(--navy); margin: 0;
-        }
-        .header-toggle label {
-            margin: 0; font-size: 0.875rem; color: var(--text-secondary);
-            font-weight: 500; cursor: pointer;
-        }
-
-        textarea#csv-output {
-            font-family: 'Courier New', monospace; font-size: 0.8rem;
-            background: var(--navy); color: #7ECFFF;
-            border-color: var(--border-dark); resize: vertical;
-        }
-        textarea#csv-import-area {
-            font-family: 'Courier New', monospace; font-size: 0.8rem;
-            background: var(--white); color: var(--text-primary);
-            resize: vertical;
-        }
+        .purpose-bar strong { color: var(--text-secondary); }
 
         .helper-text { font-size: 0.78rem; color: var(--text-muted); font-style: italic; margin-top: 4px; }
         .error-msg { color: var(--danger); font-size: 0.82rem; font-weight: 600; margin-top: 5px; display: none; }
@@ -243,6 +228,33 @@
             border-radius: 0 var(--radius) var(--radius) 0;
             padding: 10px 14px; font-size: 0.85rem; color: var(--info);
             margin-bottom: 16px;
+        }
+
+        /* ── Viewer Mode & Locked Fields ── */
+        .viewer-banner {
+            background: var(--info-bg);
+            border: 2px solid var(--info);
+            color: var(--info);
+            border-radius: var(--radius);
+            padding: 10px 16px;
+            margin: 12px 0;
+            font-weight: 600;
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 12px;
+            flex-wrap: wrap;
+        }
+        .viewer-banner .banner-text {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+        }
+        input.locked-field, textarea.locked-field, select.locked-field {
+            background-color: var(--surface) !important;
+            color: var(--text-primary);
+            cursor: not-allowed;
+            border-color: var(--border);
         }
 
         /* ══════════════════════════════
@@ -264,8 +276,8 @@
             header .subtitle { font-size: 8.5pt; }
 
             .export-section, .import-section, .operator-section,
-            .btn, .btn-row, .input-action .btn, .header-toggle,
-            .form-note, #gps-error { display: none !important; }
+            .btn, .btn-row, .input-action .btn, .no-print,
+            .form-note, #gps-error, .viewer-banner { display: none !important; }
 
             section {
                 box-shadow: none !important; border: 1px solid #888;
@@ -282,16 +294,24 @@
             input, select, textarea {
                 padding: 3px 5px; font-size: 11pt;
                 min-height: 20px; border: 1px solid #888; border-radius: 2px;
+                color: #000 !important;
             }
+            select:disabled { opacity: 1 !important; }
             .field-group { margin-bottom: 6px; }
             .grid-2, .grid-3, .grid-2-narrow { gap: 7px; }
             textarea { overflow: hidden; resize: none; }
+            input::placeholder, textarea::placeholder,
+            input::-webkit-input-placeholder, textarea::-webkit-input-placeholder {
+                color: transparent !important; opacity: 0 !important;
+            }
+            input.print-empty-dt, input.print-empty-dt::-webkit-datetime-edit { color: transparent !important; }
 
             .sub-box {
                 background: #EEF2F8 !important; -webkit-print-color-adjust: exact;
                 padding: 6px 10px; margin-top: 8px; border-left-width: 3px;
             }
             .sub-box.reply-box { background: #FFFAEE !important; }
+            .purpose-bar { font-size: 7pt; padding: 5px 10px; margin-top: 5px; border-radius: 0; }
         }
     
     /* ── Email Subject Bar ── */
@@ -311,12 +331,11 @@
 <body>
 <div class="container">
     <header>
-        <div class="header-badge">Los Angeles County – ARES/RACES</div>
+        <div class="header-badge">Los Angeles County</div>
         <h1 data-en="ICS 213 — General Message" data-de="ICS 213 — Allgemeine Nachricht">ICS 213 — General Message</h1>
         <div class="subtitle" data-en="Incident Command System · For messages that cannot be transmitted orally" data-de="Einsatzführungssystem · Für Nachrichten, die nicht mündlich übermittelt werden können">
             Incident Command System · For messages that cannot be transmitted orally
         </div>
-        <div class="subtitle"><strong>Form Version:</strong> V08</div>
         <div id="language-toggle">
             <button data-lang="en" class="active">English</button>
             <button data-lang="de">Deutsch</button>
@@ -329,12 +348,22 @@
           action="http://{FormServer}:{FormPort}"
           enctype="multipart/form-data"
           onsubmit="return prepareWinlinkSubmission();">
-        <!-- Winlink Express submission fields. These remain hidden in browser-only use. -->
+        <!-- Winlink Express submission & viewer injection fields. These remain hidden in browser-only use. -->
         <input type="hidden" name="attached_file" id="winlink-attached-file" value="ICS213.json">
-        <textarea name="attached_text" id="winlink-attached-text" hidden></textarea>
-        <textarea name="Msg" id="winlink-message-body" hidden></textarea>
-        <textarea name="parseme" id="parseme" hidden></textarea>
+        <textarea name="attached_text" id="winlink-attached-text" hidden>{var attached_text}</textarea>
+        <textarea name="Msg" id="winlink-message-body" hidden>{var Msg}</textarea>
+        <textarea name="Message" id="winlink-message" hidden>{var Message}</textarea>
+        <textarea name="parseme" id="parseme" hidden>{var parseme}</textarea>
         <input type="hidden" name="Subjectline" id="winlink-subject">
+
+        <!-- Viewer mode notice banner -->
+        <div id="viewer-banner" class="viewer-banner" style="display:none;">
+            <div class="banner-text">
+                <span class="banner-icon">📩</span>
+                <span id="banner-msg" data-en="Viewing Received Winlink Message (Message details locked; Reply active below)" data-de="Empfangene Winlink-Nachricht anzeigen (Nachrichtendetails gesperrt; Antwort unten aktiv)">Viewing Received Winlink Message (Message details locked; Reply active below)</span>
+            </div>
+            <button type="button" class="btn btn-secondary btn-sm" id="btn-toggle-lock" data-en="🔓 Unlock All Fields" data-de="🔓 Alle Felder entsperren">🔓 Unlock All Fields</button>
+        </div>
         <!-- Purpose note -->
         <section>
             <div class="form-note" data-en="Used to record incoming messages that cannot be orally transmitted, and to relay resource orders, incident name changes, and coordination issues to the Incident Communications Center."
@@ -462,81 +491,6 @@
                 <label for="facility-quick-select" data-en="Quick Selection (Hospital Directory)" data-de="Schnellauswahl (Krankenhausverzeichnis)">Quick Selection</label>
                 <select id="facility-quick-select" onchange="selectFacility(this)">
                     <option value="" data-en="-- Select Hospital / Facility --" data-de="-- Krankenhaus / Einrichtung auswählen --">-- Select Hospital / Facility --</option>
-                    <option value="ACH - Alhambra Hospital Medical Center" data-lat="34.0905" data-lon="-118.1441">ACH - Alhambra Hospital Medical Center</option>
-                    <option value="AHM - Catalina Island Medical Center" data-lat="33.3392" data-lon="-118.3308">AHM - Catalina Island Medical Center</option>
-                    <option value="AMH - USC Arcadia Hospital" data-lat="34.1340" data-lon="-118.0422">AMH - USC Arcadia Hospital</option>
-                    <option value="AVH - Antelope Valley Medical Center" data-lat="34.6892" data-lon="-118.1588">AVH - Antelope Valley Medical Center</option>
-                    <option value="BEV - Adventist Health White Memorial Montebello" data-lat="34.0150" data-lon="-118.1006">BEV - Adventist Health White Memorial Montebello</option>
-                    <option value="BMC - Southern California Hospital at Culver City" data-lat="34.0232" data-lon="-118.3969">BMC - Southern California Hospital at Culver City</option>
-                    <option value="CAL - Dignity Health-California Hospital Medical Center" data-lat="34.0372" data-lon="-118.2657">CAL - Dignity Health-California Hospital Medical Center</option>
-                    <option value="CHH - Children's Hospital Los Angeles" data-lat="34.0979" data-lon="-118.2906">CHH - Children's Hospital Los Angeles</option>
-                    <option value="CHP - Community Hospital of Huntington Park" data-lat="33.9895" data-lon="-118.2243">CHP - Community Hospital of Huntington Park</option>
-                    <option value="CNT - Centinela Hospital Medical Center" data-lat="33.9492" data-lon="-118.3483">CNT - Centinela Hospital Medical Center</option>
-                    <option value="CPM - Coast Plaza Hospital" data-lat="33.9126" data-lon="-118.0985">CPM - Coast Plaza Hospital</option>
-                    <option value="CSM - Cedars Sinai Medical Center" data-lat="34.0765" data-lon="-118.3800">CSM - Cedars Sinai Medical Center</option>
-                    <option value="DCH - PIH Health Downey Hospital" data-lat="33.9344" data-lon="-118.1312">DCH - PIH Health Downey Hospital</option>
-                    <option value="DFM - Cedars Sinai Marina Del Rey Hospital" data-lat="33.9820" data-lon="-118.4403">DFM - Cedars Sinai Marina Del Rey Hospital</option>
-                    <option value="DHL - UCI Health - Lakewood" data-lat="33.8598" data-lon="-118.1483">DHL - UCI Health - Lakewood</option>
-                    <option value="ELA - East Los Angeles Doctors Hospital" data-lat="34.0238" data-lon="-118.1842">ELA - East Los Angeles Doctors Hospital</option>
-                    <option value="ENH - Encino Hospital Medical Center" data-lat="34.1570" data-lon="-118.4872">ENH - Encino Hospital Medical Center</option>
-                    <option value="FPH - Emanate Health Foothill Presbyterian Hospital" data-lat="34.1334" data-lon="-117.8725">FPH - Emanate Health Foothill Presbyterian Hospital</option>
-                    <option value="GAR - Garfield Medical Center" data-lat="34.0677" data-lon="-118.1234">GAR - Garfield Medical Center</option>
-                    <option value="GEM - Greater El Monte Community Hospital" data-lat="34.0478" data-lon="-118.0434">GEM - Greater El Monte Community Hospital</option>
-                    <option value="GMH - Dignity Health-Glendale Memorial Hospital and Health Center" data-lat="34.1284" data-lon="-118.2576">GMH - Dignity Health-Glendale Memorial Hospital and Health Center</option>
-                    <option value="GSH - PIH Health Good Samaritan Hospital" data-lat="34.0534" data-lon="-118.2654">GSH - PIH Health Good Samaritan Hospital</option>
-                    <option value="GWT - Adventist Health Glendale" data-lat="34.1467" data-lon="-118.2294">GWT - Adventist Health Glendale</option>
-                    <option value="HCH - Providence Holy Cross Medical Center" data-lat="34.2792" data-lon="-118.4603">HCH - Providence Holy Cross Medical Center</option>
-                    <option value="HGH - Harbor-UCLA Medical Center" data-lat="33.8310" data-lon="-118.2922">HGH - Harbor-UCLA Medical Center</option>
-                    <option value="HMH - Huntington Hospital" data-lat="34.1337" data-lon="-118.1519">HMH - Huntington Hospital</option>
-                    <option value="HMN - Henry Mayo Newhall Hospital" data-lat="34.3978" data-lon="-118.5536">HMN - Henry Mayo Newhall Hospital</option>
-                    <option value="HWH - UCLA West Valley Medical Center" data-lat="34.2028" data-lon="-118.6293">HWH - UCLA West Valley Medical Center</option>
-                    <option value="ICH - Emanate Health Inter-Community Hospital" data-lat="34.0880" data-lon="-117.8934">ICH - Emanate Health Inter-Community Hospital</option>
-                    <option value="KFA - Kaiser Foundation Hospital - Baldwin Park" data-lat="34.0654" data-lon="-117.9859">KFA - Kaiser Foundation Hospital - Baldwin Park</option>
-                    <option value="KFB - Kaiser Foundation Hospital - Downey" data-lat="33.9175" data-lon="-118.1288">KFB - Kaiser Foundation Hospital - Downey</option>
-                    <option value="KFH - Kaiser Foundation Hospital - South Bay" data-lat="33.7881" data-lon="-118.2954">KFH - Kaiser Foundation Hospital - South Bay</option>
-                    <option value="KFL - Kaiser Foundation Hospital - Los Angeles" data-lat="34.0983" data-lon="-118.2956">KFL - Kaiser Foundation Hospital - Los Angeles</option>
-                    <option value="KFO - Kaiser Foundation Hospital - Woodland Hills" data-lat="34.1713" data-lon="-118.5886">KFO - Kaiser Foundation Hospital - Woodland Hills</option>
-                    <option value="KFP - Kaiser Foundation Hospital - Panorama City" data-lat="34.2197" data-lon="-118.4308">KFP - Kaiser Foundation Hospital - Panorama City</option>
-                    <option value="KFW - Kaiser Foundation Hospital- West Los Angeles" data-lat="34.0381" data-lon="-118.3759">KFW - Kaiser Foundation Hospital- West Los Angeles</option>
-                    <option value="LAG - UCI Health - Los Alamitos (Orange County)" data-lat="33.8044" data-lon="-118.0665">LAG - UCI Health - Los Alamitos (Orange County)</option>
-                    <option value="LBM - MemorialCare Long Beach Medical Center" data-lat="33.8076" data-lon="-118.1872">LBM - MemorialCare Long Beach Medical Center</option>
-                    <option value="LCH - Palmdale Regional Medical Center" data-lat="34.5835" data-lon="-118.1445">LCH - Palmdale Regional Medical Center</option>
-                    <option value="LCM - Providence Little Company of Mary Medical Center - Torrance" data-lat="33.8382" data-lon="-118.3568">LCM - Providence Little Company of Mary Medical Center - Torrance</option>
-                    <option value="LMC - Los Angeles General Medical Center" data-lat="34.0604" data-lon="-118.2088">LMC - Los Angeles General Medical Center</option>
-                    <option value="LPI - La Palma Intercommunity Hospital (Orange County)" data-lat="33.8477" data-lon="-118.0377">LPI - La Palma Intercommunity Hospital (Orange County)</option>
-                    <option value="LRR - Los Robles Regional Medical Center (Ventura County)" data-lat="34.2076" data-lon="-118.8822">LRR - Los Robles Regional Medical Center (Ventura County)</option>
-                    <option value="MAC - LA County EMS Agency" data-lat="33.9441" data-lon="-118.0804">MAC - LA County EMS Agency</option>
-                    <option value="MCP - Mission Community Hospital" data-lat="34.2213" data-lon="-118.4568">MCP - Mission Community Hospital</option>
-                    <option value="MHG - Memorial Hospital of Gardena" data-lat="33.8931" data-lon="-118.2951">MHG - Memorial Hospital of Gardena</option>
-                    <option value="MLK - Martin Luther King, Jr. Community Hospital" data-lat="33.9242" data-lon="-118.2442">MLK - Martin Luther King, Jr. Community Hospital</option>
-                    <option value="MPH - Monterey Park Hospital" data-lat="34.0496" data-lon="-118.1385">MPH - Monterey Park Hospital</option>
-                    <option value="NOR - Norwalk Community Hospital" data-lat="33.9107" data-lon="-118.0639">NOR - Norwalk Community Hospital</option>
-                    <option value="NRH - Dignity Health-Northridge Hospital Medical Center" data-lat="34.2206" data-lon="-118.5320">NRH - Dignity Health-Northridge Hospital Medical Center</option>
-                    <option value="OVM - Olive View Medical Center" data-lat="34.3244" data-lon="-118.4484">OVM - Olive View Medical Center</option>
-                    <option value="PAC - Pacifica Hospital of the Valley" data-lat="34.2410" data-lon="-118.3959">PAC - Pacifica Hospital of the Valley</option>
-                    <option value="PIH - PIH Health Whittier Hospital" data-lat="33.9685" data-lon="-118.0484">PIH - PIH Health Whittier Hospital</option>
-                    <option value="PLB - College Medical Center" data-lat="33.8073" data-lon="-118.1931">PLB - College Medical Center</option>
-                    <option value="PVC - Pomona Valley Hospital Medical Center" data-lat="34.0771" data-lon="-117.7506">PVC - Pomona Valley Hospital Medical Center</option>
-                    <option value="QOA - Hollywood Presbyterian Medical Center" data-lat="34.0958" data-lon="-118.2915">QOA - Hollywood Presbyterian Medical Center</option>
-                    <option value="QVH - Emanate Health Queen of the Valley Hospital" data-lat="34.0649" data-lon="-117.9463">QVH - Emanate Health Queen of the Valley Hospital</option>
-                    <option value="SDC - San Dimas Community Hospital" data-lat="34.0992" data-lon="-117.8348">SDC - San Dimas Community Hospital</option>
-                    <option value="SFM - St. Francis Medical Center" data-lat="33.9298" data-lon="-118.2031">SFM - St. Francis Medical Center</option>
-                    <option value="SGC - San Gabriel Valley Medical Center" data-lat="34.1026" data-lon="-118.1052">SGC - San Gabriel Valley Medical Center</option>
-                    <option value="SJD - St. Jude Medical Center (Orange County)" data-lat="33.8946" data-lon="-117.9272">SJD - St. Jude Medical Center (Orange County)</option>
-                    <option value="SJH - Providence Saint John's Health Center" data-lat="34.0299" data-lon="-118.4788">SJH - Providence Saint John's Health Center</option>
-                    <option value="SJS - Providence Saint Joseph Medical Center" data-lat="34.1560" data-lon="-118.3284">SJS - Providence Saint Joseph Medical Center</option>
-                    <option value="SMH - Santa Monica-UCLA Medical Center" data-lat="34.0275" data-lon="-118.4863">SMH - Santa Monica-UCLA Medical Center</option>
-                    <option value="SMM - Dignity Health-St. Mary Medical Center" data-lat="33.7800" data-lon="-118.1859">SMM - Dignity Health-St. Mary Medical Center</option>
-                    <option value="SOC - Sherman Oaks Hospital" data-lat="34.1603" data-lon="-118.4489">SOC - Sherman Oaks Hospital</option>
-                    <option value="SPP - Providence Little Company of Mary Medical Center - San Pedro" data-lat="33.7381" data-lon="-118.3041">SPP - Providence Little Company of Mary Medical Center - San Pedro</option>
-                    <option value="TOR - Torrance Memorial Medical Center" data-lat="33.8120" data-lon="-118.3437">TOR - Torrance Memorial Medical Center</option>
-                    <option value="TRM - Providence Cedars-Sinai Tarzana Medical Center" data-lat="34.1699" data-lon="-118.5312">TRM - Providence Cedars-Sinai Tarzana Medical Center</option>
-                    <option value="UCI - UC Irvine Medical Center (Orange County)" data-lat="33.7861" data-lon="-117.8855">UCI - UC Irvine Medical Center (Orange County)</option>
-                    <option value="UCL - Ronald Reagan UCLA Medical Center" data-lat="34.0662" data-lon="-118.4460">UCL - Ronald Reagan UCLA Medical Center</option>
-                    <option value="VHH - USC Verdugo Hills Hospital" data-lat="34.2055" data-lon="-118.2168">VHH - USC Verdugo Hills Hospital</option>
-                    <option value="VPH - Valley Presbyterian Hospital" data-lat="34.1941" data-lon="-118.4625">VPH - Valley Presbyterian Hospital</option>
-                    <option value="WHH - Whittier Hospital Medical Center" data-lat="33.9504" data-lon="-118.0046">WHH - Whittier Hospital Medical Center</option>
-                    <option value="WMH - Adventist Health White Memorial" data-lat="34.0505" data-lon="-118.2167">WMH - Adventist Health White Memorial</option>
                 </select>
             </div>
             <div class="field-group">
@@ -570,22 +524,13 @@
         <!-- Export -->
         <section class="export-section">
             <h2 data-en="Export Report" data-de="Bericht Exportieren">Export Report</h2>
-                <div class="email-subject-bar">
-        <span class="email-subject-label">Suggested Email Subject:</span>
-        <span id="email-subject" class="email-subject-text"></span>
-        <button class="btn btn-secondary btn-xs" type="button" id="copy-subject-btn" onclick="copyEmailSubject()">&#128203; Copy</button>
-    </div>
-<div class="header-toggle">
-                <input type="checkbox" id="include-headers">
-                <label for="include-headers" data-en="Add Headers (opt-in)" data-de="Kopfzeilen hinzufügen (opt-in)">Add Headers (opt-in)</label>
+            <div class="email-subject-bar">
+                <span class="email-subject-label">Suggested Email Subject:</span>
+                <span id="email-subject" class="email-subject-text"></span>
+                <button class="btn btn-secondary btn-xs" type="button" id="copy-subject-btn" onclick="copyEmailSubject()">&#128203; Copy</button>
             </div>
-            <textarea id="csv-output" rows="4" readonly
-                data-en-placeholder="Fill in To, From and Callsign to generate CSV…"
-                data-de-placeholder="An, Von und Rufzeichen ausfüllen, um CSV zu generieren…"
-                placeholder="Fill in To, From and Callsign to generate CSV…"></textarea>
             <div class="btn-row">
                 <button class="btn btn-secondary" type="button" id="download-json" data-en="💾 Save JSON" data-de="⬇ JSON Herunterladen">💾 Save JSON</button>
-                <button class="btn btn-secondary" type="button" id="copy-csv" data-en="📋 Copy CSV" data-de="📋 CSV Kopieren">📋 Copy CSV</button>
                 <input class="btn btn-primary" type="submit" name="Submit" value="Winlink" id="winlink-submit">
                 <button class="btn btn-gold" type="button" id="btn-print" data-en="🖨 Print Form" data-de="🖨 Formular Drucken">🖨 Print Form</button>
             </div>
@@ -594,25 +539,128 @@
         <!-- Import -->
         <section class="import-section">
             <h2 data-en="Import Message" data-de="Nachricht Importieren">Import Message</h2>
-            <div class="field-group">
-                <label for="csv-import-area" data-en="Paste CSV Data" data-de="CSV-Daten einfügen">Paste CSV Data</label>
-                <textarea id="csv-import-area" rows="4"
-                    data-en-placeholder="Paste CSV data here (with or without headers)…"
-                    data-de-placeholder="CSV-Daten hier einfügen…"
-                    placeholder="Paste CSV data here (with or without headers)…"></textarea>
-            </div>
             <div class="btn-row">
                 <button class="btn btn-secondary" type="button" id="btn-load-json" data-en="📂 Load JSON File" data-de="📂 JSON Laden">📂 Load JSON File</button>
-                <button class="btn btn-primary" type="button" id="btn-process-csv" data-en="↩ Load CSV" data-de="↩ CSV Laden">↩ Load CSV</button>
                 <input type="file" id="file-loader-json" accept=".json" style="display:none">
             </div>
             <p class="helper-text" data-en="Importing overwrites current form values." data-de="Beim Import werden aktuelle Formularwerte überschrieben.">Importing overwrites current form values.</p>
         </section>
+
+        <footer class="purpose-bar">
+            <strong>Form:</strong> ICS 213 — General Message &nbsp;|&nbsp;
+            <strong>Form Version:</strong> V10 &nbsp;|&nbsp;
+            <strong>Updated:</strong> 2026-12-04
+        </footer>
     </form>
     </main>
 </div>
 
 <script>
+    const FORM_NAME = 'ICS213';
+    const FORM_VERSION = 'V10';
+    const FORM_UPDATED = '2026-12-04';
+    const UTC_FIELD = 'utc-datetime';
+    const LOC_FIELD = 'operator-location';
+    const CS_FIELD  = 'callsign';
+
+    const HOSPITAL_DIRECTORY = [
+        {"code":"ACH","name":"Alhambra Hospital Medical Center","address":"100 South Raymond Avenue Alhambra, CA 91801","lat":"34.0905","lon":"-118.1441"},
+        {"code":"AHM","name":"Catalina Island Medical Center","address":"100 Falls Canyon Road Avalon, CA 90704","lat":"33.3392","lon":"-118.3308"},
+        {"code":"AMH","name":"USC Arcadia Hospital","address":"300 West Huntington Drive Arcadia, CA 91007","lat":"34.1340","lon":"-118.0422"},
+        {"code":"AVH","name":"Antelope Valley Medical Center","address":"1600 West Avenue J Lancaster, CA 93534","lat":"34.6892","lon":"-118.1588"},
+        {"code":"BEV","name":"Adventist Health White Memorial Montebello","address":"309 W. Beverly Boulevard Montebello, CA 90640","lat":"34.0150","lon":"-118.1006"},
+        {"code":"BMC","name":"Southern California Hospital at Culver City","address":"3828 Delmas Terrace Culver City, CA 90231","lat":"34.0232","lon":"-118.3969"},
+        {"code":"CAL","name":"Dignity Health-California Hospital Medical Center","address":"1401 South Grand Avenue Los Angeles, CA 90015","lat":"34.0372","lon":"-118.2657"},
+        {"code":"CHH","name":"Children's Hospital Los Angeles","address":"4650 Sunset Boulevard Los Angeles, CA 90027","lat":"34.0979","lon":"-118.2906"},
+        {"code":"CHP","name":"Community Hospital of Huntington Park","address":"2623 E. Slauson Ave. Huntington Park, CA 90023","lat":"33.9895","lon":"-118.2243"},
+        {"code":"CNT","name":"Centinela Hospital Medical Center","address":"555 East Hardy Street Inglewood, CA 90301","lat":"33.9492","lon":"-118.3483"},
+        {"code":"CPM","name":"Coast Plaza Hospital","address":"13100 Studebaker Road Norwalk, CA 90650","lat":"33.9126","lon":"-118.0985"},
+        {"code":"CSM","name":"Cedars Sinai Medical Center","address":"8700 Beverly Boulevard Los Angeles, CA 90048","lat":"34.0765","lon":"-118.3800"},
+        {"code":"DCH","name":"PIH Health Downey Hospital","address":"11500 Brookshire Avenue Downey, CA 90241","lat":"33.9344","lon":"-118.1312"},
+        {"code":"DFM","name":"Cedars Sinai Marina Del Rey Hospital","address":"4650 Lincoln Boulevard Marina Del Rey, CA 90291","lat":"33.9820","lon":"-118.4403"},
+        {"code":"DHL","name":"UCI Health - Lakewood","address":"3700 S. Street Lakewood, CA 90712","lat":"33.8598","lon":"-118.1483"},
+        {"code":"ELA","name":"East Los Angeles Doctors Hospital","address":"4060 East Whittier Boulevard Los Angeles, CA 90023","lat":"34.0238","lon":"-118.1842"},
+        {"code":"ENH","name":"Encino Hospital Medical Center","address":"16237 Ventura Boulevard Encino, CA 91436","lat":"34.1570","lon":"-118.4872"},
+        {"code":"FPH","name":"Emanate Health Foothill Presbyterian Hospital","address":"250 South Grand Avenue Glendora, CA 91749","lat":"34.1334","lon":"-117.8725"},
+        {"code":"GAR","name":"Garfield Medical Center","address":"525 North Garfield Avenue Monterey Park, CA 91754","lat":"34.0677","lon":"-118.1234"},
+        {"code":"GEM","name":"Greater El Monte Community Hospital","address":"1701 Santa Anita Avenue South El Monte, CA 91733","lat":"34.0478","lon":"-118.0434"},
+        {"code":"GMH","name":"Dignity Health-Glendale Memorial Hospital and Health Center","address":"1420 South Central Avenue Glendale, CA 91204","lat":"34.1284","lon":"-118.2576"},
+        {"code":"GSH","name":"PIH Health Good Samaritan Hospital","address":"1225 Wilshire Blvd. Los Angeles, CA 90017","lat":"34.0534","lon":"-118.2654"},
+        {"code":"GWT","name":"Adventist Health Glendale","address":"1509 East Wilson Terrace Glendale, CA 91206","lat":"34.1467","lon":"-118.2294"},
+        {"code":"HCH","name":"Providence Holy Cross Medical Center","address":"15031 Rinaldi Street Mission Hills, CA 91345","lat":"34.2792","lon":"-118.4603"},
+        {"code":"HGH","name":"Harbor-UCLA Medical Center","address":"1000 West Carson Street Torrance, CA 90502","lat":"33.8310","lon":"-118.2922"},
+        {"code":"HMH","name":"Huntington Hospital","address":"100 West California Boulevard Pasadena, CA 91105","lat":"34.1337","lon":"-118.1519"},
+        {"code":"HMN","name":"Henry Mayo Newhall Hospital","address":"23845 West McBean Parkway Valencia, CA 91355","lat":"34.3978","lon":"-118.5536"},
+        {"code":"HWH","name":"UCLA West Valley Medical Center","address":"7300 Medical Center Drive West Hills, CA 91307","lat":"34.2028","lon":"-118.6293"},
+        {"code":"ICH","name":"Emanate Health Inter-Community Hospital","address":"210 West San Bernardino Road Covina, CA 91723","lat":"34.0880","lon":"-117.8934"},
+        {"code":"KFA","name":"Kaiser Foundation Hospital - Baldwin Park","address":"1011 Baldwin Park Boulevard Baldwin Park, CA 91706","lat":"34.0654","lon":"-117.9859"},
+        {"code":"KFB","name":"Kaiser Foundation Hospital - Downey","address":"9333 Imperial Highway Downey, CA 90242","lat":"33.9175","lon":"-118.1288"},
+        {"code":"KFH","name":"Kaiser Foundation Hospital - South Bay","address":"25825 South Vermont Avenue Harbor City, CA 90710","lat":"33.7881","lon":"-118.2954"},
+        {"code":"KFL","name":"Kaiser Foundation Hospital - Los Angeles","address":"4867 Sunset Boulevard Los Angeles, CA 90027","lat":"34.0983","lon":"-118.2956"},
+        {"code":"KFO","name":"Kaiser Foundation Hospital - Woodland Hills","address":"5601 De Soto Avenue Woodland Hills, CA 91367","lat":"34.1713","lon":"-118.5886"},
+        {"code":"KFP","name":"Kaiser Foundation Hospital - Panorama City","address":"13652 Cantara Street Panorama City, CA 91402","lat":"34.2197","lon":"-118.4308"},
+        {"code":"KFW","name":"Kaiser Foundation Hospital- West Los Angeles","address":"6041 Cadillac Avenue Los Angeles, CA 90034","lat":"34.0381","lon":"-118.3759"},
+        {"code":"LAG","name":"UCI Health - Los Alamitos (Orange County)","address":"3751 Katella Avenue Los Alamitos, CA 90720","lat":"33.8044","lon":"-118.0665"},
+        {"code":"LBM","name":"MemorialCare Long Beach Medical Center","address":"2801 Atlantic Avenue Long Beach, CA 90806","lat":"33.8076","lon":"-118.1872"},
+        {"code":"LCH","name":"Palmdale Regional Medical Center","address":"38600 Medical Center Drive Palmdale, CA 93551","lat":"34.5835","lon":"-118.1445"},
+        {"code":"LCM","name":"Providence Little Company of Mary Medical Center - Torrance","address":"4101 Torrance Boulevard Torrance, CA 90503","lat":"33.8382","lon":"-118.3568"},
+        {"code":"LMC","name":"Los Angeles General Medical Center","address":"1200 North State Street Los Angeles, CA 90033","lat":"34.0604","lon":"-118.2088"},
+        {"code":"LPI","name":"La Palma Intercommunity Hospital (Orange County)","address":"7901 Walker Street La Palma, CA 90623","lat":"33.8477","lon":"-118.0377"},
+        {"code":"LRR","name":"Los Robles Regional Medical Center (Ventura County)","address":"215 West Janss Road Thousand Oaks, CA 91360","lat":"34.2076","lon":"-118.8822"},
+        {"code":"MAC","name":"LA County EMS Agency","address":"10100 Pioneer Blvd, Santa Fe Springs, CA 90670","lat":"33.9441","lon":"-118.0804"},
+        {"code":"MCP","name":"Mission Community Hospital","address":"14850 Roscoe Boulevard Panorama City, CA 91402","lat":"34.2213","lon":"-118.4568"},
+        {"code":"MHG","name":"Memorial Hospital of Gardena","address":"1145 West Redondo Beach Boulevard Gardena, CA 90247","lat":"33.8931","lon":"-118.2951"},
+        {"code":"MLK","name":"Martin Luther King, Jr. Community Hospital","address":"1680 East 120th Street Los Angeles, CA 90059","lat":"33.9242","lon":"-118.2442"},
+        {"code":"MPH","name":"Monterey Park Hospital","address":"900 South Atlantic Boulevard Monterey Park, CA 91754","lat":"34.0496","lon":"-118.1385"},
+        {"code":"NOR","name":"Norwalk Community Hospital","address":"13222 Bloomfield Avenue Norwalk, CA 90650","lat":"33.9107","lon":"-118.0639"},
+        {"code":"NRH","name":"Dignity Health-Northridge Hospital Medical Center","address":"18300 Roscoe Boulevard Northridge, CA 91328","lat":"34.2206","lon":"-118.5320"},
+        {"code":"OVM","name":"Olive View Medical Center","address":"14445 Olive View Drive Sylmar, CA 91342","lat":"34.3244","lon":"-118.4484"},
+        {"code":"PAC","name":"Pacifica Hospital of the Valley","address":"9449 San Fernando Road Sun Valley, CA 91352","lat":"34.2410","lon":"-118.3959"},
+        {"code":"PIH","name":"PIH Health Whittier Hospital","address":"12401 East Washington Boulevard Whittier, CA 90602","lat":"33.9685","lon":"-118.0484"},
+        {"code":"PLB","name":"College Medical Center","address":"2776 Pacific Avenue Long Beach, CA 90806","lat":"33.8073","lon":"-118.1931"},
+        {"code":"PVC","name":"Pomona Valley Hospital Medical Center","address":"1798 North Garey Avenue Pomona, CA 91767","lat":"34.0771","lon":"-117.7506"},
+        {"code":"QOA","name":"Hollywood Presbyterian Medical Center","address":"1300 North Vermont Avenue Los Angeles, CA 90027","lat":"34.0958","lon":"-118.2915"},
+        {"code":"QVH","name":"Emanate Health Queen of the Valley Hospital","address":"1115 South Sunset Avenue West Covina, CA 91790","lat":"34.0649","lon":"-117.9463"},
+        {"code":"SDC","name":"San Dimas Community Hospital","address":"1350 West Covina Boulevard San Dimas, CA 91773","lat":"34.0992","lon":"-117.8348"},
+        {"code":"SFM","name":"St. Francis Medical Center","address":"3630 East Imperial Highway Lynwood, CA 90262","lat":"33.9298","lon":"-118.2031"},
+        {"code":"SGC","name":"San Gabriel Valley Medical Center","address":"438 West La Tunas Drive San Gabriel, CA 91776","lat":"34.1026","lon":"-118.1052"},
+        {"code":"SJD","name":"St. Jude Medical Center (Orange County)","address":"101 East Valencia Mesa Drive Fullerton, CA 92635","lat":"33.8946","lon":"-117.9272"},
+        {"code":"SJH","name":"Providence Saint John's Health Center","address":"2121 Santa Monica Blvd. Santa Monica, CA 90404","lat":"34.0299","lon":"-118.4788"},
+        {"code":"SJS","name":"Providence Saint Joseph Medical Center","address":"501 South Buena Vista Street Burbank, CA 91505","lat":"34.1560","lon":"-118.3284"},
+        {"code":"SMH","name":"Santa Monica-UCLA Medical Center","address":"1250 16th Street Santa Monica, CA 90404","lat":"34.0275","lon":"-118.4863"},
+        {"code":"SMM","name":"Dignity Health-St. Mary Medical Center","address":"1050 Linden Avenue Long Beach, CA 90813","lat":"33.7800","lon":"-118.1859"},
+        {"code":"SOC","name":"Sherman Oaks Hospital","address":"4929 Van Nuys Boulevard Sherman Oaks, CA 91403","lat":"34.1603","lon":"-118.4489"},
+        {"code":"SPP","name":"Providence Little Company of Mary Medical Center - San Pedro","address":"1300 West Seventh Street San Pedro, CA 90732","lat":"33.7381","lon":"-118.3041"},
+        {"code":"TOR","name":"Torrance Memorial Medical Center","address":"3330 West Lomita Boulevard Torrance, CA 90505","lat":"33.8120","lon":"-118.3437"},
+        {"code":"TRM","name":"Providence Cedars-Sinai Tarzana Medical Center","address":"18321 Clark Street Tarzana, CA 91356","lat":"34.1699","lon":"-118.5312"},
+        {"code":"UCI","name":"UC Irvine Medical Center (Orange County)","address":"101 The City Drive, R007E62 Orange, CA 92868","lat":"33.7861","lon":"-117.8855"},
+        {"code":"UCL","name":"Ronald Reagan UCLA Medical Center","address":"757 Westwood Plaza Los Angeles, CA 90095","lat":"34.0662","lon":"-118.4460"},
+        {"code":"VHH","name":"USC Verdugo Hills Hospital","address":"1812 Verdugo Boulevard Glendale, CA 91208","lat":"34.2055","lon":"-118.2168"},
+        {"code":"VPH","name":"Valley Presbyterian Hospital","address":"15107 Van Owen Street Van Nuys, CA 91405","lat":"34.1941","lon":"-118.4625"},
+        {"code":"WHH","name":"Whittier Hospital Medical Center","address":"9080 Colima Road Whittier, CA 90605","lat":"33.9504","lon":"-118.0046"},
+        {"code":"WMH","name":"Adventist Health White Memorial","address":"1720 Caesar Chavez Avenue Los Angeles, CA 90033","lat":"34.0505","lon":"-118.2167"}
+    ];
+
+    function populateFacilitySelects() {
+        const sel = document.getElementById('facility-quick-select');
+        if (!sel) return;
+        HOSPITAL_DIRECTORY.forEach(h => {
+            const opt = document.createElement('option');
+            opt.value = `${h.code} - ${h.name}`;
+            opt.textContent = `${h.code} - ${h.name}`;
+            opt.dataset.code = h.code;
+            opt.dataset.name = h.name;
+            opt.dataset.address = h.address;
+            opt.dataset.lat = h.lat;
+            opt.dataset.lon = h.lon;
+            sel.appendChild(opt);
+        });
+    }
+
+    function onFormChange() {
+        updateEmailSubject();
+    }
+
     /* ── Language ── */
     let currentLang = 'en';
 
@@ -632,45 +680,179 @@
         });
     }
 
+    /* ── Winlink Viewer & Auto-Load Mode ── */
+    let isFormLocked = false;
+    const lockedFieldIds = [
+        'incident-name', 'to-name', 'from-name', 'subject', 'message-date', 'message-time', 'message-content',
+        'approved-name', 'approved-position', 'approved-signature',
+        'callsign', 'operator-name', 'facility-quick-select', 'operator-location',
+        'latitude', 'longitude'
+    ];
+    const lockedBtnIds = ['btn-hamdb', 'set-utc', 'get-gps', 'check-osm'];
+
+    function setFormLock(lock) {
+        isFormLocked = lock;
+        lockedFieldIds.forEach(id => {
+            const el = document.getElementById(id);
+            if (el) {
+                if (el.tagName === 'SELECT') {
+                    el.disabled = lock;
+                } else {
+                    el.readOnly = lock;
+                }
+                el.classList.toggle('locked-field', lock);
+            }
+        });
+        lockedBtnIds.forEach(id => {
+            const el = document.getElementById(id);
+            if (el) el.disabled = lock;
+        });
+
+        const banner = document.getElementById('viewer-banner');
+        const bannerMsg = document.getElementById('banner-msg');
+        const toggleBtn = document.getElementById('btn-toggle-lock');
+        const wlSubmit = document.getElementById('winlink-submit');
+
+        if (banner) banner.style.display = 'flex';
+
+        if (lock) {
+            if (bannerMsg) {
+                bannerMsg.dataset.en = 'Viewing Received Winlink Message (Message details locked; Reply active below)';
+                bannerMsg.dataset.de = 'Empfangene Winlink-Nachricht anzeigen (Nachrichtendetails gesperrt; Antwort unten aktiv)';
+                bannerMsg.textContent = currentLang === 'de' ? bannerMsg.dataset.de : bannerMsg.dataset.en;
+            }
+            if (toggleBtn) {
+                toggleBtn.dataset.en = '🔓 Unlock All Fields';
+                toggleBtn.dataset.de = '🔓 Alle Felder entsperren';
+                toggleBtn.textContent = currentLang === 'de' ? toggleBtn.dataset.de : toggleBtn.dataset.en;
+            }
+            if (wlSubmit) wlSubmit.style.display = 'none';
+        } else {
+            if (bannerMsg) {
+                bannerMsg.dataset.en = 'Form Unlocked (Editing mode)';
+                bannerMsg.dataset.de = 'Formular entsperrt (Bearbeitungsmodus)';
+                bannerMsg.textContent = currentLang === 'de' ? bannerMsg.dataset.de : bannerMsg.dataset.en;
+            }
+            if (toggleBtn) {
+                toggleBtn.dataset.en = '🔒 Re-lock Fields';
+                toggleBtn.dataset.de = '🔒 Felder wieder sperren';
+                toggleBtn.textContent = currentLang === 'de' ? toggleBtn.dataset.de : toggleBtn.dataset.en;
+            }
+            if (wlSubmit) wlSubmit.style.display = '';
+        }
+    }
+
+    function toggleFormLock() {
+        setFormLock(!isFormLocked);
+    }
+
+    function cleanWinlinkRaw(raw) {
+        if (!raw) return '';
+        return raw
+            .replace(/<br\s*[\/]?>/gi, '\n')
+            .replace(/&quot;/g, '"')
+            .replace(/&#34;/g, '"')
+            .replace(/&apos;/g, "'")
+            .replace(/&#39;/g, "'")
+            .replace(/&lt;/g, '<')
+            .replace(/&gt;/g, '>')
+            .replace(/&amp;/g, '&');
+    }
+
+    function checkAndLoadWinlinkData() {
+        const candidateIds = ['parseme', 'winlink-message-body', 'winlink-message', 'winlink-attached-text'];
+        let foundJson = null;
+
+        for (const id of candidateIds) {
+            const el = document.getElementById(id);
+            if (!el) continue;
+            let raw = (el.value || el.textContent || '').trim();
+            if (!raw) continue;
+            if (raw.startsWith('{var') || raw.startsWith('&lcub;var') || raw === '{var ' + el.name + '}') continue;
+
+            raw = cleanWinlinkRaw(raw);
+            const firstBrace = raw.indexOf('{');
+            const lastBrace = raw.lastIndexOf('}');
+            if (firstBrace !== -1 && lastBrace > firstBrace) {
+                try {
+                    const parsed = JSON.parse(raw.substring(firstBrace, lastBrace + 1));
+                    if (parsed && (parsed.messageDetails || parsed.form || parsed.operator)) {
+                        foundJson = parsed;
+                        break;
+                    }
+                } catch (e) {
+                    console.warn(`Failed parsing JSON from #${id}:`, e);
+                }
+            }
+        }
+
+        if (foundJson) {
+            fillFormFromJson(foundJson);
+            validateForm();
+            updateEmailSubject();
+            setFormLock(true);
+        }
+    }
+
+    /* ── Clean Print: suppress placeholders & empty date/time masks on paper ── */
+    window.addEventListener('beforeprint', () => {
+        document.querySelectorAll('input[placeholder], textarea[placeholder]').forEach(el => {
+            el.dataset.savedPlaceholder = el.getAttribute('placeholder');
+            el.removeAttribute('placeholder');
+        });
+        document.querySelectorAll('input[type="date"], input[type="time"], input[type="datetime-local"]').forEach(el => {
+            if (!el.value) el.classList.add('print-empty-dt');
+        });
+    });
+    window.addEventListener('afterprint', () => {
+        document.querySelectorAll('[data-saved-placeholder]').forEach(el => {
+            el.setAttribute('placeholder', el.dataset.savedPlaceholder);
+            delete el.dataset.savedPlaceholder;
+        });
+        document.querySelectorAll('.print-empty-dt').forEach(el => {
+            el.classList.remove('print-empty-dt');
+        });
+    });
+
     /* ── Init ── */
     document.addEventListener('DOMContentLoaded', () => {
+        populateFacilitySelects();
         setLanguage('en');
         setUTC();
         const now = new Date();
         document.getElementById('message-date').value = now.toISOString().split('T')[0];
         document.getElementById('message-time').value = now.toTimeString().slice(0,5);
         setupListeners();
-        generateCSV();
+        checkAndLoadWinlinkData();
+        onFormChange();
     });
 
     function setupListeners() {
-        document.getElementById('set-utc').addEventListener('click', setUTC);
+        const toggleLockBtn = document.getElementById('btn-toggle-lock');
+        if (toggleLockBtn) toggleLockBtn.addEventListener('click', toggleFormLock);
+        document.getElementById('set-utc').addEventListener('click', () => setUTC());
         document.getElementById('get-gps').addEventListener('click', getGPS);
         document.getElementById('check-osm').addEventListener('click', checkOSM);
-        document.getElementById('copy-csv').addEventListener('click', copyCSV);
         document.getElementById('download-json').addEventListener('click', downloadJSON);
         document.getElementById('btn-print').addEventListener('click', () => window.print());
-        document.getElementById('btn-process-csv').addEventListener('click', () => {
-            const v = document.getElementById('csv-import-area').value.trim();
-            if(v) { fillFormFromCsv(v); generateCSV(); }
-        });
         document.getElementById('btn-load-json').addEventListener('click', () => document.getElementById('file-loader-json').click());
         document.getElementById('file-loader-json').addEventListener('change', e => {
             const f=e.target.files[0]; if(!f) return;
             const r=new FileReader();
-            r.onload=ev=>{try{fillFormFromJson(JSON.parse(ev.target.result));generateCSV();}catch(err){alert('Error loading JSON.');}e.target.value='';};
+            r.onload=ev=>{try{fillFormFromJson(JSON.parse(ev.target.result));validateForm();onFormChange();}catch(err){alert('Error loading JSON.');}e.target.value='';};
             r.readAsText(f);
         });
-        document.getElementById('include-headers').addEventListener('change', generateCSV);
         document.getElementById('callsign').addEventListener('input', function(){ this.value=this.value.toUpperCase(); });
 
         document.querySelectorAll('input,textarea,select').forEach(el => {
-            if(!['utc-datetime','csv-import-area','csv-output','file-loader-json'].includes(el.id) && el.type!=='file')
-                el.addEventListener('input', () => { validateForm(); generateCSV(); });
+            if(!['utc-datetime','file-loader-json'].includes(el.id) && el.type!=='file') {
+                el.addEventListener('input', () => { validateForm(); onFormChange(); });
+                el.addEventListener('change', () => { validateForm(); onFormChange(); });
+            }
         });
     }
 
-        /* ── HamDB Lookup & Quick Select ── */
+    /* ── HamDB Lookup & Quick Select ── */
     function lookupHamDB() {
         const csInput = document.getElementById('callsign');
         const cs = csInput ? csInput.value.trim() : '';
@@ -690,7 +872,7 @@
                         const nameInput = document.getElementById('operator-name');
                         if (nameInput) nameInput.value = fullName;
                         validateForm();
-                        generateCSV();
+                        onFormChange();
                     } else {
                         alert(currentLang === 'de' ? 'Kein Name für Rufzeichen gefunden: ' + cs : 'No name found for callsign: ' + cs);
                     }
@@ -717,17 +899,23 @@
         if (latInput && opt.dataset.lat) latInput.value = opt.dataset.lat;
         if (lonInput && opt.dataset.lon) lonInput.value = opt.dataset.lon;
         validateForm();
-        generateCSV();
+        onFormChange();
     }
 
     /* ── UTC / GPS ── */
-    function setUTC() {
-        const now = new Date();
+    function getUTCParts(now = new Date()) {
         const pad = n => String(n).padStart(2,'0');
-        document.getElementById('utc-datetime').value =
-            `${now.getUTCFullYear()}-${pad(now.getUTCMonth()+1)}-${pad(now.getUTCDate())} ${pad(now.getUTCHours())}:${pad(now.getUTCMinutes())} UTC`;
-        generateCSV();
-        updateEmailSubject();
+        const date = `${now.getUTCFullYear()}${pad(now.getUTCMonth()+1)}${pad(now.getUTCDate())}`;
+        const time = `${pad(now.getUTCHours())}${pad(now.getUTCMinutes())}`;
+        const formatted = `${now.getUTCFullYear()}-${pad(now.getUTCMonth()+1)}-${pad(now.getUTCDate())} ${pad(now.getUTCHours())}:${pad(now.getUTCMinutes())} UTC`;
+        return { date, time, formatted };
+    }
+
+    function setUTC(now = new Date()) {
+        const { formatted } = getUTCParts(now);
+        const el = document.getElementById(UTC_FIELD);
+        if (el) el.value = formatted;
+        onFormChange();
     }
 
     function getGPS() {
@@ -736,7 +924,7 @@
         err.style.display='none';
         if(!navigator.geolocation){err.textContent='Geolocation not supported.';err.style.display='block';return;}
         navigator.geolocation.getCurrentPosition(
-            pos=>{document.getElementById('latitude').value=pos.coords.latitude.toFixed(6);document.getElementById('longitude').value=pos.coords.longitude.toFixed(6);generateCSV();},
+            pos=>{document.getElementById('latitude').value=pos.coords.latitude.toFixed(6);document.getElementById('longitude').value=pos.coords.longitude.toFixed(6);onFormChange();},
             e=>{err.textContent='GPS error: '+e.message;err.style.display='block';},
             {enableHighAccuracy:true,timeout:8000,maximumAge:0}
         );
@@ -758,36 +946,7 @@
         return ok;
     }
 
-    /* ── CSV map ── */
-    const CSV_MAP = [
-        {id:'form_name',constant:'ICS_213_GENERAL_MESSAGE'},
-        {id:'incident-name'},{id:'to-name'},{id:'from-name'},{id:'subject'},
-        {id:'message-date'},{id:'message-time'},{id:'message-content'},
-        {id:'approved-name'},{id:'approved-position'},{id:'approved-signature'},
-        {id:'reply-content'},{id:'replied-name'},{id:'replied-position'},
-        {id:'replied-signature'},{id:'replied-date'},{id:'replied-time'},
-        {id:'callsign'},{id:'operator-name'},{id:'operator-location'},{id:'utc-datetime'},
-        {id:'latitude'},{id:'longitude'}
-    ];
-
-    function clean(v){return String(v||'').replace(/,/g,';').replace(/[\r\n]+/g,' ').trim();}
-
-    function generateCSV() {
-        if(!validateForm()){document.getElementById('csv-output').value='';return;}
-        const vals = CSV_MAP.map(item => item.constant ? item.constant : clean(document.getElementById(item.id)?.value||''));
-        const headers = CSV_MAP.map(item => item.constant ? 'Form' : item.id.replace(/-/g,'_'));
-        const withHeaders = document.getElementById('include-headers').checked;
-        let csv = withHeaders ? `"${headers.join('","')}"\n` : '';
-        csv += `"${vals.join('","')}"`;
-        document.getElementById('csv-output').value = csv;
-        updateEmailSubject();
-    }
-
-    function copyCSV() {
-        const out=document.getElementById('csv-output'); out.select(); document.execCommand('copy');
-        const btn=document.getElementById('copy-csv'); btn.textContent='✓ Copied!';
-        setTimeout(()=>btn.innerHTML='📋 Copy CSV',1600);
-    }
+    function clean(v){return String(v||'').replace(/[\r\n]+/g,' ').trim();}
 
     function buildJSON() {
         return {
@@ -829,9 +988,10 @@
 
     function downloadJSON() {
         if(!validateForm()) return;
+        const now = new Date();
+        setUTC(now);
         const data = buildJSON();
-        const { date, time, loc, cs } = buildStem();
-        const fn = `${date}_${time}_UTC_${FORM_NAME}_${loc}_${cs}.json`;
+        const fn = buildJsonFilename(now);
         const a=document.createElement('a');
         a.href=URL.createObjectURL(new Blob([JSON.stringify(data,null,2)],{type:'application/json'}));
         a.download=fn; a.click();
@@ -843,28 +1003,17 @@
         const form = document.getElementById('laxnortheast-ics213-form');
         if (!form) return false;
 
-        generateCSV();
+        const now = new Date();
+        setUTC(now);
         const subject = document.getElementById('email-subject')?.textContent.trim() || '';
-        const { date, time, loc, cs } = buildStem();
+        const fn = buildJsonFilename(now);
         const json = JSON.stringify(buildJSON(), null, 2);
         document.getElementById('winlink-subject').value = subject;
         document.getElementById('winlink-message-body').value = json;
         document.getElementById('parseme').value = json;
-        document.getElementById('winlink-attached-file').value = `${date}_${time}_UTC_${FORM_NAME}_${loc}_${cs}.json`;
+        document.getElementById('winlink-attached-file').value = fn;
         document.getElementById('winlink-attached-text').value = json;
         return true;
-    }
-
-    function fillFormFromCsv(content) {
-        const rows=content.trim().split('\n');
-        const dataLine = rows.length>1 && /form_name|Form/i.test(rows[0]) ? rows[1] : rows[0];
-        const vals = parseCSVLine(dataLine);
-        CSV_MAP.forEach((item,i)=>{
-            if(!item.constant&&vals[i]!==undefined){
-                const el=document.getElementById(item.id);
-                if(el) el.value=vals[i].replace(/;/g,',');
-            }
-        });
     }
 
     function fillFormFromJson(d) {
@@ -879,48 +1028,73 @@
         if(d.operator){document.getElementById('callsign').value=d.operator.callsign||'';document.getElementById('operator-name').value=d.operator.operatorName||'';document.getElementById('operator-location').value=d.operator.operatorLocation||'';document.getElementById('utc-datetime').value=d.operator.dateTimeUTC||'';document.getElementById('latitude').value=d.operator.latitude||'';document.getElementById('longitude').value=d.operator.longitude||'';}
     }
 
-    function parseCSVLine(line) {
-        const vals=[]; let cur='', inQ=false;
-        for(let i=0;i<line.length;i++){const c=line[i];if(c==='"'){inQ=!inQ;}else if(c===','&&!inQ){vals.push(cur.trim());cur='';}else cur+=c;}
-        vals.push(cur.trim()); return vals;
+    /* ════════════════════════════════════════════════════════
+       FILENAME & EMAIL SUBJECT
+    ════════════════════════════════════════════════════════ */
+    function sanitizeFileSegment(str, allowSpaces = false) {
+        return String(str || '')
+            .replace(/[\\/:*?"<>|]/g, '')
+            .replace(/_/g, '-')
+            .replace(/\s+/g, allowSpaces ? ' ' : '')
+            .trim();
     }
 
-    /* ════════════════════════════════════════════════════════
-       FILE STEM & EMAIL SUBJECT
-    ════════════════════════════════════════════════════════ */
-    const FORM_NAME = 'ICS213';
-    const FORM_VERSION = 'V08';
-    const UTC_FIELD = 'utc-datetime';
-    const LOC_FIELD = 'operator-location';
-    const CS_FIELD  = 'callsign';
+    function extractFacilityCode(raw) {
+        const v = String(raw || '').trim();
+        if (!v) return '';
+        const m = v.match(/^([A-Za-z0-9]{3})(?:\s*-\s*|\s*$)/);
+        if (m) return m[1].toUpperCase();
+        const lower = v.toLowerCase();
+        const hit = HOSPITAL_DIRECTORY.find(h => h.name.toLowerCase() === lower);
+        if (hit) return hit.code;
+        return sanitizeFileSegment(v, true);
+    }
 
+    function resolveFacilityCode() {
+        return extractFacilityCode(document.getElementById(LOC_FIELD)?.value || '');
+    }
 
-    function buildStem() {
-        const utc = document.getElementById(UTC_FIELD).value.trim();
-        const loc = document.getElementById(LOC_FIELD).value.trim();
-        const cs  = document.getElementById(CS_FIELD).value.trim();
-        const m   = utc.match(/(\d{4})-(\d{2})-(\d{2})\s+(\d{2}):(\d{2})/);
-        const date = m ? m[1]+m[2]+m[3] : 'NODATE';
-        const time = m ? m[4]+m[5]      : 'NOTIME';
-        const safe = s => s.replace(/[^\w\s]/g, '').trim().replace(/\s+/g, '_') || 'NONE';
-        return { date, time, loc: safe(loc), cs: safe(cs), rawLoc: loc, rawCs: cs };
+    function getSubjectOrRequestNumber() {
+        return document.getElementById('subject')?.value || '';
+    }
+
+    function buildJsonFilename(now = new Date()) {
+        const { date, time } = getUTCParts(now);
+        const fac = resolveFacilityCode();
+        const detail = sanitizeFileSegment(getSubjectOrRequestNumber(), true);
+        const cs = sanitizeFileSegment((document.getElementById(CS_FIELD)?.value || '').toUpperCase(), false);
+        return [date, time, 'UTC', fac, FORM_NAME, detail, cs].filter(Boolean).join('_') + '.json';
     }
 
     function updateEmailSubject() {
-        const { date, time, rawLoc, rawCs } = buildStem();
+        const utcVal = document.getElementById(UTC_FIELD)?.value.trim() || '';
+        const m = utcVal.match(/(\d{4})-(\d{2})-(\d{2})\s+(\d{2}):(\d{2})/);
+        const { date, time } = m ? { date: m[1]+m[2]+m[3], time: m[4]+m[5] } : getUTCParts(new Date());
+        const fac = resolveFacilityCode();
+        const detail = String(getSubjectOrRequestNumber() || '').trim();
+        const cs = (document.getElementById(CS_FIELD)?.value || '').trim().toUpperCase();
         const el = document.getElementById('email-subject');
-        if (el) el.textContent = [date, time, 'UTC', FORM_NAME, rawLoc, rawCs].filter(Boolean).join(' ');
+        if (el) el.textContent = [date, time, 'UTC', fac, FORM_NAME, detail, cs].filter(Boolean).join(' ');
     }
 
     function copyEmailSubject() {
         const text = document.getElementById('email-subject').textContent;
         if (!text) return;
-        const ta = document.createElement('textarea');
-        ta.value = text; document.body.appendChild(ta); ta.select();
-        document.execCommand('copy'); document.body.removeChild(ta);
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+            navigator.clipboard.writeText(text).then(() => flashCopyBtn());
+        } else {
+            const ta = document.createElement('textarea');
+            ta.value = text; document.body.appendChild(ta); ta.select();
+            document.execCommand('copy'); document.body.removeChild(ta);
+            flashCopyBtn();
+        }
+    }
+
+    function flashCopyBtn() {
         const btn = document.getElementById('copy-subject-btn');
-        btn.textContent = '\u2713 Copied!';
-        setTimeout(() => { btn.textContent = '\U0001f4cb Copy'; }, 1600);
+        if (!btn) return;
+        btn.textContent = '✓ Copied!';
+        setTimeout(() => { btn.textContent = '📋 Copy'; }, 1600);
     }
 </script>
 </body>

@@ -5,50 +5,43 @@
       "form": "LA County HAvBED",
       "name": "HAvBED",
       "file": "LAXNORTHEAST_HAvBED.html",
-      "version": "V08",
+      "version": "V10",
       "token": "HAvBED"
     },
     {
       "form": "ICS 213 General Message",
       "name": "ICS 213",
       "file": "LAXNORTHEAST_ICS213.html",
-      "version": "V08",
+      "version": "V10",
       "token": "ICS213"
     },
     {
       "form": "ICS214",
       "name": "ICS 214",
       "file": "LAXNORTHEAST_ICS214.html",
-      "version": "V08.2",
+      "version": "V10",
       "token": "ICS214"
     },
     {
       "form": "LA County Medical Resource Request",
       "name": "Resource Request",
       "file": "LAXNORTHEAST_ResourceRequest.html",
-      "version": "V08",
+      "version": "V10",
       "token": "ResourceRequest"
     },
     {
       "form": "LA County MCI ED Capacity Poll",
       "name": "ED Capacity Poll",
       "file": "LAXNORTHEAST_EDCAPACITYPOLL.html",
-      "version": "V01",
-      "token": "MCI_EDC"
+      "version": "V10",
+      "token": "EDC"
     },
     {
-      "form": "Check-In",
-      "name": "Check-In",
-      "file": "LAXNORTHEAST_CheckIn.html",
-      "version": "V02",
-      "token": "CheckIn"
-    },
-    {
-      "form": "Check-Out",
-      "name": "Check-Out",
-      "file": "LAXNORTHEAST_CheckOut.html",
-      "version": "V02",
-      "token": "CheckOut"
+      "form": "SitRep — Situation Report",
+      "name": "SitRep",
+      "file": "LAXNORTHEAST_SitRep.html",
+      "version": "V10",
+      "token": "SitRep"
     }
   ]
 }

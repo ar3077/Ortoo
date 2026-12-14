@@ -6,6 +6,15 @@ real forms, unchanged; Ortoo serves them with a small loader script added on the
 fly (`form-loader.js` in the app folder) and feeds the JSON through each form's
 own **Load JSON** file input.
 
+## The LAXNORTHEAST forms
+
+The forms here are Oliver K6OLI's LAXNORTHEAST forms (ICS 213, ICS 214, HAvBED,
+Resource Request, ED Capacity Poll, SitRep), from
+https://github.com/K6OLI/LAXNORTHEAST-FORMS, under the MIT licence
+(`LICENSE-LAXNORTHEAST.txt`, his LICENSE verbatim). They ship with Ortoo
+unchanged: `LAXNORTHEAST-SOURCE.txt` names his commit and each file's git blob
+id, and says how to update them.
+
 ## How a file is matched to a form
 
 1. The JSON's `"form"` value, compared with `form` in `forms.json`.

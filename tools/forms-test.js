@@ -116,13 +116,16 @@ const SNAPSHOT = `(() => {
     if (el.type === 'file' || el.type === 'radio') return;
     fields[el.id] = { value: el.value, readOnly: el.readOnly, visible: vis(el), type: el.type };
   });
+  // Inputs without an id (table rows: ICS 214's resources and activity log, Resource Request's items).
+  const rows = [...document.querySelectorAll('input:not([id]), textarea:not([id])')].filter((el) => el.type !== 'file' && el.type !== 'radio')
+    .map((el) => ({ value: el.value, readOnly: el.readOnly, visible: vis(el), type: el.type }));
   const radios = {};
   document.querySelectorAll('input[type=radio]').forEach((r) => { if (r.checked) radios[r.name] = r.value; });
   const choices = {};
   document.querySelectorAll('input[type=radio]').forEach((r) => { (choices[r.name] = choices[r.name] || []).push(r.value); });
   const labels = [...document.querySelectorAll('label[for], .group-label')].map((l) => l.textContent.trim());
   return {
-    fields, radios, choices, labels,
+    fields, rows, radios, choices, labels,
     title: document.title,
     h1: (document.querySelector('h1') || {}).textContent,
     headerText: (document.querySelector('header') || {}).textContent,
@@ -395,9 +398,10 @@ async function formsScenarios(ids, made) {
       const id = ids[`v10:${file}`];
       const v = await view(id).catch((err) => ({ title: `(${err.message})`, banners: [], snap: null }));
       if (!v.snap) { check(false, `${file}: not opened in its form ${v.title}`); continue; }
-      const vals = new Set(Object.values(v.snap.fields).map((x) => x.value));
+      const all = [...Object.entries(v.snap.fields), ...v.snap.rows.map((x, i) => [`(row input ${i + 1})`, x])];
+      const vals = new Set(all.map(([, x]) => x.value));
       const missing = m.markers.filter((k) => !vals.has(k));
-      const editable = Object.entries(v.snap.fields).filter(([, x]) => x.visible && x.type !== 'checkbox' && !x.readOnly).map(([k]) => k);
+      const editable = all.filter(([, x]) => x.visible && x.type !== 'checkbox' && !x.readOnly).map(([k]) => k);
       check(v.title === `${form} · ${SHIPPED_VERSION}` && !v.banners.length, `${file}: viewer "${v.title}", no banner`);
       check(m.markers.length > 0 && !missing.length, `${file}: all ${m.markers.length} values from the file shown${missing.length ? `; missing ${missing.join(', ')}` : ''}`);
       check(!editable.length && !v.snap.buttons.length && !v.snap.files && !v.snap.exportImport,
