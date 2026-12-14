@@ -18,8 +18,9 @@
 #            data backups are kept. Exit 0 done, 2 failed (nothing half-made, nothing pruned).
 #   -Migrate -Bundle <C:\OrtooBundle> -Data <d> [-OldReceived <folder>] [-Node <node.exe>]
 #            a first install on a USB-stick-bundle station: COPIES (never moves) <bundle>\Ortoo's
-#            settings.json, deliveries-*.json, relay-queue.json, relay-queue\, ortoo-debug.log(.old)
-#            and forms\ into <d>, through a staging folder "<d>.migrating" (nothing half-migrated).
+#            settings.json, deliveries-*.json, relay-queue.json, relay-queue\ and ortoo-debug.log(.old)
+#            into <d>, through a staging folder "<d>.migrating" (nothing half-migrated). Not the
+#            bundle's forms\: Ortoo ships the forms (app\forms), so none are copied.
 #            settings.json without a downloadDir gets the bundle's old Received folder
 #            (<profile>\Documents\Ortoo\Received, or -OldReceived) if it exists, through node
 #            (ortoo-json.js), so received files stay where they were. A downloadDir inside the bundle
@@ -408,7 +409,7 @@ try {
             exit 2
         }
         $items = @()
-        foreach ($n in 'settings.json', 'relay-queue.json', 'relay-queue', 'ortoo-debug.log', 'ortoo-debug.log.old', 'forms') { $f = Join-Path $src $n; if (Test-Path -LiteralPath $f) { $items += Get-Item -LiteralPath $f -Force } }
+        foreach ($n in 'settings.json', 'relay-queue.json', 'relay-queue', 'ortoo-debug.log', 'ortoo-debug.log.old') { $f = Join-Path $src $n; if (Test-Path -LiteralPath $f) { $items += Get-Item -LiteralPath $f -Force } }
         $items += @(Get-ChildItem -LiteralPath $src -File -Filter 'deliveries-*.json')
         # A debug log already in the data folder (the installed Ortoo ran once) is kept; the bundle's is not copied.
         $items = @($items | Where-Object { -not ($_.Name -like 'ortoo-debug.log*' -and (Test-Path -LiteralPath (Join-Path $Data $_.Name))) })

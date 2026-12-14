@@ -107,7 +107,9 @@ it finds it, Setup COPIES (never moves) these into %LOCALAPPDATA%\Ortoo:
   - deliveries-*.json (the Deliveries history)
   - relay-queue.json and the relay-queue folder (items waiting to be relayed)
   - ortoo-debug.log and ortoo-debug.log.old
-  - the forms folder
+
+The bundle's forms folder is not copied: Ortoo comes with its forms (section
+8).
 
 Then it writes C:\OrtooBundle\MIGRATED.txt. That file lists what was copied.
 Nothing else in C:\OrtooBundle is changed. The bundle stays as your fallback.
@@ -302,8 +304,7 @@ Put your form files (.html, with their forms.json) in:
   %LOCALAPPDATA%\Ortoo\forms
 
 This folder is kept on updates. A form there wins over a form with the same
-name that came with Ortoo. The move from the bundle (section 3) copies your
-forms there.
+name that came with Ortoo.
 
 
 9. RELAYS AND DIGIPEATERS (VIA)
