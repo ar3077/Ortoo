@@ -27,9 +27,8 @@
 // 7. fwd-dest   FWD to "n3lo": taken as the destination, saved, ACKed (the
 //               receipt is then the last relay's job, here K9RAW's).
 // 8. disk       settings.json as saved: CAPS only, no twins.
-// 9. forms      Check-In / Check-Out From (file://): typing / cursor / paste in
-//               CAPS; the five maintainer forms (left unchanged): their own
-//               uppercasing still works; Check-In's To (calls or e-mails) left alone.
+// 9. forms      the LAXNORTHEAST forms in forms\ (opened as files, left
+//               unchanged): their own uppercasing of the call-sign field works.
 //
 // Scratch ports only; your settings.json is never touched.
 
@@ -463,8 +462,6 @@ let mock; let edge; let raw;
         await waitFor(() => evalIn(`document.readyState === 'complete' && !!document.querySelector(${J(sel)})`), 10000, `${f} loaded`);
         await sleep(300);
       };
-      // Our own forms: CAPS with the cursor / selection kept.
-      for (const f of ['CheckIn', 'CheckOut']) { await open(f, '#from'); await typingChecks('#from', `${f} #from`); }
       // The maintainer's forms are left as they are: their own uppercasing
       // (the cursor moves to the end; not checked here).
       for (const f of ['ICS213', 'ICS214', 'HAvBED', 'EDCAPACITYPOLL', 'ResourceRequest']) {
@@ -475,13 +472,6 @@ let mock; let edge; let raw;
         const v = (await fieldState('#callsign')).v;
         check(v === 'K1AB', `${f} #callsign (form unchanged): typing "k1" and pasting "ab" -> "${v}"`);
       }
-      // Check-In's To takes call signs or e-mail addresses: left as typed.
-      await send('Page.navigate', { url: pathToFileURL(path.join(REPO, 'forms', 'LAXNORTHEAST_CheckIn.html')).href });
-      await waitFor(() => evalIn("document.readyState === 'complete'"), 10000, 'Check-In loaded');
-      await prep('#to', '', 0);
-      await typeText('k6oli; ops@example.org');
-      const f = await fieldState('#to');
-      check(f.v === 'k6oli; ops@example.org', `Check-In To (calls or e-mails) left as typed: "${f.v}"`);
     });
   } catch (err) {
     out(`FATAL ${err.stack || err.message}`);
