@@ -431,7 +431,7 @@ scenario('session-hold', 'W6ABC starts a session while it holds lines: held, the
       check(r.missing === 0 && r.dups === 0 && r.order, `N3LO-5 shows all 5 lines once, in order (${r.missing} missing, ${r.dups} twice)`);
       countCheck([r], ['Broadcast repeated by W6ABC: 5 of 5 packets']);
     } else {
-      const dropped = (debugLog(D1).match(new RegExp(`relay: dropped N3LO>ALL,W6ABC "${tag} r01 line \\d[^"]*": held \\d+ s \\(by a session\\), more than 30 s`, 'g')) || []).length;
+      const dropped = (debugLog(D1).match(new RegExp(`relay: dropped N3LO>ALL,W6ABC "${tag} r01 line \\d[^"]*": held \\d+ s \\(by a session(?: or repeats)?\\), more than 30 s`, 'g')) || []).length;
       const relayed = reps.flatMap((b) => b.frames.map((f) => f.text.replace(/^[^:]*: /, '')));
       check(dropped >= 1 && relayed.length === 5 - dropped && relayed.every((t) => lines.slice(dropped).includes(t)),
         `the ${dropped} line(s) held more than 30 s were dropped (W6ABC debug), the ${relayed.length} that came after the session were repeated`);
