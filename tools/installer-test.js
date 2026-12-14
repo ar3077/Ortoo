@@ -651,7 +651,8 @@ async function run() {
 
     // the migration (first install, the bundle has settings.json)
     check(readText(path.join(IN.data, 'settings.json')) === readText(path.join(bo, 'settings.json')) && fs.existsSync(path.join(IN.data, 'deliveries-2026-12-01.json')) &&
-      fs.existsSync(path.join(IN.data, 'relay-queue.json')) && fs.existsSync(path.join(IN.data, 'forms', 'forms.json')), 'migrated: settings, deliveries, relay queue, forms in the data folder');
+      fs.existsSync(path.join(IN.data, 'relay-queue.json')), 'migrated: settings, deliveries, relay queue in the data folder');
+    check(!fs.existsSync(path.join(IN.data, 'forms')), '(forms ship 4) the bundle\'s forms\\ not copied (Ortoo ships them)');
     const bundleAfter = treeHashes(IN.bundle);
     check(fs.existsSync(path.join(IN.bundle, 'MIGRATED.txt')) && Object.keys(bundleBefore).every((f) => bundleAfter[f] === bundleBefore[f]), 'the bundle unchanged but MIGRATED.txt');
     const migFirst = (readText(path.join(IN.bundle, 'MIGRATED.txt')) || '').split(/\r?\n/)[0];

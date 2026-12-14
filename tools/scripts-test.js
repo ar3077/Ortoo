@@ -215,8 +215,9 @@
 // install-migrate  -Migrate from a fake stick bundle: settings (downloadDir kept where it was; one
 //                  inside the bundle folder: a "Received files and chat logs stay in ..." line in
 //                  MIGRATED.txt and the output, settings.json byte for byte; outside: no line),
-//                  deliveries, relay queue, debug logs, forms\ copied byte for byte; the bundle
-//                  unchanged except MIGRATED.txt; a data folder with settings.json = nothing done;
+//                  deliveries, relay queue, debug logs copied byte for byte; the bundle's forms\
+//                  NOT copied (forms ship 4: Ortoo ships them), not in MIGRATED.txt, and a data
+//                  folder that has forms\ is no clash; the bundle unchanged except MIGRATED.txt; a data folder with settings.json = nothing done;
 //                  a locked file or the bundle running = exit 2, nothing half-migrated.
 // install-review   review findings: a failed move into an existing data folder rolled back
 //                  (ORTOO_INSTALL_FAULT=move:<item>, a test-only fault); -Migrate needs -Node first;
@@ -2942,7 +2943,7 @@ $o.code = $t.Process.ExitCode
       `no data folder yet: exit 0, the app backup only (${r3.code})`);
   });
 
-  await scenario('install-migrate', 'ortoo-install.ps1 -Migrate from the stick bundle: settings, deliveries, relay queue, logs, forms COPIED (the bundle unchanged but MIGRATED.txt), downloadDir kept where it was; refused or skipped safely', async () => {
+  await scenario('install-migrate', 'ortoo-install.ps1 -Migrate from the stick bundle: settings, deliveries, relay queue, logs COPIED, the bundle\'s forms not (the bundle unchanged but MIGRATED.txt), downloadDir kept where it was; refused or skipped safely', async () => {
     const dir = freshDataDir('install-migrate');
     const bin = tmpInstallBin(dir);
     const received = path.join(dir, 'profile', 'Documents', 'Ortoo', 'Received');
@@ -2966,9 +2967,11 @@ $o.code = $t.Process.ExitCode
     const data = path.join(dir, 'd1', 'Ortoo');
     const r = await runInstall(bin, ['-Migrate', '-Bundle', b, '-Data', data, '-OldReceived', received, '-Node', process.execPath]);
     check(r.code === 0, `exit 0 (${r.code})`);
-    const copied = ['deliveries-2026-11.json', 'deliveries-2026-12.json', 'relay-queue.json', 'relay-queue/q1.bin', 'ortoo-debug.log', 'ortoo-debug.log.old', 'forms/forms.json', 'forms/LAXNORTHEAST_ICS213.html'];
+    const copied = ['deliveries-2026-11.json', 'deliveries-2026-12.json', 'relay-queue.json', 'relay-queue/q1.bin', 'ortoo-debug.log', 'ortoo-debug.log.old'];
     check(copied.every((f) => fs.existsSync(path.join(data, f)) && Buffer.compare(fs.readFileSync(path.join(data, f)), fs.readFileSync(path.join(b, 'Ortoo', f))) === 0),
-      'deliveries, relay queue (incl. relay-queue\\), both debug logs, forms\\ copied byte for byte');
+      'deliveries, relay queue (incl. relay-queue\\), both debug logs copied byte for byte');
+    // (forms ship 4) Ortoo ships the forms: the bundle's forms\ is not copied.
+    check(!fs.existsSync(path.join(data, 'forms')), 'the bundle\'s forms\\ not copied (Ortoo ships them)');
     let st = null;
     try { st = JSON.parse(readText(path.join(data, 'settings.json'))); } catch { /* below */ }
     check(st && st.callsign === 'K1ABC' && JSON.stringify(st.recentPaths) === '["C:\\\\x"]' && Array.isArray(st.ortooPeers) && st.ortooPeers.length === 0 && st.note === 'h\u00e9llo \u2713',
@@ -2980,6 +2983,7 @@ $o.code = $t.Process.ExitCode
     const mig = readText(path.join(b, 'MIGRATED.txt')) || '';
     delete after['MIGRATED.txt'];
     check(JSON.stringify(after) === JSON.stringify(before), 'the bundle unchanged, byte for byte (only MIGRATED.txt added)');
+    check(!/^\s*forms\\/m.test(mig), `MIGRATED.txt does not list forms\\ (${JSON.stringify((mig.match(/^\s*forms[^\r\n]*/m) || ['none'])[0])})`);
     check(mig && !/[^\x00-\x7F]/.test(mig) && mig.includes(data) && /twice/i.test(mig) && /relay-queue\.json/.test(mig), `MIGRATED.txt: ASCII, names the data folder, what was copied, and why not to run both (${mig.length} bytes)`);
     const F1_RE = /Received files and chat logs stay in/;
     check(!F1_RE.test(mig) && !F1_RE.test(r.text), 'F1: downloadDir set to the old Received folder (outside the bundle): no "Received files and chat logs stay in" line (MIGRATED.txt, output)');
@@ -3022,8 +3026,12 @@ $o.code = $t.Process.ExitCode
     const data4 = path.join(dir, 'd4', 'Ortoo');
     fs.mkdirSync(path.join(data4, 'logs'), { recursive: true });
     fs.writeFileSync(path.join(data4, 'logs', 'keep.txt'), 'keep');
+    fs.mkdirSync(path.join(data4, 'forms'), { recursive: true });
+    fs.writeFileSync(path.join(data4, 'forms', 'mine.html'), '<p>mine');
     const r5 = await runInstall(bin, ['-Migrate', '-Bundle', b3, '-Data', data4, '-OldReceived', received, '-Node', process.execPath]);
     check(r5.code === 0 && readText(path.join(data4, 'logs', 'keep.txt')) === 'keep' && fs.existsSync(path.join(data4, 'relay-queue', 'q1.bin')), `an existing data folder without settings.json: migrated into it, its files kept (${r5.code})`);
+    check(r5.code === 0 && readText(path.join(data4, 'forms', 'mine.html')) === '<p>mine' && fs.readdirSync(path.join(data4, 'forms')).join() === 'mine.html',
+      `(forms ship 4) a data folder that has forms\\: no clash, its forms\\ kept as it was (${r5.code}${/already has/.test(r5.text) ? ', ' + JSON.stringify((r5.text.match(/Not migrated[^\r\n]*/) || [''])[0]) : ''})`);
     // Nothing to migrate.
     const b5 = path.join(dir, 'b5', 'OrtooBundle');
     fs.mkdirSync(path.join(b5, 'Ortoo'), { recursive: true });

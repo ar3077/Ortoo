@@ -62,6 +62,8 @@
 // digiactive  (digi indicator) the Full Guide, 6: "Digipeater: repeating now" and the two message
 //             lines, as server.js logs them; 9: Ortoo asks while repeating (Wait or Send anyway), queued
 //             items wait until 30 s (server.js DIGI_QUIET_MS) after the last repeat; 12: the box.
+// forms-migrate (forms ship 4) the Full Guide: section 3's copy list has no forms folder (Ortoo
+//             ships the forms; -Migrate copies none); section 8 doesn't say the move copies them.
 // width       no line of either guide is over 80 columns, but a command line (indented 5 or more).
 
 'use strict';
@@ -445,6 +447,17 @@ scenario('digiactive', 'digi indicator: the Full Guide, 6 (the status bar and th
   const s12 = flat(section(g, 12));
   const w12 = 'A box says "Your station is repeating for other stations right now". Your modem is a digipeater and is repeating another session. Click Wait, and send when "Digipeater: repeating now" has gone from the status bar.';
   check(s12.includes(w12), `Full Guide, 12: "${w12}"`);
+});
+
+scenario('forms-migrate', '(forms ship 4) the Full Guide: section 3\'s copy list has no forms folder; section 8 does not say the move from the bundle copies forms', () => {
+  const text = readText(GUIDE);
+  const s3 = section(text, 3);
+  const list = (/COPIES \(never moves\) these into[^\n]*\n((?:  - [^\n]*\n)+)/.exec(s3) || [])[1] || '';
+  check(list.length > 0, `Full Guide, 3: the copy list found (${list.split('\n').filter(Boolean).length} items)`);
+  check(!/forms/i.test(list), `Full Guide, 3: the copy list has no forms folder (${JSON.stringify((list.match(/^.*forms.*$/im) || ['none'])[0])})`);
+  const s8 = flat(section(text, 8));
+  check(s8.length > 0 && !/(bundle|section 3)[^.]*cop(y|ies)|cop(y|ies)[^.]*(bundle|section 3)/i.test(s8),
+    `Full Guide, 8: does not say the move from the bundle copies forms (${JSON.stringify((s8.match(/[^.]*(bundle|section 3)[^.]*\./i) || ['none'])[0])})`);
 });
 
 scenario('width','no line of either guide over 80 columns (command lines, indented 5 or more, excepted)', () => {
