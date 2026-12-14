@@ -54,7 +54,9 @@
 //   topics        Help topics... opens the Help dialog; old wording gone ("must be running",
 //                 "in a build with one", VARA, "0.3.2-ortoo.2", "Plug the Digirig"); there: Station Setup,
 //                 Deliveries, the guides, "Leave the modem and KISS ports as they are", "the radio
-//                 interface (Digirig, SignaLink, AIOC)"
+//                 interface (Digirig, SignaLink, AIOC)"; (forms ship 5) a Forms entry naming each forms.json
+//                 form, "LAXNORTHEAST forms", "by Oliver K6OLI", MIT, his repo's link in a new tab
+//                 (target _blank, rel noopener); no Check-In / Check-Out
 //   routes        /help/* : GET only, fixed paths (/help/guide/x, /help/../server.js: no file)
 
 'use strict';
@@ -567,6 +569,14 @@ let edge;
       const wb = 'With no link, Via 1 / Via 2 have those stations repeat it (they need Relay broadcasts for other stations on); you see Broadcast repeated by <call>: n of m packets. CQ uses the same Vias.';
       check(bc.includes(wb), `Broadcast: "${wb}" ("${bc.slice(-240)}")`);
       for (const d of ['Settings', 'Audio Level Check', 'Connect', 'Heard', 'CQ', 'Broadcast', 'Files', 'Clear', 'Send File']) check(dts.includes(d), `still has "${d}"`);
+      // (forms ship 5) a Forms entry: the shipped forms by Oliver K6OLI (MIT), his repo in a new tab; no Check-In/Out.
+      const fd = await ddOf('Forms');
+      const names = JSON.parse(fs.readFileSync(path.join(REPO, 'forms', 'forms.json'), 'utf8')).forms.map((f) => f.name);
+      check(dts.includes('Forms') && names.length === 6 && names.every((n) => fd.includes(n)), `a Forms entry naming the shipped forms (${names.filter((n) => !fd.includes(n)).join(', ') || 'all named'}; "${fd.slice(0, 160)}")`);
+      check(/LAXNORTHEAST forms/.test(fd) && /by Oliver K6OLI/.test(fd) && /\bMIT\b/.test(fd), 'Forms: "LAXNORTHEAST forms", "by Oliver K6OLI", MIT');
+      const fa = await evalIn("(() => { const d = [...document.querySelectorAll('#dlg-help dt')].find((x) => x.textContent.trim() === 'Forms'); const a = d && d.nextElementSibling.querySelector('a'); return a ? { href: a.getAttribute('href'), target: a.target, rel: a.rel } : null; })()");
+      check(fa && fa.href === 'https://github.com/K6OLI/LAXNORTHEAST-FORMS' && fa.target === '_blank' && /noopener/.test(fa.rel), `Forms: the link to his repo, in a new tab (${JSON.stringify(fa)})`);
+      check(!/check-?\s*(in|out)\b/i.test(t), 'no Check-In / Check-Out in Help');
       await evalIn("document.getElementById('dlg-help').close(), true");
     });
 

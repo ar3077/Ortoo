@@ -64,6 +64,11 @@
 //             items wait until 30 s (server.js DIGI_QUIET_MS) after the last repeat; 12: the box.
 // forms-migrate (forms ship 4) the Full Guide: section 3's copy list has no forms folder (Ortoo
 //             ships the forms; -Migrate copies none); section 8 doesn't say the move copies them.
+// forms-credit (forms ship 5) the Full Guide's section 8 names the forms Ortoo ships (each forms.json
+//             "name": ICS 213, ICS 214, HAvBED, Resource Request, ED Capacity Poll, SitRep), "by Oliver
+//             K6OLI", MIT and his repo's link; neither guide mentions Check-In / Check-Out; README.md
+//             has a "## Forms" section with the credit and link, and its Licence section says "the
+//             LAXNORTHEAST forms (MIT)".
 // width       no line of either guide is over 80 columns, but a command line (indented 5 or more).
 
 'use strict';
@@ -458,6 +463,29 @@ scenario('forms-migrate', '(forms ship 4) the Full Guide: section 3\'s copy list
   const s8 = flat(section(text, 8));
   check(s8.length > 0 && !/(bundle|section 3)[^.]*cop(y|ies)|cop(y|ies)[^.]*(bundle|section 3)/i.test(s8),
     `Full Guide, 8: does not say the move from the bundle copies forms (${JSON.stringify((s8.match(/[^.]*(bundle|section 3)[^.]*\./i) || ['none'])[0])})`);
+});
+
+scenario('forms-credit', '(forms ship 5) the shipped forms credited: the Full Guide, 8 (names, by Oliver K6OLI, MIT, the link); no Check-In/Out in either guide; README\'s Forms section and Licence sentence', () => {
+  const LINK = 'https://github.com/K6OLI/LAXNORTHEAST-FORMS';
+  let names = [];
+  try { names = JSON.parse(readText(path.join(REPO, 'forms', 'forms.json'))).forms.map((f) => f.name); } catch { /* below */ }
+  check(names.length === 6, `forms.json: six names (${names.join(', ')})`);
+  const s8 = flat(section(readText(GUIDE), 8));
+  const missing = names.filter((n) => !s8.includes(n));
+  check(names.length && missing.length === 0, `Full Guide, 8: names every shipped form (missing: ${missing.join(', ') || 'none'})`);
+  check(/LAXNORTHEAST forms/.test(s8) && /by Oliver K6OLI/.test(s8), 'Full Guide, 8: "LAXNORTHEAST forms" and "by Oliver K6OLI"');
+  check(/\bMIT\b/.test(s8) && s8.includes(LINK), `Full Guide, 8: MIT and ${LINK}`);
+  for (const [f, label] of [[GUIDE, 'the Full Guide'], [QS, 'the Quick Start']]) {
+    const t = readText(f);
+    check(t.length > 0 && !/check-?\s*(in|out)\b/i.test(t), `${label}: no Check-In / Check-Out (${JSON.stringify((t.match(/[^\n]*check-?\s*(in|out)\b[^\n]*/i) || ['none'])[0])})`);
+  }
+  const readme = readText(path.join(REPO, 'README.md'));
+  const fm = /^## Forms\n([\s\S]*?)(?=^## |(?![\s\S]))/m.exec(readme);
+  const fs_ = flat(fm ? fm[1] : '');
+  check(!!fm && /by Oliver K6OLI/.test(fs_) && fs_.includes(LINK) && /\bMIT\b/.test(fs_), `README.md: a "## Forms" section with "by Oliver K6OLI", MIT and the link (${JSON.stringify(fs_.slice(0, 160))})`);
+  const lic = flat((/^## Licence\n([\s\S]*?)(?=^## |(?![\s\S]))/m.exec(readme) || [])[1] || '');
+  check(lic.includes('the LAXNORTHEAST forms (MIT)'), `README.md, Licence: "the LAXNORTHEAST forms (MIT)" (${JSON.stringify(lic.slice(-200))})`);
+  check(!/[^\x00-\x7F]/.test(readme) && !/check-?\s*(in|out)\b/i.test(readme), 'README.md: ASCII, no Check-In / Check-Out');
 });
 
 scenario('width','no line of either guide over 80 columns (command lines, indented 5 or more, excepted)', () => {
