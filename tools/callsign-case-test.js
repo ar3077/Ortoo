@@ -464,7 +464,7 @@ let mock; let edge; let raw;
       };
       // The maintainer's forms are left as they are: their own uppercasing
       // (the cursor moves to the end; not checked here).
-      for (const f of ['ICS213', 'ICS214', 'HAvBED', 'EDCAPACITYPOLL', 'ResourceRequest']) {
+      for (const f of ['ICS213', 'ICS214', 'HAvBED', 'EDCAPACITYPOLL', 'ResourceRequest', 'SitRep']) {
         await open(f, '#callsign');
         await prep('#callsign', '', 0);
         await typeText('k1');

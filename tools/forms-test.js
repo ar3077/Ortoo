@@ -16,6 +16,18 @@
 //    inside the sandboxed form frame:
 //    view-hostile  an ICS 213 with hostile values: shown as text, nothing runs
 //    view-noform   a HAvBED without a "form" value: matched by its file name
+//    shipped       (forms ship 1) forms\ holds K6OLI's six LAXNORTHEAST forms V10
+//                  as they are at f4177c8 (git blob ids = his, the pin file
+//                  forms\LAXNORTHEAST-SOURCE.txt says so), his MIT licence as
+//                  LICENSE-LAXNORTHEAST.txt, forms.json = those six (form, file,
+//                  version V10, token = the form's FORM_NAME); no Check-In/Out
+//    view-v10      each of the six: a made-up file, made by the form itself (its
+//                  own buildJSON after every text field got a marker), opens
+//                  in its form: every marker shown, read-only, nothing to click,
+//                  export or import
+//    view-v08      a V08 HAvBED file in the V10 form: the version banner
+//    view-edc-token  ED Capacity Poll files without "form": "..._MCI_EDC_..."
+//                  (older) and "..._EDC_..." (V10) both match it
 // 2. The real samples in tools/test-files/forms (git-ignored: real traffic),
 //    view-existing: each opens in its form. Without them, or with
 //    --skip-samples, SKIPPED, not failed.
@@ -28,6 +40,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { spawn } = require('child_process');
+const crypto = require('crypto');
 
 const REPO = path.join(__dirname, '..');
 const SAMPLES = path.join(__dirname, 'test-files', 'forms');
@@ -114,6 +127,8 @@ const SNAPSHOT = `(() => {
     h1: (document.querySelector('h1') || {}).textContent,
     headerText: (document.querySelector('header') || {}).textContent,
     buttons: [...document.querySelectorAll('button, input[type=submit]')].filter(vis).map((b) => b.textContent || b.value),
+    files: [...document.querySelectorAll('input[type=file]')].filter(vis).length,
+    exportImport: [...document.querySelectorAll('.export-section, .import-section')].filter(vis).length,
     imgs: document.querySelectorAll('img').length,
     scripts: document.querySelectorAll('script').length,
     pwned: typeof window.__pwned !== 'undefined',
@@ -144,6 +159,29 @@ const HOSTILE = {
 // A HAvBED without a "form" value: matched by "HAvBED" in its file name.
 const NOFORM = { version: regOf('LA County HAvBED').version, referenceNo: 'REF-77', hospital: 'Test Hospital', comments: 'made-up for forms-test', reporter: { name: 'Pat Test' } };
 
+// (forms ship 1) What ships: Oliver K6OLI's LAXNORTHEAST forms (MIT), unchanged, at this commit.
+const HIS_REPO = 'https://github.com/K6OLI/LAXNORTHEAST-FORMS';
+const HIS_COMMIT = 'f4177c80f8a69d15c118b1a637636f258e1d0c6b';
+const SHIPPED_VERSION = 'V10';
+// [file, JSON "form", forms.json name, token (= the form's FORM_NAME), his git blob id]
+const SHIPPED = [
+  ['LAXNORTHEAST_EDCAPACITYPOLL.html', 'LA County MCI ED Capacity Poll', 'ED Capacity Poll', 'EDC', '22bf994ef1805c76c0a5c589e414190e491a0bfc'],
+  ['LAXNORTHEAST_HAvBED.html', 'LA County HAvBED', 'HAvBED', 'HAvBED', '46d5eeacffca8ac03e6f5497420613b1253a3e2c'],
+  ['LAXNORTHEAST_ICS213.html', 'ICS 213 General Message', 'ICS 213', 'ICS213', 'a1037fc350e7540a0d19210265624b3ea47928be'],
+  ['LAXNORTHEAST_ICS214.html', 'ICS214', 'ICS 214', 'ICS214', 'ada02d17631791240283bf5cf30ec5bb84c16783'],
+  ['LAXNORTHEAST_ResourceRequest.html', 'LA County Medical Resource Request', 'Resource Request', 'ResourceRequest', '0a0da2caa9ddbaafb45378bdb5ce5fac6a440c03'],
+  ['LAXNORTHEAST_SitRep.html', 'SitRep \u2014 Situation Report', 'SitRep', 'SitRep', 'f290284802380db3059cdf41beacf0878419bb5d'],
+];
+const LICENSE_FILE = 'LICENSE-LAXNORTHEAST.txt';
+const HIS_LICENSE_BLOB = '613a926949e89aaebe8a2d7a43db5cc901909c3b'; // his LICENSE
+const PIN_FILE = 'LAXNORTHEAST-SOURCE.txt';
+// git's blob id of a text file as git stores it (LF): the same with core.autocrlf true or false.
+const blobId = (file) => {
+  const b = Buffer.from(fs.readFileSync(file, 'utf8').replace(/\r\n/g, '\n'), 'utf8');
+  return crypto.createHash('sha1').update(`blob ${b.length}\0`).update(b).digest('hex');
+};
+const FORMS_DIR = path.join(REPO, 'forms');
+
 let srv; let edge;
 async function run() {
   out(`workdir ${workdir}${HAVE_SAMPLES ? '' : `; sample scenarios skipped (${SKIP_SAMPLES ? '--skip-samples' : 'no tools/test-files/forms'})`}`);
@@ -151,14 +189,88 @@ async function run() {
   // starting that long after the server made view-existing time out on one
   // sample 3 runs in 4 (not understood yet; with Edge first, 4 in 4 passed).
   edge = launchEdge({ cdp: CDP, profile: path.join(workdir, 'edge') });
-  const ids = startFormsOrtoo();
   await connectEdge();
+  await shippedScenario();
+  const made = await makeV10Files();
+  const ids = startFormsOrtoo(made);
   await dataFormScenarios();
-  await formsScenarios(ids);
+  await formsScenarios(ids, made);
+}
+
+// (forms ship 1) The files in forms\: his, unchanged, listed as they are.
+async function shippedScenario() {
+  await scenario('shipped', `forms\\ holds K6OLI's six LAXNORTHEAST forms ${SHIPPED_VERSION} unchanged (blob ids = his at ${HIS_COMMIT.slice(0, 7)}), his MIT licence, the pin file; forms.json lists exactly them; no Check-In/Out`, async () => {
+    const names = fs.readdirSync(FORMS_DIR);
+    const lax = names.filter((n) => /^LAXNORTHEAST_.*\.html$/i.test(n)).sort();
+    const want = SHIPPED.map((s) => s[0]).sort();
+    check(JSON.stringify(lax) === JSON.stringify(want), `the form files are his six: ${lax.join(', ')}`);
+    check(!names.some((n) => /check-?(in|out)/i.test(n)), `no Check-In / Check-Out file (${names.filter((n) => /check/i.test(n)).join(', ') || 'none'})`);
+    for (const [file, form, , token, blob] of SHIPPED) {
+      const p = path.join(FORMS_DIR, file);
+      if (!fs.existsSync(p)) { check(false, `${file}: missing`); continue; }
+      const got = blobId(p);
+      check(got === blob, `${file}: blob ${got.slice(0, 12)} = his ${blob.slice(0, 12)} (unchanged)`);
+      const html = fs.readFileSync(p, 'utf8');
+      const ver = (/const FORM_VERSION\s*=\s*'([^']*)'/.exec(html) || [])[1];
+      const name = (/const FORM_NAME\s*=\s*'([^']*)'/.exec(html) || [])[1];
+      const f = (/\bform\s*:\s*(['"])(.*?)\1/.exec(html) || [])[2];
+      check(ver === SHIPPED_VERSION && name === token && f === form, `${file}: FORM_VERSION ${ver}, FORM_NAME ${name}, JSON form "${f}"`);
+    }
+    const reg = REG.map((e) => `${e.file}|${e.form}|${e.name}|${e.version}|${e.token}`).sort();
+    const regWant = SHIPPED.map(([file, form, name, token]) => `${file}|${form}|${name}|${SHIPPED_VERSION}|${token}`).sort();
+    check(JSON.stringify(reg) === JSON.stringify(regWant), `forms.json lists exactly the six, ${SHIPPED_VERSION}, token = FORM_NAME${JSON.stringify(reg) === JSON.stringify(regWant) ? '' : ` (has: ${reg.join('; ')})`}`);
+    const lic = path.join(FORMS_DIR, LICENSE_FILE);
+    const licText = fs.existsSync(lic) ? fs.readFileSync(lic, 'utf8') : '';
+    check(licText && blobId(lic) === HIS_LICENSE_BLOB && /^MIT License/.test(licText) && licText.includes('Copyright (c) 2026 Oliver K6OLI'),
+      `forms\\${LICENSE_FILE}: his LICENSE, verbatim (MIT, Copyright (c) 2026 Oliver K6OLI)`);
+    const pinPath = path.join(FORMS_DIR, PIN_FILE);
+    const pin = fs.existsSync(pinPath) ? fs.readFileSync(pinPath, 'utf8') : '';
+    const pinned = Object.fromEntries([...pin.matchAll(/^([0-9a-f]{40}) {2}(\S+)/gm)].map((m) => [m[2], m[1]]));
+    const pinWant = Object.fromEntries([...SHIPPED.map((s) => [s[0], s[4]]), [LICENSE_FILE, HIS_LICENSE_BLOB]]);
+    check(pin && !/[^\x00-\x7F]/.test(pin) && pin.includes(HIS_REPO) && pin.includes(HIS_COMMIT)
+      && JSON.stringify(Object.entries(pinned).sort()) === JSON.stringify(Object.entries(pinWant).sort()),
+    `forms\\${PIN_FILE}: ASCII, his repo and commit, one "<blob>  <file>" line per form and the licence (${Object.keys(pinned).length} lines)`);
+    const readme = fs.readFileSync(path.join(FORMS_DIR, 'README.md'), 'utf8');
+    check(readme.includes('Oliver K6OLI') && readme.includes(HIS_REPO) && readme.includes(PIN_FILE) && readme.includes(LICENSE_FILE),
+      'forms\\README.md: the credit (Oliver K6OLI), his repo, the licence and the pin file');
+  });
+}
+
+// (forms ship 1) A made-up file per shipped form, made by the form itself: opened as a
+// file, every free-text field gets a marker, and the form's own buildJSON() writes the JSON.
+async function makeV10Files() {
+  const made = {};
+  for (const [file, form] of SHIPPED) {
+    const p = path.join(FORMS_DIR, file);
+    if (!fs.existsSync(p)) { made[file] = { error: 'no such file in forms\\' }; continue; }
+    try {
+      await send('Page.navigate', { url: `file:///${p.replace(/\\/g, '/')}` });
+      await waitFor(() => evalIn("document.readyState === 'complete' && typeof buildJSON === 'function'"), 10000, `${file} loaded`);
+      await sleep(300);
+      const r = await evalIn(`(() => {
+        let i = 0;
+        const markers = [];
+        document.querySelectorAll('input, textarea').forEach((el) => {
+          const type = el.tagName === 'TEXTAREA' ? 'textarea' : (el.getAttribute('type') || 'text').toLowerCase();
+          if (!['text', 'textarea', 'email', 'tel', 'search', 'url'].includes(type) || el.readOnly || el.disabled) return;
+          const m = 'ZQ' + String(++i).padStart(3, '0');
+          el.value = m;
+          markers.push(m);
+        });
+        const j = buildJSON();
+        return { json: typeof j === 'string' ? JSON.parse(j) : j, markers };
+      })()`);
+      const text = JSON.stringify(r.json);
+      made[file] = { json: r.json, markers: r.markers.filter((m) => text.includes(`"${m}"`)), form };
+    } catch (err) {
+      made[file] = { error: err.message };
+    }
+  }
+  return made;
 }
 
 // The scratch Ortoo with the repo's own app folder and forms\.
-function startFormsOrtoo() {
+function startFormsOrtoo(made) {
   // Files "received" by this station.
   const files = path.join(workdir, 'files');
   fs.mkdirSync(files, { recursive: true });
@@ -174,6 +286,14 @@ function startFormsOrtoo() {
   if (HAVE_SAMPLES) for (const f of fs.readdirSync(SAMPLES).filter((n) => n.endsWith('.json'))) ids[f] = addRow(f, fs.readFileSync(path.join(SAMPLES, f), 'utf8'));
   ids.hostile = addRow('20261204_1300_UTC_ICS213_hostile_N0BAD.json', JSON.stringify(HOSTILE, null, 2));
   ids.noForm = addRow('20261204_1310_UTC_HAvBED_V08_TST_Test_Hospital_N0FRM.json', JSON.stringify(NOFORM, null, 2));
+  // (forms ship 1) The made-up V10 files, a V08 HAvBED, and two ED Capacity Poll names without "form".
+  for (const [file, , , token] of SHIPPED) {
+    const m = made[file];
+    if (m && m.json) ids[`v10:${file}`] = addRow(`20261214_1200_UTC_${token}_${SHIPPED_VERSION}_TST_Test_N0FRM.json`, JSON.stringify(m.json, null, 2));
+  }
+  ids.v08 = addRow('20261204_1400_UTC_HAvBED_V08_TST_Test_Hospital_N0FRM.json', JSON.stringify({ form: 'LA County HAvBED', version: 'V08', hospital: 'Test Hospital', comments: 'a V08 file' }, null, 2));
+  ids.edcOld = addRow('20261204_1320_UTC_MCI_EDC_TST_Test_Hospital_N0FRM.json', JSON.stringify({ version: 'V01', hospital: 'Test Hospital', comments: 'edc old name' }, null, 2));
+  ids.edcNew = addRow('20261214_1330_UTC_EDC_V10_TST_Test_Hospital_N0FRM.json', JSON.stringify({ version: SHIPPED_VERSION, hospital: 'Test Hospital', comments: 'edc new name' }, null, 2));
   fs.writeFileSync(path.join(workdir, `deliveries-${day}.json`), JSON.stringify(rows, null, 1));
   const sp = path.join(workdir, 'settings.json');
   fs.writeFileSync(sp, JSON.stringify({
@@ -243,7 +363,7 @@ async function view(rowId) {
 }
 
 // The viewer on the forms in forms\ (made-up files), then the real samples if present.
-async function formsScenarios(ids) {
+async function formsScenarios(ids, made) {
   await openPage(HTTP);
 
   await scenario('view-hostile', 'an ICS 213 with hostile values: shown as plain text, read-only, no markup or script runs', async () => {
@@ -265,6 +385,38 @@ async function formsScenarios(ids) {
     const e = regOf('LA County HAvBED');
     check(v.title === `${e.form} · ${e.version}`, `viewer title "${v.title}"`);
     check(Object.values(v.snap.fields).some((x) => x.value === NOFORM.comments), 'its comments shown in the form');
+  });
+
+  // (forms ship 1)
+  await scenario('view-v10', `each shipped form: a made-up ${SHIPPED_VERSION} file (made by the form's own buildJSON) opens in it: every value shown, read-only, nothing to click, export or import`, async () => {
+    for (const [file, form] of SHIPPED) {
+      const m = made[file];
+      if (!m || !m.json) { check(false, `${file}: no made-up file (${m ? m.error : 'none'})`); continue; }
+      const id = ids[`v10:${file}`];
+      const v = await view(id).catch((err) => ({ title: `(${err.message})`, banners: [], snap: null }));
+      if (!v.snap) { check(false, `${file}: not opened in its form ${v.title}`); continue; }
+      const vals = new Set(Object.values(v.snap.fields).map((x) => x.value));
+      const missing = m.markers.filter((k) => !vals.has(k));
+      const editable = Object.entries(v.snap.fields).filter(([, x]) => x.visible && x.type !== 'checkbox' && !x.readOnly).map(([k]) => k);
+      check(v.title === `${form} · ${SHIPPED_VERSION}` && !v.banners.length, `${file}: viewer "${v.title}", no banner`);
+      check(m.markers.length > 0 && !missing.length, `${file}: all ${m.markers.length} values from the file shown${missing.length ? `; missing ${missing.join(', ')}` : ''}`);
+      check(!editable.length && !v.snap.buttons.length && !v.snap.files && !v.snap.exportImport,
+        `${file}: read-only, nothing to click, export or import (editable ${JSON.stringify(editable)}, buttons ${JSON.stringify(v.snap.buttons)}, file inputs ${v.snap.files}, export/import ${v.snap.exportImport})`);
+    }
+  });
+
+  await scenario('view-v08', `a V08 HAvBED file in the ${SHIPPED_VERSION} form: the version banner`, async () => {
+    const v = await view(ids.v08);
+    const want = `This file is HAvBED V08; Ortoo has ${SHIPPED_VERSION}. Some fields may not display.`;
+    check(v.title === `LA County HAvBED · ${SHIPPED_VERSION}` && v.banners.length === 1 && v.banners[0] === want, `"${v.title}", banner ${JSON.stringify(v.banners)}`);
+    check(Object.values(v.snap.fields).some((x) => x.value === 'a V08 file'), 'its comments shown');
+  });
+
+  await scenario('view-edc-token', 'ED Capacity Poll files without "form": "..._MCI_EDC_..." and "..._EDC_..." both open in it', async () => {
+    for (const [k, what] of [['edcOld', '_MCI_EDC_'], ['edcNew', '_EDC_']]) {
+      const v = await view(ids[k]).catch((err) => ({ title: `(${err.message})` }));
+      check(v.title === `LA County MCI ED Capacity Poll · ${SHIPPED_VERSION}`, `"${what}" in the name: "${v.title}"`);
+    }
   });
 
   if (!HAVE_SAMPLES) {
