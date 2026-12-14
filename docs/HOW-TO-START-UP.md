@@ -299,7 +299,14 @@ Windows SmartScreen on Setup.exe: see section 2, step 2.
 
 8. FORMS
 --------
-Put your form files (.html, with their forms.json) in:
+Ortoo comes with the LAXNORTHEAST forms V10, by Oliver K6OLI (MIT licence):
+ICS 213, ICS 214, HAvBED, Resource Request, ED Capacity Poll and SitRep.
+Source: https://github.com/K6OLI/LAXNORTHEAST-FORMS
+
+A form file (.json) you send or receive opens in its form, read-only: click its
+name in Deliveries.
+
+Put your own form files (.html, with their forms.json) in:
 
   %LOCALAPPDATA%\Ortoo\forms
 

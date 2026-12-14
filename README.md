@@ -22,6 +22,13 @@ Full Guide). It covers the download, the install, Station Setup, audio levels,
 Start / Stop, updates and troubleshooting. The installer puts both in the Start
 menu, as "Ortoo Quick Start" and "Ortoo Full Guide".
 
+## Forms
+
+Ortoo comes with the LAXNORTHEAST forms (ICS 213, ICS 214, HAvBED, Resource
+Request, ED Capacity Poll, SitRep), by Oliver K6OLI, under the MIT licence:
+https://github.com/K6OLI/LAXNORTHEAST-FORMS. A form file (.json) you send or
+receive opens in its form, read-only. More in the Full Guide, section 8.
+
 ## Updates
 
 The release notes of each version start with one of two lines:
@@ -36,9 +43,9 @@ The release notes of each version start with one of two lines:
 
 Ortoo is free software under the GNU General Public License, version 3 or (at
 your option) any later version (GPL-3.0-or-later). See [LICENSE](LICENSE).
-The installer's other parts (Node.js, VardeFM and its libraries) keep their
-own licences. They are listed in THIRD-PARTY-NOTICES.txt in the install
-folder.
+The installer's other parts (Node.js, VardeFM and its libraries) and the
+LAXNORTHEAST forms (MIT) keep their own licences. They are listed in
+THIRD-PARTY-NOTICES.txt in the install folder.
 
 ## Not affiliated
 
