@@ -383,7 +383,7 @@ async function run() {
     check(['installer/payload/cache/x.zip', 'installer/payload/files/x', 'installer/output/x.exe'].every((p) => git('check-ignore', '-q', '--no-index', p).status === 0), 'installer\\payload (and its cache) and installer\\output are git-ignored');
   });
 
-  await scenario('build-crlf', 'the text files a user may open in Notepad ship pure CRLF whatever git\'s core.autocrlf says: a -Test build with core.autocrlf=false (git archive gives LF) still has QUICK-START.txt, README.txt, LICENSE (both copies), THIRD-PARTY-NOTICES.txt, modem\\LICENSE-MIT / -APACHE, node\\LICENSE and version.txt pure CRLF, their text otherwise the same', async () => {
+  await scenario('build-crlf', 'the text files a user may open in Notepad ship pure CRLF whatever git\'s core.autocrlf says: a -Test build with core.autocrlf=false (git archive gives LF) still has QUICK-START.txt, README.txt, app\\forms\\LICENSE-LAXNORTHEAST.txt and LAXNORTHEAST-SOURCE.txt, LICENSE (both copies), THIRD-PARTY-NOTICES.txt, modem\\LICENSE-MIT / -APACHE, node\\LICENSE and version.txt pure CRLF, their text otherwise the same', async () => {
     const wd = path.join(workdir, 'build-crlf');
     fs.mkdirSync(wd, { recursive: true });
     // git 2.31+: GIT_CONFIG_COUNT/KEY_n/VALUE_n act as "git -c" for every git the build runs.
@@ -404,6 +404,9 @@ async function run() {
       ['modem/LICENSE-APACHE', gitFork('show', `${forkTag}:LICENSE-APACHE`).stdout],
       ['node/LICENSE', null],
       ['version.txt', null],
+      // (review, forms ship) THIRD-PARTY-NOTICES points to the forms' licence: it and the pin file open in Notepad too.
+      ['app/forms/LICENSE-LAXNORTHEAST.txt', git('show', 'HEAD:forms/LICENSE-LAXNORTHEAST.txt').stdout],
+      ['app/forms/LAXNORTHEAST-SOURCE.txt', git('show', 'HEAD:forms/LAXNORTHEAST-SOURCE.txt').stdout],
     ];
     if (git('cat-file', '-e', 'HEAD:docs/QUICK-START.md').status === 0) want.push(['QUICK-START.txt', git('show', 'HEAD:docs/QUICK-START.md').stdout]);
     if (git('cat-file', '-e', 'HEAD:docs/HOW-TO-START-UP.md').status === 0) want.push(['README.txt', git('show', 'HEAD:docs/HOW-TO-START-UP.md').stdout]);
