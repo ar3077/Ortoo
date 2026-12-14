@@ -331,7 +331,8 @@ try {
     # PC's core.autocrlf; Notepad before Windows 10 1809 shows an LF-only file as one line). Only a bare LF
     # becomes CRLF; every other byte stays (read and written as Latin-1, byte for byte). .html, .js,
     # .json and .ps1 are left as they are. Then each must be pure CRLF, or the build stops naming it.
-    $crlfFiles = @('LICENSE', 'app\LICENSE', 'THIRD-PARTY-NOTICES.txt', 'modem\LICENSE-MIT', 'modem\LICENSE-APACHE', 'node\LICENSE', 'version.txt', 'QUICK-START.txt', 'README.txt')
+    $crlfFiles = @('LICENSE', 'app\LICENSE', 'THIRD-PARTY-NOTICES.txt', 'modem\LICENSE-MIT', 'modem\LICENSE-APACHE', 'node\LICENSE', 'version.txt', 'QUICK-START.txt', 'README.txt',
+        'app\forms\LICENSE-LAXNORTHEAST.txt', 'app\forms\LAXNORTHEAST-SOURCE.txt')   # both checked present above (forms ship)
     $crlfFiles = @($crlfFiles | Where-Object { ($_ -notin 'QUICK-START.txt', 'README.txt') -or (Test-Path -LiteralPath (Join-Path $files $_)) })   # a test build may have no guides
     foreach ($n in $crlfFiles) {
         $p = Join-Path $files $n
