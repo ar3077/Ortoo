@@ -1493,14 +1493,20 @@ $('m-cq').addEventListener('click', () => {
   $('cq-via1').value = saved[0] || '';
   $('cq-via2').value = saved[1] || '';
   $('cq-error').hidden = true;
+  $('cq-send').disabled = false;
   applyViaCaps();
   updateCqRoute();
   $('dlg-cq').showModal();
   $('cq-send').focus();
 });
 
+// Send CQ is off while its request (and the repeating box) is open: a double
+// click or Enter twice must not send two CQs (review 2).
 $('form-cq').addEventListener('submit', async (e) => {
   e.preventDefault();
+  const btn = $('cq-send');
+  if (btn.disabled) return;
+  btn.disabled = true;
   const [via1, via2] = cqViaValues();
   $('cq-error').hidden = true;
   try {
@@ -1510,6 +1516,8 @@ $('form-cq').addEventListener('submit', async (e) => {
   } catch (err) {
     $('cq-error').textContent = err.message;
     $('cq-error').hidden = false;
+  } finally {
+    btn.disabled = false;
   }
 });
 

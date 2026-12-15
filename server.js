@@ -6252,7 +6252,13 @@ const routes = {
   'POST /api/cq': async (req, res) => {
     const read = await readBody(req).catch(() => ({}));
     const body = read && typeof read === 'object' ? read : {};
+    const given = Object.hasOwn(body, 'via1') || Object.hasOwn(body, 'via2');
     if (linkReady()) {
+      // Via 1 / Via 2 come from the CQ dialog, opened with no link: a link that has come up
+      // since must not turn its Send CQ into a CQ to the one linked station (review 1).
+      if (given) {
+        return sendJson(res, 409, { error: `Linked with ${state.peer} now: this CQ was not sent. Close this and press CQ again to send it to ${state.peer} only.` });
+      }
       const text = `CQ DE ${settings.callsign} K`;
       sendLine(text);
       afterFileTouch();
@@ -6263,7 +6269,6 @@ const routes = {
       return sendJson(res, 409, { error: linkBusyText() });
     }
     if (!kissUsable()) return sendJson(res, 409, { error: noKissText() });
-    const given = Object.hasOwn(body, 'via1') || Object.hasOwn(body, 'via2');
     let vias = cleanVias(settings.broadcastVias);
     if (given) {
       const fields = viasFromFields(body.via1, body.via2);
