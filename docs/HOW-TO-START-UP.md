@@ -408,8 +408,10 @@ At the relay station
   - Stop and Start keep the queue: it is tried again after Start.
 
 CQ and Broadcast through a digipeater
-  The Broadcast dialog has Via 1 and Via 2. They are kept for next time,
-  and CQ (with no link) uses them too. They need the modem's KISS port.
+  Broadcast and CQ (with no link) both show Via 1 and Via 2. They are one
+  path: what you send with either is kept and shown in both next time.
+  Empty fields: no Vias, the CQ or broadcast goes direct. Check them at the
+  start of a net. They need the modem's KISS port.
   The station you name repeats each line once. Its Ortoo does it, not its
   modem: it needs "Relay broadcasts for other stations" on, and its
   Digipeater setting doesn't matter. Its call sign must match exactly: a
