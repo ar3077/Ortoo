@@ -270,6 +270,28 @@
     </form>
   </dialog>
 
+  <!-- CQ with no link: its Vias in view first (shared with Broadcast's; app.js "CQ") -->
+  <dialog id="dlg-cq">
+    <form id="form-cq">
+      <h2>CQ</h2>
+      <p class="note">Sends CQ with your call sign to all stations. With Via 1 / Via 2 those stations repeat it (they need <em>Relay broadcasts for other stations</em> on). Shared with Broadcast: what you send is kept for both.</p>
+      <div class="pair">
+        <label>Via 1
+          <input id="cq-via1" data-callsign autocapitalize="characters" autocomplete="off" spellcheck="false" maxlength="10">
+        </label>
+        <label>Via 2
+          <input id="cq-via2" data-callsign autocapitalize="characters" autocomplete="off" spellcheck="false" maxlength="10">
+        </label>
+      </div>
+      <p class="note" id="cq-route"></p>
+      <p class="error" id="cq-error" hidden></p>
+      <div class="buttons">
+        <button type="button" data-close>Cancel</button>
+        <button type="submit" class="primary" id="cq-send">Send CQ</button>
+      </div>
+    </form>
+  </dialog>
+
   <!-- Repeating for other stations (Digipeater): asked before sending on top of them (app.js askIfRepeating) -->
   <dialog id="dlg-repeating">
     <form method="dialog">

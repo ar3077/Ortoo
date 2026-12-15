@@ -315,13 +315,14 @@ function applyViaCaps() {
   const c = caps();
   const bcWhy = noKissNote();
   const fields = [['bc-via1', bcWhy, broadcastViaOk()], ['bc-via2', bcWhy, broadcastViaOk()],
+    ['cq-via1', bcWhy, broadcastViaOk()], ['cq-via2', bcWhy, broadcastViaOk()],
     ['via1', connectViaNote(), !!c.nativeVia], ['via2', connectViaNote(), !!c.nativeVia]];
   for (const [id, why, ok] of fields) {
     const input = $(id);
     input.disabled = !ok;
-    // Runs on every state/settings event: a KISS blip while the Broadcast
-    // dialog is open must not wipe the typed Vias (a disabled field isn't sent).
-    if (!ok && !id.startsWith('bc-')) input.value = '';
+    // Runs on every state/settings event: a KISS blip while the Broadcast or
+    // CQ dialog is open must not wipe the typed Vias (a disabled field isn't sent).
+    if (!ok && !id.startsWith('bc-') && !id.startsWith('cq-')) input.value = '';
     // Title on the label too: a disabled input may not show its own tooltip.
     input.title = input.closest('label').title = ok ? '' : why;
   }
@@ -424,7 +425,7 @@ function renderState() {
   const kissUp = state.kiss === 'online';
   // CQ: link → data port; idle → KISS "CQ" frame. CQ / unconnected Broadcast
   // only while VardeFM's KISS port answers.
-  const how = connected ? `to ${state.peer}` : 'to all stations (via KISS, with your callsign)';
+  const how = connected ? `to ${state.peer}` : 'to all stations (choose the Vias first)';
   $('m-cq').disabled = !kissUp || transitional;
   $('m-cq').title = kissUp ? `Send CQ ${how}` : noKissNote();
   $('m-broadcast').disabled = !(connected || (state.session === 'idle' && kissUp));
@@ -1468,8 +1469,49 @@ $('btn-pick-folder').addEventListener('click', async () => {
   }
 });
 
-// CQ
-$('m-cq').addEventListener('click', () => askIfRepeating((force) => api('/api/cq', force ? { force } : {})).catch((err) => toast(err.message)));
+// CQ. Linked: "CQ DE <call> K" to that station at once, nothing to route. No
+// link: a small dialog first, so the path of a net's first CQ is in view:
+// Via 1 / Via 2 from the saved Broadcast Vias (one path for both). Send CQ
+// sends them as typed (empty = direct); the server saves them once the CQ has
+// gone. Cancel, Esc, a refusal or Wait save nothing.
+function cqViaValues() {
+  return [$('cq-via1').value, $('cq-via2').value].map((v) => v.trim().toUpperCase());
+}
+function updateCqRoute() {
+  const vias = cqViaValues().filter(Boolean);
+  $('cq-route').textContent = !vias.length ? 'Goes direct (no Vias).'
+    : vias.length === 1 ? `Goes via ${vias[0]}.` : `Goes via ${vias[0]}, then ${vias[1]}.`;
+}
+for (const id of ['cq-via1', 'cq-via2']) $(id).addEventListener('input', updateCqRoute);
+
+$('m-cq').addEventListener('click', () => {
+  if (state.session === 'connected') {
+    askIfRepeating((force) => api('/api/cq', force ? { force } : {})).catch((err) => toast(err.message));
+    return;
+  }
+  const saved = Array.isArray(settings.broadcastVias) ? settings.broadcastVias : [];
+  $('cq-via1').value = saved[0] || '';
+  $('cq-via2').value = saved[1] || '';
+  $('cq-error').hidden = true;
+  applyViaCaps();
+  updateCqRoute();
+  $('dlg-cq').showModal();
+  $('cq-send').focus();
+});
+
+$('form-cq').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const [via1, via2] = cqViaValues();
+  $('cq-error').hidden = true;
+  try {
+    const r = await askIfRepeating((force) => api('/api/cq', { via1, via2, ...(force ? { force } : {}) }));
+    if (r === null) return; // Wait: the dialog stays, as typed
+    $('dlg-cq').close();
+  } catch (err) {
+    $('cq-error').textContent = err.message;
+    $('cq-error').hidden = false;
+  }
+});
 
 // Broadcast (page count mirrors the server's paginate(): ≤500 chars, break at a
 // nearby space; a hard cut inside an emoji moves back to its start, as charCut())
