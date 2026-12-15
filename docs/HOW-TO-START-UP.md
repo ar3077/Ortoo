@@ -14,7 +14,7 @@ You need
   - An FM radio with a data or mic input.
 
 Contents
-  1. Download and check the file
+  1. Download the file
   2. Install
   3. Moving from the USB-stick bundle (C:\OrtooBundle)
   4. Station Setup
@@ -39,25 +39,30 @@ To open a folder like %LOCALAPPDATA%\Ortoo: press Win+R, paste the path,
 press Enter. Or use the "Ortoo data folder" shortcut.
 
 
-1. DOWNLOAD AND CHECK THE FILE
-------------------------------
-1. Download both files of the release:
-     Ortoo-<version>-Setup.exe
-     Ortoo-<version>-Setup.exe.sha256
-   Save them in the same folder, for example Downloads.
-   Edge may say: "Ortoo-<version>-Setup.exe isn't commonly downloaded.
-   Make sure you trust Ortoo-<version>-Setup.exe before you open it."
+1. DOWNLOAD THE FILE
+--------------------
+1. Open the Releases page:
+     https://github.com/ar3077/Ortoo/releases
+   Under the release, in Assets, download only one file:
+   Ortoo-[version]-Setup.exe (for example Ortoo-0.1.0-Setup.exe).
+   The green Code button (Download ZIP) and the "Source code" files under
+   Assets are the source code, not the installer.
+   Save the file, for example in Downloads.
+   Edge may say: "Ortoo-[version]-Setup.exe isn't commonly downloaded.
+   Make sure you trust Ortoo-[version]-Setup.exe before you open it."
    This is normal: the file is not signed. In Edge's downloads list, click
    "..." next to the file, then Keep. Then click Show more, then Keep
    anyway. Other browsers may not ask; Windows may still show "Windows
    protected your PC".
-2. Open that folder. Click the address bar, type powershell, press Enter.
-3. Type this line (use your version number), then press Enter:
+2. Optional check: on the Releases page, GitHub shows the file's SHA-256
+   next to it. Open the folder with the file. Click the address bar, type
+   powershell, press Enter. Type this line (use your version number), then
+   press Enter:
 
-     (Get-FileHash .\Ortoo-0.1.0-Setup.exe).Hash -eq (Get-Content .\Ortoo-0.1.0-Setup.exe.sha256).Split(' ')[0]
+     Get-FileHash .\Ortoo-0.1.0-Setup.exe -Algorithm SHA256
 
-4. It must print True. If it prints False, do not run the file. Download it
-   again.
+   Compare the Hash it prints with the SHA-256 on the Releases page. If they
+   differ, do not run the file. Download it again.
 
 
 2. INSTALL
@@ -69,7 +74,7 @@ Before you start: stop the USB-stick bundle if it runs (Ctrl+C in both of its
 windows). Setup refuses while the bundle or any modem runs. (On an update,
 Setup stops the installed Ortoo itself: section 10.)
 
-1. Double-click Ortoo-<version>-Setup.exe.
+1. Double-click Ortoo-[version]-Setup.exe.
 2. Windows may show "Windows protected your PC". This is normal: the file is
    not signed. Click "More info", then "Run anyway". (It may not appear at
    all, for example after Edge's Keep anyway.) It may show on one PC and not
@@ -178,7 +183,7 @@ Steps:
    Plug it in again and click Refresh devices.
 5. TX delay: leave 0.25 seconds, unless your radio is slow to key up.
 6. Digipeater: leave "Digipeater: repeat for other stations" off, unless
-   other stations use this station as a Via (Connect ... Via <your call>).
+   other stations use this station as a Via (Connect ... Via [your call]).
    Ticked, the modem repeats their sessions for your call sign. Use a PTT
    line (rts:, dtr:, cm108), not vox. The call sign must have no SSID, or
    -1 to -15. See section 9.
@@ -257,12 +262,12 @@ Start:
    in your browser." (Start waits up to 6 seconds for an open page to
    reconnect, so the browser may take that long to open.)
 
-A digipeater (section 4): the modem window says "repeating for <your call>",
+A digipeater (section 4): the modem window says "repeating for [your call]",
 and each repeat is an "rpt" line. Ortoo's status bar ends with "Digipeater".
 TX lights while the modem repeats for other stations. While it repeats, the
 status bar says "Digipeater: repeating now", and the messages say "Repeating
 for other stations (digipeater)" and, 30 seconds after the last repeat,
-"Repeating ended: <n> repeats over <time>". Section 9 says how other stations
+"Repeating ended: [n] repeats over [time]". Section 9 says how other stations
 use it.
 
 Stop:
@@ -349,8 +354,8 @@ Settings at the station in the middle
     sign must have no SSID, or -1 to -15.
   - Settings > Chat Setup..., "Relay files for other stations" (for Send
     File Via). On by default. Off, the file is refused. As Via 1 the
-    sender sees "rejected by <your call>: RELAY DISABLED"; as Via 2, for
-    example "<file> undeliverable: <Via 1>: RELAY DISABLED at <your call>".
+    sender sees "rejected by [your call]: RELAY DISABLED"; as Via 2, for
+    example "[file] undeliverable: [Via 1]: RELAY DISABLED at [your call]".
   - Settings > Chat Setup..., "Accept incoming connections". On by
     default. The sender calls the relay: leave it on. The far station,
     and the sender for the receipt, need it on too.
@@ -370,17 +375,17 @@ Send a file through a relay
   Linked with another station? Make it Via 1, or disconnect first.
 
 What the sender sees
-  - In the chat: "<file> handed to N3LO-7 for relay to K1ABC. N3LO-7 now
+  - In the chat: "[file] handed to N3LO-7 for relay to K1ABC. N3LO-7 now
     delivers it and will tell you if it can't."
   - In Deliveries: "Handed to N3LO-7", then "Relaying via N3LO-7" once the
     link is closed. Its tooltip: the relay now delivers it, retries for up
     to 6 hours and tells you if it can't.
   - Retry now and Cancel are at the relay station, not on your row.
   - Then the outcome comes back, for example:
-      "Delivered: <file> to K1ABC via N3LO-7 at 14:05"
-      "<file> undeliverable: N3LO-7: no answer (6 attempts)"
-      "<file> undeliverable: N3LO-7: not delivered in 6 h"
-      "<file> undeliverable: cancelled at N3LO-7"
+      "Delivered: [file] to K1ABC via N3LO-7 at 14:05"
+      "[file] undeliverable: N3LO-7: no answer (6 attempts)"
+      "[file] undeliverable: N3LO-7: not delivered in 6 h"
+      "[file] undeliverable: cancelled at N3LO-7"
   - No word after 30 minutes: "? No receipt yet". It is not final: the
     receipt can still come.
   - Via 1 did not answer? Your own row says "Queued for N3LO-7" and the
@@ -404,7 +409,7 @@ At the relay station
   - Retry now: call at the next clear channel. If that call fails, it does
     not count, and the next try stays as it was.
   - Cancel: take it out of the queue. The sender is told "cancelled at
-    <your call>".
+    [your call]".
   - Stop and Start keep the queue: it is tried again after Start.
 
 CQ and Broadcast through a digipeater
@@ -426,13 +431,13 @@ CQ and Broadcast through a digipeater
 10. UPDATE AND ROLL BACK
 ------------------------
 Update:
-1. Download and check the new Setup.exe (section 1).
+1. Download the new Setup.exe from the Releases page (section 1).
 2. Run it. You do not have to uninstall first.
 3. If Ortoo runs, Setup stops it first, with Stop Ortoo. If Stop had to end
    something by force, Setup says what and asks "Continue with the update?".
    The details are in %LOCALAPPDATA%\Ortoo\stop.log.
 4. Setup saves backups in %LOCALAPPDATA%\Ortoo\backups: the old program
-   (app-<version>) and your data (data-<time>-before-<version>). It keeps the
+   (app-[version]) and your data (data-[time]-before-[version]). It keeps the
    last 2 program and the last 5 data backups.
 5. Your settings, station, history and forms are kept.
 

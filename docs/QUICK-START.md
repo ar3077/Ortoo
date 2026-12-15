@@ -12,7 +12,7 @@ windows). Setup refuses while it runs.
      it, Keep, Show more, Keep anyway. (The file is not signed.)
      Other browsers may not ask; Windows may still show "Windows
      protected your PC".
-   - Double-click Ortoo-<version>-Setup.exe.
+   - Double-click Ortoo-[version]-Setup.exe.
    - Windows may show "Windows protected your PC": click More info, then
      Run anyway.
    - Choose "I accept the agreement", then Next, Next, Install.

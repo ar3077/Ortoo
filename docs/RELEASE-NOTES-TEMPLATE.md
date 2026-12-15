@@ -1,6 +1,8 @@
 <!-- Release-notes template for a GitHub release. Fill in every <...>, then paste from
 "Update:" down into the release body. The first line is one of the two fixed lines
 defined in README.md ("Updates"). This copy is for 0.1.0 (pre-release). -->
+<!-- Upload only Ortoo-<Version>-Setup.exe to the release, nothing else: GitHub
+shows its SHA-256 next to it. -->
 
 Update: Optional (first release)
 
@@ -45,15 +47,12 @@ Windows 10 or 11. Linux (including Raspberry Pi) and macOS are planned.
 ## Update and rollback
 
 - Update: run the new Setup.exe. It stops Ortoo first and keeps your data.
-- Rollback: run the older Setup.exe again. Older releases are on this page.
+- Rollback: run the older Setup.exe again. Older releases: https://github.com/ar3077/Ortoo/releases
 
 ## Check the download
 
-SHA-256 of Ortoo-<Version>-Setup.exe:
-
-    <SHA256>
-
-In PowerShell: `Get-FileHash .\Ortoo-<Version>-Setup.exe -Algorithm SHA256`
+GitHub shows the SHA-256 of Ortoo-<Version>-Setup.exe next to it, under Assets.
+To compare it, in PowerShell: `Get-FileHash .\Ortoo-<Version>-Setup.exe -Algorithm SHA256`
 
 ## Not included
 
