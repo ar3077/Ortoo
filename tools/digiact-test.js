@@ -612,8 +612,9 @@ const pend = new Map();
 function send(method, params = {}) {
   return new Promise((res) => { const i = ++cdpId; pend.set(i, res); ws.send(JSON.stringify({ id: i, method, params })); });
 }
-async function evalIn(expr) {
-  const r = await send('Runtime.evaluate', { expression: expr, returnByValue: true, awaitPromise: true });
+// userGesture: run it as a click or key press of the operator's (user activation).
+async function evalIn(expr, userGesture = false) {
+  const r = await send('Runtime.evaluate', { expression: expr, returnByValue: true, awaitPromise: true, userGesture });
   if (r.exceptionDetails) throw new Error(`eval: ${JSON.stringify(r.exceptionDetails).slice(0, 300)}`);
   return r.result.value;
 }
@@ -654,10 +655,14 @@ scenario('ask-box', 'the page: CQ while repeating: the box (text, Wait focused);
     await waitFor(() => evalIn('!!state.digiActive'), 5000, 'the page: digiActive');
     // (2h 0b) CQ opens its dialog (Via 1 / Via 2); its Send CQ asks.
     const cqOpen = () => evalIn("(() => { const d = document.getElementById('dlg-cq'); return !!(d && d.open); })()");
+    // Both clicks as the operator's (user activation): Chromium groups a modal dialog opened
+    // without user activation with the one under it, and one Esc then closes both. A script
+    // click has none, so the box would share the CQ dialog's group; a real click or Enter on
+    // Send CQ has it, and Esc closes the box only.
     const cqSend = async () => {
-      if (!(await cqOpen())) await evalIn("document.getElementById('m-cq').click()");
+      if (!(await cqOpen())) await evalIn("document.getElementById('m-cq').click()", true);
       await waitFor(cqOpen, 3000, 'the CQ dialog').catch(() => null);
-      await evalIn("(() => { const b = document.getElementById('cq-send'); if (b) b.click(); return true; })()");
+      await evalIn("(() => { const b = document.getElementById('cq-send'); if (b) b.click(); return true; })()", true);
     };
     let k0 = kissOut.length;
     await cqSend();
