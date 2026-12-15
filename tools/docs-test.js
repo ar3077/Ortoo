@@ -496,7 +496,7 @@ scenario('independence', '(2h) README.md: the independence paragraph word for wo
   const P = 'Ortoo is an independent project. It is not affiliated with or endorsed by the Amateur Radio Safety Foundation (Winlink) or by the author of VARA. It runs on the open VardeFM modem, not on VARA.';
   const readme = readText(path.join(REPO, 'README.md'));
   const paras = readme.split(/\n\s*\n/).map((p) => flat(p).trim());
-  check(paras.includes(P), `README.md: the independence paragraph, word for word, as a paragraph of its own (${paras.some((p) => /independent project/.test(p)) ? 'a different "independent project" paragraph' : 'not there'})`);
+  check(paras.includes(P), `README.md: the independence paragraph, word for word, as a paragraph of its own (${paras.includes(P) ? 'there' : paras.some((p) => /independent project/.test(p)) ? 'a different "independent project" paragraph' : 'not there'})`);
   const bad = readme.match(/winlink\s+replacement|replacement\s+for\s+winlink/i);
   check(readme.length > 0 && !bad, `README.md: no "Winlink replacement" / "replacement for Winlink" (${bad ? JSON.stringify(bad[0]) : 'none'})`);
 });

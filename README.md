@@ -6,6 +6,10 @@ the install to the first contact.
 Ortoo is peer-to-peer chat and file transfer for amateur radio stations, over
 FM. It runs on a Windows PC at each station. You use it in your web browser.
 
+Ortoo is an independent project. It is not affiliated with or endorsed by the
+Amateur Radio Safety Foundation (Winlink) or by the author of VARA. It runs on
+the open VardeFM modem, not on VARA.
+
 Windows 10 or 11 for now; Linux (incl. Raspberry Pi) and macOS are planned.
 
 Ortoo works with the [VardeFM](https://github.com/notepid/vardeFM) modem, an
