@@ -13,7 +13,7 @@ with a data port and a sound card interface (for example a Digirig).
 
 ## What is in it
 
-- Ortoo <OrtooVersion>, the chat and file-transfer app. You use it in your web
+- Ortoo <Version>, the chat and file-transfer app. You use it in your web
   browser.
 - The modem: VardeFM 0.3.2 with this project's fork additions (0.3.2-ortoo.6, see
   its [CHANGELOG](https://github.com/ar3077/vardeFM/blob/v0.3.2-ortoo.6/CHANGELOG.md)).
@@ -43,6 +43,8 @@ Windows 10 or 11. Linux (including Raspberry Pi) and macOS are planned.
    Your settings and messages are kept in %LOCALAPPDATA%\Ortoo.
 4. Coming from the old C:\OrtooBundle test setup? Setup copies its settings the
    first time; check them in Ortoo Station Setup.
+   <!-- 0.1.0 only: this step is for the stations that ran the USB-stick bundle.
+   Leave it out of later releases. -->
 
 ## Update and rollback
 
