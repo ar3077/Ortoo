@@ -50,9 +50,3 @@ your option) any later version (GPL-3.0-or-later). See [LICENSE](LICENSE).
 The installer's other parts (Node.js, VardeFM and its libraries) and the
 LAXNORTHEAST forms (MIT) keep their own licences. They are listed in
 THIRD-PARTY-NOTICES.txt in the install folder.
-
-## Not affiliated
-
-Ortoo is not affiliated with, or endorsed by, Winlink (the Amateur Radio Safety
-Foundation) or VARA. Ortoo is not a Winlink client, and it does not use the
-VARA modem.
