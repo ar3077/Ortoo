@@ -87,7 +87,7 @@ const t0 = Date.now();
 const out = (...p) => console.log(`[${String(((Date.now() - t0) / 1000).toFixed(1)).padStart(5)} s]`, ...p);
 
 const PKG = JSON.parse(fs.readFileSync(path.join(REPO, 'package.json'), 'utf8'));
-const REPORT_URL = 'https://github.com/ar3077/ortoo/issues';
+const REPORT_URL = 'https://github.com/ar3077/Ortoo/issues'; // (2h 2 follow-up) capital O, as every link users see
 const WINDOWS = `${os.release()} ${process.arch}`;
 const NO_QS = 'The Quick Start is not in this copy of Ortoo.';
 const NO_GUIDE = 'The Full Guide is not in this copy of Ortoo.';

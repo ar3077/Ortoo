@@ -91,7 +91,12 @@
 //             so placeholders are written [version], [your call], [file] ...
 // relnotes   (2h 2) docs\RELEASE-NOTES-TEMPLATE.md: one version marker, <Version> (no <OrtooVersion>:
 //             "Ortoo <Version>, the chat and file-transfer app."); the C:\OrtooBundle step carries an
-//             HTML comment (inside the step) that it is for 0.1.0 only (stick-bundle stations).
+//             HTML comment (inside the step) that it is for 0.1.0 only (stick-bundle stations);
+//             (follow-up) no stale "## Not included" / "No message forms are included." (Ortoo ships
+//             the LAXNORTHEAST forms); the top comment says GitHub keeps line breaks in a release body.
+// gh-case    (2h 2 follow-up) every github.com/ar3077/Ortoo link users see or click says "Ortoo":
+//             no lower-case github.com/ar3077/ortoo in docs\, README.md, public\, installer\ or
+//             package.json (its bugs.url is Help's Report a problem).
 // width      no line of either guide is over 80 columns, but a command line (indented 5 or more).
 
 'use strict';
@@ -584,6 +589,23 @@ scenario('relnotes', '(2h 2) the release-notes template: one version marker <Ver
   const step = (/^4\. Coming from the old C:\\OrtooBundle[^\n]*\n((?: {3}[^\n]*\n)*)/m.exec(tpl) || ['', ''])[0];
   const note = (step.match(/<!--[\s\S]*?-->/) || [''])[0];
   check(/0\.1\.0 only/.test(note) && /bundle/i.test(note), `template: the C:\\OrtooBundle step has an HTML comment "... 0.1.0 only ..." for stick-bundle stations (${JSON.stringify(flat(step).trim()) || 'step not found'})`);
+  const stale = tpl.match(/^##\s*Not included\b.*$|No message forms/im);
+  check(tpl.length && !stale, `template: no "## Not included" / "No message forms are included." (Ortoo ships the forms) (${stale ? JSON.stringify(stale[0]) : 'none'})`);
+  const top = flat((tpl.match(/^<!--[\s\S]*?-->/) || [''])[0]);
+  const LB = 'GitHub keeps line breaks in a release body: join each paragraph and list item into one line when pasting.';
+  check(top.includes(LB), `template, top comment: "${LB}"`);
+});
+
+scenario('gh-case', '(2h 2 follow-up) github.com/ar3077/Ortoo with a capital O everywhere users see or click it (docs\\, README.md, public\\, installer\\, package.json)', () => {
+  const ls = spawnSync('git', ['--no-optional-locks', '-C', REPO, 'ls-files', '-z', 'docs', 'README.md', 'public', 'installer', 'package.json'], { encoding: 'utf8' });
+  const files = ls.stdout.split('\0').filter(Boolean);
+  check(ls.status === 0 && files.includes('package.json') && files.includes('installer/ortoo.iss') && files.includes('public/index.html'), `git ls-files: ${files.length} files (package.json, installer\\ortoo.iss, public\\index.html among them)`);
+  const low = [];
+  for (const f of files) {
+    let t; try { t = fs.readFileSync(path.join(REPO, f), 'latin1'); } catch { continue; }
+    t.split(/\r?\n/).forEach((l, i) => { if (/github\.com\/ar3077\/ortoo(?![A-Za-z0-9_-])/.test(l)) low.push(`${f}:${i + 1}`); });
+  }
+  check(!low.length, `no lower-case github.com/ar3077/ortoo (${low.join(', ') || 'none'})`);
 });
 
 scenario('width','no line of either guide over 80 columns (command lines, indented 5 or more, excepted)', () => {
