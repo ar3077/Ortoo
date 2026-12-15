@@ -69,7 +69,11 @@
 //             K6OLI", MIT and his repo's link; neither guide mentions Check-In / Check-Out; README.md
 //             has a "## Forms" section with the credit and link, and its Licence section says "the
 //             LAXNORTHEAST forms (MIT)".
-// width       no line of either guide is over 80 columns, but a command line (indented 5 or more).
+// independence (2h) README.md has the independence paragraph word for word (line breaks
+//             aside): independent, not affiliated with or endorsed by the ARSF (Winlink) or
+//             VARA's author, runs on VardeFM, not on VARA; it never says "Winlink replacement"
+//             or "replacement for Winlink" (any case).
+// width      no line of either guide is over 80 columns, but a command line (indented 5 or more).
 
 'use strict';
 
@@ -486,6 +490,15 @@ scenario('forms-credit', '(forms ship 5) the shipped forms credited: the Full Gu
   const lic = flat((/^## Licence\n([\s\S]*?)(?=^## |(?![\s\S]))/m.exec(readme) || [])[1] || '');
   check(lic.includes('the LAXNORTHEAST forms (MIT)'), `README.md, Licence: "the LAXNORTHEAST forms (MIT)" (${JSON.stringify(lic.slice(-200))})`);
   check(!/[^\x00-\x7F]/.test(readme) && !/check-?\s*(in|out)\b/i.test(readme), 'README.md: ASCII, no Check-In / Check-Out');
+});
+
+scenario('independence', '(2h) README.md: the independence paragraph word for word; never "Winlink replacement" / "replacement for Winlink"', () => {
+  const P = 'Ortoo is an independent project. It is not affiliated with or endorsed by the Amateur Radio Safety Foundation (Winlink) or by the author of VARA. It runs on the open VardeFM modem, not on VARA.';
+  const readme = readText(path.join(REPO, 'README.md'));
+  const paras = readme.split(/\n\s*\n/).map((p) => flat(p).trim());
+  check(paras.includes(P), `README.md: the independence paragraph, word for word, as a paragraph of its own (${paras.some((p) => /independent project/.test(p)) ? 'a different "independent project" paragraph' : 'not there'})`);
+  const bad = readme.match(/winlink\s+replacement|replacement\s+for\s+winlink/i);
+  check(readme.length > 0 && !bad, `README.md: no "Winlink replacement" / "replacement for Winlink" (${bad ? JSON.stringify(bad[0]) : 'none'})`);
 });
 
 scenario('width','no line of either guide over 80 columns (command lines, indented 5 or more, excepted)', () => {
