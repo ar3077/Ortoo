@@ -302,7 +302,7 @@ let mock; let edge; let raw;
 
     await scenario('typing', 'Ortoo page: call-sign fields in CAPS as typed / pasted, cursor kept', async () => {
       const fields = await evalIn("[...document.querySelectorAll('input[data-callsign]')].map((el) => el.id ? `#${el.id}` : `#form-settings [name=${el.name}]`)");
-      const want = ['#target', '#via1', '#via2', '#form-settings [name=callsign]', '#bc-via1', '#bc-via2', '#sf-to', '#sf-via1', '#sf-via2'];
+      const want = ['#target', '#via1', '#via2', '#form-settings [name=callsign]', '#bc-via1', '#bc-via2', '#cq-via1', '#cq-via2', '#sf-to', '#sf-via1', '#sf-via2'];
       check(want.every((w) => fields.includes(w)) && fields.length === want.length, `call-sign fields: ${fields.join(' ')}`);
       // Through the real dialogs first: Send File To, Settings callsign.
       await evalIn("document.getElementById('m-sendfile').click()");
