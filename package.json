@@ -6,7 +6,7 @@
   "author": "John N3LO",
   "license": "GPL-3.0-or-later",
   "bugs": {
-    "url": "https://github.com/ar3077/ortoo/issues"
+    "url": "https://github.com/ar3077/Ortoo/issues"
   },
   "private": true,
   "main": "server.js",

@@ -1,6 +1,8 @@
 <!-- Release-notes template for a GitHub release. Fill in every <...>, then paste from
 "Update:" down into the release body. The first line is one of the two fixed lines
-defined in README.md ("Updates"). This copy is for 0.1.0 (pre-release). -->
+defined in README.md ("Updates"). This copy is for 0.1.0 (pre-release).
+GitHub keeps line breaks in a release body: join each paragraph and list item
+into one line when pasting. -->
 <!-- Upload only Ortoo-<Version>-Setup.exe to the release, nothing else: GitHub
 shows its SHA-256 next to it. -->
 
@@ -56,10 +58,6 @@ Windows 10 or 11. Linux (including Raspberry Pi) and macOS are planned.
 GitHub shows the SHA-256 of Ortoo-<Version>-Setup.exe next to it, under Assets.
 To compare it, in PowerShell: `Get-FileHash .\Ortoo-<Version>-Setup.exe -Algorithm SHA256`
 
-## Not included
-
-No message forms are included.
-
 ## Licence
 
 Ortoo is GPL-3.0-or-later. The other parts (Node.js, VardeFM and its libraries)
@@ -69,4 +67,4 @@ the Rust libraries in the modem.
 
 ## Problems and questions
 
-GitHub issues only: https://github.com/ar3077/ortoo/issues
+GitHub issues only: https://github.com/ar3077/Ortoo/issues
