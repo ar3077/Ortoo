@@ -47,7 +47,9 @@
 //                 unchanged; force -> the CQ goes with that path, which is then saved
 //   ask-box       the page (headless Edge, CDP 9391): CQ while repeating: the box, its text, Wait
 //                 focused; Wait: no CQ; again, Send anyway: the CQ goes; Esc = Wait; Connect and
-//                 Send File: Wait leaves their dialog open with what was typed and sends nothing
+//                 Send File: Wait leaves their dialog open with what was typed and sends nothing.
+//                 (2h 0b) CQ opens its dialog first; its Send CQ asks; Wait and Esc leave the CQ
+//                 dialog open, Send anyway closes it
 //
 // Part 3, our own automatic traffic waits while repeating:
 //   pump-holds    a file queued (Send anyway) while repeating: no call; its row "Waiting: your
@@ -650,26 +652,34 @@ scenario('ask-box', 'the page: CQ while repeating: the box (text, Wait focused);
   const rep = repeatLoop(st);
   try {
     await waitFor(() => evalIn('!!state.digiActive'), 5000, 'the page: digiActive');
+    // (2h 0b) CQ opens its dialog (Via 1 / Via 2); its Send CQ asks.
+    const cqOpen = () => evalIn("(() => { const d = document.getElementById('dlg-cq'); return !!(d && d.open); })()");
+    const cqSend = async () => {
+      if (!(await cqOpen())) await evalIn("document.getElementById('m-cq').click()");
+      await waitFor(cqOpen, 3000, 'the CQ dialog').catch(() => null);
+      await evalIn("(() => { const b = document.getElementById('cq-send'); if (b) b.click(); return true; })()");
+    };
     let k0 = kissOut.length;
-    await evalIn("document.getElementById('m-cq').click()");
+    await cqSend();
     await waitFor(async () => (await box())?.open, 3000, 'the box').catch(() => null);
     let b = await box();
     check(b && b.open && ASK_RE.test(b.text) && b.focus === 'rp-wait', `CQ: the box ${JSON.stringify(b)}`);
     await evalIn("document.getElementById('rp-wait').click()");
     await sleep(800);
     b = await box();
-    check(b && !b.open && !kissFrom(st.call, k0).length, `Wait: closed (${b && b.open}), no CQ (${kissFrom(st.call, k0).length})`);
-    await evalIn("document.getElementById('m-cq').click()");
+    check(b && !b.open && !kissFrom(st.call, k0).length && await cqOpen(), `Wait: closed (${b && b.open}), no CQ (${kissFrom(st.call, k0).length}), the CQ dialog still open (${await cqOpen()})`);
+    await cqSend();
     await waitFor(async () => (await box())?.open, 3000, 'the box');
     await evalIn("document.getElementById('rp-send').click()");
     await waitFor(() => kissFrom(st.call, k0).length, 3000, 'the CQ').catch(() => null);
-    check(kissFrom(st.call, k0).length === 1 && !(await box()).open, `Send anyway: the CQ went (${kissFrom(st.call, k0).length}), the box closed`);
+    check(kissFrom(st.call, k0).length === 1 && !(await box()).open && !(await cqOpen()), `Send anyway: the CQ went (${kissFrom(st.call, k0).length}), the box and the CQ dialog closed`);
     k0 = kissOut.length;
-    await evalIn("document.getElementById('m-cq').click()");
+    await cqSend();
     await waitFor(async () => (await box())?.open, 3000, 'the box');
     await pressEsc();
     await sleep(800);
-    check(!(await box()).open && !kissFrom(st.call, k0).length, `Esc: closed, no CQ (${kissFrom(st.call, k0).length})`);
+    check(!(await box()).open && !kissFrom(st.call, k0).length && await cqOpen(), `Esc: the box closed, no CQ (${kissFrom(st.call, k0).length}), the CQ dialog still open`);
+    await evalIn("document.getElementById('dlg-cq').close(), true");
     // Connect: Wait leaves the dialog open with the call typed.
     const i0 = mockLog.length;
     await evalIn("openConnect(), document.getElementById('target').value = 'K1ABC', document.getElementById('form-connect').requestSubmit(), true");
