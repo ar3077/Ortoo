@@ -78,6 +78,17 @@
 //             (with no link) both show Via 1 and Via 2, one path, kept and shown in both; empty
 //             fields = direct; check them at the start of a net; the old "The Broadcast dialog has
 //             Via 1 and Via 2. ... CQ (with no link) uses them too." is gone.
+// onefile    (2h) one file to download: no guide, README, release-notes template or Help tells
+//             users to download a .sha256; README and the Full Guide, 1, point to the Releases page
+//             (https://github.com/ar3077/Ortoo/releases, never /releases/latest: 0.1.0 is a
+//             pre-release) and name only Ortoo-[version]-Setup.exe; both say the green Code button
+//             (Download ZIP) and the "Source code" files are the source code, not the installer;
+//             the optional SHA-256 check (GitHub shows it next to the file; Get-FileHash) is in the
+//             Full Guide only; section 10 points to the Releases page; the template asks (in an
+//             HTML comment) to upload only the Setup.exe, has no hand-filled <SHA256>, says GitHub
+//             shows it, keeps the Get-FileHash line and links the Releases page. No bare <word>
+//             outside code spans in either guide: GitHub's Markdown drops it ("Ortoo--Setup.exe"),
+//             so placeholders are written [version], [your call], [file] ...
 // width      no line of either guide is over 80 columns, but a command line (indented 5 or more).
 
 'use strict';
@@ -289,7 +300,7 @@ scenario('digi', 'digi: the Full Guide has no "Not in this version" (its one ite
   check(!/--digi/.test(g) && !/NOT IN THIS VERSION/.test(g) && !/Not in this version/.test(g) && !/^\d+\. NOT IN THIS VERSION\n-+\n/m.test(g), 'Full Guide: no "--digi", no section "Not in this version", nor its line in the contents');
   const s4 = flat(section(g, 4));
   for (const want of ['Station Setup saves your call sign, sound devices, PTT, TX delay and whether the modem is a digipeater.',
-    'Digipeater: leave "Digipeater: repeat for other stations" off, unless other stations use this station as a Via (Connect ... Via <your call>).',
+    'Digipeater: leave "Digipeater: repeat for other stations" off, unless other stations use this station as a Via (Connect ... Via [your call]).',
     'Ticked, the modem repeats their sessions for your call sign. Use a PTT line (rts:, dtr:, cm108), not vox. The call sign must have no SSID, or -1 to -15.']) {
     check(s4.includes(want), `Full Guide, 4: "${want}"`);
   }
@@ -298,7 +309,7 @@ scenario('digi', 'digi: the Full Guide has no "Not in this version" (its one ite
   const w3 = 'Did the bundle run the modem as a digipeater (typed by hand)? Its start-modem.ps1 does not say so: tick "Digipeater: repeat for other stations" in Station Setup (section 4).';
   check(s3.includes(w3) && s3.indexOf(w3) > s3.indexOf('Station Setup then opens with the values from the bundle'), `Full Guide, 3: "${w3}", after "Station Setup then opens with the values from the bundle's start-modem.ps1"`);
   const s6 = flat(section(g, 6));
-  const w6 = 'A digipeater (section 4): the modem window says "repeating for <your call>", and each repeat is an "rpt" line. Ortoo\'s status bar ends with "Digipeater". TX lights while the modem repeats for other stations.';
+  const w6 = 'A digipeater (section 4): the modem window says "repeating for [your call]", and each repeat is an "rpt" line. Ortoo\'s status bar ends with "Digipeater". TX lights while the modem repeats for other stations.';
   check(s6.includes(w6), `Full Guide, 6: "${w6}"`);
   const s12 = flat(section(g, 12));
   const w11 = 'Start says "the digipeater needs this station\'s call sign", or "the modem takes a digipeater\'s call sign with no SSID or with -1 to -15". Open Station Setup. Enter the call sign, or one with no SSID or -1 to -15. Or untick Digipeater. Then Start Ortoo again.';
@@ -381,7 +392,7 @@ scenario('relay', 'the Full Guide, 9. Relays and digipeaters (Via): the two kind
     'bin\\: Digipeater with vox asks "... Save anyway?", Button2 (No) the default, and only Yes saves');
   for (const box of ['"Relay files for other stations"', '"Accept incoming connections"', '"Relay broadcasts for other stations"', '"Digipeater: repeat for other stations"']) has(box);
   // (review) As Via 1 the sender's own FWD is refused (relayRefused); as Via 2, Via 1 gives up and the sender gets its notice.
-  has('As Via 1 the sender sees "rejected by <your call>: RELAY DISABLED"; as Via 2, for example "<file> undeliverable: <Via 1>: RELAY DISABLED at <your call>".');
+  has('As Via 1 the sender sees "rejected by [your call]: RELAY DISABLED"; as Via 2, for example "[file] undeliverable: [Via 1]: RELAY DISABLED at [your call]".');
   check(/relayFail\(`\$\{what\} at \$\{e\.peer\}`, \{ final: true \}\)/.test(srv), 'server.js: a relayed file refused further on: "<what> at <peer>", final');
   // (review) LISTEN OFF: nobody can call in, so the far station and the sender (for the receipt) need it on too.
   has('The far station, and the sender for the receipt, need it on too.');
@@ -389,12 +400,12 @@ scenario('relay', 'the Full Guide, 9. Relays and digipeaters (Via): the two kind
   // The sender.
   const handoff = /addLog\('sys', `\$\{item\.name\} handed to \$\{item\.nextHop\} for relay to \$\{item\.dest\}\. \$\{item\.nextHop\} now delivers it and will tell you if it can't\.`/.test(srv);
   check(handoff, 'server.js: the hand-off line as quoted');
-  has('"<file> handed to N3LO-7 for relay to K1ABC. N3LO-7 now delivers it and will tell you if it can\'t."');
+  has('"[file] handed to N3LO-7 for relay to K1ABC. N3LO-7 now delivers it and will tell you if it can\'t."');
   has('"Handed to N3LO-7", then "Relaying via N3LO-7" once the link is closed.');
   has('Retry now and Cancel are at the relay station, not on your row.');
-  has('"Delivered: <file> to K1ABC via N3LO-7 at 14:05"');
-  has('"<file> undeliverable: N3LO-7: no answer (6 attempts)"');
-  has('"<file> undeliverable: cancelled at N3LO-7"');
+  has('"Delivered: [file] to K1ABC via N3LO-7 at 14:05"');
+  has('"[file] undeliverable: N3LO-7: no answer (6 attempts)"');
+  has('"[file] undeliverable: cancelled at N3LO-7"');
   check(/const r = `cancelled at \$\{myCall\(\)\}`;/.test(srv), 'server.js: "cancelled at <call>"');
   const receiptMin = Number((/const RECEIPT_TIMEOUT_MS = (\d+) \* MINUTE_MS;/.exec(srv) || [])[1]);
   has(`No word after ${receiptMin} minutes: "? No receipt yet". It is not final`);
@@ -412,7 +423,7 @@ scenario('relay', 'the Full Guide, 9. Relays and digipeaters (Via): the two kind
   const maxH = Number((/const QUEUE_MAX_AGE_MS = (\d+) \* 60 \* MINUTE_MS;/.exec(srv) || [])[1]);
   has(`A file still queued ${maxH} hours after it came in is undeliverable.`);
   has('Retry now: call at the next clear channel. If that call fails, it does not count, and the next try stays as it was.');
-  has('Cancel: take it out of the queue. The sender is told "cancelled at <your call>".');
+  has('Cancel: take it out of the queue. The sender is told "cancelled at [your call]".');
   // CQ / Broadcast.
   has('Broadcast and CQ (with no link) both show Via 1 and Via 2. They are one path: what you send with either is kept and shown in both next time.'); // (2h 0b) was the old sentence, now gone (cq-via)
   has('Its Ortoo does it, not its modem: it needs "Relay broadcasts for other stations" on, and its Digipeater setting doesn\'t matter.');
@@ -423,7 +434,7 @@ scenario('relay', 'the Full Guide, 9. Relays and digipeaters (Via): the two kind
   // The links to it.
   check(flat(section(g, 4)).includes('The call sign must have no SSID, or -1 to -15. See section 9.'), 'section 4, Digipeater step: "See section 9."');
   // (digi indicator) the pointer ends the paragraph, after the lines shown while repeating.
-  check(flat(section(g, 6)).includes('"Repeating ended: <n> repeats over <time>". Section 9 says how other stations use it.'), 'section 6, the digipeater paragraph ends: "Section 9 says how other stations use it."');
+  check(flat(section(g, 6)).includes('"Repeating ended: [n] repeats over [time]". Section 9 says how other stations use it.'), 'section 6, the digipeater paragraph ends: "Section 9 says how other stations use it."');
   const s12 = flat(section(g, 12));
   check(s12.includes('Retry now and Cancel are at the relay station. See section 9.'), 'section 12, the "Relaying via" entry: "See section 9."');
   check(s12.includes('Or untick Digipeater. Then Start Ortoo again. See section 9.'), 'section 12, the digipeater call sign entry: "See section 9."');
@@ -449,7 +460,7 @@ scenario('digiactive', 'digi indicator: the Full Guide, 6 (the status bar and th
   check(srv.includes('Your station is repeating for other stations right now'), 'server.js: the refusal "Your station is repeating for other stations right now"');
   check(/id="rp-send">Send anyway<\/button>/.test(html) && /id="rp-wait"[^>]*>Wait<\/button>/.test(html), 'index.html: the box\'s buttons Send anyway and Wait');
   const s6 = flat(section(g, 6));
-  const w6 = 'TX lights while the modem repeats for other stations. While it repeats, the status bar says "Digipeater: repeating now", and the messages say "Repeating for other stations (digipeater)" and, 30 seconds after the last repeat, "Repeating ended: <n> repeats over <time>".';
+  const w6 = 'TX lights while the modem repeats for other stations. While it repeats, the status bar says "Digipeater: repeating now", and the messages say "Repeating for other stations (digipeater)" and, 30 seconds after the last repeat, "Repeating ended: [n] repeats over [time]".';
   check(s6.includes(w6), `Full Guide, 6: "${w6}"`);
   const s9 = flat(section(g, 9));
   const w9 = 'While your station is repeating ("Digipeater: repeating now" in the status bar), Ortoo asks before you call, send a file, CQ, Broadcast or level test bursts: Wait, or Send anyway. Choose Wait. Queued files wait by themselves.';
@@ -516,6 +527,50 @@ scenario('cq-via', '(2h 0b) the Full Guide, 9: Broadcast and CQ both show Via 1 
   check(s9.includes(want), `section 9: "${want}" (${JSON.stringify((s9.match(/[^.]*Via 1 and Via 2[^]{0,300}/) || ['none'])[0])})`);
   const old = /The Broadcast dialog has Via 1 and Via 2|CQ \(with no link\) uses them too/;
   check(s9.length > 0 && !old.test(s9), `section 9: the old sentence gone (${JSON.stringify((s9.match(old) || ['none'])[0])})`);
+});
+
+scenario('onefile', '(2h) one file to download: the Releases page and only the Setup.exe; no .sha256; the Code button is the source; the optional check in the Full Guide only; the template; no bare <word> in the guides', () => {
+  const REL = 'https://github.com/ar3077/Ortoo/releases';
+  const g = readText(GUIDE);
+  const q = readText(QS);
+  const readme = readText(path.join(REPO, 'README.md'));
+  const tpl = readText(path.join(REPO, 'docs', 'RELEASE-NOTES-TEMPLATE.md'));
+  const html = readText(path.join(REPO, 'public', 'index.html'));
+  const user = [['README.md', readme], ['Quick Start', q], ['Full Guide', g], ['release-notes template', tpl], ['Help (index.html)', html]];
+  check(g.length && q.length && readme.length && tpl.length && html.length, 'README.md, both guides, the release-notes template and index.html read');
+  const sha = user.filter(([, t]) => /\.sha256\b|both files/i.test(t)).map(([n]) => n);
+  check(!sha.length, `no ".sha256" (nor "both files") in README.md, the guides, the template or Help (${sha.join(', ') || 'none'})`);
+  const R1 = `Download: open the Releases page, ${REL}, and download only one file from the release's Assets: Ortoo-[version]-Setup.exe (for example Ortoo-0.1.0-Setup.exe). Run it.`;
+  check(flat(readme).includes(R1), `README.md: "${R1}"`);
+  const s1 = flat(section(g, 1));
+  const G1 = `Open the Releases page: ${REL} Under the release, in Assets, download only one file: Ortoo-[version]-Setup.exe (for example Ortoo-0.1.0-Setup.exe).`;
+  check(s1.includes(G1), `Full Guide, 1: "${G1}" (${JSON.stringify(s1.slice(0, 160))})`);
+  const CODE = 'The green Code button (Download ZIP) and the "Source code" files under Assets are the source code, not the installer.';
+  check(flat(readme).includes(CODE), `README.md: "${CODE}"`);
+  check(s1.includes(CODE), `Full Guide, 1: "${CODE}"`);
+  const latest = user.filter(([, t]) => /\/releases\/latest/i.test(t)).map(([n]) => n);
+  check(!latest.length, `no /releases/latest link (0.1.0 is a pre-release) (${latest.join(', ') || 'none'})`);
+  const G3 = 'Optional check: on the Releases page, GitHub shows the file\'s SHA-256 next to it.';
+  check(s1.includes(G3) && s1.includes('Get-FileHash .\\Ortoo-0.1.0-Setup.exe -Algorithm SHA256') && s1.includes('Compare the Hash it prints with the SHA-256 on the Releases page.'),
+    `Full Guide, 1: "${G3}", "Get-FileHash .\\Ortoo-0.1.0-Setup.exe -Algorithm SHA256", "Compare the Hash it prints with the SHA-256 on the Releases page."`);
+  const elsewhere = [['README.md', readme], ['Quick Start', q]].filter(([, t]) => /Get-FileHash|SHA-?256/i.test(t)).map(([n]) => n);
+  check(!elsewhere.length, `the hash check is in the Full Guide only: none in README.md or the Quick Start (${elsewhere.join(', ') || 'none'})`);
+  const G10 = '1. Download the new Setup.exe from the Releases page (section 1).';
+  check(flat(section(g, 10)).includes(G10), `Full Guide, 10: "${G10}"`);
+  const comments = (tpl.match(/<!--[\s\S]*?-->/g) || []).map(flat).join(' ');
+  check(/Upload only Ortoo-<Version>-Setup\.exe/.test(comments), `template: an HTML comment "Upload only Ortoo-<Version>-Setup.exe ..." (${JSON.stringify(comments.slice(-160))})`);
+  const T1 = 'GitHub shows the SHA-256 of Ortoo-<Version>-Setup.exe next to it, under Assets.';
+  check(flat(tpl).includes(T1) && tpl.includes('`Get-FileHash .\\Ortoo-<Version>-Setup.exe -Algorithm SHA256`') && !/<SHA256>/.test(tpl),
+    `template, Check the download: "${T1}", the Get-FileHash line kept, no hand-filled <SHA256>`);
+  check(flat(tpl).includes(`Older releases: ${REL}`) && !/Older releases are on this page/.test(tpl), `template: "Older releases: ${REL}" (not "on this page")`);
+  // GitHub's Markdown drops <version>, <your call>, <file>, <n>, <time> ... (an HTML tag to it).
+  for (const [name, t] of [['Quick Start', q], ['Full Guide', g]]) {
+    const bare = [];
+    t.replace(/<!--[\s\S]*?-->/g, '').split('\n').forEach((l, i) => {
+      for (const m of l.replace(/`[^`\n]*`/g, '').match(/<(?!https?:)[^<>\s][^<>\n]*>/g) || []) bare.push(`line ${i + 1} ${m}`);
+    });
+    check(t.length && !bare.length, `${name}: no bare <word> outside code spans (${bare.join(', ') || 'none'})`);
+  }
 });
 
 scenario('width','no line of either guide over 80 columns (command lines, indented 5 or more, excepted)', () => {
