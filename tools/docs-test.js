@@ -414,7 +414,7 @@ scenario('relay', 'the Full Guide, 9. Relays and digipeaters (Via): the two kind
   has('Retry now: call at the next clear channel. If that call fails, it does not count, and the next try stays as it was.');
   has('Cancel: take it out of the queue. The sender is told "cancelled at <your call>".');
   // CQ / Broadcast.
-  has('The Broadcast dialog has Via 1 and Via 2. They are kept for next time, and CQ (with no link) uses them too.');
+  has('Broadcast and CQ (with no link) both show Via 1 and Via 2. They are one path: what you send with either is kept and shown in both next time.'); // (2h 0b) was the old sentence, now gone (cq-via)
   has('Its Ortoo does it, not its modem: it needs "Relay broadcasts for other stations" on, and its Digipeater setting doesn\'t matter.');
   const rd = (/const RELAY_DELAY_MS = \[(\d+), (\d+)\];/.exec(srv) || []).slice(1).map((n) => Number(n) / 1000);
   has(`It waits a random ${rd[0]} to ${rd[1]} seconds and for a quiet channel. It never repeats while it has a link.`);
