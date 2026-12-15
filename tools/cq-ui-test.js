@@ -29,6 +29,11 @@
 //               request, nothing on the air; Send CQ again, Send anyway: { via1, via2, force:
 //               true }, the CQ goes with that path, the dialog closes
 //   kiss-drop   the KISS port gone while the dialog is open: both fields disabled, values kept
+//   double      (review 2) Send CQ clicked twice at once: one request, one frame; Send CQ usable
+//               again after it (and after a refusal and after Wait)
+//   link-up     (review 1) the dialog open, then a link comes up: Send CQ is refused in the
+//               dialog ("Linked with W6ABC now: this CQ was not sent. ..."), it stays open,
+//               nothing goes (no link CQ, no frame), nothing saved
 //   linked      linked to W6ABC: CQ sends at once ({}), no dialog; "CQ DE N3LO K" on the link,
 //               no frame, the saved Vias unchanged; the tooltip "Send CQ to W6ABC"
 
@@ -98,7 +103,8 @@ const cq = () => evalIn(`(() => {
   const g = (i) => document.getElementById(i);
   const d = g('dlg-cq'); const v1 = g('cq-via1'); const v2 = g('cq-via2'); const n = g('cq-route'); const e = g('cq-error');
   return { open: !!(d && d.open), via1: v1 ? v1.value : null, via2: v2 ? v2.value : null, off1: !!(v1 && v1.disabled), off2: !!(v2 && v2.disabled),
-    note: n ? n.textContent : null, err: e && !e.hidden ? e.textContent : '', box: g('dlg-repeating').open };
+    note: n ? n.textContent : null, err: e && !e.hidden ? e.textContent : '', box: g('dlg-repeating').open,
+    send: !!(g('cq-send') && !g('cq-send').disabled) };
 })()`);
 // A field set as a paste would: the value, then input (and change, as on leaving the field).
 const setField = (fid, v, change = false) => evalIn(`(() => { const e = document.getElementById(${JSON.stringify(fid)});
@@ -280,7 +286,7 @@ let mock; let edge;
         await settles(async () => !!(await cq()).err);
         await sleep(500);
         const c = await cq();
-        check(c.open && c.err === want && c.via1 === v1.toUpperCase(), `Via 1 "${v1}": ${JSON.stringify(c)}`);
+        check(c.open && c.err === want && c.via1 === v1.toUpperCase() && c.send, `Via 1 "${v1}": ${JSON.stringify(c)} (Send CQ usable again)`);
         check(!framesFrom(k0).length && await saved() === before, `no frame (${framesFrom(k0).length}), saved unchanged ${await saved()}`);
         await closeDialogs();
       }
@@ -304,7 +310,8 @@ let mock; let edge;
       }
       await openCq();
       const c = await cq();
-      check(c.via1 === JSON.parse(before)[0] || (c.via1 === '' && !JSON.parse(before).length), `opened again: the saved Vias, not the cancelled edit ("${c.via1}", "${c.via2}")`);
+      const b = JSON.parse(before);
+      check(c.via1 === (b[0] || '') && c.via2 === (b[1] || ''), `opened again: the saved Vias ${before}, not the cancelled edit ("${c.via1}", "${c.via2}")`);
     });
 
     await scenario('repeating', '(spy) 409 repeating: Wait keeps the dialog and its fields; Send anyway sends them with force', async () => {
@@ -320,7 +327,7 @@ let mock; let edge;
       await click('rp-wait');
       await sleep(800);
       let c = await cq();
-      check(c.open && !c.box && c.via1 === 'W7ZZZ' && c.via2 === 'W6ZZZ' && !c.err, `Wait: the dialog stays as typed ${JSON.stringify(c)}`);
+      check(c.open && !c.box && c.via1 === 'W7ZZZ' && c.via2 === 'W6ZZZ' && !c.err && c.send, `Wait: the dialog stays as typed, Send CQ usable ${JSON.stringify(c)}`);
       let calls = await spyCalls();
       check(calls.length === 1 && JSON.stringify(calls[0].body) === '{"via1":"W7ZZZ","via2":"W6ZZZ"}' && !framesFrom(k0).length, `one request ${JSON.stringify(calls)}, nothing on the air`);
       await click('cq-send');
@@ -348,6 +355,45 @@ let mock; let edge;
       })()`);
       check(r.off1 && r.off2 && r.via1 === 'W4ZZZ', `KISS gone: ${JSON.stringify(r)}`);
       check(r.back, 'KISS back: enabled, the value still there');
+    });
+
+    await scenario('double', '(review 2) Send CQ clicked twice at once: one request, one frame; usable again after', async () => {
+      await openCq();
+      await setField('cq-via1', 'W7ZZZ');
+      await setField('cq-via2', '');
+      const k0 = kissIn.length;
+      await spyReset();
+      await evalIn("(() => { const b = document.getElementById('cq-send'); b.click(); b.click(); return true; })()");
+      await settles(() => framesFrom(k0).length >= 1, 5000);
+      await sleep(1500);
+      const calls = await spyCalls();
+      check(calls.filter((x) => x.path === '/api/cq').length === 1 && framesFrom(k0).length === 1, `one request (${JSON.stringify(calls)}), one frame (${JSON.stringify(framesFrom(k0))})`);
+      await openCq();
+      const c = await cq();
+      check(c.open && c.send, `opened again: Send CQ usable (${JSON.stringify(c)})`);
+    });
+
+    await scenario('link-up', '(review 1) the dialog open, then a link comes up: Send CQ refused in the dialog, nothing goes, nothing saved', async () => {
+      const before = await saved();
+      await openCq();
+      await setField('cq-via1', 'W7ZZZ');
+      const r = await api(N3LO, 'POST', '/api/connect', { callsign: 'W6ABC' });
+      await waitFor(async () => (await stateOf(N3LO)).session === 'connected' && (await stateOf(W6ABC)).session === 'connected', 20000, 'the link');
+      await waitFor(() => evalIn("state.session === 'connected'"), 5000, 'the page linked');
+      check(r.status === 200, `linked to W6ABC under the open dialog (${r.status})`);
+      const cqDe = async () => ((await api(W6ABC, 'GET', '/api/state')).json.log || []).filter((l) => l.text === 'CQ DE N3LO K').length;
+      const q0 = await cqDe();
+      const k0 = kissIn.length;
+      await click('cq-send');
+      await settles(async () => !!(await cq()).err);
+      await sleep(1500);
+      const c = await cq();
+      check(c.open && /^Linked with W6ABC now: this CQ was not sent\./.test(c.err) && c.send, `refused in the dialog, still open: ${JSON.stringify(c)}`);
+      check(await cqDe() === q0 && !framesFrom(k0).length && await saved() === before, `nothing went: link CQs ${await cqDe() - q0}, frames ${framesFrom(k0).length}; saved unchanged ${await saved()}`);
+      await closeDialogs();
+      await api(N3LO, 'POST', '/api/disconnect', {});
+      await waitFor(async () => (await stateOf(N3LO)).session === 'idle' && (await stateOf(W6ABC)).session === 'idle', 20000, 'the link down');
+      await waitFor(() => evalIn("state.session === 'idle'"), 5000, 'the page idle');
     });
 
     await scenario('linked', 'linked to W6ABC: CQ sends at once ({}), no dialog; on the link; nothing saved; the tooltip', async () => {

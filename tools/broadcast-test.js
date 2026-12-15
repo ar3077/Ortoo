@@ -480,7 +480,7 @@ scenario('bc-via-ui', 'dialog Send with Via 1 = N3LO-5: frame carries the via, V
 // sends it. Present (even ""), they are the path; sent, they are saved as the
 // Broadcast Vias (one path for both); refused, nothing is saved. W9ZZZ / W8ZZZ
 // are no station here: nobody repeats them.
-scenario('cq-via-api', '(2h 0b) CQ with via1/via2: they are the path (empty = direct, Via 2 alone = one hop), saved after it goes; bad Via / own call: 400, nothing saved; linked: on the link, not saved', async () => {
+scenario('cq-via-api', '(2h 0b) CQ with via1/via2: they are the path (empty = direct, Via 2 alone = one hop), saved after it goes; bad Via / own call: 400, nothing saved; linked: {} on the link, with via1/via2 409 (review 1), nothing saved', async () => {
   await ensureOrtoos();
   const origin = { Origin: `http://127.0.0.1:${A.http}` };
   const saved = async () => JSON.stringify((await api(A, 'GET', '/api/settings')).json.broadcastVias);
@@ -530,10 +530,19 @@ scenario('cq-via-api', '(2h 0b) CQ with via1/via2: they are the path (empty = di
   await waitFor(() => A.state.session === 'connected', 20000, 'N3LO-W6ABC link').catch(() => null);
   check(A.state.session === 'connected', `linked to W6ABC (${r.status}, ${A.state.session})`);
   const k0 = kissIn.length;
+  const cqDe = () => R1.logs.filter((l) => l.text === 'CQ DE N3LO K').length;
+  const q0 = cqDe();
+  // (review 1) The CQ dialog was opened before the link came up: its Send CQ (via1/via2
+  // present) must not turn into a CQ to the one linked station.
   r = await api(A, 'POST', '/api/cq', { via1: 'W8ZZZ', via2: '' }, origin);
-  check(r.status === 200 && r.json.via === 'link', `linked, {via1: "W8ZZZ"} -> ${r.status} ${JSON.stringify(r.json)} (on the link)`);
-  await waitFor(() => logHas(R1, /^CQ DE N3LO K$/), 10000, 'W6ABC to get "CQ DE N3LO K"').catch(() => null);
-  check(!!logHas(R1, /^CQ DE N3LO K$/) && !kissIn.slice(k0).some((k) => k.from === 'N3LO'), 'W6ABC got "CQ DE N3LO K" on the link; no KISS frame');
+  check(r.status === 409 && /^Linked with W6ABC now: this CQ was not sent\./.test(r.json && r.json.error), `linked, {via1: "W8ZZZ"} (the dialog's Send CQ) -> 409, not sent: ${r.status} ${JSON.stringify(r.json)}`);
+  await sleep(1500);
+  check(cqDe() === q0 && !kissIn.slice(k0).some((k) => k.from === 'N3LO'), `nothing sent: no "CQ DE N3LO K" at W6ABC (${cqDe() - q0}), no KISS frame`);
+  check(await saved() === '["W7ZZZ"]', `nothing saved: ${await saved()}`);
+  r = await api(A, 'POST', '/api/cq', {}, origin);
+  check(r.status === 200 && r.json.via === 'link', `linked, {} (CQ while linked) -> ${r.status} ${JSON.stringify(r.json)} (on the link)`);
+  await waitFor(() => cqDe() > q0, 10000, 'W6ABC to get "CQ DE N3LO K"').catch(() => null);
+  check(cqDe() === q0 + 1 && !kissIn.slice(k0).some((k) => k.from === 'N3LO'), 'W6ABC got "CQ DE N3LO K" on the link once; no KISS frame');
   check(await saved() === '["W7ZZZ"]', `linked CQ saves nothing: ${await saved()}`);
   await api(A, 'POST', '/api/disconnect', {}, origin);
   await waitFor(() => A.state.session === 'idle' && R1.state.session === 'idle', 20000, 'link down').catch(() => null);
