@@ -236,6 +236,25 @@ function cleanVias(list) {
     .slice(0, MAX_BROADCAST_VIAS);
 }
 
+// Via 1 / Via 2 as the Broadcast and CQ dialogs send them: trimmed, in caps, an
+// empty one dropped (Via 2 alone is then the only hop). A Via that is no
+// callsign is refused, not quietly left out: { error } instead of { vias }.
+function viasFromFields(via1, via2) {
+  const vias = [via1, via2].map((v) => String(v || '').trim().toUpperCase()).filter(Boolean);
+  const bad = vias.find((v) => !CALLSIGN_RE.test(v));
+  return bad ? { error: `Via "${bad}" is not a valid callsign` } : { vias };
+}
+
+// The Vias an unconnected Broadcast or CQ was just sent with are the Broadcast
+// Vias from now on (one path for both dialogs), saved here so they don't depend
+// on the page's own save. Only after it went: a refused one saves nothing.
+function keepBroadcastVias(vias) {
+  if (JSON.stringify(vias) === JSON.stringify(settings.broadcastVias)) return;
+  settings = { ...settings, broadcastVias: cleanVias(vias) };
+  try { saveSettings(settings); } catch (err) { debug(`Broadcast Vias not saved: ${err.message}`); }
+  broadcast('settings', settings);
+}
+
 function saveSettings(s) {
   fs.writeFileSync(SETTINGS_PATH, JSON.stringify(s, null, 2) + '\n');
 }
@@ -6227,9 +6246,12 @@ const routes = {
 
   // CQ: connected → "CQ DE <call> K" over the data link to that station;
   // otherwise an AX.25 UI frame to "CQ", no info, on the KISS port
-  // (vardeUiFrame), through the Broadcast Vias if any.
+  // (vardeUiFrame), through the Vias if any. The CQ dialog sends via1 / via2
+  // (even ""): they are the path, checked as Broadcast's, and once it has gone
+  // they are the Broadcast Vias. With neither key, the saved Broadcast Vias.
   'POST /api/cq': async (req, res) => {
-    const body = await readBody(req).catch(() => ({}));
+    const read = await readBody(req).catch(() => ({}));
+    const body = read && typeof read === 'object' ? read : {};
     if (linkReady()) {
       const text = `CQ DE ${settings.callsign} K`;
       sendLine(text);
@@ -6241,20 +6263,29 @@ const routes = {
       return sendJson(res, 409, { error: linkBusyText() });
     }
     if (!kissUsable()) return sendJson(res, 409, { error: noKissText() });
-    // The Broadcast Vias are the CQ's digipeater path.
-    const vias = cleanVias(settings.broadcastVias);
+    const given = Object.hasOwn(body, 'via1') || Object.hasOwn(body, 'via2');
+    let vias = cleanVias(settings.broadcastVias);
+    if (given) {
+      const fields = viasFromFields(body.via1, body.via2);
+      if (fields.error) return sendJson(res, 400, { error: fields.error });
+      if (fields.vias.some((v) => sameCall(v, myCall()))) {
+        return sendJson(res, 400, { error: 'Your own callsign can\'t be a Via' });
+      }
+      vias = fields.vias;
+    }
     let frame;
     try {
       frame = vardeUiFrame('CQ', settings.callsign, Buffer.alloc(0), vias);
     } catch (err) {
       return sendJson(res, 400, { error: err.message });
     }
-    const repeating = repeatingRefusal(body && body.force, 'CQ'); // after the frame: the box only for what would go
+    const repeating = repeatingRefusal(body.force, 'CQ'); // after the frame: the box only for what would go
     if (repeating) return sendJson(res, 409, repeating);
     debug(`KISS > CQ${vias.length ? ` via ${vias.join(',')}` : ''} ${frame.length} bytes: ${frame.toString('hex')}`);
     kissTx(frame);
     if (vias.length) addLog('sys', `CQ sent via ${vias.join(', ')}`);
     addLog('tx', `CQ DE ${settings.callsign}`, { peer: null, via: 'cqframe', digis: vias.length ? vias : undefined });
+    if (given) keepBroadcastVias(vias);
     return sendJson(res, 200, { ok: true, via: 'kiss', digis: vias });
   },
 
@@ -6287,10 +6318,10 @@ const routes = {
   // is split between words into several.
   'POST /api/broadcast': async (req, res) => {
     const { text, via1, via2, force } = await readBody(req);
-    const vias = [via1, via2].map((v) => String(v || '').trim().toUpperCase()).filter(Boolean);
     // Refuse a bad Via instead of quietly sending the frame without it.
-    const badVia = vias.find((v) => !CALLSIGN_RE.test(v));
-    if (badVia) return sendJson(res, 400, { error: `Via "${badVia}" is not a valid callsign` });
+    const fields = viasFromFields(via1, via2);
+    if (fields.error) return sendJson(res, 400, { error: fields.error });
+    const { vias } = fields;
     const body = String(text || '').replace(/\r\n?/g, '\n');
     const lines = cleanChatText(body, 'broadcast').split('\n').map((l) => l.replace(/\s+/g, ' ').trim()).filter(Boolean);
     if (!lines.length) return sendJson(res, 400, { error: 'Empty message' });
@@ -6334,13 +6365,7 @@ const routes = {
         kissTx(fr);
       });
       if (vias.length) countOwnBroadcast(frames); // "Broadcast repeated by …: n of m packets"
-      // The Vias sent are the Broadcast Vias from now on (CQ's digipeater path
-      // too), saved here so they don't depend on the page's separate save.
-      if (JSON.stringify(vias) !== JSON.stringify(settings.broadcastVias)) {
-        settings = { ...settings, broadcastVias: cleanVias(vias) };
-        try { saveSettings(settings); } catch (err) { debug(`Broadcast Vias not saved: ${err.message}`); }
-        broadcast('settings', settings);
-      }
+      keepBroadcastVias(vias); // CQ's path too
       const viaText = vias.length ? `, via ${vias.join(', ')}` : '';
       addLog('sys', `Broadcast to ALL: ${summary} via KISS (unconnected)${viaText}`);
       addLog('tx', lines.join('\n'), { peer: null, via: 'broadcast', digis: viaText ? vias : undefined });
