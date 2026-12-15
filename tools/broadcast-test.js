@@ -476,6 +476,71 @@ scenario('bc-via-ui', 'dialog Send with Via 1 = N3LO-5: frame carries the via, V
   await sleep(5000); // a later CQ from N3LO within 5 s wouldn't be shown again
 });
 
+// (2h 0b) The CQ dialog's Send: POST /api/cq { via1, via2 }, as public/app.js
+// sends it. Present (even ""), they are the path; sent, they are saved as the
+// Broadcast Vias (one path for both); refused, nothing is saved. W9ZZZ / W8ZZZ
+// are no station here: nobody repeats them.
+scenario('cq-via-api', '(2h 0b) CQ with via1/via2: they are the path (empty = direct, Via 2 alone = one hop), saved after it goes; bad Via / own call: 400, nothing saved; linked: on the link, not saved', async () => {
+  await ensureOrtoos();
+  const origin = { Origin: `http://127.0.0.1:${A.http}` };
+  const saved = async () => JSON.stringify((await api(A, 'GET', '/api/settings')).json.broadcastVias);
+  const onDisk = () => JSON.stringify(JSON.parse(fs.readFileSync(A.settingsPath, 'utf8')).broadcastVias);
+  const cqFrom = async (body, what) => {
+    const k0 = kissIn.length;
+    const r = await api(A, 'POST', '/api/cq', body, origin);
+    if (r.status === 200) await waitFor(() => kissIn.slice(k0).some((k) => k.from === 'N3LO'), 5000, `N3LO's CQ frame (${what})`).catch(() => null);
+    else await sleep(1000);
+    return { r, sent: kissIn.slice(k0).filter((k) => k.from === 'N3LO') };
+  };
+  const cqHex = (digis) => uiFrame('CQ', 'N3LO', '', { digis }).toString('hex');
+  let r = await api(A, 'POST', '/api/settings', { broadcastVias: ['W9ZZZ'] }, origin);
+  check(r.status === 200 && await saved() === '["W9ZZZ"]', 'N3LO starts with Broadcast Vias ["W9ZZZ"]');
+
+  let c = await cqFrom({ via1: 'w8zzz ', via2: '' }, 'via1 w8zzz');
+  check(c.r.status === 200 && c.r.json.via === 'kiss' && JSON.stringify(c.r.json.digis) === '["W8ZZZ"]', `{via1: "w8zzz ", via2: ""} -> ${c.r.status} ${JSON.stringify(c.r.json)}`);
+  check(c.sent.length === 1 && c.sent[0].hex === cqHex(['W8ZZZ']), `frame N3LO>CQ,W8ZZZ (not the saved W9ZZZ): ${c.sent.map((k) => k.text).join(' | ')}`);
+  check(await saved() === '["W8ZZZ"]' && onDisk() === '["W8ZZZ"]', `saved after it went: GET ${await saved()}, settings.json ${onDisk()}`);
+  await sleep(5000);
+
+  c = await cqFrom({ via1: '', via2: '' }, 'both empty');
+  check(c.r.status === 200 && JSON.stringify(c.r.json.digis) === '[]', `{via1: "", via2: ""} -> ${c.r.status} ${JSON.stringify(c.r.json)}`);
+  check(c.sent.length === 1 && c.sent[0].hex === cqHex([]), `frame N3LO>CQ, no path (empty fields = direct, not the saved Vias): ${c.sent.map((k) => k.text).join(' | ')}`);
+  check(await saved() === '[]' && onDisk() === '[]', `saved as cleared: GET ${await saved()}, settings.json ${onDisk()}`);
+  await sleep(5000);
+
+  c = await cqFrom({ via1: '', via2: 'W7ZZZ' }, 'Via 2 alone');
+  check(c.r.status === 200 && c.sent.length === 1 && c.sent[0].hex === cqHex(['W7ZZZ']), `Via 2 alone -> one hop N3LO>CQ,W7ZZZ: ${c.r.status} ${c.sent.map((k) => k.text).join(' | ')}`);
+  check(await saved() === '["W7ZZZ"]', `saved ${await saved()}`);
+  await sleep(5000);
+
+  c = await cqFrom({ via1: 'N3LO/5', via2: '' }, 'bad Via');
+  check(c.r.status === 400 && /^Via "N3LO\/5" is not a valid callsign$/.test(c.r.json && c.r.json.error), `bad Via -> ${c.r.status} "${c.r.json && c.r.json.error}" (Broadcast's text)`);
+  check(!c.sent.length && await saved() === '["W7ZZZ"]', `nothing sent (${c.sent.length}), saved unchanged ${await saved()}`);
+  c = await cqFrom({ via1: 'W8ZZZ', via2: 'n3lo' }, 'own call');
+  check(c.r.status === 400 && /^Your own callsign can't be a Via$/.test(c.r.json && c.r.json.error), `own call as Via 2 -> ${c.r.status} "${c.r.json && c.r.json.error}" (Broadcast's text)`);
+  check(!c.sent.length && await saved() === '["W7ZZZ"]', `nothing sent (${c.sent.length}), saved unchanged ${await saved()}`);
+
+  await api(A, 'POST', '/api/settings', { broadcastVias: ['W7ZZZ'] }, origin); // on its own
+  c = await cqFrom({}, 'no via keys');
+  check(c.r.status === 200 && c.sent.length === 1 && c.sent[0].hex === cqHex(['W7ZZZ']), `{} -> the saved Vias, as before: ${c.r.status} ${c.sent.map((k) => k.text).join(' | ')}`);
+  await sleep(5000);
+
+  await api(A, 'POST', '/api/settings', { broadcastVias: ['W7ZZZ'] }, origin); // this part on its own
+  r = await api(A, 'POST', '/api/connect', { callsign: 'W6ABC' }, origin);
+  await waitFor(() => A.state.session === 'connected', 20000, 'N3LO-W6ABC link').catch(() => null);
+  check(A.state.session === 'connected', `linked to W6ABC (${r.status}, ${A.state.session})`);
+  const k0 = kissIn.length;
+  r = await api(A, 'POST', '/api/cq', { via1: 'W8ZZZ', via2: '' }, origin);
+  check(r.status === 200 && r.json.via === 'link', `linked, {via1: "W8ZZZ"} -> ${r.status} ${JSON.stringify(r.json)} (on the link)`);
+  await waitFor(() => logHas(R1, /^CQ DE N3LO K$/), 10000, 'W6ABC to get "CQ DE N3LO K"').catch(() => null);
+  check(!!logHas(R1, /^CQ DE N3LO K$/) && !kissIn.slice(k0).some((k) => k.from === 'N3LO'), 'W6ABC got "CQ DE N3LO K" on the link; no KISS frame');
+  check(await saved() === '["W7ZZZ"]', `linked CQ saves nothing: ${await saved()}`);
+  await api(A, 'POST', '/api/disconnect', {}, origin);
+  await waitFor(() => A.state.session === 'idle' && R1.state.session === 'idle', 20000, 'link down').catch(() => null);
+  await api(A, 'POST', '/api/settings', { broadcastVias: [] }, origin);
+  await sleep(5000);
+});
+
 scenario('broadcast', '3-line unconnected Broadcast from W6DEF reaches W6ABC and N3LO-5, line by line', async () => {
   await ensureOrtoos();
   const lines = ['Net tonight 20:00', 'Check-ins on 145.550', 'Ortoo / VardeFM test'];

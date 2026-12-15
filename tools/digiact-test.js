@@ -42,6 +42,9 @@
 //                 goes (no CONNECT, no KISS frame, no level test, no queued file), a debug line
 //                 each; with force (X-Force: 1 for Send File) each goes; once quiet, Connect goes
 //                 without it
+//   ask-cq-vias   (2h 0b) N3LO-7 repeating: CQ with { via1, via2 }: a bad Via or our own call ->
+//                 400 (before the 409); a good path -> 409, nothing sent, the saved Broadcast Vias
+//                 unchanged; force -> the CQ goes with that path, which is then saved
 //   ask-box       the page (headless Edge, CDP 9391): CQ while repeating: the box, its text, Wait
 //                 focused; Wait: no CQ; again, Send anyway: the CQ goes; Esc = Wait; Connect and
 //                 Send File: Wait leaves their dialog open with what was typed and sends nothing
@@ -475,6 +478,39 @@ scenario('ask-api', 'repeating: the five sends answer 409 (the text, { repeating
   await waitFor(() => fs.existsSync(path.join(K1ABC.files, 'ask.txt')), 60000, 'K1ABC has ask.txt').catch(() => null);
   check(fs.existsSync(path.join(K1ABC.files, 'ask.txt')), 'the queued file reached K1ABC');
   await waitFor(() => st.state.session === 'idle', 30000, 'idle').catch(() => null);
+});
+
+// (2h 0b) The CQ dialog's Vias while repeating: a bad Via or our own call is refused first (400,
+// as Broadcast); a good path gets the 409 and nothing is saved; Send anyway sends it and saves it.
+// W9ZZZ / W8ZZZ are no station here.
+scenario('ask-cq-vias', '(2h 0b) repeating: CQ {via1, via2}: bad Via / own call 400 (not 409); a good path 409, nothing sent or saved; force: sent with that path, saved', async () => {
+  await ensureMock();
+  const st = N3LO7;
+  await waitFor(() => st.state.kiss === 'online' && st.state.session === 'idle' && !st.state.digiActive, 30000, 'KISS online, idle, not repeating');
+  const saved = async () => JSON.stringify((await api(st, 'GET', '/api/settings')).json.broadcastVias);
+  let r = await api(st, 'POST', '/api/settings', { broadcastVias: ['W9ZZZ'] });
+  check(r.status === 200 && await saved() === '["W9ZZZ"]', 'N3LO-7 starts with Broadcast Vias ["W9ZZZ"]');
+  const rep = repeatLoop(st);
+  try {
+    await waitFor(() => st.state.digiActive, 4000, 'digiActive');
+    const k0 = kissOut.length;
+    r = await api(st, 'POST', '/api/cq', { via1: 'N3LO/5', via2: '' });
+    check(r.status === 400 && /is not a valid callsign/.test(r.json && r.json.error), `bad Via: 400 first (${r.status} ${JSON.stringify(r.json)})`);
+    r = await api(st, 'POST', '/api/cq', { via1: 'W8ZZZ', via2: 'n3lo-7' });
+    check(r.status === 400 && /own callsign can't be a Via/.test(r.json && r.json.error), `own call as Via: 400 first (${r.status} ${JSON.stringify(r.json)})`);
+    r = await api(st, 'POST', '/api/cq', { via1: 'W8ZZZ', via2: '' });
+    check(r.status === 409 && r.json && ASK_RE.test(r.json.error) && r.json.repeating, `a good path: 409 repeating (${r.status} ${JSON.stringify(r.json)})`);
+    await sleep(1000);
+    check(!kissFrom(st.call, k0).length && await saved() === '["W9ZZZ"]', `nothing sent (${kissFrom(st.call, k0).length}), saved unchanged ${await saved()}`);
+    r = await api(st, 'POST', '/api/cq', { via1: 'W8ZZZ', via2: '', force: true });
+    await waitFor(() => kissFrom(st.call, k0).length >= 1, 3000, 'the CQ').catch(() => null);
+    const sent = kissFrom(st.call, k0);
+    check(r.status === 200 && JSON.stringify(r.json.digis) === '["W8ZZZ"]' && sent.length === 1 && /^N3LO-7>CQ,W8ZZZ: ?$/.test(sent[0].text),
+      `Send anyway: ${r.status} ${JSON.stringify(r.json)}, on the air ${JSON.stringify(sent.map((k) => k.text))}`);
+    check(await saved() === '["W8ZZZ"]', `saved after it went: ${await saved()}`);
+  } finally { rep.stop(); }
+  await api(st, 'POST', '/api/settings', { broadcastVias: [] });
+  await waitFor(() => !st.state.digiActive, 8000, 'quiet').catch(() => null);
 });
 
 // ============================================================ Part 3 ==
