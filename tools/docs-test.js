@@ -74,6 +74,10 @@
 //             VARA's author, runs on VardeFM, not on VARA; it never says "Winlink replacement"
 //             or "replacement for Winlink" (any case); (2h follow-up) it never says "not a Winlink
 //             client" (any case) and has no "## Not affiliated" heading (the old section is gone).
+// cq-via     (2h 0b) the Full Guide, 9, "CQ and Broadcast through a digipeater": Broadcast and CQ
+//             (with no link) both show Via 1 and Via 2, one path, kept and shown in both; empty
+//             fields = direct; check them at the start of a net; the old "The Broadcast dialog has
+//             Via 1 and Via 2. ... CQ (with no link) uses them too." is gone.
 // width      no line of either guide is over 80 columns, but a command line (indented 5 or more).
 
 'use strict';
@@ -504,6 +508,14 @@ scenario('independence', '(2h) README.md: the independence paragraph word for wo
   check(readme.length > 0 && !client, `README.md: no "not a Winlink client" (${client ? JSON.stringify(client[0]) : 'none'})`);
   const head = readme.match(/^##\s+not\s+affiliated\b.*$/im);
   check(readme.length > 0 && !head, `README.md: no "## Not affiliated" heading (${head ? JSON.stringify(head[0]) : 'none'})`);
+});
+
+scenario('cq-via', '(2h 0b) the Full Guide, 9: Broadcast and CQ both show Via 1 / Via 2, one path; empty = direct; the old sentence gone', () => {
+  const s9 = flat(section(readText(GUIDE), 9));
+  const want = 'Broadcast and CQ (with no link) both show Via 1 and Via 2. They are one path: what you send with either is kept and shown in both next time. Empty fields: no Vias, the CQ or broadcast goes direct. Check them at the start of a net. They need the modem\'s KISS port.';
+  check(s9.includes(want), `section 9: "${want}" (${JSON.stringify((s9.match(/[^.]*Via 1 and Via 2[^]{0,300}/) || ['none'])[0])})`);
+  const old = /The Broadcast dialog has Via 1 and Via 2|CQ \(with no link\) uses them too/;
+  check(s9.length > 0 && !old.test(s9), `section 9: the old sentence gone (${JSON.stringify((s9.match(old) || ['none'])[0])})`);
 });
 
 scenario('width','no line of either guide over 80 columns (command lines, indented 5 or more, excepted)', () => {

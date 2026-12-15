@@ -56,7 +56,9 @@
 //                 Deliveries, the guides, "Leave the modem and KISS ports as they are", "the radio
 //                 interface (Digirig, SignaLink, AIOC)"; (forms ship 5) a Forms entry naming each forms.json
 //                 form, "LAXNORTHEAST forms", "by Oliver K6OLI", MIT, his repo's link in a new tab
-//                 (target _blank, rel noopener); no Check-In / Check-Out
+//                 (target _blank, rel noopener); no Check-In / Check-Out; (2h 0b) CQ: with no link a
+//                 small box first, Via 1 / Via 2 shared with Broadcast's; Broadcast: "CQ shows and
+//                 uses the same Vias: change or clear them in either."
 //   routes        /help/* : GET only, fixed paths (/help/guide/x, /help/../server.js: no file)
 
 'use strict';
@@ -566,8 +568,12 @@ let edge;
       const wr = 'While your station is repeating for other stations (Digipeater: repeating now in the status bar), Connect, Send File, CQ, Broadcast and level test bursts ask first: Wait or Send anyway.';
       check(cn.includes(wr), `Connect: "${wr}" ("${cn.slice(-260)}")`);
       const bc = await ddOf('Broadcast');
-      const wb = 'With no link, Via 1 / Via 2 have those stations repeat it (they need Relay broadcasts for other stations on); you see Broadcast repeated by <call>: n of m packets. CQ uses the same Vias.';
+      const wb = 'With no link, Via 1 / Via 2 have those stations repeat it (they need Relay broadcasts for other stations on); you see Broadcast repeated by <call>: n of m packets. CQ shows and uses the same Vias: change or clear them in either.';
       check(bc.includes(wb), `Broadcast: "${wb}" ("${bc.slice(-240)}")`);
+      // (2h 0b) CQ with no link: its Vias in a box first, shared with Broadcast's.
+      const cqd = await ddOf('CQ');
+      const wq = 'With no link, CQ opens a small box first: Via 1 / Via 2, the same as Broadcast\'s (empty = direct). What you send is kept for both.';
+      check(cqd.includes(wq), `CQ: "${wq}" ("${cqd.slice(0, 300)}")`);
       for (const d of ['Settings', 'Audio Level Check', 'Connect', 'Heard', 'CQ', 'Broadcast', 'Files', 'Clear', 'Send File']) check(dts.includes(d), `still has "${d}"`);
       // (forms ship 5) a Forms entry: the shipped forms by Oliver K6OLI (MIT), his repo in a new tab; no Check-In/Out.
       const fd = await ddOf('Forms');
