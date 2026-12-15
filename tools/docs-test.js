@@ -72,7 +72,8 @@
 // independence (2h) README.md has the independence paragraph word for word (line breaks
 //             aside): independent, not affiliated with or endorsed by the ARSF (Winlink) or
 //             VARA's author, runs on VardeFM, not on VARA; it never says "Winlink replacement"
-//             or "replacement for Winlink" (any case).
+//             or "replacement for Winlink" (any case); (2h follow-up) it never says "not a Winlink
+//             client" (any case) and has no "## Not affiliated" heading (the old section is gone).
 // width      no line of either guide is over 80 columns, but a command line (indented 5 or more).
 
 'use strict';
@@ -499,6 +500,10 @@ scenario('independence', '(2h) README.md: the independence paragraph word for wo
   check(paras.includes(P), `README.md: the independence paragraph, word for word, as a paragraph of its own (${paras.includes(P) ? 'there' : paras.some((p) => /independent project/.test(p)) ? 'a different "independent project" paragraph' : 'not there'})`);
   const bad = readme.match(/winlink\s+replacement|replacement\s+for\s+winlink/i);
   check(readme.length > 0 && !bad, `README.md: no "Winlink replacement" / "replacement for Winlink" (${bad ? JSON.stringify(bad[0]) : 'none'})`);
+  const client = readme.match(/not\s+a\s+winlink\s+client/i);
+  check(readme.length > 0 && !client, `README.md: no "not a Winlink client" (${client ? JSON.stringify(client[0]) : 'none'})`);
+  const head = readme.match(/^##\s+not\s+affiliated\b.*$/im);
+  check(readme.length > 0 && !head, `README.md: no "## Not affiliated" heading (${head ? JSON.stringify(head[0]) : 'none'})`);
 });
 
 scenario('width','no line of either guide over 80 columns (command lines, indented 5 or more, excepted)', () => {
