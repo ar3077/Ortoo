@@ -89,6 +89,9 @@
 //             shows it, keeps the Get-FileHash line and links the Releases page. No bare <word>
 //             outside code spans in either guide: GitHub's Markdown drops it ("Ortoo--Setup.exe"),
 //             so placeholders are written [version], [your call], [file] ...
+// relnotes   (2h 2) docs\RELEASE-NOTES-TEMPLATE.md: one version marker, <Version> (no <OrtooVersion>:
+//             "Ortoo <Version>, the chat and file-transfer app."); the C:\OrtooBundle step carries an
+//             HTML comment (inside the step) that it is for 0.1.0 only (stick-bundle stations).
 // width      no line of either guide is over 80 columns, but a command line (indented 5 or more).
 
 'use strict';
@@ -571,6 +574,16 @@ scenario('onefile', '(2h) one file to download: the Releases page and only the S
     });
     check(t.length && !bare.length, `${name}: no bare <word> outside code spans (${bare.join(', ') || 'none'})`);
   }
+});
+
+scenario('relnotes', '(2h 2) the release-notes template: one version marker <Version>; the OrtooBundle step marked (HTML comment) as for 0.1.0 only', () => {
+  const tpl = readText(path.join(REPO, 'docs', 'RELEASE-NOTES-TEMPLATE.md'));
+  const vers = [...new Set((tpl.match(/<[A-Za-z]*Version[A-Za-z]*>/g) || []))];
+  check(tpl.length && vers.length === 1 && vers[0] === '<Version>' && flat(tpl).includes('Ortoo <Version>, the chat and file-transfer app.'),
+    `template: one version marker, <Version> (${vers.join(' ') || 'none'}), and "Ortoo <Version>, the chat and file-transfer app."`);
+  const step = (/^4\. Coming from the old C:\\OrtooBundle[^\n]*\n((?: {3}[^\n]*\n)*)/m.exec(tpl) || ['', ''])[0];
+  const note = (step.match(/<!--[\s\S]*?-->/) || [''])[0];
+  check(/0\.1\.0 only/.test(note) && /bundle/i.test(note), `template: the C:\\OrtooBundle step has an HTML comment "... 0.1.0 only ..." for stick-bundle stations (${JSON.stringify(flat(step).trim()) || 'step not found'})`);
 });
 
 scenario('width','no line of either guide over 80 columns (command lines, indented 5 or more, excepted)', () => {
