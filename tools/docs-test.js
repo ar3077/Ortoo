@@ -628,7 +628,7 @@ scenario('ping-docs', '(Ping stage 3) Help: the Ping entry, Heard\'s Ping, Conne
   const html = flat(readText(path.join(REPO, 'public', 'index.html')));
   const ping = (html.match(/<dt>Ping<\/dt><dd>(.*?)<\/dd>/) || [])[1] || '';
   check(ping.length > 0, `Help has a Ping entry (${ping.length} chars)`);
-  check(/<dt>Connect<\/dt><dd>.*?<\/dd><dt>Ping<\/dt>/.test(html), 'Help: Ping right after Connect');
+  check(/<dt>Connect<\/dt><dd>(?:(?!<dt>).)*<\/dd>\s*<dt>Ping<\/dt>/.test(html), 'Help: Ping right after Connect');
   for (const w of ['a short call, an S/N report each way, a polite hang-up', '<em>Ping K1ABC: I hear them 18.2 dB good, they hear me 12.0 dB fair (direct)</em>',
     'in the Connect dialog (between Cancel and Connect, with <em>Via 1</em> / <em>Via 2</em>) or in a Heard row (always direct)',
     '<em>Pinging K1ABC…</em>', 'up to 10 s for their report, 8 s more for each Via', '<em>last hop only</em>',
