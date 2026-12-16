@@ -3936,6 +3936,12 @@ function afterFileCheck() {
 }
 
 const viaText = (vias) => vias.join(', ');
+// Connect and Ping: the station called as a Via, or the same station twice: 400 with this ('' if fine).
+function viaPathError(target, vias) {
+  if (vias.some((v) => sameCall(v, target))) return 'The station you call can\'t also be a Via.';
+  if (vias.length === 2 && sameCall(vias[0], vias[1])) return 'Via 1 and Via 2 are the same station.';
+  return '';
+}
 const callFailText = (c) => {
   const vias = c.vias || [];
   if (!c.clearSeen) return `Channel busy, call to ${c.target}${vias.length ? ` via ${viaText(vias)}` : ''} cancelled`;
@@ -6344,9 +6350,14 @@ const routes = {
       debug(`connect: refused, ${target} is our own call sign; no CONNECT sent`);
       return sendJson(res, 400, { error: ownCallText() });
     }
+    const vias = [via1, via2].map((v) => String(v || '').trim().toUpperCase()).filter((v) => CALLSIGN_RE.test(v));
+    const pathErr = viaPathError(target, vias);
+    if (pathErr) {
+      debug(`connect: refused, ${target} via ${vias.join(' ')}: ${pathErr}; no CONNECT sent`);
+      return sendJson(res, 400, { error: pathErr });
+    }
     if (state.vara !== 'online') return sendJson(res, 409, { error: 'Modem not connected' });
     if (state.session !== 'idle') return sendJson(res, 409, { error: 'Already in a session' });
-    const vias = [via1, via2].map((v) => String(v || '').trim().toUpperCase()).filter((v) => CALLSIGN_RE.test(v));
     // No CONNECT … VIA on this modem (VardeFM before 0.3.2). The dialog disables
     // the fields; this catches an older page (stale browser tab) that still sends one.
     if (vias.length && !modemCaps().nativeVia) {
@@ -6387,6 +6398,8 @@ const routes = {
       if (!CALLSIGN_RE.test(v)) return refuse(400, 'Invalid callsign', `Via ${JSON.stringify(v.slice(0, 20))}`);
       if (sameCall(v, myCall())) return refuse(400, ownCallText(), `Via ${v} is our own call sign`);
     }
+    const pathErr = viaPathError(target, vias);
+    if (pathErr) return refuse(400, pathErr, `${target} via ${vias.join(' ')}: ${pathErr}`);
     if (state.vara !== 'online') return refuse(409, 'Ping: the modem is not connected.');
     const p = state.peer || '?';
     if (drain || state.session === 'disconnecting') return refuse(409, state.peer ? `Ping: not while the link with ${p} is closing.` : 'Ping: not while the last link is closing.');
