@@ -51,6 +51,17 @@
 //   rx-file         K1PER sends us a file after its report: taken (delivered), then the hang-up
 //   report-held     our data stuck in the modem (BUFFER > 0) holds our report: the hang-up sends
 //                   it anyway (DISCONNECT lets queued data go first), 250 ms ahead of DISCONNECT
+//   wrong-connect   (review 1) the modem answers WRONG to the ping's CONNECT: "Ping K1PER: the modem
+//                   rejected the call" / via: "Ping K1PER via W6ABC: VardeFM rejected the call. ..."
+//                   (fail), state.ping null; a plain Connect to K1PER after it is a plain link
+//   disc-calling    (review 2) Disconnect while the ping calls: as Cancel call (ABORT, "Ping K1PER
+//                   stopped", no "Disconnected from"), state.ping null, and the queue calls again
+//   queue-next      (review 3) a queued item with a later next try: the ping neither calls it nor
+//                   moves its next try
+//   more-ends       (review 4, 5, 9) Ping right after an ABORT (its drain): "Ping: not while the
+//                   last link is closing."; the modem connection lost while calling: "Ping K1PER:
+//                   the modem connection was lost" (warn); Force while our DISCONNECT goes, and the
+//                   modem connection lost then: the result as done, not "link lost"
 //   connect-same    a plain Connect still ends with its "S/N with K1PER" line and goes in Recent
 // mock-net (7700-7730, Ortoo HTTP 3432-3434; N3LO-7 a digipeater):
 //   mock-direct     N3LO pings W6ABC, both Ortoo: the result line with both numbers, each word
@@ -633,6 +644,123 @@ async function run() {
     f.holdBuffer = false;
     await waitFor(() => idle(FX) && pingLines(FX, s0).length >= 2, 6000, 'the result');
     check(pingLines(FX, s0)[1] && pingLines(FX, s0)[1].text === 'Ping K3NEW: I hear them 15.0 dB fair, they hear me 13.0 dB fair (direct)', `${fmtLines(pingLines(FX, s0))}`);
+  });
+
+  await scenario('wrong-connect', 'the modem answers WRONG to the ping\'s CONNECT (direct, via): a ping line, state.ping null; a Connect after it is plain', async () => {
+    const f = await fakeStation();
+    for (const [vias, want, tone] of [
+      [[], 'Ping K1PER: the modem rejected the call', 'warn'],
+      [['W6ABC'], 'Ping K1PER via W6ABC: VardeFM rejected the call. Check the Via call signs (Via needs VardeFM 0.3.2+). Ping and Connect via other stations are off until the modem reconnects.', 'fail'],
+    ]) {
+      await fresh(f);
+      f.wrongConnect = true;
+      const s0 = Date.now();
+      const r = await ping(FX, 'K1PER', vias);
+      check(r.status === 200, `ping: ${res(r)}`);
+      await waitFor(() => idle(FX) && pingLines(FX, s0).length >= 2, 3000, 'the line').catch(() => null);
+      f.wrongConnect = false;
+      const l = pingLines(FX, s0)[1];
+      check(l && l.text === want && l.tone === tone, `${fmtLines(logsSince(FX, s0))} (want "${want}", ${tone})`);
+      check(FX.state.ping === null && idle(FX), `state.ping ${JSON.stringify(FX.state.ping)}, ${FX.state.session}`);
+    }
+    await reconnect(f); // Via back on
+    await fresh(f);
+    const s1 = Date.now();
+    await post(FX, '/api/connect', { callsign: 'K1PER' });
+    await waitFor(() => f.calling, 3000, 'CONNECT');
+    answer(f, 'K1PER', '15.0');
+    await sleep(WAIT[0] + 1500); // a stuck ping would hang up by now
+    check(FX.state.session === 'connected' && !discAfter(f, s1).length, `the plain link stays up (${FX.state.session}, DISCONNECT ${discAfter(f, s1).length})`);
+    await post(FX, '/api/disconnect');
+    await waitFor(() => idle(FX), 10000, 'idle');
+    await sleep(300);
+    check(logsSince(FX, s1, /^S\/N with K1PER/).length === 1 && !pingLines(FX, s1).length, `${fmtLines(logsSince(FX, s1, /^(S\/N|Ping)/))}`);
+  });
+
+  await scenario('disc-calling', 'Disconnect while the ping calls: as Cancel call (ABORT, "Ping K1PER stopped"); then the queue calls again', async () => {
+    const f = await fakeStation();
+    await fresh(f);
+    const s0 = Date.now();
+    await pingNow(f, 'K1PER');
+    const r = await post(FX, '/api/disconnect');
+    check(r.status === 200, `disconnect: ${res(r)}`);
+    await waitFor(() => idle(FX) && pingLines(FX, s0).length >= 2, 3000, 'the line').catch(() => null);
+    check(aborts(f, s0).length === 1 && !discAfter(f, s0).length, `ABORT ${aborts(f, s0).length}, DISCONNECT ${discAfter(f, s0).length}`);
+    check(pingLines(FX, s0)[1] && pingLines(FX, s0)[1].text === 'Ping K1PER stopped' && !logsSince(FX, s0, /^Disconnected from/).length, `${fmtLines(logsSince(FX, s0))}`);
+    check(FX.state.ping === null, `state.ping ${JSON.stringify(FX.state.ping)}`);
+    // Nothing left over (a Connect path) to hold the queue: a file for K2NON is called.
+    await sleep(2500);
+    const n = f.connects.length;
+    const q = await api(FX, 'POST', '/api/sendfile', Buffer.from('after the ping\n'), { 'Content-Type': 'application/octet-stream', 'X-Filename': 'after.txt', 'X-To': 'K2NON' });
+    check(q.status === 200 && q.json && q.json.queued, `queued: ${res(q)}`);
+    await waitFor(() => f.connects.length > n, 8000, 'the queue\'s CONNECT').catch(() => null);
+    check(f.connects.length > n && /K2NON/.test(f.connects[f.connects.length - 1].l), `the queue called K2NON (${f.connects.length - n})`);
+    if (FX.state.session === 'connecting') await post(FX, '/api/call/cancel');
+    for (const d of FX.rows.values()) if (['queued', 'calling'].includes(d.status)) await post(FX, '/api/relay/cancel', { id: d.id }).catch(() => {});
+  });
+
+  await scenario('queue-next', 'a queued item with a later next try: the ping neither calls it nor moves its next try', async () => {
+    const f = await fakeStation();
+    await fresh(f);
+    const q = await api(FX, 'POST', '/api/sendfile', Buffer.from('later\n'), { 'Content-Type': 'application/octet-stream', 'X-Filename': 'later.txt', 'X-To': 'K1PER' });
+    check(q.status === 200 && q.json && q.json.queued, `queued: ${res(q)}`);
+    await waitFor(() => f.calling, 8000, 'the queue\'s CONNECT');
+    await sleep(500);
+    f.calling = false; f.say('DISCONNECTED'); // no answer: a next try later
+    const itemOf = async () => ((await api(FX, 'GET', '/api/relay')).json.items || []).find((i) => i.name === 'later.txt');
+    const before = await waitFor(async () => { const i = await itemOf(); return i && i.status === 'queued' && i.nextAt > Date.now() + 30000 && i; }, 5000, 'a later next try');
+    await fresh(f);
+    const s0 = Date.now();
+    await pingNow(f, 'K1PER');
+    answer(f, 'K1PER', '18.0');
+    await ortooReply(f, { db: '18.0' });
+    await waitFor(() => idle(FX) && pingLines(FX, s0).length >= 2, 10000, 'the result');
+    await sleep(1500);
+    const after = await itemOf();
+    check(after && after.nextAt === before.nextAt && after.attempts === before.attempts && after.status === 'queued',
+      `next try ${before.nextAt} -> ${after && after.nextAt}, attempts ${before.attempts} -> ${after && after.attempts}, ${after && after.status}`);
+    check(f.connects.filter((c) => c.at >= s0).length === 1, `only the ping's CONNECT (${f.connects.filter((c) => c.at >= s0).length})`);
+    for (const d of FX.rows.values()) if (['queued', 'calling'].includes(d.status)) await post(FX, '/api/relay/cancel', { id: d.id }).catch(() => {});
+  });
+
+  await scenario('more-ends', 'Ping in an ABORT\'s drain; the modem lost while calling; Force and the modem lost while our DISCONNECT goes: done', async () => {
+    const f = await fakeStation();
+    await fresh(f);
+    // An ABORT's drain: idle, no peer, the link still closing.
+    await pingNow(f, 'K1PER');
+    await post(FX, '/api/call/cancel');
+    const r = await ping(FX, 'K1PER');
+    check(r.status === 409 && r.json && r.json.error === 'Ping: not while the last link is closing.', `ping in the drain: ${res(r)}`);
+    // The modem connection lost while calling.
+    await fresh(f);
+    let s0 = Date.now();
+    await pingNow(f, 'K1PER');
+    f.kick();
+    await waitFor(() => pingLines(FX, s0).length >= 2, 5000, 'the line').catch(() => null);
+    let l = pingLines(FX, s0)[1];
+    check(l && l.text === 'Ping K1PER: the modem connection was lost' && l.tone === 'warn', `lost while calling: ${fmtLines(pingLines(FX, s0))}`);
+    check(FX.state.ping === null, `state.ping ${JSON.stringify(FX.state.ping)}`);
+    await waitFor(() => online(FX) && idle(FX), 20000, 'online again');
+    // Our DISCONNECT unanswered (closing), then Force: the result as done.
+    for (const how of ['force', 'kick']) {
+      await fresh(f);
+      f.answerDisconnect = false;
+      s0 = Date.now();
+      await pingNow(f, 'K1PER');
+      answer(f, 'K1PER', '18.2');
+      await ortooReply(f, { db: '19.5' });
+      await waitFor(() => discAfter(f, s0).length && FX.state.ping && FX.state.ping.phase === 'closing', 6000, 'our DISCONNECT');
+      await sleep(300);
+      if (how === 'force') {
+        await post(FX, '/api/disconnect', { force: true });
+        await waitFor(() => aborts(f, s0).length, 6000, 'ABORT').catch(() => null);
+        f.linked = false; f.say('DISCONNECTED');
+      } else f.kick();
+      await waitFor(() => pingLines(FX, s0).length >= 2, 8000, 'the result').catch(() => null);
+      l = pingLines(FX, s0)[1];
+      check(l && l.text === 'Ping K1PER: I hear them 18.2 dB good, they hear me 19.5 dB good (direct)' && !l.tone, `${how} while closing: ${fmtLines(pingLines(FX, s0))}`);
+      if (how === 'kick') await waitFor(() => online(FX) && idle(FX), 20000, 'online again');
+    }
   });
 
   await scenario('connect-same', 'a plain Connect: its "S/N with K1PER" line and Recent as before', async () => {
