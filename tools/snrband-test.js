@@ -8,7 +8,8 @@
 // rule      the edges, from the fork's level table (vardefm-link SNR_THRESHOLDS_DB + margin):
 //           poor < 8 dB (1 bar), fair 8 to < 16 (2), good 16 to < 19 (3), good >= 19 (4);
 //           null / undefined / not a number: none, "not known", 0 bars; the band follows the
-//           number as shown (one decimal), so 15.95 shown "16.0" is good
+//           number as shown (one decimal), so 15.96 shown "16.0" is good, 15.95
+//           shown "15.9" (just below in binary) fair
 // shared    the page loads snr-band.js before app.js and has no thresholds of its own (no
 //           snrClass 10 / 5); server.js requires the same file; the page's version (PAGE_ID)
 //           hashes it; the installer test's app list has it
@@ -43,7 +44,7 @@ scenario('rule', 'band, word and bar count at 7.9 / 8.0 / 15.9 / 16.0 / 18.9 / 1
   const want = [
     [7.9, 'poor', 1], [8.0, 'fair', 2], [15.9, 'fair', 2], [16.0, 'good', 3], [18.9, 'good', 3], [19.0, 'good', 4],
     [-3, 'poor', 1], [0, 'poor', 1], [21.3, 'good', 4], [60, 'good', 4],
-    [15.95, 'good', 3], [7.94, 'poor', 1], [18.96, 'good', 4], // as shown: "16.0", "7.9", "19.0"
+    [15.96, 'good', 3], [15.95, 'fair', 2], [7.96, 'fair', 2], [7.94, 'poor', 1], [18.96, 'good', 4], // as shown: "16.0", "15.9", "8.0", "7.9", "19.0"
   ];
   for (const [db, band, bars] of want) {
     const r = mod.snrBand(db);
