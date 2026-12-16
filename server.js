@@ -6413,19 +6413,23 @@ const routes = {
   // Disconnect (link controls): polite. VardeFM, connected: operatorDisconnect
   // (waits for files going and their ACKs, then DISCONNECT with the fallback);
   // already disconnecting: force. {force: true}: Force disconnect. While
-  // calling or in the drain: as before (DISCONNECT), same answer.
+  // calling: as Cancel call (ABORT). In the drain: as before (DISCONNECT), same answer.
   'POST /api/disconnect': async (req, res) => {
     const body = await readBody(req).catch(() => ({}));
     if (body && body.force) return forceEndpoint(res);
     if (state.session === 'idle') return sendJson(res, 409, { error: 'Not connected' });
     if (gentleLink() && state.session === 'connected') return sendJson(res, 200, { ok: true, mode: operatorDisconnect() });
     if (gentleLink()) { forceDisconnect(); return sendJson(res, 200, { ok: true, mode: 'force' }); }
-    // Our ping still calling: as Cancel call (ABORT at once; no Connect path left over).
-    if (state.session === 'connecting' && !drain && pingJob && pingJob.phase === 'calling') {
+    // Still calling (ours, a ping's or the queue's): as Cancel call, ABORT at once. A DISCONNECT
+    // here made the link's end look like a live link's and left the call and its Connect path
+    // set (pendingConnect), holding the queue until the next call.
+    if (state.session === 'connecting' && !drain) {
       pingStoppedBy('Disconnect');
+      afterFileCancel('Disconnect');
       if (state.modem) stopPressedLine('cancel-call');
-      abortCall();
-      pingCallStopped();
+      const c = abortCall();
+      if (!pingCallStopped()) addLog('sys', c ? `Call to ${c.target} cancelled` : 'Link aborted');
+      if (relayJob && relayJob.phase === 'calling') relayFail('call cancelled (Disconnect)');
       return sendJson(res, 200, { ok: true, mode: 'idle' });
     }
     afterFileCancel('Disconnect');
