@@ -11,18 +11,26 @@
 //                   nothing sent; a server refusal ("The station you call can't also be a Via.")
 //                   in the dialog's error, the dialog open; Ping K1PER via W6ABC: "CONNECT N0PUI
 //                   K1PER VIA W6ABC", the dialog closes, the status bar "Pinging K1PER via
-//                   W6ABC…"; reopened while it runs: no Ping, no Connect
+//                   W6ABC…", the message box focused; reopened while it runs: no Ping, no Connect
 //   status-heard    a ping from the dialog: "Pinging K1PER…" while it runs (calling, measuring,
 //                   our own close); Heard's row: a Ping button next to Send file…, disabled while
 //                   the ping runs, enabled after; its click pings direct ("CONNECT N0PUI K1PER",
-//                   no VIA) and closes Heard
+//                   no VIA) and closes Heard; disabled: "Not while pinging K1PER"; the buttons
+//                   named "Send file to K1PER" / "Ping K1PER" (aria-label)
 //   lines           the message pane: the ping's result line with bars + coloured number + word
 //                   for each reading (the scheme's --scr-ok / --scr-warn, --scr-muted for "not
 //                   known"), its text unchanged; the level test line ("Level test, burst 3 of
 //                   4, S/N 18.5 dB" -> "... S/N 18.5 dB good"; "S/N -" -> "S/N not known");
-//                   nothing for "Pinging K1PER…", "S/N with ..." or a chat line
+//                   only on a line the server marked levelTest (a typed look-alike, ours or
+//                   theirs, stays as sent), also through 'log' then 'logupdate'; nothing for
+//                   "Pinging K1PER…", "S/N with ..." or a chat line
 //   repeating       the repeating box for Ping (the dialog's and Heard's): Wait sends nothing more,
 //                   the Connect dialog stays; Send anyway sends it again with force
+//   heard-states    Heard's Ping disabled, with its reason, on a plain link ("Not while a link is up
+//                   or being made"), offline ("Modem not connected"), in a level test ("Not during a
+//                   level test"); the same size as Send file…, 4 px or more apart, dimmed when
+//                   disabled; a refusal shown in Heard (#heard-error), Heard open, gone when
+//                   reopened; two presses in flight: one request, every Ping disabled meanwhile
 //   operator-close  Disconnect during a ping: "Disconnecting from K1PER…", not "Pinging"
 //   unknown-grey    "not known" in the frame: its own lighter grey (--unknown), --muted
 //                   unchanged; at least 4.5:1 on the status bar and in Heard; the message pane
@@ -102,11 +110,14 @@ const pageState = () => evalIn(`(() => ({
   error: $('connect-error').hidden ? '' : $('connect-error').textContent,
   pingBtn: $('btn-ping') ? { hidden: $('btn-ping').hidden, disabled: $('btn-ping').disabled } : null,
   connect: { hidden: $('btn-connect').hidden },
+  messageFocused: document.activeElement === ui.message,
+  heardError: $('heard-error') && !$('heard-error').hidden ? $('heard-error').textContent : '',
 }))()`);
 // One Heard row's buttons: [{ cls, text, disabled, title }].
 const heardButtons = (call) => evalIn(`(() => {
   const tr = [...$('heard-body').querySelectorAll('tr')].find((r) => r.querySelector('td.call') && r.querySelector('td.call').textContent === ${JSON.stringify(call)});
-  return tr ? [...tr.querySelectorAll('td.act button')].map((b) => ({ cls: b.className, text: b.textContent, disabled: b.disabled, title: b.title })) : null;
+  return tr ? [...tr.querySelectorAll('td.act button')].map((b) => { const r = b.getBoundingClientRect(); const cs = getComputedStyle(b);
+    return { cls: b.className, text: b.textContent, disabled: b.disabled, title: b.title, aria: b.getAttribute('aria-label'), left: r.left, right: r.right, height: r.height, opacity: Number(cs.opacity), fontSize: cs.fontSize }; }) : null;
 })()`);
 
 // The fake called station.
@@ -198,6 +209,7 @@ let ortoo; let edge;
       await waitFor(async () => !(await pageState()).connectOpen, 3000, 'the dialog closed').catch(() => null);
       p = await waitFor(async () => { const s = await pageState(); return s.ping && s; }, 3000, 'state.ping').catch(() => pageState());
       check(!p.connectOpen, 'the dialog closed');
+      check(p.messageFocused, 'the message box has the focus, as after Connect');
       check(p.status === 'Pinging K1PER via W6ABC…', `status bar: "${p.status}"`);
       await evalIn('openConnect()');
       p = await pageState();
@@ -219,7 +231,8 @@ let ortoo; let edge;
       await waitFor(async () => (await heardButtons('K1PER')), 5000, 'K1PER in Heard');
       let b = await heardButtons('K1PER');
       check(b && b.length === 2 && b[0].text === 'Send file…' && b[1].text === 'Ping' && /heard-ping/.test(b[1].cls), `the row's buttons: ${JSON.stringify(b && b.map((x) => x.text))}`);
-      check(b && b[1] && b[1].disabled, `Ping disabled while the ping runs (${b && b[1] && b[1].title})`);
+      check(b && b[1] && b[1].disabled && b[1].title === 'Not while pinging K1PER', `Ping disabled while the ping runs: "${b && b[1] && b[1].title}"`);
+      check(b && b[0].aria === 'Send file to K1PER' && b[1].aria === 'Ping K1PER', `named for screen readers: ${JSON.stringify(b && b.map((x) => x.aria))}`);
       await ortooReply('19.5');
       await waitFor(async () => (await pageState()).ping && (await pageState()).ping.phase === 'closing', 6000, 'our close');
       p = await pageState();
@@ -272,10 +285,10 @@ let ortoo; let edge;
       r = await line({ kind: 'sys', text: 'Ping K1PER stopped; I hear them 5.0 dB poor, they hear me 21.3 dB good (direct)' });
       check(r.vals.length === 2 && /snr-poor/.test(r.vals[0].cls) && sameColour(r.vals[0].colour, scr.fail) && r.vals[0].lit === 1 && /snr-good/.test(r.vals[1].cls) && r.vals[1].lit === 4 && sameColour(r.vals[1].colour, scr.ok),
         `poor / good: ${JSON.stringify(r.vals.map((v) => [v.cls, v.lit, v.colour]))}`);
-      r = await line({ kind: 'rx', via: 'broadcast', peer: 'K1ABC', text: 'Level test, burst 3 of 4, S/N 18.5 dB' });
+      r = await line({ kind: 'rx', via: 'broadcast', peer: 'K1ABC', levelTest: true, text: 'Level test, burst 3 of 4, S/N 18.5 dB' });
       check(r.text === 'Broadcast from K1ABC: Level test, burst 3 of 4, S/N 18.5 dB good' && r.vals.length === 1 && /snr-good/.test(r.vals[0].cls) && r.vals[0].lit === 3 && sameColour(r.vals[0].colour, scr.ok),
         `level test: "${r.text}" ${JSON.stringify(r.vals)}`);
-      r = await line({ kind: 'rx', via: 'broadcast', peer: 'K1ABC', text: 'Level test, burst 2 of 4 (1 heard), S/N -' });
+      r = await line({ kind: 'rx', via: 'broadcast', peer: 'K1ABC', levelTest: true, text: 'Level test, burst 2 of 4 (1 heard), S/N -' });
       check(r.text === 'Broadcast from K1ABC: Level test, burst 2 of 4 (1 heard), S/N not known' && r.vals.length === 1 && /snr-none/.test(r.vals[0].cls),
         `level test, no reading: "${r.text}" ${JSON.stringify(r.vals.map((v) => v.cls))}`);
       for (const e of [
@@ -283,10 +296,26 @@ let ortoo; let edge;
         { kind: 'sys', text: 'S/N with K1PER: RX (I heard them) min 18.2 / avg 18.2 / max 18.2 dB; TX (they heard me) not known' },
         { kind: 'rx', peer: 'K1PER', text: 'Ping K1PER: I hear them 18.2 dB good' },
         { kind: 'rx', via: 'broadcast', peer: 'K1ABC', text: 'hello, S/N 18.5 dB' },
+        // Typed look-alikes (not marked levelTest by the server): as sent.
+        { kind: 'rx', via: 'broadcast', peer: 'K9XYZ', text: 'Level test, burst 1 of 2, S/N 30.0 dB' },
+        { kind: 'tx', via: 'broadcast', text: 'Level test, burst 1 of 2, S/N 30.0 dB' },
       ]) {
         r = await line(e);
         check(!r.vals.length, `untouched: "${r.text}"`);
       }
+      // The real path: a run's line through the page's 'log' then 'logupdate' handlers.
+      const up = await evalIn(`(() => {
+        const e = { id: 980001, ts: Date.now(), kind: 'rx', via: 'broadcast', peer: 'K1ABC', levelTest: true, text: 'Level test, burst 1 of 2, S/N -' };
+        appendLine(e);
+        const first = [...ui.screen.querySelector('[data-log-id="980001"]').querySelectorAll('.snr-val')].map((v) => v.className);
+        updateLine({ ...e, text: 'Level test, burst 2 of 2, S/N 18.5 dB' });
+        const el = ui.screen.querySelector('[data-log-id="980001"]');
+        const r = { first, after: [...el.querySelectorAll('.snr-val')].map((v) => v.className), text: el.textContent.replace(/^\\[[^\\]]*\\] /, '') };
+        el.remove();
+        return r;
+      })()`);
+      check(/snr-none/.test(up.first.join()) && up.after.length === 1 && /snr-good/.test(up.after[0]) && up.text === 'Broadcast from K1ABC: Level test, burst 2 of 2, S/N 18.5 dB good',
+        `log then logupdate: ${JSON.stringify(up)}`);
     });
 
     await scenario('repeating', 'the repeating box for Ping: Wait sends nothing more (the dialog stays); Send anyway sends it with force', async () => {
@@ -329,6 +358,63 @@ let ortoo; let edge;
       calls = await evalIn('window.__pingCalls');
       check(calls.length === 2 && calls[1].force === true && !calls[1].via1 && !calls[1].via2, `Heard, Send anyway: ${JSON.stringify(calls)} (direct)`);
       await evalIn('api = window.__realApi; dlgHeard.close()');
+    });
+
+    await scenario('heard-states', 'Heard\'s Ping: why it is disabled (a plain link, offline, a level test); its look; a refusal shown in Heard; one request per press', async () => {
+      await toIdle();
+      // A plain link (no ping): disabled, its reason.
+      await apiPost('/api/connect', { callsign: 'K1PER' });
+      await waitFor(() => f.calling, 3000, 'CONNECT');
+      answer('K1PER');
+      await waitFor(async () => (await pageState()).session === 'connected', 5000, 'connected');
+      await evalIn("$('m-heard').click()");
+      await waitFor(async () => (await heardButtons('K1PER')), 5000, 'K1PER in Heard');
+      let b = await heardButtons('K1PER');
+      check(b && b[1].disabled && b[1].title === 'Not while a link is up or being made', `a plain link: "${b && b[1].title}"`);
+      await evalIn('dlgHeard.close()');
+      await toIdle();
+      await evalIn("$('m-heard').click()");
+      await waitFor(async () => { const x = await heardButtons('K1PER'); return x && !x[1].disabled; }, 5000, 'enabled');
+      b = await heardButtons('K1PER');
+      const on = b[1];
+      // Offline and a level test (the page's own state; the server refuses both too).
+      let t = await evalIn("(() => { const v = state.vara; state.vara = 'offline'; syncHeardPing(); const x = document.querySelector('#heard-body .heard-ping'); const r = [x.disabled, x.title]; state.vara = v; syncHeardPing(); return r; })()");
+      check(t[0] && t[1] === 'Modem not connected', `offline: ${JSON.stringify(t)}`);
+      t = await evalIn("(() => { const v = state.levelTest; state.levelTest = { total: 2, sent: 1 }; syncHeardPing(); const x = document.querySelector('#heard-body .heard-ping'); const r = [x.disabled, x.title]; state.levelTest = v; syncHeardPing(); return r; })()");
+      check(t[0] && t[1] === 'Not during a level test', `a level test: ${JSON.stringify(t)}`);
+      // Its look: the same size as Send file…, a gap between them, dimmed when disabled.
+      check(b[0].height === b[1].height && b[0].fontSize === b[1].fontSize, `same size as Send file…: ${b[0].height}/${b[1].height} px, ${b[0].fontSize}/${b[1].fontSize}`);
+      check(b[1].left - b[0].right >= 4, `a gap of ${b[1].left - b[0].right} px between them`);
+      const off = await evalIn("(() => { const x = document.querySelector('#heard-body .heard-ping'); x.disabled = true; const o = Number(getComputedStyle(x).opacity); syncHeardPing(); return o; })()");
+      check(on.opacity === 1 && off <= 0.6, `dimmed when disabled: opacity ${on.opacity} -> ${off}`);
+      // A refusal: in Heard (not behind its backdrop), Heard stays open.
+      await evalIn(`(() => {
+        window.__pingCalls = [];
+        window.__realApi = window.__realApi || api;
+        api = async (p, body) => {
+          if (p !== '/api/ping') return window.__realApi(p, body);
+          window.__pingCalls.push(body);
+          if (window.__slow) { await new Promise((r) => setTimeout(r, 800)); return { ok: true }; }
+          throw apiError({ error: 'Not during a level test.' }, 409);
+        };
+      })()`);
+      await evalIn("document.querySelector('#heard-body .heard-ping').click()");
+      await sleep(400);
+      let p = await pageState();
+      check(p.heardOpen && p.heardError === 'Not during a level test.', `refused: Heard open ${p.heardOpen}, its error "${p.heardError}"`);
+      await evalIn("dlgHeard.close(); $('m-heard').click()");
+      await sleep(300);
+      p = await pageState();
+      check(p.heardOpen && p.heardError === '', `reopened: no old error ("${p.heardError}")`);
+      // Two presses while the first is still on its way: one request, the buttons disabled meanwhile.
+      await evalIn("(() => { window.__pingCalls = []; window.__slow = true; const x = document.querySelector('#heard-body .heard-ping'); x.click(); x.click(); })()");
+      await sleep(200);
+      t = await evalIn("[...document.querySelectorAll('#heard-body .heard-ping')].every((x) => x.disabled) && $('btn-ping').disabled");
+      check(t, 'every Ping disabled while the request is on its way');
+      await sleep(900);
+      const calls = await evalIn('window.__pingCalls');
+      check(calls.length === 1, `one request: ${calls.length}`);
+      await evalIn('api = window.__realApi; window.__slow = false; if (dlgHeard.open) dlgHeard.close()');
     });
 
     await scenario('operator-close', 'Disconnect during a ping: the status bar says the operator\'s close, not "Pinging"', async () => {

@@ -23,12 +23,14 @@
 //              "ended: 4 of 4 sent." sys lines only, no tx line; 4 LEVELTEST debug lines;
 //              state.levelTest null after
 //   fold       K1ABC: ONE rx line from N3LO, updated in place to "Level test, burst 4 of 4,
-//              S/N 18.5 dB"; Heard counts the 4; the chat log file has the final line once
+//              S/N 18.5 dB", marked levelTest: true; Heard counts the 4; the chat log file has the
+//              final line once
 //   fold-sn    (Q3) the S/N is the LAST burst's: K9XYZ's run, the S/N changed after burst 2 ->
 //              the line ends with the new one; the S/N line before its frame (setUnprotoSnOrder
 //              'before') is matched too; K2NOS (no UNPROTO SN): "S/N -"
 //   fold-new   a second run: a second line; "Level test 1/4 from N3LO" sent by K9XYZ (the source
-//              is not the named call) is an ordinary Broadcast line
+//              is not the named call) is an ordinary Broadcast line, not marked levelTest; so is
+//              a typed "Level test, burst 1 of 2, S/N 30.0 dB" (the page draws no bars for it)
 //   fold-dup   (review 1) a burst heard twice (two direct copies, written raw into N3LO's KISS
 //              port: 1/3, 1/3, 3/3, burst 2 missed): ONE line, "burst 3 of 3 (2 heard)": the copy
 //              neither splits the run nor counts as a burst heard
@@ -326,6 +328,7 @@ scenario('fold', 'K1ABC: ONE rx line, updated in place to "Level test, burst 4 o
     const plain = K1ABC.logs.slice(b0).filter((l) => l.kind === 'rx' && /^Level test \d/.test(l.text));
     check(ls.length === 1 && ls[0].text === want && ls[0].via === 'broadcast', `one line: ${ls.map((l) => `"${l.text}" (${l.updates} updates)`).join(' | ') || 'none'}`);
     check(ls[0] && ls[0].updates >= 3, `updated in place (${ls[0] ? ls[0].updates : 0} updates)`);
+    check(ls[0] && ls[0].levelTest === true, `marked levelTest: true for the page's bars (${ls[0] ? ls[0].levelTest : 'no line'})`);
     check(plain.length === 0, `no plain "Level test k/4" lines (${plain.length})`);
     const h1 = ((await api(K1ABC, 'GET', '/api/heard')).json.find((e) => e.callsign === 'N3LO') || { count: 0 }).count;
     check(h1 - h0 === 4, `Heard: N3LO counted ${h1 - h0} more`);
@@ -400,6 +403,14 @@ scenario('fold-new', 'a second run: a second line; "Level test 1/4 from N3LO" se
     const lines = K1ABC.logs.slice(k0).filter((l) => l.kind === 'rx' && l.peer === 'K9XYZ');
     check(got && lines.length === 1 && lines[0].text === 'Level test 1/4 from N3LO', `K9XYZ's line as sent: ${lines.map((l) => `"${l.text}"`).join(' | ') || 'none'}`);
     check(foldLines(K1ABC, 'N3LO', k0).length === 0 && foldLines(K1ABC, 'K9XYZ', k0).length === 0, 'not folded');
+    check(lines[0] && !('levelTest' in lines[0]), `not marked levelTest (${lines[0] ? lines[0].levelTest : 'no line'})`);
+    // A typed Broadcast that reads like a folded line: as sent, not marked (no bars in the page).
+    const j0 = K1ABC.logs.length;
+    const look = 'Level test, burst 1 of 2, S/N 30.0 dB';
+    check((await api(K9XYZ, 'POST', '/api/broadcast', { text: look })).status === 200, 'K9XYZ\'s look-alike Broadcast sent');
+    await becomes(() => K1ABC.logs.slice(j0).some((l) => l.kind === 'rx' && l.peer === 'K9XYZ'), 6000);
+    const like = K1ABC.logs.slice(j0).filter((l) => l.kind === 'rx' && l.peer === 'K9XYZ');
+    check(like.length === 1 && like[0].text === look && !('levelTest' in like[0]), `the look-alike: ${like.map((l) => `"${l.text}" levelTest ${l.levelTest}`).join(' | ') || 'none'}`);
   } finally { await t.close(); }
 });
 

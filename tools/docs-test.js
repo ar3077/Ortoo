@@ -102,8 +102,9 @@
 //             poor below 8, not
 //             known with dashed bars; the old "green 10 dB or more, amber 5 to 10, red below 5" gone.
 // ping-docs  (Ping stage 3) Help's Ping entry (after Connect), Heard's Ping, Connect's ask-first list
-//             with Ping; the Full Guide, 9: "Ping: check a path first" (last hop only, the far station
-//             needs nothing new); the Quick Start's line under 5. MAKE A CONTACT.
+//             with Ping; the Full Guide, 9: "Ping: check a path first" (the wait counted once linked;
+//             last hop only: each end measures the hop next to it, Via 1 to Via 2 not measured; the
+//             far station needs nothing new); the Quick Start's line under 5. MAKE A CONTACT.
 // width      no line of either guide is over 80 columns, but a command line (indented 5 or more).
 
 'use strict';
@@ -631,7 +632,8 @@ scenario('ping-docs', '(Ping stage 3) Help: the Ping entry, Heard\'s Ping, Conne
   check(/<dt>Connect<\/dt><dd>(?:(?!<dt>).)*<\/dd>\s*<dt>Ping<\/dt>/.test(html), 'Help: Ping right after Connect');
   for (const w of ['a short call, an S/N report each way, a polite hang-up', '<em>Ping K1ABC: I hear them 18.2 dB good, they hear me 12.0 dB fair (direct)</em>',
     'in the Connect dialog (between Cancel and Connect, with <em>Via 1</em> / <em>Via 2</em>) or in a Heard row (always direct)',
-    '<em>Pinging K1ABC…</em>', 'up to 10 s for their report, 8 s more for each Via', '<em>last hop only</em>',
+    '<em>Pinging K1ABC…</em> while it runs. Once linked, it waits up to 10 s for their report, 8 s more for each Via.',
+    'each end measures only the hop next to it (<em>last hop only</em>)', 'With two Vias, the hop from Via 1 to Via 2 is not measured.',
     'The far station needs nothing new', 'Disconnect stops a ping', 'queued files wait until it is over']) {
     check(ping.includes(w), `Help, Ping: "${w}"`);
   }
@@ -644,8 +646,8 @@ scenario('ping-docs', '(Ping stage 3) Help: the Ping entry, Heard\'s Ping, Conne
   check(s9.indexOf('Ping: check a path first') > s9.indexOf('Which one?') && block.length > 0, 'Full Guide, 9: "Ping: check a path first", after "Which one?"');
   for (const w of ['Ping makes a short call, swaps S/N reports both ways, hangs up politely and writes one line, for example "Ping K1ABC: I hear them 18.2 dB good, they hear me 12.0 dB fair (direct)".',
     '1. Connect: Call station, and Via 1 / Via 2 if needed. Click Ping (between Cancel and Connect). Or click Ping in a Heard row (always direct).',
-    '2. The status bar says "Pinging K1ABC..." until it is done: up to 10 seconds for their report, 8 more for each Via.',
-    'Through a Via, only the last hop is measured: how well you hear Via 1, and how well the far station hears the last Via ("last hop only").',
+    '2. The status bar says "Pinging K1ABC..." until it is done. Once linked, it waits up to 10 seconds for their report, 8 more for each Via.',
+    'Through a Via, each end measures only the hop next to it: how well you hear Via 1, and how well the far station hears the last Via ("last hop only"). With two Vias, the hop from Via 1 to Via 2 is not measured.',
     'The far station needs nothing new: it sees a short link.', 'Disconnect stops a ping. Queued files wait until it is over.']) {
     check(block.includes(w), `Full Guide, 9, Ping: "${w}"`);
   }
