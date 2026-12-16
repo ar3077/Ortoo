@@ -22,8 +22,8 @@ const { createDeliveries } = require('./deliveries');
 const { createRelayStore } = require('./relay-store');
 const { createConsoleWriter } = require('./console-writer');
 // The one S/N rule (band, word, bars) and formatter (snrText) the page shows: fmtDb
-// below is snrText; Ping's result words (to come) use snrBand.
-const { snrBand, snrText } = require('./public/snr-band.js'); // eslint-disable-line no-unused-vars
+// below is snrText; Ping's result line (pingResult) uses both.
+const { snrBand, snrText } = require('./public/snr-band.js');
 const { StringDecoder } = require('string_decoder');
 
 // console.log / warn / error from here on go through a worker thread: a console
@@ -752,7 +752,7 @@ function scheduleReconnect(ms = RETRY_MS) {
 function teardownVara() {
   clearStop('modem connection closed'); // no late ABORT into the next connection
   snSeenOnConn = false; // the next connection must show its SN lines again (peerQuiet)
-  if (pingJob && pingJob.phase !== 'calling' && !pingJob.end) pingJob.end = 'lost'; // its line: "link lost"
+  if (pingJob && pingJob.phase !== 'calling' && !pingJob.end) pingJob.end = pingJob.phase === 'closing' ? 'done' : 'lost'; // its line: "link lost", or done once our DISCONNECT went
   if (drain) finishDrain('modem connection closed'); // no waiting: the data socket is going away
   if (endCall() && relayJob && relayJob.phase === 'calling') relayFail('the modem connection was lost');
   if (pingJob && pingJob.phase === 'calling') {
@@ -1118,6 +1118,8 @@ function handleVaraLine(line) {
       if (/^CONNECT /i.test(cmd) && state.session === 'connecting') {
         // Don't stay stuck on "connecting": no CONNECTED/DISCONNECTED will follow.
         const c = endCall();
+        const pj = pingJob && pingJob.phase === 'calling' ? pingJob : null; // our ping's call: its own line
+        if (pj) pingClear('the modem rejected the call');
         if (c && c.vias.length) {
           // Our own checks (call signs, at most 2 Vias, idle) passed, so this
           // VardeFM can't connect via other stations whatever its VERSION said:
@@ -1125,13 +1127,17 @@ function handleVaraLine(line) {
           state.modem.caps = { ...state.modem.caps, nativeVia: false };
           debug(`connect: WRONG to "${cmd}"; nativeVia off until the modem reconnects`);
           setState({ session: 'idle', peer: null, modem: state.modem });
-          addLog('sys', `${modemName()} rejected the call to ${c.target} via ${c.vias.join(', ')}. `
-            + `Check the Via call signs (Via needs VardeFM ${VARDEFM_NATIVE_VIA.join('.')}+). Connect via other stations is off until the modem reconnects.`,
+          addLog('sys', pj
+            ? `Ping ${c.target} via ${c.vias.join(', ')}: ${modemName()} rejected the call. `
+              + `Check the Via call signs (Via needs VardeFM ${VARDEFM_NATIVE_VIA.join('.')}+). Ping and Connect via other stations are off until the modem reconnects.`
+            : `${modemName()} rejected the call to ${c.target} via ${c.vias.join(', ')}. `
+              + `Check the Via call signs (Via needs VardeFM ${VARDEFM_NATIVE_VIA.join('.')}+). Connect via other stations is off until the modem reconnects.`,
           { tone: 'fail' });
           break;
         }
         setState({ session: 'idle', peer: null });
-        addLog('sys', 'Modem rejected the connect request');
+        if (pj) addLog('sys', `Ping ${pj.target}: the modem rejected the call`, { tone: 'warn' });
+        else addLog('sys', 'Modem rejected the connect request');
         if (relayJob && relayJob.phase === 'calling') relayFail('the modem rejected the call');
         break;
       }
@@ -6383,7 +6389,7 @@ const routes = {
     }
     if (state.vara !== 'online') return refuse(409, 'Ping: the modem is not connected.');
     const p = state.peer || '?';
-    if (drain || state.session === 'disconnecting') return refuse(409, `Ping: not while the link with ${p} is closing.`);
+    if (drain || state.session === 'disconnecting') return refuse(409, state.peer ? `Ping: not while the link with ${p} is closing.` : 'Ping: not while the last link is closing.');
     if (state.session === 'connected') return refuse(409, `Ping: not while connected to ${p}. Disconnect first.`);
     if (state.session === 'connecting') return refuse(409, relayJob && relayJob.phase === 'calling' ? `Ping: the queue is calling ${p}.` : `Ping: not while calling ${p}.`);
     if (vias.length && !modemCaps().nativeVia) {
@@ -6414,7 +6420,14 @@ const routes = {
     if (state.session === 'idle') return sendJson(res, 409, { error: 'Not connected' });
     if (gentleLink() && state.session === 'connected') return sendJson(res, 200, { ok: true, mode: operatorDisconnect() });
     if (gentleLink()) { forceDisconnect(); return sendJson(res, 200, { ok: true, mode: 'force' }); }
-    pingStoppedBy('Disconnect');
+    // Our ping still calling: as Cancel call (ABORT at once; no Connect path left over).
+    if (state.session === 'connecting' && !drain && pingJob && pingJob.phase === 'calling') {
+      pingStoppedBy('Disconnect');
+      if (state.modem) stopPressedLine('cancel-call');
+      abortCall();
+      pingCallStopped();
+      return sendJson(res, 200, { ok: true, mode: 'idle' });
+    }
     afterFileCancel('Disconnect');
     discBy = 'operator';
     varaSend('DISCONNECT');
