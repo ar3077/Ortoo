@@ -8,10 +8,12 @@
 // rule      the edges, from the fork's level table (vardefm-link SNR_THRESHOLDS_DB + margin):
 //           poor < 8 dB (1 bar), fair 8 to < 16 (2), good 16 to < 19 (3), good >= 19 (4);
 //           null / undefined / not a number: none, "not known", 0 bars; the band follows the
-//           number as shown (one decimal), so 15.96 shown "16.0" is good, 15.95
-//           shown "15.9" (just below in binary) fair
+//           number as shown, one decimal rounded as the server's own S/N texts round it (review
+//           1): 15.95, 7.95 and 18.95 show "16.0", "8.0", "19.0"; snrText() is that one formatter
+//           ("0.0" for -0.04, never "-0.0"; null with no number)
 // shared    the page loads snr-band.js before app.js and has no thresholds of its own (no
-//           snrClass 10 / 5); server.js requires the same file; the page's version (PAGE_ID)
+//           snrClass 10 / 5) nor its own rounding (snrText, no toFixed); server.js requires the
+//           same file and its fmtDb is snrText; the page's version (PAGE_ID)
 //           hashes it; the installer test's app list has it
 
 'use strict';
@@ -44,12 +46,21 @@ scenario('rule', 'band, word and bar count at 7.9 / 8.0 / 15.9 / 16.0 / 18.9 / 1
   const want = [
     [7.9, 'poor', 1], [8.0, 'fair', 2], [15.9, 'fair', 2], [16.0, 'good', 3], [18.9, 'good', 3], [19.0, 'good', 4],
     [-3, 'poor', 1], [0, 'poor', 1], [21.3, 'good', 4], [60, 'good', 4],
-    [15.96, 'good', 3], [15.95, 'fair', 2], [7.96, 'fair', 2], [7.94, 'poor', 1], [18.96, 'good', 4], // as shown: "16.0", "15.9", "8.0", "7.9", "19.0"
+    // as shown: "16.0", "8.0", "19.0", "15.9", "7.9" (rounded as the server rounds: review 1)
+    [15.95, 'good', 3], [7.95, 'fair', 2], [18.95, 'good', 4], [15.94, 'fair', 2], [7.94, 'poor', 1],
   ];
+  const shownAs = (v) => { const r = Math.round(v * 10) / 10; return (r === 0 ? 0 : r).toFixed(1); };
   for (const [db, band, bars] of want) {
     const r = mod.snrBand(db);
     check(r && r.band === band && r.word === band && r.bars === bars,
-      `${db} dB (shown ${db.toFixed(1)}): ${band}, ${bars} bar${bars === 1 ? '' : 's'} (got ${JSON.stringify(r)})`);
+      `${db} dB (shown ${shownAs(db)}): ${band}, ${bars} bar${bars === 1 ? '' : 's'} (got ${JSON.stringify(r)})`);
+  }
+  check(typeof mod.snrText === 'function', 'public/snr-band.js exports snrText(), the one formatter');
+  if (typeof mod.snrText === 'function') {
+    for (const [v, want2] of [[15.95, '16.0'], [7.95, '8.0'], [18.95, '19.0'], [15.94, '15.9'], [21.3, '21.3'], [-0.04, '0.0'], [-1.5, '-1.5'], [0, '0.0'], [null, null], [undefined, null], [NaN, null]]) {
+      const got = mod.snrText(v);
+      check(got === want2, `snrText(${String(v)}) = ${JSON.stringify(want2)} (got ${JSON.stringify(got)})`);
+    }
   }
   for (const v of [null, undefined, NaN, '12', Infinity]) {
     const r = mod.snrBand(v);
@@ -65,8 +76,10 @@ scenario('shared', 'one rule: the page and the server use public/snr-band.js; no
   const js = read('public/app.js');
   check(/\bsnrBand\(/.test(js), 'app.js uses snrBand()');
   check(!/db >= 10 \? 'snr-good'/.test(js) && !/function snrClass\(/.test(js), 'app.js: no snrClass with its own 10 / 5 dB');
+  check(/\bsnrText\(db\)/.test(js) && !/db\.toFixed\(1\)/.test(js), 'app.js: snrView shows snrText(db), no rounding of its own (db.toFixed)');
   const srv = read('server.js');
   check(/require\('\.\/public\/snr-band(\.js)?'\)/.test(srv), 'server.js requires ./public/snr-band.js');
+  check(/function fmtDb\(v\) \{ return snrText\(v\); \}/.test(srv), 'server.js: fmtDb is snrText (one rounding for the S/N texts, the state and the page)');
   check(/\['index\.html', 'app\.js', 'style\.css', 'snr-band\.js'\]/.test(srv), 'server.js PAGE_ID hashes snr-band.js too (an update reloads the page)');
   check(/'public\/snr-band\.js'/.test(read('tools/installer-test.js')), 'installer-test.js: public/snr-band.js in the app files');
   const src = read('public/snr-band.js');

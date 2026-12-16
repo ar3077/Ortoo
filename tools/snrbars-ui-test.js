@@ -187,6 +187,10 @@ let ortoo; let edge;
           checkBars('TX not known', b.tx.v, 0);
           const c = b.rx.v ? contrast(b.rx.v.colour, b.bg) : 0;
           check(c >= 4.5, `status bar poor on ${b.bg}: ${c.toFixed(2)}:1 >= 4.5`);
+          if (b.tx.v) out(`   (info) status bar not known (--muted) on ${b.bg}: ${contrast(b.tx.v.colour, b.bg).toFixed(2)}:1`);
+          // (review 1) rounded as the server rounds: 15.95 shows "16.0", good.
+          const e = await statusbar(theme, 15.95, 7.95, []);
+          check(e.rx.all === 'RX 16.0 dB good' && e.tx.all === 'TX 8.0 dB fair', `15.95 / 7.95: "${e.rx.all}" / "${e.tx.all}" = "RX 16.0 dB good" / "TX 8.0 dB fair"`);
         }
       }
       const r = await statusbar('black', 18.9, 19.0, ['N3LO-7']);
@@ -205,6 +209,7 @@ let ortoo; let edge;
           { callsign: 'K1ABC', firstHeard: at, lastHeard: at, count: 2, lastInfo: '', path: [], snr: { db: 18.9, at, kind: 'session', repeatedFrom: null }, theyHearMe: { db: 7.9, at } },
           { callsign: 'W6ABC', firstHeard: at, lastHeard: at, count: 1, lastInfo: '', path: [], snr: { db: 19.0, at, kind: 'broadcast', repeatedFrom: null }, theyHearMe: { db: 8.0, at } },
           { callsign: 'K6DEF', firstHeard: at, lastHeard: at, count: 1, lastInfo: '', path: [], snr: { db: 15.9, at, kind: 'broadcast', repeatedFrom: null }, theyHearMe: null },
+          { callsign: 'W6DEF', firstHeard: at, lastHeard: at, count: 0, lastInfo: '', path: [], snr: null, theyHearMe: { db: 16.0, at } },
         ];
         renderHeard();
         return [...$('heard-body').querySelectorAll('tr')].map((tr) => [...tr.querySelectorAll('td.snr')].map((td) => ({ all: td.textContent.trim(), title: td.title, v: insp(td.querySelector('.snr-val')) })));
@@ -213,8 +218,14 @@ let ortoo; let edge;
         [['18.9 dB good, 2 min ago', 3, 'good'], ['7.9 dB poor, 2 min ago', 1, 'poor']],
         [['19.0 dB good, 2 min ago', 4, 'good'], ['8.0 dB fair, 2 min ago', 2, 'fair']],
         [['15.9 dB fair, 2 min ago', 2, 'fair'], ['not known', 0, 'none']],
+        [['not known', 0, 'none'], ['16.0 dB good, 2 min ago', 3, 'good']],
       ];
-      check(h.length === 3 && h.every((row) => row.length === 2), `3 rows, 2 S/N cells each (${h.map((r) => r.length).join(',')})`);
+      check(h.length === 4 && h.every((row) => row.length === 2), `4 rows, 2 S/N cells each (${h.map((r) => r.length).join(',')})`);
+      // (review 6) a column never measured says why in its tooltip.
+      const t1 = 'K6DEF has not reported how well it hears you (only Ortoo stations report it, during a session)';
+      const t2 = 'No S/N reading of W6DEF yet';
+      check(h[2] && h[2][1] && h[2][1].title === t1, `row 3 They hear me, not known: tooltip "${t1}" (got ${JSON.stringify(h[2] && h[2][1] && h[2][1].title)})`);
+      check(h[3] && h[3][0] && h[3][0].title === t2, `row 4 I hear them, not known: tooltip "${t2}" (got ${JSON.stringify(h[3] && h[3][0] && h[3][0].title)})`);
       for (const [i, row] of want.entries()) {
         for (const [j, [text, lit, band]] of row.entries()) {
           const c = h[i] && h[i][j];
@@ -256,7 +267,7 @@ let ortoo; let edge;
           check(v && v.text === text, `"${v && v.text}" = "${text}"`);
           check(v && sameColour(v.colour, tone), `${text}: ${name} ${tone} (${v && v.colour})`);
           const c = v ? contrast(v.colour, p.bg) : 0;
-          if (theme === 'custom') check(v && sameColour(v.colour, tone), `${text}: Custom keeps the colour, ${c.toFixed(2)}:1 on ${p.bg} (the word carries the meaning)`);
+          if (theme === 'custom') out(`   (info) ${text}: Custom keeps the colour, ${c.toFixed(2)}:1 on ${p.bg} (the word carries the meaning)`);
           else check(c >= 4.5, `${text}: ${c.toFixed(2)}:1 on ${p.bg} >= 4.5`);
           checkBars(`${theme} ${text}`, v, lit);
         }
