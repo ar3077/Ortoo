@@ -149,7 +149,7 @@ const NODE_ZIP_SHA256 = '7f8cb5585b380e593928948c25f94dedea987f5f5a8d51fbbf3b2a1
 const VARDEFM_VERSION = '0.3.2-ortoo.6';
 // app\: these files, and HEAD's forms\ whole (forms ship 3: the LAXNORTHEAST forms ship).
 const APP_ALLOWLIST = ['LICENSE', 'console-writer.js', 'deliveries.js', 'form-loader.js',
-  'package.json', 'public/app.js', 'public/index.html', 'public/style.css', 'relay-store.js', 'server.js', 'settings.default.json'];
+  'package.json', 'public/app.js', 'public/index.html', 'public/snr-band.js', 'public/style.css', 'relay-store.js', 'server.js', 'settings.default.json'];
 const HIS_FORMS_REPO = 'https://github.com/K6OLI/LAXNORTHEAST-FORMS';
 
 const args = process.argv.slice(2);

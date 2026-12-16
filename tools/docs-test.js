@@ -97,6 +97,9 @@
 // gh-case    (2h 2 follow-up) every github.com/ar3077/Ortoo link users see or click says "Ortoo":
 //             no lower-case github.com/ar3077/ortoo in docs\, README.md, public\, installer\ or
 //             package.json (its bugs.url is Help's Report a problem).
+// snr-help   (Ping stage 1) Help's Heard entry gives the one S/N rule (public/snr-band.js): bars, the
+//             number and a word; good 16 dB or more (4 bars from 19), fair 8 to 16, poor below 8, not
+//             known with dashed bars; the old "green 10 dB or more, amber 5 to 10, red below 5" gone.
 // width      no line of either guide is over 80 columns, but a command line (indented 5 or more).
 
 'use strict';
@@ -606,6 +609,15 @@ scenario('gh-case', '(2h 2 follow-up) github.com/ar3077/Ortoo with a capital O e
     t.split(/\r?\n/).forEach((l, i) => { if (/github\.com\/ar3077\/ortoo(?![A-Za-z0-9_-])/.test(l)) low.push(`${f}:${i + 1}`); });
   }
   check(!low.length, `no lower-case github.com/ar3077/ortoo (${low.join(', ') || 'none'})`);
+});
+
+scenario('snr-help', '(Ping stage 1) Help, Heard: the one S/N rule (bars, number, word; 16 / 8 dB, 4 bars from 19); the old 10 / 5 gone', () => {
+  const html = flat(readText(path.join(REPO, 'public', 'index.html')));
+  const RULE = 'Each S/N shows signal bars, the number and a word: <em>good</em> (green, 16 dB or more: the fastest speeds; 3 bars, 4 from 19 dB), <em>fair</em> (yellow, 8 to 16 dB: 2 bars), <em>poor</em> (red, below 8 dB: 1 bar), or <em>not known</em> (dashed bars) when there is no reading. The status bar shows both while connected (RX / TX).';
+  const heard = (html.match(/<dt>Heard<\/dt><dd>(.*?)<\/dd>/) || [])[1] || '';
+  check(heard.length > 0, `Help has its Heard entry (${heard.length} chars)`);
+  check(heard.endsWith(RULE), `Help, Heard ends: "${RULE}"`);
+  check(!/10 dB or more|amber 5 to 10|red below 5/.test(html), 'Help: no "10 dB or more" / "amber 5 to 10" / "red below 5"');
 });
 
 scenario('width','no line of either guide over 80 columns (command lines, indented 5 or more, excepted)', () => {
