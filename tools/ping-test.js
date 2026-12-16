@@ -16,6 +16,9 @@
 //                   queue calling ("Ping: the queue is calling K1PER."), Via on VardeFM 0.3.1
 //                   ("Not pinging K1PER via W6ABC: VardeFM 0.3.1 can't connect via other
 //                   stations (needs VardeFM 0.3.2+).")
+//   via-same        Connect and Ping: the target as a Via, or Via 1 = Via 2 (any case): 400 "The
+//                   station you call can't also be a Via." / "Via 1 and Via 2 are the same
+//                   station.", nothing sent; K1PER via K1PER-7 goes
 //   offline         a station whose modem never answers: 409 "Ping: the modem is not connected."
 //   direct          K1PER not known as an Ortoo yet: "Pinging K1PER…", CONNECT, state.ping
 //                   calling -> measuring -> closing -> null (startedAt a number), our hello
@@ -343,6 +346,28 @@ async function run() {
     check(f.connects.length === c0, `no CONNECT for a refused ping (${f.connects.length - c0})`);
     check(debugSince(FX, n0, /ping: refused/).length >= 4, `"ping: refused" debug lines: ${debugSince(FX, n0, /ping: refused/).length}`);
     check(FX.state.ping === null, `state.ping null (${JSON.stringify(FX.state.ping)})`);
+  });
+
+  await scenario('via-same', 'Connect and Ping: the target as a Via, or Via 1 = Via 2: 400 with a short text, nothing sent', async () => {
+    const f = await fakeStation();
+    await fresh(f);
+    const n0 = f.connects.length;
+    for (const [p, key] of [['/api/connect', 'callsign'], ['/api/ping', 'target']]) {
+      for (const [body, want] of [
+        [{ [key]: 'K1PER', via1: 'K1PER' }, 'The station you call can\'t also be a Via.'],
+        [{ [key]: 'K1PER', via1: 'W6ABC', via2: 'k1per' }, 'The station you call can\'t also be a Via.'],
+        [{ [key]: 'K1PER', via1: 'W6ABC', via2: 'W6ABC' }, 'Via 1 and Via 2 are the same station.'],
+      ]) {
+        const r = await post(FX, p, body);
+        check(r.status === 400 && r.json && r.json.error === want, `${p} ${JSON.stringify(body)}: ${res(r)}`);
+      }
+    }
+    await sleep(500);
+    check(f.connects.length === n0 && idle(FX), `nothing sent (${f.connects.length - n0} CONNECT), ${FX.state.session}`);
+    // Different SSIDs are different stations.
+    const ok = await post(FX, '/api/connect', { callsign: 'K1PER', via1: 'K1PER-7' });
+    check(ok.status === 200, `K1PER via K1PER-7: ${res(ok)}`);
+    await post(FX, '/api/call/cancel');
   });
 
   await scenario('offline', 'the modem not connected: 409 "Ping: the modem is not connected."', async () => {
