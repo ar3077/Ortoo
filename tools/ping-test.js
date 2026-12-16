@@ -49,6 +49,8 @@
 //   queue-held      a file for K1PER queued during the ping: not sent on the ping link (still
 //                   queued, a "relay: held: a ping" debug line); the queue's next try is NOT moved
 //   rx-file         K1PER sends us a file after its report: taken (delivered), then the hang-up
+//   report-held     our data stuck in the modem (BUFFER > 0) holds our report: the hang-up sends
+//                   it anyway (DISCONNECT lets queued data go first), 250 ms ahead of DISCONNECT
 //   connect-same    a plain Connect still ends with its "S/N with K1PER" line and goes in Recent
 // mock-net (7700-7730, Ortoo HTTP 3432-3434; N3LO-7 a digipeater):
 //   mock-direct     N3LO pings W6ABC, both Ortoo: the result line with both numbers, each word
@@ -263,6 +265,20 @@ async function ortooReply(f, { db = '19.5', sn = '17.9', after = 600 } = {}) {
   return Date.now();
 }
 // "Pinging X…" first, then the ping's own line(s): [1] is the result.
+// `call` known as an Ortoo here (settings.ortooPeers): if not yet, a plain Connect with its hello first.
+async function makeKnown(f, call) {
+  const known = () => api(FX, 'GET', '/api/settings').then((r) => (r.json.ortooPeers || []).includes(call));
+  if (await known()) return;
+  await fresh(f);
+  await post(FX, '/api/connect', { callsign: call });
+  await waitFor(() => f.calling, 3000, 'CONNECT');
+  answer(f, call, '15.0');
+  await ortooReply(f, { db: '15.0' });
+  await waitFor(known, 3000, `${call} known as an Ortoo`);
+  await sleep(500);
+  await post(FX, '/api/disconnect');
+  await waitFor(() => idle(FX), 10000, 'idle');
+}
 const pingLines = (st, since) => logsSince(st, since, /^Ping(ing)? /);
 const discAfter = (f, since) => f.disconnects.filter((t) => t >= since);
 const aborts = (f, since) => f.lines.filter((x) => x.at >= since && /^ABORT\b/.test(x.l));
@@ -350,7 +366,8 @@ async function run() {
     await waitFor(() => discAfter(f, s0).length, 6000, 'DISCONNECT');
     const d = discAfter(f, s0)[0];
     check(f.snrAt && f.snrAt < d, `our report (${JSON.stringify((dataText(f).match(/\x01SNR [\d.]+/) || [''])[0])}) before the DISCONNECT (${f.snrAt ? `${d - f.snrAt} ms before` : 'none'})`);
-    check(d - rep >= 1000 && d - rep <= 3500, `DISCONNECT ${d - rep} ms after their report (a quiet 1.5 s first)`);
+    check(d - rep >= 1000 && d - rep <= 2300, `DISCONNECT ${d - rep} ms after their report (a quiet 1.5 s first)`);
+    check(d - c0 < WAIT[0] - 300, `DISCONNECT ${d - c0} ms after CONNECT: before the reply wait (${WAIT[0]} ms), the report ends it`);
     const closing = FX.states.slice(st0).map((x) => x.closing).filter(Boolean)[0];
     check(closing && closing.by === 'ping', `closing by 'ping' (${JSON.stringify(closing)})`);
     await waitFor(() => idle(FX) && pingLines(FX, s0).length, 6000, 'idle and the result');
@@ -368,12 +385,16 @@ async function run() {
     check(recent1 === recent0, `Recent unchanged (${recent1})`);
     const h = (FX.heard || []).find((x) => x.callsign === 'K1PER');
     check(h && h.snr && h.snr.db === 18.2 && h.theyHearMe && h.theyHearMe.db === 19.5, `Heard K1PER: ${JSON.stringify(h && { snr: h.snr, theyHearMe: h.theyHearMe })}`);
-    const dbg = debugSince(FX, n0, /ping: /);
-    check(dbg.length >= 4, `"ping:" debug lines (${dbg.length}): ${dbg.slice(0, 6).map((l) => l.replace(/^\S+ /, '')).join(' | ').slice(0, 400)}`);
+    const dbg = debugSince(FX, n0, /ping: /).join('\n');
+    for (const re of [/ping: calling K1PER;/, /ping: linked to K1PER after \d+ ms; waiting up to 3000 ms/, /ping: K1PER's S\/N report in \(19\.5 dB\)/,
+      /ping: done with K1PER; disconnecting/, /ping: result \(done\): RX 18\.2 dB good/, /ping: K1PER over \(result given \(done\)\)/]) {
+      check(re.test(dbg), `debug line ${re}`);
+    }
   });
 
   await scenario('remembered', 'K1PER again (now known as an Ortoo): our hello and first report in one write', async () => {
     const f = await fakeStation();
+    await makeKnown(f, 'K1PER'); // (run alone: not known yet)
     await fresh(f);
     const s0 = Date.now();
     await pingNow(f, 'K1PER');
@@ -587,13 +608,31 @@ async function run() {
     const frame = Buffer.concat([Buffer.from(`${payload.length}#`, 'latin1'), payload]);
     await sleep(300);
     f.sendData(frame.subarray(0, 40));
-    await sleep(1200);
+    await sleep(2500); // longer than HANGUP_QUIET_MS: only the file coming in holds the hang-up
     check(!discAfter(f, s0).length, `no DISCONNECT while the file comes in (${discAfter(f, s0).length})`);
     f.sendData(frame.subarray(40));
     await waitFor(() => fs.existsSync(path.join(FX.files, name)), 5000, 'the file saved').catch(() => null);
     check(fs.existsSync(path.join(FX.files, name)), 'the file is saved');
     await waitFor(() => idle(FX) && pingLines(FX, s0).length >= 2, 10000, 'the result');
     check(pingLines(FX, s0)[1] && /^Ping K1PER: I hear them /.test(pingLines(FX, s0)[1].text) && discAfter(f, s0).length === 1, `then the hang-up: ${fmtLines(pingLines(FX, s0))}`);
+  });
+
+  await scenario('report-held', 'our data stuck in the modem (BUFFER > 0) holds our report; the hang-up sends it anyway, then DISCONNECT', async () => {
+    const f = await fakeStation();
+    await fresh(f);
+    f.holdBuffer = true; // no BUFFER 0: our hello stays "in the modem"
+    const s0 = Date.now();
+    await pingNow(f, 'K3NEW');
+    answer(f, 'K3NEW', '15.0');
+    await ortooReply(f, { db: '13.0', sn: '14.0' });
+    await sleep(800);
+    check(!f.snrAt, `no report of ours while BUFFER > 0 (${JSON.stringify(dataText(f))})`);
+    await waitFor(() => discAfter(f, s0).length, 6000, 'DISCONNECT');
+    const d = discAfter(f, s0)[0];
+    check(f.snrAt && d - f.snrAt >= 150, `our report before the DISCONNECT, with its head start (${f.snrAt ? `${d - f.snrAt} ms` : 'none'})`);
+    f.holdBuffer = false;
+    await waitFor(() => idle(FX) && pingLines(FX, s0).length >= 2, 6000, 'the result');
+    check(pingLines(FX, s0)[1] && pingLines(FX, s0)[1].text === 'Ping K3NEW: I hear them 15.0 dB fair, they hear me 13.0 dB fair (direct)', `${fmtLines(pingLines(FX, s0))}`);
   });
 
   await scenario('connect-same', 'a plain Connect: its "S/N with K1PER" line and Recent as before', async () => {
