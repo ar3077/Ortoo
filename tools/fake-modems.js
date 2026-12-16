@@ -68,6 +68,8 @@ function fakeVarde(port, { goBox }) {
         const at = Date.now();
         f.lines.push({ l, at });
         const w = l.split(/\s+/)[0].toUpperCase();
+        // wrongUnprotoSn: a modem with no SN lines at all (stock VardeFM: WRONG to UNPROTO SN ON).
+        if (f.wrongUnprotoSn && /^UNPROTO SN ON$/i.test(l)) { f.say('WRONG'); continue; }
         f.say('OK');
         if (w === 'VERSION') { f.say(`VERSION ${f.version || 'VardeFM 0.3.2-ortoo.1'}`); continue; }
         if (w === 'CONNECT') {

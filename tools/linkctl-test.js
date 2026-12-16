@@ -562,6 +562,56 @@ async function run() {
     } finally { await fakeDone(f); }
   });
 
+  // Ping (stage 2): the operator ends a ping before its reply wait (10 s by default) is up.
+  const pingLive = async (f) => {
+    await waitFor(() => idle(FX), 15000, 'N0LNK idle');
+    await sleep(2500);
+    f.reset();
+    const r = await post(FX, '/api/ping', { target: 'K1PER' });
+    if (r.status !== 200) throw new Error(`ping: ${res(r)}`);
+    await waitFor(() => f.calling, 3000, 'CONNECT');
+    f.connected(FX.call, 'K1PER');
+    setTimeout(() => f.say('SN 18.2'), 50);
+    await waitFor(() => connectedTo(FX, 'K1PER') && FX.state.ping && FX.state.ping.phase === 'measuring', 3000, 'N0LNK measuring');
+    await sleep(800);
+  };
+  const pingResult = (s0) => logsSince(FX, s0, /^Ping K1PER/);
+  await scenario('ping-disconnect', 'Disconnect during a ping: the operator\'s polite close (closing by \'operator\'), "Ping K1PER stopped; ...", no second DISCONNECT', async () => {
+    const f = await fakeStation();
+    try {
+      await pingLive(f);
+      const s0 = Date.now();
+      const r = await disconnect(FX);
+      check(r.status === 200 && r.json && r.json.mode === 'disconnect', `POST /api/disconnect: ${res(r)}`);
+      await waitFor(() => idle(FX), 5000, 'idle');
+      await sleep(10500); // past the ping's own reply wait
+      check(discsSince(f, s0) === 1 && !f.abort, `DISCONNECT ${discsSince(f, s0)}, ABORT ${f.abort ? 1 : 0}`);
+      const first = FX.closings.filter((c) => c.at >= s0)[0];
+      check(first && first.closing && first.closing.by === 'operator', `closing: ${JSON.stringify(first && first.closing)}`);
+      const lines = pingResult(s0);
+      check(lines.length === 1 && lines[0].text === 'Ping K1PER stopped; I hear them 18.2 dB good, they hear me: not known (direct)',
+        `ping line: ${fmtLines(lines)}`);
+      check(!logsSince(FX, s0, /^S\/N with/).length && FX.state.ping === null, `no "S/N with" line, state.ping ${JSON.stringify(FX.state.ping)}`);
+    } finally { await fakeDone(f); }
+  });
+
+  await scenario('ping-force', 'Force disconnect during a ping: ABORT on a clear channel, no DISCONNECT, "Ping K1PER stopped; ..."', async () => {
+    const f = await fakeStation();
+    try {
+      await pingLive(f);
+      const s0 = Date.now();
+      const r = await force(FX);
+      check(r.status === 200, `force: ${res(r)}`);
+      await waitFor(() => idle(FX), 5000, 'idle');
+      await sleep(10500);
+      check(abortLines(f, s0).length === 1 && discsSince(f, s0) === 0, `ABORT ${abortLines(f, s0).length}, DISCONNECT ${discsSince(f, s0)}`);
+      const lines = pingResult(s0);
+      check(lines.length === 1 && lines[0].text === 'Ping K1PER stopped; I hear them 18.2 dB good, they hear me: not known (direct)',
+        `ping line: ${fmtLines(lines)}`);
+      check(FX.state.ping === null, `state.ping ${JSON.stringify(FX.state.ping)}`);
+    } finally { await fakeDone(f); }
+  });
+
   await scenario('disconnect-waits', 'Disconnect with our file going: waits for it and its ACK (closing \'wait\'), then DISCONNECT', async () => {
     const f = await fakeStation();
     await fakeLink(f);

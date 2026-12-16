@@ -42,6 +42,8 @@
 //                 goes (no CONNECT, no KISS frame, no level test, no queued file), a debug line
 //                 each; with force (X-Force: 1 for Send File) each goes; once quiet, Connect goes
 //                 without it
+//   ask-ping      (Ping stage 2) N3LO-7 repeating: POST /api/ping K1ABC -> the same 409, no
+//                 CONNECT; { force: true } -> the ping goes (CONNECT K1ABC)
 //   ask-cq-vias   (2h 0b) N3LO-7 repeating: CQ with { via1, via2 }: a bad Via or our own call ->
 //                 400 (before the 409); a good path -> 409, nothing sent, the saved Broadcast Vias
 //                 unchanged; force -> the CQ goes with that path, which is then saved
@@ -480,6 +482,27 @@ scenario('ask-api', 'repeating: the five sends answer 409 (the text, { repeating
   await waitFor(() => fs.existsSync(path.join(K1ABC.files, 'ask.txt')), 60000, 'K1ABC has ask.txt').catch(() => null);
   check(fs.existsSync(path.join(K1ABC.files, 'ask.txt')), 'the queued file reached K1ABC');
   await waitFor(() => st.state.session === 'idle', 30000, 'idle').catch(() => null);
+});
+
+scenario('ask-ping', '(Ping stage 2) repeating: Ping answers 409 (the text, { repeating }), no CONNECT; with force it goes', async () => {
+  await ensureMock();
+  const st = N3LO7;
+  await waitFor(() => st.state.kiss === 'online' && st.state.session === 'idle' && !st.state.digiActive, 30000, 'KISS online, idle, not repeating');
+  const rep = repeatLoop(st);
+  try {
+    await waitFor(() => st.state.digiActive, 4000, 'digiActive');
+    const i0 = mockLog.length;
+    const r = await api(st, 'POST', '/api/ping', { target: 'K1ABC' });
+    const ago = r.json && r.json.repeating ? r.json.repeating.lastAgoS : null;
+    check(r.status === 409 && r.json && ASK_RE.test(r.json.error) && Number.isInteger(ago) && ago >= 0 && ago <= 3, `Ping: ${r.status} ${JSON.stringify(r.json)}`);
+    await sleep(1000);
+    check(!sentCmds(st.call, i0, /> CONNECT /).length && st.state.session === 'idle' && !st.state.ping, `no CONNECT (${sentCmds(st.call, i0, /> CONNECT /).length}), ${st.state.session}, state.ping ${JSON.stringify(st.state.ping)}`);
+    const f = await api(st, 'POST', '/api/ping', { target: 'K1ABC', force: true });
+    check(f.status === 200, `Ping force: ${f.status} ${JSON.stringify(f.json)}`);
+    await waitFor(() => sentCmds(st.call, i0, /> CONNECT \S+ K1ABC/).length, 3000, 'CONNECT').catch(() => null);
+    check(sentCmds(st.call, i0, /> CONNECT \S+ K1ABC/).length === 1, `CONNECT K1ABC sent (${sentCmds(st.call, i0, /> CONNECT /).length})`);
+  } finally { rep.stop(); }
+  await toIdle(st);
 });
 
 // (2h 0b) The CQ dialog's Vias while repeating: a bad Via or our own call is refused first (400,
