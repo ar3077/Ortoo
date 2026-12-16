@@ -565,7 +565,7 @@ let edge;
       const wc = 'Via 1 / Via 2: a live link through up to 2 stations with Digipeater ticked in Station Setup. To relay a file through Ortoo stations, use Send File → Via.';
       check(cn.includes(wc), `Connect: "${wc}" ("${cn.slice(-200)}")`);
       // (digi indicator) while repeating, Ortoo asks first.
-      const wr = 'While your station is repeating for other stations (Digipeater: repeating now in the status bar), Connect, Send File, CQ, Broadcast and level test bursts ask first: Wait or Send anyway.';
+      const wr = 'While your station is repeating for other stations (Digipeater: repeating now in the status bar), Connect, Ping, Send File, CQ, Broadcast and level test bursts ask first: Wait or Send anyway.';
       check(cn.includes(wr), `Connect: "${wr}" ("${cn.slice(-260)}")`);
       const bc = await ddOf('Broadcast');
       const wb = 'With no link, Via 1 / Via 2 have those stations repeat it (they need Relay broadcasts for other stations on); you see Broadcast repeated by <call>: n of m packets. CQ shows and uses the same Vias: change or clear them in either.';

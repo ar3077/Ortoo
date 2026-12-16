@@ -10,7 +10,7 @@
 //
 //   statusbar  RX / TX: "RX 21.3 dB good", "TX 14.0 dB fair", "RX 5.0 dB poor",
 //              "TX not known", routed "(N3LO-7)" / "(last hop)"; the frame's colours
-//              (--rx / --warn / --tx, --muted for not known), the same in every scheme,
+//              (--rx / --warn / --tx; for not known its own grey --unknown, stage 3), the same in every scheme,
 //              at least 4.5:1 on the status bar
 //   heard      both columns: "18.9 dB good, 2 min ago" (3 bars), "19.0 dB good" (4),
 //              "7.9 dB poor" (1), "8.0 dB fair" (2), and "not known" for a column never
@@ -147,7 +147,7 @@ let ortoo; let edge;
     await sleep(1500); // the page's own first state, settings and heard events
 
     const frameVar = (v) => evalIn(`getComputedStyle(document.documentElement).getPropertyValue(${JSON.stringify(v)}).trim()`);
-    const frame = { good: await frameVar('--rx'), fair: await frameVar('--warn'), poor: await frameVar('--tx'), none: await frameVar('--muted') };
+    const frame = { good: await frameVar('--rx'), fair: await frameVar('--warn'), poor: await frameVar('--tx'), none: await frameVar('--unknown') };
     out(`frame colours: ${JSON.stringify(frame)}`);
     const hasView = await evalIn("typeof snrView === 'function'");
 
@@ -181,13 +181,13 @@ let ortoo; let edge;
         }
         const b = await statusbar(theme, 5.0, null, []);
         check(b.rx.all === 'RX 5.0 dB poor' && b.rx.v && sameColour(b.rx.v.colour, frame.poor), `${theme}: "${b.rx.all}" in --tx ${frame.poor} (${b.rx.v && b.rx.v.colour})`);
-        check(b.tx.all === 'TX not known' && b.tx.v && sameColour(b.tx.v.colour, frame.none), `${theme}: "${b.tx.all}" in --muted ${frame.none} (${b.tx.v && b.tx.v.colour})`);
+        check(b.tx.all === 'TX not known' && b.tx.v && sameColour(b.tx.v.colour, frame.none), `${theme}: "${b.tx.all}" in --unknown ${frame.none} (${b.tx.v && b.tx.v.colour})`);
         if (theme === 'black') {
           checkBars('RX 5.0', b.rx.v, 1);
           checkBars('TX not known', b.tx.v, 0);
           const c = b.rx.v ? contrast(b.rx.v.colour, b.bg) : 0;
           check(c >= 4.5, `status bar poor on ${b.bg}: ${c.toFixed(2)}:1 >= 4.5`);
-          if (b.tx.v) out(`   (info) status bar not known (--muted) on ${b.bg}: ${contrast(b.tx.v.colour, b.bg).toFixed(2)}:1`);
+          if (b.tx.v) out(`   (info) status bar not known (--unknown) on ${b.bg}: ${contrast(b.tx.v.colour, b.bg).toFixed(2)}:1`);
           // (review 1) rounded as the server rounds: 15.95 shows "16.0", good.
           const e = await statusbar(theme, 15.95, 7.95, []);
           check(e.rx.all === 'RX 16.0 dB good' && e.tx.all === 'TX 8.0 dB fair', `15.95 / 7.95: "${e.rx.all}" / "${e.tx.all}" = "RX 16.0 dB good" / "TX 8.0 dB fair"`);

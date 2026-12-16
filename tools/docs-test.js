@@ -101,6 +101,9 @@
 //             number and a word; good 16 dB or more (4 bars from 19), fair 8 to under 16 (review 8),
 //             poor below 8, not
 //             known with dashed bars; the old "green 10 dB or more, amber 5 to 10, red below 5" gone.
+// ping-docs  (Ping stage 3) Help's Ping entry (after Connect), Heard's Ping, Connect's ask-first list
+//             with Ping; the Full Guide, 9: "Ping: check a path first" (last hop only, the far station
+//             needs nothing new); the Quick Start's line under 5. MAKE A CONTACT.
 // width      no line of either guide is over 80 columns, but a command line (indented 5 or more).
 
 'use strict';
@@ -475,7 +478,7 @@ scenario('digiactive', 'digi indicator: the Full Guide, 6 (the status bar and th
   const w6 = 'TX lights while the modem repeats for other stations. While it repeats, the status bar says "Digipeater: repeating now", and the messages say "Repeating for other stations (digipeater)" and, 30 seconds after the last repeat, "Repeating ended: [n] repeats over [time]".';
   check(s6.includes(w6), `Full Guide, 6: "${w6}"`);
   const s9 = flat(section(g, 9));
-  const w9 = 'While your station is repeating ("Digipeater: repeating now" in the status bar), Ortoo asks before you call, send a file, CQ, Broadcast or level test bursts: Wait, or Send anyway. Choose Wait. Queued files wait by themselves.';
+  const w9 = 'While your station is repeating ("Digipeater: repeating now" in the status bar), Ortoo asks before you call or ping, send a file, CQ, Broadcast or level test bursts: Wait, or Send anyway. Choose Wait. Queued files wait by themselves.';
   const mid = s9.slice(s9.indexOf('Settings at the station in the middle'), s9.indexOf('Send a file through a relay'));
   check(mid.includes(w9), `Full Guide, 9, Settings at the station in the middle: "${w9}"`);
   const w95 = '- While your station is repeating for others, queued items wait until 30 seconds after the last repeat.';
@@ -619,6 +622,37 @@ scenario('snr-help', '(Ping stage 1) Help, Heard: the one S/N rule (bars, number
   check(heard.length > 0, `Help has its Heard entry (${heard.length} chars)`);
   check(heard.endsWith(RULE), `Help, Heard ends: "${RULE}"`);
   check(!/10 dB or more|amber 5 to 10|red below 5/.test(html), 'Help: no "10 dB or more" / "amber 5 to 10" / "red below 5"');
+});
+
+scenario('ping-docs', '(Ping stage 3) Help: the Ping entry, Heard\'s Ping, Connect\'s ask-first list; the Full Guide, 9: the Ping step (last hop only, the far station needs nothing new); the Quick Start line', () => {
+  const html = flat(readText(path.join(REPO, 'public', 'index.html')));
+  const ping = (html.match(/<dt>Ping<\/dt><dd>(.*?)<\/dd>/) || [])[1] || '';
+  check(ping.length > 0, `Help has a Ping entry (${ping.length} chars)`);
+  check(/<dt>Connect<\/dt><dd>.*?<\/dd><dt>Ping<\/dt>/.test(html), 'Help: Ping right after Connect');
+  for (const w of ['a short call, an S/N report each way, a polite hang-up', '<em>Ping K1ABC: I hear them 18.2 dB good, they hear me 12.0 dB fair (direct)</em>',
+    'in the Connect dialog (between Cancel and Connect, with <em>Via 1</em> / <em>Via 2</em>) or in a Heard row (always direct)',
+    '<em>Pinging K1ABC…</em>', 'up to 10 s for their report, 8 s more for each Via', '<em>last hop only</em>',
+    'The far station needs nothing new', 'Disconnect stops a ping', 'queued files wait until it is over']) {
+    check(ping.includes(w), `Help, Ping: "${w}"`);
+  }
+  const heard = (html.match(/<dt>Heard<\/dt><dd>(.*?)<\/dd>/) || [])[1] || '';
+  check(heard.includes('<em>Ping</em> in its row pings it, direct.'), 'Help, Heard: "<em>Ping</em> in its row pings it, direct."');
+  check(html.includes('Connect, Ping, Send File, CQ, Broadcast and level test bursts ask first'), 'Help, Connect: "Connect, Ping, Send File, CQ, Broadcast and level test bursts ask first"');
+  const g = readText(GUIDE);
+  const s9 = flat(section(g, 9));
+  const block = s9.slice(s9.indexOf('Ping: check a path first'), s9.indexOf('Settings at the station in the middle'));
+  check(s9.indexOf('Ping: check a path first') > s9.indexOf('Which one?') && block.length > 0, 'Full Guide, 9: "Ping: check a path first", after "Which one?"');
+  for (const w of ['Ping makes a short call, swaps S/N reports both ways, hangs up politely and writes one line, for example "Ping K1ABC: I hear them 18.2 dB good, they hear me 12.0 dB fair (direct)".',
+    '1. Connect: Call station, and Via 1 / Via 2 if needed. Click Ping (between Cancel and Connect). Or click Ping in a Heard row (always direct).',
+    '2. The status bar says "Pinging K1ABC..." until it is done: up to 10 seconds for their report, 8 more for each Via.',
+    'Through a Via, only the last hop is measured: how well you hear Via 1, and how well the far station hears the last Via ("last hop only").',
+    'The far station needs nothing new: it sees a short link.', 'Disconnect stops a ping. Queued files wait until it is over.']) {
+    check(block.includes(w), `Full Guide, 9, Ping: "${w}"`);
+  }
+  const qs = readText(QS);
+  const ql = '   - Ping (in Connect, or in a Heard row): checks the S/N both ways.';
+  const c5 = qs.slice(qs.indexOf('5. MAKE A CONTACT'), qs.indexOf('6. STOP'));
+  check(c5.split(/\r?\n/).includes(ql), `Quick Start, 5. MAKE A CONTACT: "${ql}"`);
 });
 
 scenario('width','no line of either guide over 80 columns (command lines, indented 5 or more, excepted)', () => {
