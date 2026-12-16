@@ -617,16 +617,16 @@ async function run() {
     await sleep(800);
   };
   const pingResult = (s0) => logsSince(FX, s0, /^Ping K1PER/);
-  await scenario('ping-disconnect', 'Disconnect during a ping: the operator\'s polite close (closing by \'operator\'), "Ping K1PER stopped; ...", no second DISCONNECT', async () => {
+  await scenario('ping-disconnect', 'Disconnect during a ping: Force at once (on-air 12-16 (a)): mode force, closing by \'operator\', ABORT and no DISCONNECT, "Ping K1PER stopped; ..."', async () => {
     const f = await fakeStation();
     try {
       await pingLive(f);
       const s0 = Date.now();
       const r = await disconnect(FX);
-      check(r.status === 200 && r.json && r.json.mode === 'disconnect', `POST /api/disconnect: ${res(r)}`);
+      check(r.status === 200 && r.json && r.json.mode === 'force', `POST /api/disconnect: ${res(r)}`);
       await waitFor(() => idle(FX), 5000, 'idle');
       await sleep(10500); // past the ping's own reply wait
-      check(discsSince(f, s0) === 1 && !f.abort, `DISCONNECT ${discsSince(f, s0)}, ABORT ${f.abort ? 1 : 0}`);
+      check(discsSince(f, s0) === 0 && abortLines(f, s0).length === 1, `DISCONNECT ${discsSince(f, s0)}, ABORT ${abortLines(f, s0).length}`);
       const first = FX.closings.filter((c) => c.at >= s0)[0];
       check(first && first.closing && first.closing.by === 'operator', `closing: ${JSON.stringify(first && first.closing)}`);
       const lines = pingResult(s0);
