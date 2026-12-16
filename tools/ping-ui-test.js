@@ -31,7 +31,8 @@
 //                   level test"); the same size as Send file…, 4 px or more apart, dimmed when
 //                   disabled; a refusal shown in Heard (#heard-error), Heard open, gone when
 //                   reopened; two presses in flight: one request, every Ping disabled meanwhile
-//   operator-close  Disconnect during a ping: "Disconnecting from K1PER…", not "Pinging"
+//   operator-close  Disconnect during a ping (the channel busy): the force close's "Closing the link
+//                   to K1PER when the channel is clear…", not "Pinging"
 //   unknown-grey    "not known" in the frame: its own lighter grey (--unknown), --muted
 //                   unchanged; at least 4.5:1 on the status bar and in Heard; the message pane
 //                   keeps --scr-muted
@@ -415,19 +416,20 @@ let ortoo; let edge;
       await evalIn('api = window.__realApi; window.__slow = false; if (dlgHeard.open) dlgHeard.close()');
     });
 
-    await scenario('operator-close', 'Disconnect during a ping: the status bar says the operator\'s close, not "Pinging"', async () => {
+    await scenario('operator-close', 'Disconnect during a ping: the status bar says the force close, not "Pinging"', async () => {
       await toIdle();
       f.answerDisconnect = false; // the close lasts
       await evalIn("openConnect({ callsign: 'K1PER' }); $('btn-ping').click()");
       await waitFor(() => f.calling, 3000, 'CONNECT');
       answer('K1PER');
       await waitFor(async () => (await pageState()).ping && (await pageState()).ping.phase === 'measuring', 3000, 'measuring');
+      f.busyOn(); // the force close (on-air 12-16 (a)) waits for a clear channel
       await apiPost('/api/disconnect');
       await waitFor(async () => (await pageState()).session === 'disconnecting', 3000, 'disconnecting').catch(() => null);
       await sleep(300);
       const p = await pageState();
-      check(p.status === 'Disconnecting from K1PER…', `status bar: "${p.status}"`);
-      f.linked = false; f.say('DISCONNECTED');
+      check(p.status === 'Closing the link to K1PER when the channel is clear…', `status bar: "${p.status}"`);
+      f.busyOff();
       await toIdle();
     });
 

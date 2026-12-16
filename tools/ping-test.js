@@ -44,6 +44,10 @@
 //   stopped         Cancel call while calling: ABORT, "Ping K1PER stopped" (no "Call to K1PER
 //                   cancelled"); Stop (/api/abort) while measuring: "Ping K1PER stopped; I hear
 //                   them 18.2 dB good, they hear me: not known (direct)"
+//   force-stop      (on-air 12-16 (a)) Disconnect while a ping is linked: Force at once (mode
+//                   'force', ABORT within 1 s once clear, no DISCONNECT), "Ping K1PER stopped; I
+//                   hear them ..."; the channel busy: no ABORT until BUSY OFF; Stop (/api/abort):
+//                   the same; a plain Connect's Disconnect still sends DISCONNECT (no ABORT)
 //   peer-ends       the peer's Disc before its report: "Ping K1PER: they hung up; I hear them
 //                   ..." (warn); the modem connection lost before any reading: "Ping K1PER: link
 //                   lost before any reading"; after one: "Ping K1PER: link lost; I hear them ..."
@@ -552,6 +556,71 @@ async function run() {
     await waitFor(() => idle(FX) && pingLines(FX, s0).length >= 2, 15000, 'the result');
     check(pingLines(FX, s0)[1] && pingLines(FX, s0)[1].text === 'Ping K1PER stopped; I hear them 18.2 dB good, they hear me: not known (direct)', `Stop: ${fmtLines(pingLines(FX, s0))}`);
     check(!logsSince(FX, s0, /^S\/N with/).length, 'no "S/N with" line');
+  });
+
+  await scenario('force-stop', '(on-air 12-16 (a)) Disconnect or Stop while a ping is linked: Force at once (ABORT once clear, no DISCONNECT); the channel busy: ABORT at BUSY OFF; a plain link keeps its polite DISCONNECT', async () => {
+    const f = await fakeStation();
+    await fresh(f);
+    let s0 = Date.now();
+    let n0 = debugText(FX).length;
+    await pingNow(f, 'K1PER');
+    answer(f, 'K1PER', '18.2');
+    await waitFor(() => f.helloAt, 3000, 'our hello');
+    await sleep(300);
+    let t = Date.now();
+    const d = await post(FX, '/api/disconnect');
+    check(d.status === 200 && d.json.mode === 'force', `Disconnect: ${res(d)}`);
+    await waitFor(() => idle(FX) && pingLines(FX, s0).length >= 2, 4000, 'the result').catch(() => null);
+    let ab = aborts(f, t);
+    check(ab.length === 1 && ab[0].at - t < 1000 && discAfter(f, s0).length === 0, `ABORT ${ab.length ? `${ab[0].at - t} ms after` : 'none'}, DISCONNECT ${discAfter(f, s0).length}`);
+    check(pingLines(FX, s0)[1] && pingLines(FX, s0)[1].text === 'Ping K1PER stopped; I hear them 18.2 dB good, they hear me: not known (direct)', `the result: ${fmtLines(pingLines(FX, s0))}`);
+    for (const re of [/ping: Disconnect by the operator while measuring/, /ping: Disconnect on the ping's link: Force disconnect \(ABORT once clear\)/, /path force-disconnect/]) {
+      check(debugSince(FX, n0, re).length === 1, `debug: ${re}`);
+    }
+    check(FX.states.some((x) => x.at >= t && x.closing && x.closing.mode === 'force'), 'state.closing force on the way');
+    // The channel busy: ABORT only at BUSY OFF, still no DISCONNECT.
+    await fresh(f);
+    s0 = Date.now();
+    await pingNow(f, 'K1PER');
+    answer(f, 'K1PER', '18.2');
+    await waitFor(() => f.helloAt, 3000, 'our hello');
+    await sleep(300);
+    f.busyOn();
+    t = Date.now();
+    await post(FX, '/api/disconnect');
+    await sleep(800);
+    check(!aborts(f, t).length && !discAfter(f, t).length && FX.state.session === 'disconnecting' && FX.state.closing && FX.state.closing.mode === 'force',
+      `busy: ABORT ${aborts(f, t).length}, DISCONNECT ${discAfter(f, t).length}, ${FX.state.session} ${JSON.stringify(FX.state.closing)}`);
+    const off = Date.now();
+    f.busyOff();
+    await waitFor(() => idle(FX), 4000, 'idle').catch(() => null);
+    ab = aborts(f, t);
+    check(ab.length === 1 && ab[0].at >= off && !discAfter(f, t).length, `at BUSY OFF: ABORT ${ab.length ? `${ab[0].at - off} ms after` : 'none'}`);
+    // Stop (/api/abort) while linked: the same.
+    await fresh(f);
+    s0 = Date.now();
+    n0 = debugText(FX).length;
+    await pingNow(f, 'K1PER');
+    answer(f, 'K1PER', '18.2');
+    await waitFor(() => f.helloAt, 3000, 'our hello');
+    await sleep(300);
+    t = Date.now();
+    await post(FX, '/api/abort');
+    await waitFor(() => idle(FX), 4000, 'idle').catch(() => null);
+    ab = aborts(f, t);
+    check(ab.length === 1 && ab[0].at - t < 1000 && !discAfter(f, t).length, `Stop: ABORT ${ab.length ? `${ab[0].at - t} ms after` : 'none'}, DISCONNECT ${discAfter(f, t).length}`);
+    check(debugSince(FX, n0, /ping: Stop on the ping's link: Force disconnect \(ABORT once clear\)/).length === 1, 'debug: Stop on the ping\'s link');
+    // A plain Connect: Disconnect stays polite (DISCONNECT, no ABORT).
+    await fresh(f);
+    await post(FX, '/api/connect', { callsign: 'K1PER' });
+    await waitFor(() => f.calling, 3000, 'CONNECT');
+    answer(f, 'K1PER', '18.2');
+    await waitFor(() => FX.state.session === 'connected', 3000, 'connected');
+    await sleep(300);
+    t = Date.now();
+    const pd = await post(FX, '/api/disconnect');
+    await waitFor(() => idle(FX), 6000, 'idle').catch(() => null);
+    check(pd.json && pd.json.mode === 'disconnect' && discAfter(f, t).length === 1 && !aborts(f, t).length, `plain link: ${res(pd)}, DISCONNECT ${discAfter(f, t).length}, ABORT ${aborts(f, t).length}`);
   });
 
   await scenario('peer-ends', 'the peer hangs up first: "they hung up; ..." (warn); the modem connection lost: "link lost before any reading" / "link lost; ..."', async () => {
