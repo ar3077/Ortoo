@@ -27,6 +27,9 @@
 //   cancel-call       POST /api/call/cancel while calling: ABORT at once, "Call to K1PER
 //                     cancelled"; idle: 409; the queue's call: ABORT, the item stays queued,
 //                     its line "call cancelled (Cancel call)"
+//   disconnect-calling  Disconnect while calling (ours or the queue's): as Cancel call (ABORT at
+//                     once, "Call to K1PER cancelled" / "call cancelled (Disconnect)"), no Connect
+//                     path left to hold the queue
 //   disconnect-idle   POST /api/disconnect: one DISCONNECT, no ABORT, closing 'disconnect'
 //                     by 'operator', "Disconnecting from K1PER…"
 //   disconnect-waits  a file of ours going, then its ACK awaited: closing 'wait' (says
@@ -542,6 +545,44 @@ async function run() {
     const qLines = logsSince(FX, s0, /call cancelled \(Cancel call\)|stopped by the operator/);
     check(qLines.length === 1 && /: call cancelled \(Cancel call\); next try at /.test(qLines[0].text),
       `the queue's line: ${fmtLines(qLines)} (wanted "...: call cancelled (Cancel call); next try at ...")`);
+    if (row) await post(FX, '/api/relay/cancel', { id: row.id });
+  });
+
+  await scenario('disconnect-calling', 'Disconnect while calling (ours, the queue\'s): as Cancel call, ABORT at once, nothing left to hold the queue', async () => {
+    const f = await fakeStation();
+    await waitFor(() => idle(FX), 15000, 'idle');
+    await sleep(2500);
+    f.reset();
+    await api(FX, 'POST', '/api/connect', { callsign: 'K1PER' });
+    await waitFor(() => f.calling, 3000, 'CONNECT');
+    await sleep(500);
+    let s0 = Date.now();
+    const r = await disconnect(FX);
+    check(r.status === 200 && r.json && r.json.mode === 'idle', `Disconnect while calling: ${res(r)}`);
+    await waitFor(() => f.find(/^ABORT$/, s0), 1000, 'ABORT').catch(() => null);
+    const ab = f.find(/^ABORT$/, s0);
+    check(ab && ab.at - s0 <= 300 && !f.count(/^DISCONNECT$/, s0), `ABORT ${secs(ab && ab.at - s0)} after Disconnect, DISCONNECT ${f.count(/^DISCONNECT$/, s0)}`);
+    await waitFor(() => idle(FX), 2000, 'idle').catch(() => null);
+    await sleep(800);
+    check(idle(FX) && logsSince(FX, s0, /^Call to K1PER cancelled$/).length === 1 && !logsSince(FX, s0, /^(Disconnected from|No answer from)/).length,
+      `idle, log: ${fmtLines(logsSince(FX, s0))}`);
+    // Nothing left over (the Connect path): our queued file is called.
+    await sleep(2500);
+    const name = 'after-disc.json';
+    const q = await sendFileRaw(FX, name, Buffer.from(JSON.stringify({ q: 2 })), 'K1PER');
+    check(q.status === 200, `queued sendfile to K1PER: ${res(q)}`);
+    const callAt = Date.now();
+    await waitFor(() => f.calling && f.connects.some((c) => c.at >= callAt), 8000, 'the queue\'s CONNECT').catch(() => null);
+    check(f.connects.some((c) => c.at >= callAt), 'the queue calls (no Connect path left over)');
+    await sleep(300);
+    s0 = Date.now();
+    const r2 = await disconnect(FX);
+    check(r2.status === 200, `Disconnect while the queue calls: ${res(r2)}`);
+    await waitFor(() => f.find(/^ABORT$/, s0), 1000, 'ABORT').catch(() => null);
+    await sleep(1000);
+    const qLines = logsSince(FX, s0, /call cancelled/);
+    check(f.find(/^ABORT$/, s0) && qLines.length === 1 && /: call cancelled \(Disconnect\); next try at /.test(qLines[0].text), `the queue's line: ${fmtLines(qLines)}`);
+    const row = rowOf(FX, name);
     if (row) await post(FX, '/api/relay/cancel', { id: row.id });
   });
 
