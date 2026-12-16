@@ -3693,7 +3693,7 @@ const gentleLink = () => !drain && !!state.modem && ['connected', 'disconnecting
 
 // Stop as it was before the link controls.
 function legacyAbort() {
-  if (gentleLink() && pingLinkLive()) { pingForceStop('Stop'); return; } // as Disconnect on a ping's link
+  if (gentleLink() && pingLinkLive()) { pingForceStop('Stop'); return; } // VardeFM, a ping's link: as its Disconnect
   pingStoppedBy('Stop');
   afterFileCancel('Stop');
   // VardeFM: a file of ours cut off by this Stop is "Cancelled" (linkEndClassify).
@@ -3769,7 +3769,8 @@ function disconnectWaitCheck() {
 // STOP_SN_WAIT_MS: at once, or at our PTT OFF). A file of ours cut off: "Cancelled".
 // A file coming in, cut by a file's Stop or Force disconnect: its row "Stopped by
 // you" (stop-ui-proposal-v2 Q10) instead of "Incomplete, discarded". The log
-// line and the NACK stay as they were; /api/abort doesn't set it.
+// line and the NACK stay as they were; /api/abort doesn't set it (but on a ping's link, where
+// Stop is Force disconnect: pingForceStop).
 function rxStoppedByUs() { if (rxFile) rxFile.stoppedByUs = true; }
 
 function forceDisconnect() {
@@ -6440,6 +6441,7 @@ const routes = {
   // (waits for files going and their ACKs, then DISCONNECT with the fallback);
   // already disconnecting: force. {force: true}: Force disconnect. While
   // calling: as Cancel call (ABORT). In the drain: as before (DISCONNECT), same answer.
+  // A ping's link (measuring): Force disconnect at once (pingForceStop, on-air 12-16 (a)).
   'POST /api/disconnect': async (req, res) => {
     const body = await readBody(req).catch(() => ({}));
     if (body && body.force) return forceEndpoint(res);

@@ -362,7 +362,9 @@ Ping: check a path first
   only"). With two Vias, the hop from Via 1 to Via 2 is not measured.
   The far station needs nothing new: it sees a short link. "They hear me"
   needs Ortoo there; without it the line says "not known".
-  Disconnect stops a ping. Queued files wait until it is over.
+  Disconnect stops a ping at once: the link closes on the next clear
+  channel, and anything still going is cut. Queued files wait until it
+  is over.
 
 Settings at the station in the middle
   - Station Setup, "Digipeater: repeat for other stations" (for Connect

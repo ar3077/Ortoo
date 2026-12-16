@@ -150,6 +150,10 @@ function linkButton(s, { serverUp: up = true } = {}) {
     return { label: 'Disconnecting…', action: 'force', disabled: false,
       title: `Disconnecting from ${peer}. Press again to force it: the link closes at the next clear channel` };
   }
+  // A ping's link (server.js pingForceStop): Disconnect closes it at once, not politely.
+  if (s.ping && s.ping.phase === 'measuring') {
+    return { label: 'Disconnect', action: 'disconnect', disabled: false, title: `Stop the ping to ${peer}: the link closes at once, on the next clear channel (anything still going is cut)` };
+  }
   return { label: 'Disconnect', action: 'disconnect', disabled: false, title: `Close the link to ${peer} politely: anything going finishes first` };
 }
 
