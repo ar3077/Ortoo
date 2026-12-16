@@ -345,6 +345,23 @@ Which one?
     not listening now. The relay keeps trying (see "At the relay station").
   Each takes up to 2 Vias: Via 1 and Via 2.
 
+Ping: check a path first
+  Ping makes a short call, swaps S/N reports both ways, hangs up politely
+  and writes one line, for example "Ping K1ABC: I hear them 18.2 dB good,
+  they hear me 12.0 dB fair (direct)". Good (16 dB or more) gives the
+  fastest speeds, fair (8 to under 16) works, poor (below 8) is slow.
+  1. Connect: Call station, and Via 1 / Via 2 if needed. Click Ping
+     (between Cancel and Connect). Or click Ping in a Heard row (always
+     direct).
+  2. The status bar says "Pinging K1ABC..." until it is done: up to 10
+     seconds for their report, 8 more for each Via.
+  3. Read the Ping line in the messages.
+  Through a Via, only the last hop is measured: how well you hear Via 1,
+  and how well the far station hears the last Via ("last hop only").
+  The far station needs nothing new: it sees a short link. "They hear me"
+  needs Ortoo there; without it the line says "not known".
+  Disconnect stops a ping. Queued files wait until it is over.
+
 Settings at the station in the middle
   - Station Setup, "Digipeater: repeat for other stations" (for Connect
     Via). Off by default. Ticked, Start Ortoo runs the modem as a
@@ -362,8 +379,9 @@ Settings at the station in the middle
   - Settings > Chat Setup..., "Relay broadcasts for other stations" (for
     CQ and Broadcast Vias, below). On by default.
   While your station is repeating ("Digipeater: repeating now" in the status
-  bar), Ortoo asks before you call, send a file, CQ, Broadcast or level test
-  bursts: Wait, or Send anyway. Choose Wait. Queued files wait by themselves.
+  bar), Ortoo asks before you call or ping, send a file, CQ, Broadcast or
+  level test bursts: Wait, or Send anyway. Choose Wait. Queued files wait by
+  themselves.
 
 Send a file through a relay
   1. Send File: choose the file (max 1 MB). To: the far station. Via 1:

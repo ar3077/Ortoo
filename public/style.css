@@ -4,6 +4,7 @@
   --border: #45484f;
   --text: #e4e6ea;
   --muted: #8d939c;
+  --unknown: #a3a9b1;      /* an S/N "not known" in the frame: a little lighter than --muted (5.8:1 on --chrome) */
   --tx: #ff5c5c;           /* our transmissions / PTT */
   --rx: #45d483;           /* received / healthy */
   --warn: #f2b84b;
@@ -363,7 +364,7 @@ dialog input[type="color"] {
 .snr-good { color: var(--rx); }
 .snr-fair { color: var(--warn); }
 .snr-poor { color: var(--tx); }
-.snr-none { color: var(--muted); }
+.snr-none { color: var(--unknown); }
 .screen .snr-good { color: var(--scr-ok); }
 .screen .snr-fair { color: var(--scr-warn); }
 .screen .snr-poor { color: var(--scr-fail); }

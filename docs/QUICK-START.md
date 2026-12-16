@@ -59,6 +59,7 @@ windows). Setup refuses while it runs.
 
 5. MAKE A CONTACT
    - Connect > Call station: their call sign > Connect.
+   - Ping (in Connect, or in a Heard row): checks the S/N both ways.
    - Type in the bar at the bottom, press Enter.
    - Send File: choose the file (max 1 MB), check To, click Send.
 

@@ -259,6 +259,11 @@ function repeatingTip() {
   return `Repeating for other stations since ${new Date(a.since).toTimeString().slice(0, 8)} (${a.count} repeat${a.count === 1 ? '' : 's'}). Ask before you send: they would be interrupted.`;
 }
 function onlineStatusText() {
+  // Our ping (server.js "Ping", state.ping): "Pinging X…" while it runs, through our own close
+  // too; a close the operator started (Disconnect, Force), or one gone unanswered, says its own.
+  const pg = state.ping;
+  const ownClose = !state.closing || (state.closing.by === 'ping' && !state.closing.timedOut);
+  if (pg && state.session !== 'idle' && ownClose) return `Pinging ${pg.target}${pg.vias && pg.vias.length ? ` via ${pg.vias.join(', ')}` : ''}…`;
   const closing = state.session !== 'idle' && state.closing ? closingText(state.closing, state) : '';
   if (closing) return closing;
   const me = state.mycall || '';
@@ -483,6 +488,7 @@ function renderState() {
   $('mycall').hidden = !me;
 
   if (ui.dlgConnect.open) syncConnectDialog();
+  if (dlgHeard.open) syncHeardPing();
   // By the row, not storeForward(): a modem that drops out still has to re-enable the Vias.
   if ($('dlg-sendfile').open && !$('sf-route').hidden) updateRouteNote();
 }
@@ -528,6 +534,24 @@ function linkUpParts(text) {
   return m ? [m[1], m[2], ''] : null;
 }
 
+// S/N inside a message-pane line, as bars + coloured number + word (snrView; .screen colours).
+// The Ping result line: "18.2 dB good" and ": not known"; the level test line: its last "S/N x dB"
+// or "S/N -". The text reads the same, but for "S/N -", which reads "S/N not known".
+const PING_SNR_RE = /(-?\d+\.\d) dB (?:good|fair|poor)|: not known/g;
+const LEVEL_LINE_RE = /^Level test, burst \d+ of \d+/;
+const LEVEL_SNR_RE = /S\/N (?:(-?\d+\.\d) dB|-)$/g;
+// text cut at each match of re (global); view(match) gives what replaces it.
+function withSnr(text, re, view) {
+  const parts = [];
+  let last = 0;
+  for (const m of text.matchAll(re)) {
+    parts.push(text.slice(last, m.index), ...view(m));
+    last = m.index + m[0].length;
+  }
+  parts.push(text.slice(last));
+  return parts.filter((x) => x !== '');
+}
+
 // The element for one log entry (data-log-id = its id).
 function renderLine(entry) {
   // A marker that arrived as a message/packet of its own (KISS broadcast or
@@ -556,6 +580,9 @@ function renderLine(entry) {
     const up = at === -1 ? linkUpParts(entry.text) : null;
     if (up) {
       p.append(`*** ${up[0]}`, Object.assign(document.createElement('span'), { className: 'link-up', textContent: up[1] }), up[2]);
+    } else if (at === -1 && entry.text.startsWith('Ping ')) {
+      // The Ping result line (server.js pingResult): each reading as snrView, the text the same.
+      p.append('*** ', ...withSnr(entry.text, PING_SNR_RE, (m) => (m[1] ? [snrView(Number(m[1]))] : [': ', snrView(null)])));
     } else if (at === -1) {
       p.appendChild(document.createTextNode(`*** ${entry.text}`));
     } else {
@@ -574,6 +601,11 @@ function renderLine(entry) {
           : `Broadcast from ${entry.peer || '?'}${entry.to ? ` to ${entry.to}` : ''}: `)
         : `${entry.kind === 'tx' ? me : (entry.peer || 'PEER')}: `;
     p.appendChild(who);
+    // A level test run's line (server.js levelFoldText): its S/N as snrView ("S/N -": not known).
+    if (entry.via === 'broadcast' && LEVEL_LINE_RE.test(entry.text)) {
+      p.append(...withSnr(entry.text, LEVEL_SNR_RE, (m) => ['S/N ', snrView(m[1] ? Number(m[1]) : null)]));
+      return p;
+    }
     // Pages inside one message ("page1\n---\npage2"): divider between them;
     // the line breaks around the marker are dropped, since the divider replaces them.
     entry.text.split(/\r?\n?^(?:---|\[PAGE\])$\r?\n?/m).forEach((part, i) => {
@@ -1164,6 +1196,8 @@ function syncConnectDialog() {
   const idle = state.session === 'idle';
   $('connect-idle').hidden = !idle;
   $('btn-connect').hidden = !idle;
+  $('btn-ping').hidden = !idle; // with Connect (DECISIONS 2026-12-16, 1)
+  $('btn-ping').disabled = !!state.ping || pingSending;
   $('btn-disconnect').hidden = idle;
   const busy = $('connect-busy');
   busy.hidden = idle;
@@ -1345,6 +1379,17 @@ function renderHeard() {
       b.addEventListener('keydown', (e) => e.stopPropagation()); // Enter / Space: the button's own click, not the row's
       act.append(b);
     }
+    // Ping: always direct (a Heard path is Ortoo relays, not digipeaters). syncHeardPing() enables it.
+    const pb = Object.assign(document.createElement('button'), { type: 'button', className: 'heard-ping', textContent: 'Ping' });
+    pb.dataset.call = h.callsign;
+    pb.addEventListener('click', async (e) => {
+      e.stopPropagation();
+      try {
+        if (await startPing(h.callsign) !== null) dlgHeard.close();
+      } catch (err) { toast(err.message); }
+    });
+    pb.addEventListener('keydown', (e) => e.stopPropagation()); // Enter / Space: the button's own click, not the row's
+    act.append(pb);
     tr.append(act);
     // A Heard path is the Ortoo stations that relayed a broadcast ("Relay
     // broadcasts"), not necessarily --digi modems: the target only.
@@ -1359,9 +1404,22 @@ function renderHeard() {
   $('heard-empty').hidden = heard.length > 0;
   $('heard-hint').hidden = heard.length === 0;
   $('heard-hint').textContent = storeForward()
-    ? 'Click a station to fill in the Connect dialog (target only: paths heard here are Ortoo relays, not digipeaters), or Send file… to send it a file.'
-    : 'Click a station to fill in the Connect dialog.';
+    ? 'Click a station to fill in the Connect dialog (target only: paths heard here are Ortoo relays, not digipeaters), Send file… to send it a file, or Ping to measure the S/N both ways.'
+    : 'Click a station to fill in the Connect dialog, or Ping to measure the S/N both ways.';
   $('heard-body').closest('table').hidden = heard.length === 0;
+  syncHeardPing();
+}
+
+// Heard's Ping buttons: only while idle and online, never during a ping (state.ping).
+function syncHeardPing() {
+  const online = serverUp && state.vara === 'online';
+  const why = !online ? 'Modem not connected'
+    : state.ping ? `Not while pinging ${state.ping.target}`
+      : state.session !== 'idle' ? 'Not while a link is up or being made' : '';
+  for (const b of document.querySelectorAll('#heard-body .heard-ping')) {
+    b.disabled = !!why;
+    b.title = why || `Ping ${b.dataset.call}: a short call that measures the S/N both ways, then hangs up (direct)`;
+  }
 }
 
 function loadHeard() {
@@ -1398,6 +1456,39 @@ $('form-connect').addEventListener('submit', async (e) => {
     $('connect-error').textContent = err.message;
     $('connect-error').hidden = false;
   }
+});
+
+// Ping (server.js "Ping"): a short call, the S/N both ways, a polite hang-up, one line in the
+// messages. The repeating box as Connect's. Its answer, or null when the operator chose Wait.
+let pingSending = false; // the dialog's request (and the repeating box) still open
+function startPing(target, via1 = '', via2 = '') {
+  return askIfRepeating((force) => api('/api/ping', { target, via1, via2, ...(force ? { force } : {}) }));
+}
+// The Connect dialog's Ping: its call sign and Vias, its errors in the dialog; it closes like Connect.
+$('btn-ping').addEventListener('click', async () => {
+  const target = $('target').value.trim().toUpperCase();
+  if (!target) return $('target').focus();
+  $('connect-error').hidden = true;
+  if (isOwnCall(target)) { // server.js refuses it too; nothing goes to the modem
+    $('connect-error').textContent = ownCallText();
+    $('connect-error').hidden = false;
+    return $('target').focus();
+  }
+  const via1 = $('via1').disabled ? '' : $('via1').value.trim().toUpperCase();
+  const via2 = $('via2').disabled ? '' : $('via2').value.trim().toUpperCase();
+  pingSending = true;
+  $('btn-ping').disabled = true;
+  try {
+    if (await startPing(target, via1, via2) === null) return; // Wait: the dialog stays, as typed
+    ui.dlgConnect.close();
+  } catch (err) {
+    $('connect-error').textContent = err.message;
+    $('connect-error').hidden = false;
+  } finally {
+    pingSending = false;
+    syncConnectDialog();
+  }
+  return undefined;
 });
 
 $('btn-disconnect').addEventListener('click', async () => {
