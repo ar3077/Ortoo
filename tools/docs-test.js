@@ -634,7 +634,7 @@ scenario('ping-docs', '(Ping stage 3) Help: the Ping entry, Heard\'s Ping, Conne
     'in the Connect dialog (between Cancel and Connect, with <em>Via 1</em> / <em>Via 2</em>) or in a Heard row (always direct)',
     '<em>Pinging K1ABC…</em> while it runs. Once linked, it waits up to 10 s for their report, 8 s more for each Via.',
     'each end measures only the hop next to it (<em>last hop only</em>)', 'With two Vias, the hop from Via 1 to Via 2 is not measured.',
-    'The far station needs nothing new', 'Disconnect stops a ping', 'queued files wait until it is over']) {
+    'The far station needs nothing new', 'Disconnect stops a ping at once: the link closes on the next clear channel, and anything still going is cut', 'queued files wait until it is over']) {
     check(ping.includes(w), `Help, Ping: "${w}"`);
   }
   const heard = (html.match(/<dt>Heard<\/dt><dd>(.*?)<\/dd>/) || [])[1] || '';
@@ -648,7 +648,7 @@ scenario('ping-docs', '(Ping stage 3) Help: the Ping entry, Heard\'s Ping, Conne
     '1. Connect: Call station, and Via 1 / Via 2 if needed. Click Ping (between Cancel and Connect). Or click Ping in a Heard row (always direct).',
     '2. The status bar says "Pinging K1ABC..." until it is done. Once linked, it waits up to 10 seconds for their report, 8 more for each Via.',
     'Through a Via, each end measures only the hop next to it: how well you hear Via 1, and how well the far station hears the last Via ("last hop only"). With two Vias, the hop from Via 1 to Via 2 is not measured.',
-    'The far station needs nothing new: it sees a short link.', 'Disconnect stops a ping. Queued files wait until it is over.']) {
+    'The far station needs nothing new: it sees a short link.', 'Disconnect stops a ping at once: the link closes on the next clear channel, and anything still going is cut. Queued files wait until it is over.']) {
     check(block.includes(w), `Full Guide, 9, Ping: "${w}"`);
   }
   const qs = readText(QS);

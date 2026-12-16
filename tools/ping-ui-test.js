@@ -32,7 +32,8 @@
 //                   disabled; a refusal shown in Heard (#heard-error), Heard open, gone when
 //                   reopened; two presses in flight: one request, every Ping disabled meanwhile
 //   operator-close  Disconnect during a ping (the channel busy): the force close's "Closing the link
-//                   to K1PER when the channel is clear…", not "Pinging"
+//                   to K1PER when the channel is clear…", not "Pinging"; the link button: "Disconnect"
+//                   with "Stop the ping to K1PER: ..." while it measures, then "Disconnecting…" disabled
 //   unknown-grey    "not known" in the frame: its own lighter grey (--unknown), --muted
 //                   unchanged; at least 4.5:1 on the status bar and in Heard; the message pane
 //                   keeps --scr-muted
@@ -418,17 +419,20 @@ let ortoo; let edge;
 
     await scenario('operator-close', 'Disconnect during a ping: the status bar says the force close, not "Pinging"', async () => {
       await toIdle();
-      f.answerDisconnect = false; // the close lasts
       await evalIn("openConnect({ callsign: 'K1PER' }); $('btn-ping').click()");
       await waitFor(() => f.calling, 3000, 'CONNECT');
       answer('K1PER');
       await waitFor(async () => (await pageState()).ping && (await pageState()).ping.phase === 'measuring', 3000, 'measuring');
+      let lb = await evalIn('linkButton(state)');
+      check(lb.label === 'Disconnect' && lb.title === 'Stop the ping to K1PER: the link closes at once, on the next clear channel (anything still going is cut)', `link button while pinging: ${JSON.stringify(lb)}`);
       f.busyOn(); // the force close (on-air 12-16 (a)) waits for a clear channel
       await apiPost('/api/disconnect');
       await waitFor(async () => (await pageState()).session === 'disconnecting', 3000, 'disconnecting').catch(() => null);
       await sleep(300);
       const p = await pageState();
       check(p.status === 'Closing the link to K1PER when the channel is clear…', `status bar: "${p.status}"`);
+      lb = await evalIn('linkButton(state)');
+      check(lb.label === 'Disconnecting…' && lb.disabled && lb.title === 'Closing the link to K1PER at the next clear channel', `link button, force close: ${JSON.stringify(lb)}`);
       f.busyOff();
       await toIdle();
     });
