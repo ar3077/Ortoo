@@ -356,10 +356,24 @@ dialog input[type="color"] {
 .statusbar .status { flex: 1; margin-left: 8px; overflow: hidden; text-overflow: ellipsis; }
 .statusbar .buffer { font-family: var(--mono); color: var(--warn); }
 .statusbar .snr { font-family: var(--mono); white-space: nowrap; }
+/* One S/N reading (app.js snrView, rule: snr-band.js): 4 signal bars, the number
+   and the word, in the band's colour. Lit bars filled, unlit ones outlined and
+   faint; not known: all 4 dashed. The frame's colours here, the scheme's own in
+   the message pane (.screen, below). */
 .snr-good { color: var(--rx); }
 .snr-fair { color: var(--warn); }
 .snr-poor { color: var(--tx); }
 .snr-none { color: var(--muted); }
+.screen .snr-good { color: var(--scr-ok); }
+.screen .snr-fair { color: var(--scr-warn); }
+.screen .snr-poor { color: var(--scr-fail); }
+.screen .snr-none { color: var(--scr-muted); }
+.snr-val, .snr-ago { white-space: nowrap; }
+.snr-bars { width: 1.25em; height: 1em; margin-right: 0.3em; vertical-align: -0.12em; overflow: visible; }
+.snr-bars rect { stroke: currentColor; stroke-width: 1; }
+.snr-bars .on { fill: currentColor; }
+.snr-bars .off { fill: none; opacity: 0.45; }
+.snr-none .snr-bars .off { stroke-dasharray: 2 1; opacity: 0.85; }
 .statusbar .relayq { font-family: var(--mono); color: var(--warn); white-space: nowrap; }
 .statusbar .transfer { display: flex; align-items: center; gap: 6px; font-family: var(--mono); color: var(--warn); }
 /* The progress line's Stop (app.js renderFileStops): small, the line's orange. */
@@ -529,7 +543,9 @@ code { font-family: var(--mono); color: var(--text); }
 .heard-table .num { text-align: right; }
 .heard-table td.call { font-family: var(--mono); color: var(--text); }
 .heard-table td.via { font-family: var(--mono); color: var(--muted); }
-.heard-table td.snr { font-family: var(--mono); white-space: nowrap; }
+.heard-table td.snr { font-family: var(--mono); } /* ", 2 min ago" may wrap; the reading itself (.snr-val) never */
+/* Wider than dialog.wide: both S/N columns carry bars + number + word (snrView). */
+#dlg-heard.wide { width: min(760px, calc(100vw - 32px)); }
 .heard-table td.act { padding: 2px 8px; text-align: right; white-space: nowrap; }
 .heard-table .heard-sendfile { padding: 2px 8px; font-size: 0.9em; }
 .heard-table tbody tr { cursor: pointer; }

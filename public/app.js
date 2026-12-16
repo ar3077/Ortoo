@@ -351,12 +351,34 @@ function connectViaNote() {
   return `Not available on ${modemLabel()}${relay ? `: ${relay.slice(2)}` : ''}`;
 }
 
-// S/N colours: green >= 10 dB, amber 5-10, red < 5, grey when unknown.
-function snrClass(db) {
-  if (db === null || db === undefined) return 'snr-none';
-  return db >= 10 ? 'snr-good' : db >= 5 ? 'snr-fair' : 'snr-poor';
+// One S/N reading, as the page shows it everywhere: 4 signal bars, the number
+// and the word ("21.3 dB good"), in the band's colour; with no reading, 4 dashed
+// bars and "not known". The rule (bands, words, bars) is public/snr-band.js
+// snrBand(), the server's too. Colours: .snr-good / -fair / -poor / -none, the
+// frame's --rx / --warn / --tx / --muted, and in the message pane the scheme's
+// own --scr-ok / --scr-warn / --scr-fail / --scr-muted (style.css).
+const SVG_NS = 'http://www.w3.org/2000/svg';
+function snrView(db) {
+  const b = snrBand(db);
+  const el = document.createElement('span');
+  el.className = `snr-val snr-${b.band}`;
+  const svg = document.createElementNS(SVG_NS, 'svg');
+  svg.setAttribute('class', 'snr-bars');
+  svg.setAttribute('viewBox', '0 0 15 12');
+  svg.setAttribute('aria-hidden', 'true');
+  for (let i = 0; i < 4; i++) {
+    const r = document.createElementNS(SVG_NS, 'rect');
+    const h = 3 * (i + 1); // 3, 6, 9, 12: rising, bottom-aligned
+    r.setAttribute('x', String(4 * i + 0.5));
+    r.setAttribute('y', String(12 - h + 0.5));
+    r.setAttribute('width', '2.5');
+    r.setAttribute('height', String(h - 1));
+    r.setAttribute('class', i < b.bars ? 'on' : 'off');
+    svg.append(r);
+  }
+  el.append(svg, b.bars ? `${db.toFixed(1)} dB ${b.word}` : b.word);
+  return el;
 }
-const fmtSnr = (db) => (db === null || db === undefined ? '-' : `${db.toFixed(1)} dB`);
 
 // Status bar while connected on VardeFM: "RX 14.2 dB / TX 9.8 dB".
 // RX = how well I hear the peer; TX = how well the peer hears me, as its Ortoo reports it.
@@ -371,10 +393,8 @@ function renderSnr(connected) {
   const route = Array.isArray(state.route) ? state.route : [];
   const near = route[0];
   const far = route[route.length - 1];
-  rx.textContent = `RX ${fmtSnr(sn.rx)}${near ? ` (${near})` : ''}`;
-  rx.className = snrClass(sn.rx);
-  tx.textContent = `TX ${fmtSnr(sn.tx)}${near ? ' (last hop)' : ''}`;
-  tx.className = snrClass(sn.tx);
+  rx.replaceChildren('RX ', snrView(sn.rx), near ? ` (${near})` : '');
+  tx.replaceChildren('TX ', snrView(sn.tx), near ? ' (last hop)' : '');
   if (near) {
     rx.title = sn.rx === null ? `No S/N reading of ${near} yet`
       : `S/N of ${near} (digipeater) repeating ${state.peer}, here (highest of the last 10 s); hops further along are not measured`;
@@ -1282,15 +1302,17 @@ function ago(iso) {
   return `${d} day${d === 1 ? '' : 's'} ago`;
 }
 
-// "14.2 dB, 2 min ago", coloured like the status bar; empty if never measured.
-function snrCell(r, title) {
+// "[bars] 14.2 dB fair, 2 min ago", like the status bar (snrView); never
+// measured: "[dashed bars] not known", with noneTitle as its tooltip.
+function snrCell(r, title, noneTitle) {
   const cell = document.createElement('td');
   cell.className = 'snr';
-  if (!r) return cell;
-  const v = document.createElement('span');
-  v.className = snrClass(r.db);
-  v.textContent = fmtSnr(r.db);
-  cell.append(v, `, ${ago(r.at)}`);
+  if (!r) {
+    cell.append(snrView(null));
+    cell.title = noneTitle;
+    return cell;
+  }
+  cell.append(snrView(r.db), ', ', Object.assign(document.createElement('span'), { className: 'snr-ago', textContent: ago(r.at) }));
   cell.title = `${title}, ${new Date(r.at).toLocaleString()}`;
   return cell;
 }
@@ -1309,8 +1331,10 @@ function renderHeard() {
       td(h.count ? String(h.count) : '-', 'num'), // 0: heard only repeating others' frames
       snrCell(h.snr, h.snr && (h.snr.repeatedFrom
         ? `Reading of ${h.callsign} repeating ${h.snr.repeatedFrom}'s ${h.snr.kind === 'session' ? 'session (digipeated, last hop)' : 'frame'}`
-        : `Reading of ${h.callsign}'s ${h.snr.kind === 'session' ? 'session' : 'broadcast'} signal`)),
-      snrCell(h.theyHearMe, h.theyHearMe && `${h.callsign} (Ortoo) reported hearing you at this S/N`),
+        : `Reading of ${h.callsign}'s ${h.snr.kind === 'session' ? 'session' : 'broadcast'} signal`),
+        `No S/N reading of ${h.callsign} yet`),
+      snrCell(h.theyHearMe, h.theyHearMe && `${h.callsign} (Ortoo) reported hearing you at this S/N`,
+        `${h.callsign} has not reported how well it hears you (only Ortoo stations report it, during a session)`),
     );
     // "Send file…" (only where Send File has a To field): its own action, so a
     // click on the row still fills Connect.

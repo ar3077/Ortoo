@@ -21,6 +21,8 @@ const util = require('util');
 const { createDeliveries } = require('./deliveries');
 const { createRelayStore } = require('./relay-store');
 const { createConsoleWriter } = require('./console-writer');
+// The one S/N rule (band, word, bars) the page shows; Ping's result words (to come) use it too.
+const { snrBand } = require('./public/snr-band.js'); // eslint-disable-line no-unused-vars
 const { StringDecoder } = require('string_decoder');
 
 // console.log / warn / error from here on go through a worker thread: a console
@@ -5480,7 +5482,7 @@ const PUBLIC_DIR = path.join(__dirname, 'public');
 // another one (an update) reloads, or says to. ORTOO_TEST_PAGE_ID stands in for it in tests.
 const PAGE_ID = process.env.ORTOO_TEST_PAGE_ID || (() => {
   const h = crypto.createHash('sha256').update(String(APP_VERSION));
-  for (const f of ['index.html', 'app.js', 'style.css']) { try { h.update(fs.readFileSync(path.join(PUBLIC_DIR, f))); } catch { /* none */ } }
+  for (const f of ['index.html', 'app.js', 'style.css', 'snr-band.js']) { try { h.update(fs.readFileSync(path.join(PUBLIC_DIR, f))); } catch { /* none */ } }
   return h.digest('hex').slice(0, 16);
 })();
 
