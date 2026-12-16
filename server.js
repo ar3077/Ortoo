@@ -3693,6 +3693,7 @@ const gentleLink = () => !drain && !!state.modem && ['connected', 'disconnecting
 
 // Stop as it was before the link controls.
 function legacyAbort() {
+  if (gentleLink() && pingLinkLive()) { pingForceStop('Stop'); return; } // as Disconnect on a ping's link
   pingStoppedBy('Stop');
   afterFileCancel('Stop');
   // VardeFM: a file of ours cut off by this Stop is "Cancelled" (linkEndClassify).
@@ -3721,8 +3722,20 @@ function disconnectBlocked(peer) {
 }
 const DISCONNECT_RECHECK_MS = 250;
 
+// A ping's link up and not yet in its own close (phase measuring): the operator's Disconnect or
+// Stop goes straight to Force disconnect, ABORT once clear by its PTT rules (on-air 12-16 (a): a
+// DISCONNECT waited 21 s behind both sides' data, and the DiscAck came back through the digipeater
+// 262 ms after its 24 s fallback). A plain link keeps its polite close.
+const pingLinkLive = () => !!pingJob && !pingJob.end && pingJob.phase === 'measuring';
+function pingForceStop(what) {
+  pingStoppedBy(what);
+  debug(`ping: ${what} on the ping's link: Force disconnect (ABORT once clear)`);
+  forceDisconnect();
+}
+
 // Disconnect on a connected VardeFM link. Returns the closing mode.
 function operatorDisconnect() {
+  if (pingLinkLive()) { pingForceStop('Disconnect'); return 'force'; }
   pingStoppedBy('Disconnect');
   if (stopping) { forceDisconnect(); return 'force'; } // a Disconnect, or a Stop, already going: force it
   afterFileCancel('Disconnect');
