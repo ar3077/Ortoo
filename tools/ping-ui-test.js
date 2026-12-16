@@ -23,6 +23,7 @@
 //                   nothing for "Pinging K1PER…", "S/N with ..." or a chat line
 //   repeating       the repeating box for Ping (the dialog's and Heard's): Wait sends nothing more,
 //                   the Connect dialog stays; Send anyway sends it again with force
+//   operator-close  Disconnect during a ping: "Disconnecting from K1PER…", not "Pinging"
 //   unknown-grey    "not known" in the frame: its own lighter grey (--unknown), --muted
 //                   unchanged; at least 4.5:1 on the status bar and in Heard; the message pane
 //                   keeps --scr-muted
@@ -177,10 +178,14 @@ let ortoo; let edge;
       check(label === 'Ping', `the button says "${label}"`);
       // Our own call: the dialog's error, nothing sent.
       const n0 = f.connects.length;
+      // The page's own check: no request at all (the server would refuse it with the same text).
+      await evalIn(`(() => { window.__sent = 0; window.__realApi = window.__realApi || api; api = (p, b) => { if (p === '/api/ping') window.__sent++; return window.__realApi(p, b); }; })()`);
       await evalIn(`$('target').value = ${JSON.stringify(ME)}; $('btn-ping').click()`);
       await sleep(500);
       p = await pageState();
-      check(p.connectOpen && /your own call sign/.test(p.error) && f.connects.length === n0, `own call: "${p.error}", open ${p.connectOpen}, ${f.connects.length - n0} CONNECT`);
+      const sent = await evalIn('window.__sent');
+      await evalIn('api = window.__realApi');
+      check(p.connectOpen && /your own call sign/.test(p.error) && f.connects.length === n0 && sent === 0, `own call: "${p.error}", open ${p.connectOpen}, ${sent} request(s), ${f.connects.length - n0} CONNECT`);
       // A server refusal: in the dialog's error.
       await evalIn("$('target').value = 'K1PER'; $('via1').value = 'K1PER'; $('btn-ping').click()");
       await waitFor(async () => (await pageState()).error, 3000, 'the error').catch(() => null);
@@ -324,6 +329,22 @@ let ortoo; let edge;
       calls = await evalIn('window.__pingCalls');
       check(calls.length === 2 && calls[1].force === true && !calls[1].via1 && !calls[1].via2, `Heard, Send anyway: ${JSON.stringify(calls)} (direct)`);
       await evalIn('api = window.__realApi; dlgHeard.close()');
+    });
+
+    await scenario('operator-close', 'Disconnect during a ping: the status bar says the operator\'s close, not "Pinging"', async () => {
+      await toIdle();
+      f.answerDisconnect = false; // the close lasts
+      await evalIn("openConnect({ callsign: 'K1PER' }); $('btn-ping').click()");
+      await waitFor(() => f.calling, 3000, 'CONNECT');
+      answer('K1PER');
+      await waitFor(async () => (await pageState()).ping && (await pageState()).ping.phase === 'measuring', 3000, 'measuring');
+      await apiPost('/api/disconnect');
+      await waitFor(async () => (await pageState()).session === 'disconnecting', 3000, 'disconnecting').catch(() => null);
+      await sleep(300);
+      const p = await pageState();
+      check(p.status === 'Disconnecting from K1PER…', `status bar: "${p.status}"`);
+      f.linked = false; f.say('DISCONNECTED');
+      await toIdle();
     });
 
     await scenario('unknown-grey', '"not known" in the frame: its own lighter grey, --muted unchanged, 4.5:1 or more; the pane keeps --scr-muted', async () => {
