@@ -48,6 +48,7 @@ const path = require('path');
 const http = require('http');
 const { spawn } = require('child_process');
 const { startMockNet } = require('./mock-net');
+const { snrBand } = require('../public/snr-band.js'); // (Ping stage 1) the status bar's word for a number
 
 const REPO = path.join(__dirname, '..');
 const SERVER_JS = path.join(REPO, 'server.js');
@@ -573,8 +574,10 @@ async function run() {
     // Values: the last hop's (a reading, or 3 dB lower on an idle poll), never the 20 dB direct pairing.
     const dbOf = (t) => Number((/(-?[\d.]+) dB/.exec(t) || [])[1]);
     const near = (t, v) => dbOf(t) <= v && dbOf(t) >= v - 3;
-    check(/^RX [\d.]+ dB \(N3LO-7\)$/.test(bar[0].text) && near(bar[0].text, 12) && /N3LO-7 \(digipeater\) repeating N3LO-5/.test(bar[0].title), `N3LO status bar RX: ${JSON.stringify(bar[0])}`);
-    check(/^TX [\d.]+ dB \(last hop\)$/.test(bar[1].text) && near(bar[1].text, 9) && /How well N3LO-5 hears N3LO-7's repeat of you \(last hop\)/.test(bar[1].title), `N3LO status bar TX: ${JSON.stringify(bar[1])}`);
+    // (Ping stage 1) bars + number + word: the word is the one rule's for that number (public/snr-band.js).
+    const worded = (t) => { const m = /(-?[\d.]+) dB (good|fair|poor) /.exec(t); return !!m && snrBand(Number(m[1])).word === m[2]; };
+    check(/^RX [\d.]+ dB (good|fair|poor) \(N3LO-7\)$/.test(bar[0].text) && worded(bar[0].text) && near(bar[0].text, 12) && /N3LO-7 \(digipeater\) repeating N3LO-5/.test(bar[0].title), `N3LO status bar RX: ${JSON.stringify(bar[0])}`);
+    check(/^TX [\d.]+ dB (good|fair|poor) \(last hop\)$/.test(bar[1].text) && worded(bar[1].text) && near(bar[1].text, 9) && /How well N3LO-5 hears N3LO-7's repeat of you \(last hop\)/.test(bar[1].title), `N3LO status bar TX: ${JSON.stringify(bar[1])}`);
     const d1 = await heardOf(N3LO, 'N3LO-7');
     check(d1 && d1.snr && d1.snr.kind === 'session' && d1.snr.repeatedFrom === 'N3LO-5' && d1.snr.db <= 12 && d1.snr.db >= 9, `N3LO Heard: N3LO-7 ${JSON.stringify(d1 && d1.snr)}`);
     const p = await heardOf(N3LO, 'N3LO-5');
@@ -599,7 +602,7 @@ async function run() {
     await api(N3LO, 'POST', '/api/send', { text: 'two hops' });
     await waitFor(() => N3LO.state.snr && N3LO.state.snr.tx !== null && N5.state.snr && N5.state.snr.tx !== null, 20000, 'S/N both ways');
     const bar2 = await evalIn("['snr-rx', 'snr-tx'].map((id) => document.getElementById(id).textContent)");
-    check(/^RX [\d.]+ dB \(N3LO-7\)$/.test(bar2[0]) && /^TX [\d.]+ dB \(last hop\)$/.test(bar2[1]), `N3LO status bar, two digis: ${JSON.stringify(bar2)}`);
+    check(/^RX [\d.]+ dB (good|fair|poor) \(N3LO-7\)$/.test(bar2[0]) && /^TX [\d.]+ dB (good|fair|poor) \(last hop\)$/.test(bar2[1]) && worded(bar2[0]) && worded(bar2[1]), `N3LO status bar, two digis: ${JSON.stringify(bar2)}`);
     await hangUp();
     const a2 = logsSince(N3LO, m0, /^S\/N with /);
     const b2 = logsSince(N5, m0, /^S\/N with /);
