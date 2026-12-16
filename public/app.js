@@ -376,7 +376,7 @@ function snrView(db) {
     r.setAttribute('class', i < b.bars ? 'on' : 'off');
     svg.append(r);
   }
-  el.append(svg, b.bars ? `${db.toFixed(1)} dB ${b.word}` : b.word);
+  el.append(svg, b.bars ? `${snrText(db)} dB ${b.word}` : b.word);
   return el;
 }
 

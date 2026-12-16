@@ -21,8 +21,9 @@ const util = require('util');
 const { createDeliveries } = require('./deliveries');
 const { createRelayStore } = require('./relay-store');
 const { createConsoleWriter } = require('./console-writer');
-// The one S/N rule (band, word, bars) the page shows; Ping's result words (to come) use it too.
-const { snrBand } = require('./public/snr-band.js'); // eslint-disable-line no-unused-vars
+// The one S/N rule (band, word, bars) and formatter (snrText) the page shows: fmtDb
+// below is snrText; Ping's result words (to come) use snrBand.
+const { snrBand, snrText } = require('./public/snr-band.js'); // eslint-disable-line no-unused-vars
 const { StringDecoder } = require('string_decoder');
 
 // console.log / warn / error from here on go through a worker thread: a console
@@ -2523,8 +2524,8 @@ let snFrames = [];     // KISS frames not matched yet: { crc, f, at }, oldest fi
 
 const newStats = () => ({ n: 0, sum: 0, min: Infinity, max: -Infinity });
 function addStat(st, v) { st.n++; st.sum += v; st.min = Math.min(st.min, v); st.max = Math.max(st.max, v); }
-// One decimal, never "-0.0".
-function fmtDb(v) { const r = Math.round(v * 10) / 10; return (r === 0 ? 0 : r).toFixed(1); }
+// One decimal, never "-0.0": the page's own formatter (public/snr-band.js snrText).
+function fmtDb(v) { return snrText(v); }
 const DB_RE = /^-?\d{1,3}(?:\.\d+)?$/;
 const crcHex = (c) => c.toString(16).toUpperCase().padStart(8, '0');
 function snrOn() { return state.vara === 'online'; }

@@ -11,7 +11,9 @@
 //   fair  8 to < 16 dB  16QAM, slower               2 bars
 //   poor  < 8 dB        levels 0-2 only             1 bar
 //   none  no reading    "not known"                 0 (4 dashed outlines)
-// The band follows the number as shown, one decimal: 15.95 shows "16.0", good.
+// The band follows the number as shown: snrText(), one decimal, the one formatter
+// for every S/N (the server's fmtDb is snrText): 15.95 shows "16.0", good; -0.04
+// shows "0.0", never "-0.0".
 
 (function (root) {
   'use strict';
@@ -20,15 +22,23 @@
   const SNR_FAIR_DB = 8;
   const SNR_TOP_DB = 19;
 
+  // "16.0" for 15.95; null with no number (null, undefined, NaN, a string, Infinity).
+  function snrText(db) {
+    if (typeof db !== 'number' || !Number.isFinite(db)) return null;
+    const r = Math.round(db * 10) / 10;
+    return (r === 0 ? 0 : r).toFixed(1);
+  }
+
   function snrBand(db) {
-    if (typeof db !== 'number' || !Number.isFinite(db)) return { band: 'none', word: 'not known', bars: 0 };
-    const shown = Number(db.toFixed(1));
+    const text = snrText(db);
+    if (text === null) return { band: 'none', word: 'not known', bars: 0 };
+    const shown = Number(text);
     if (shown >= SNR_GOOD_DB) return { band: 'good', word: 'good', bars: shown >= SNR_TOP_DB ? 4 : 3 };
     if (shown >= SNR_FAIR_DB) return { band: 'fair', word: 'fair', bars: 2 };
     return { band: 'poor', word: 'poor', bars: 1 };
   }
 
-  const api = { snrBand, SNR_GOOD_DB, SNR_FAIR_DB, SNR_TOP_DB };
+  const api = { snrBand, snrText, SNR_GOOD_DB, SNR_FAIR_DB, SNR_TOP_DB };
   if (typeof module === 'object' && module.exports) module.exports = api;
-  else root.snrBand = snrBand;
+  else { root.snrBand = snrBand; root.snrText = snrText; }
 }(this));
