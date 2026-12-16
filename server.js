@@ -289,6 +289,7 @@ const state = {
   modemAudio: null,       // the running modem's log has an audio stream error: { which, at, text }, or null: see "Stuck TX"
   levelTest: null,        // our level test bursts while they run: { seconds, total, sent, startedAt, endsAt }: see "Level test bursts"
   digiActive: null,       // the running modem (Digipeater) repeating for others now: { since, lastAt, count }, or null: see "Digipeater repeats"
+  ping: null,             // our ping while it runs: { target, vias, phase: 'calling'|'measuring'|'closing', startedAt (ms) }: see "Ping"
 };
 // The running level test (server side: its timers and the tab that started it); see "Level test bursts".
 let levelTest = null;
@@ -751,9 +752,16 @@ function scheduleReconnect(ms = RETRY_MS) {
 function teardownVara() {
   clearStop('modem connection closed'); // no late ABORT into the next connection
   snSeenOnConn = false; // the next connection must show its SN lines again (peerQuiet)
+  if (pingJob && pingJob.phase !== 'calling' && !pingJob.end) pingJob.end = 'lost'; // its line: "link lost"
   if (drain) finishDrain('modem connection closed'); // no waiting: the data socket is going away
   if (endCall() && relayJob && relayJob.phase === 'calling') relayFail('the modem connection was lost');
+  if (pingJob && pingJob.phase === 'calling') {
+    const text = `Ping ${pingJob.target}${pingVia(pingJob.vias)}: the modem connection was lost`;
+    pingClear('the modem connection was lost while calling');
+    setImmediate(() => addLog('sys', text, { tone: 'warn' })); // after the problem line
+  }
   endSnrSession(snrSess && snrSess.peer, { later: true }); // link lost: after the problem line
+  pingClear('the modem connection closed'); // nothing left of a ping
   unprotoSnReset('off');
   levelsLinkDown(); // the modem turns LEVELS off itself when we disconnect
   awaitReply = [];
@@ -1378,7 +1386,7 @@ function onConnected(tokens) {
   // back. Incoming: they are the caller's path to us, so the return path is reversed.
   // A VardeFM routed peer was not heard here at all (only the digipeater was).
   if (peer !== 'UNKNOWN' && !routedVarde) recordHeard(peer, outgoing ? digis : [...digis].reverse(), null);
-  if (asked && !asked.queued) rememberPath(asked); // Connect dialog only, not a queued call
+  if (asked && !asked.queued && !asked.ping) rememberPath(asked); // Connect dialog only, not a queued call nor a ping
   pendingConnect = null;
   if (routedVarde) {
     addLog('sys', `Connected to ${peer} via ${route.join(', ')}${bw ? ` (${bw})` : ''}`);
@@ -1388,6 +1396,7 @@ function onConnected(tokens) {
       debug(`VIA: telling ${peer} the path (${route.join(',')})`);
       sendControl(`VIA ${route.join(',')}`);
     }
+    pingOnConnected(peer, outgoing);
     relayOnConnected(peer);
     return;
   }
@@ -1397,6 +1406,7 @@ function onConnected(tokens) {
     ? `Connected to ${peer}${extra ? ` ${extra}` : ''}`
     : `Incoming connection from ${peer}${via}. Link established`);
   debug(`link up: ${outgoing ? 'outgoing' : 'incoming'} peer=${peer} calls=[${calls}] digis=[${digis}] bw=${bw}`);
+  pingOnConnected(peer, outgoing);
   relayOnConnected(peer);
 }
 
@@ -1869,7 +1879,12 @@ function finishDrain(why) {
   const c = d.calling ? endCall() : null;
   if (d.calling) callFailed(c || { target: d.peer || '?', startedAt: d.startedAt, clearSeen: true });
   else if (d.active) addLog('sys', `Disconnected${d.peer ? ` from ${d.peer}` : ''}`);
+  // A ping's link: ours after the result came (closing), the peer's Disc, or lost.
+  if (pingJob && pingJob.phase !== 'calling' && !pingJob.end) {
+    pingJob.end = pingJob.phase === 'closing' ? 'done' : end && end.cause === 'lost' ? 'lost' : end && end.cause !== 'peer' ? 'stopped' : 'peer';
+  }
   endSnrSession(d.active && !d.calling ? d.peer : null);
+  pingClear('the link ended'); // (endSnrSession has given its line)
   setState({ session: 'idle', peer: null, buffer: 0 });
   relayOnLinkEnded(d.peer);
 }
@@ -2728,11 +2743,17 @@ function endSnrSession(peer, { later = false } = {}) {
     ? `${what} min ${fmtDb(st.min)} / avg ${fmtDb(st.sum / st.n)} / max ${fmtDb(st.max)} dB`
     : `${what} not known`);
   const r = s.route;
-  const line = r.length
-    ? `S/N with ${peer} via ${r.join(', ')} (last hop): ${part(s.rxStats, `RX (I heard ${r[0]})`)}; ${part(s.txStats, `TX (${peer} heard ${r[r.length - 1]})`)}`
-    : `S/N with ${peer}: ${part(s.rxStats, 'RX (I heard them)')}; ${part(s.txStats, 'TX (they heard me)')}`;
-  if (later) setImmediate(() => addLog('sys', line));
-  else addLog('sys', line);
+  // A ping's link: its one result line instead (pingResult).
+  const pj = pingJob && pingJob.phase !== 'calling' && sameCall(pingJob.target, peer) ? pingJob : null;
+  const { text: line, tone } = pj ? pingResult(s, peer, pj) : {
+    text: r.length
+      ? `S/N with ${peer} via ${r.join(', ')} (last hop): ${part(s.rxStats, `RX (I heard ${r[0]})`)}; ${part(s.txStats, `TX (${peer} heard ${r[r.length - 1]})`)}`
+      : `S/N with ${peer}: ${part(s.rxStats, 'RX (I heard them)')}; ${part(s.txStats, 'TX (they heard me)')}`,
+  };
+  if (pj) pingClear(`result given (${pj.end || 'done'})`);
+  const extra = tone ? { tone } : {};
+  if (later) setImmediate(() => addLog('sys', line, extra));
+  else addLog('sys', line, extra);
 }
 
 const pruneHistory = (list, now) => { while (list.length && now - list[0].at > SNR_HISTORY_MS) list.shift(); };
@@ -2984,6 +3005,11 @@ function onPeerSnr(db) {
     debug(`S/N: no reply to ${s.peer}'s report: our own went ${ownAge} ms ago (under ${SNR_REPLY_FRESH_MS} ms)`);
   } else if (!s.outgoing && s.helloSent && state.session === 'connected' && !stopping && !s.answerDue) {
     s.answerDue = true;
+  }
+  const pj = pingJob;
+  if (pj && pj.phase === 'measuring' && !pj.end && sameCall(pj.target, s.peer)) {
+    debug(`ping: ${s.peer}'s S/N report in (${fmtDb(db)} dB) after ${now - pj.linkedAt} ms; hanging up once quiet`);
+    pingHangUp();
   }
   return undefined;
 }
@@ -3461,6 +3487,7 @@ function stopPressedLine(path) {
 // /api/abort (the old main-bar Stop) on a live VardeFM link (connected or disconnecting, no drain);
 // a file's own Stop too (by 'file-stop', its deliveryId, path 'file-stop').
 function gentleStop({ by = 'stop', deliveryId = null, path = null } = {}) {
+  pingStoppedBy(by === 'file-stop' ? 'a file\'s Stop' : 'Stop');
   // The operator's Disconnect still waiting for files / ACKs: Stop takes over.
   if (stopping && stopping.phase === 'wait') { clearTimeout(stopping.timer); stopping = null; }
   // The fallback's BUSY wait can lead back to a gap wait (our PTT OFF just before it), so a
@@ -3660,6 +3687,7 @@ const gentleLink = () => !drain && !!state.modem && ['connected', 'disconnecting
 
 // Stop as it was before the link controls.
 function legacyAbort() {
+  pingStoppedBy('Stop');
   afterFileCancel('Stop');
   // VardeFM: a file of ours cut off by this Stop is "Cancelled" (linkEndClassify).
   if (linkEnd && !drain && ['connected', 'disconnecting'].includes(state.session)) linkEnd.stop = linkEnd.stop || 'Stop';
@@ -3668,7 +3696,7 @@ function legacyAbort() {
   if (state.modem) stopPressedLine('force'); // calling, or the drain
   if (drain) finishDrain('abort');
   const c = abortCall(); // ABORT; idle; no call or Connect path left over
-  addLog('sys', c ? `Call to ${c.target} cancelled` : 'Link aborted'); // c: Stop before it connected
+  if (!pingCallStopped()) addLog('sys', c ? `Call to ${c.target} cancelled` : 'Link aborted'); // c: Stop before it connected
   if (relayJob && relayJob.phase === 'calling') relayFail('call stopped by the operator');
 }
 
@@ -3689,6 +3717,7 @@ const DISCONNECT_RECHECK_MS = 250;
 
 // Disconnect on a connected VardeFM link. Returns the closing mode.
 function operatorDisconnect() {
+  pingStoppedBy('Disconnect');
   if (stopping) { forceDisconnect(); return 'force'; } // a Disconnect, or a Stop, already going: force it
   afterFileCancel('Disconnect');
   const peer = state.peer;
@@ -3725,6 +3754,7 @@ function disconnectWaitCheck() {
 function rxStoppedByUs() { if (rxFile) rxFile.stoppedByUs = true; }
 
 function forceDisconnect() {
+  pingStoppedBy('Force disconnect');
   afterFileCancel('Force disconnect');
   if (linkEnd) linkEnd.stop = linkEnd.stop || 'Force disconnect';
   rxStoppedByUs();
@@ -3911,6 +3941,14 @@ const callFailText = (c) => {
 };
 // One line for a call that did not connect; the queue's line also says what happens next.
 function callFailed(c) {
+  if (pingJob && pingJob.phase === 'calling') {
+    const text = pingFailText(c, pingJob);
+    debug(`ping: call to ${pingJob.target} ended without connecting after ${Date.now() - c.startedAt} ms: ${text}`);
+    addLog('sys', text, { tone: 'warn' });
+    pingClear('the call failed');
+    abortWait = null; // the modem ran (or dropped) this call: no hold left
+    return;
+  }
   const text = callFailText(c);
   debug(`call to ${c.target} ended without connecting after ${Date.now() - c.startedAt} ms: ${text}`);
   if (relayJob && relayJob.phase === 'calling') relayFail(text, { call: c });
@@ -4206,6 +4244,14 @@ function pumpRelay() {
       relayGiveUp(i, `not delivered within ${QUEUE_MAX_AGE_MS / (60 * MINUTE_MS)} h of being queued (${triesText(i)})`, 1);
     }
   }
+  // A ping (DECISIONS 4 a): nothing called or sent until it ends; no item's next try moves.
+  if (pingJob) {
+    if (!pingJob.heldSaid && relay.items().some((i) => i.status === 'queued')) {
+      pingJob.heldSaid = true;
+      debug(`relay: queue held: a ping to ${pingJob.target} is running`);
+    }
+    return;
+  }
   if (now - abortedAt < ABORT_SETTLE_MS) return; // let the aborted call's DISCONNECTED arrive first
   const due = (i) => i.status === 'queued' && (i.nextAt || 0) <= now;
   if (state.session === 'connected') {
@@ -4436,6 +4482,143 @@ function relayHangUp() {
   discBy = 'queue';
   varaSend('DISCONNECT');
   setState({ session: 'disconnecting' });
+}
+
+// ---- Ping ------------------------------------------------------------------
+//
+// C:\temp\ping-proposal.txt and its DECISIONS 2026-12-16. POST /api/ping { target, via1,
+// via2, force }: a short Connect (CONNECT ..., VIA as Connect's), the S/N exchange of any
+// session (our hello, their hello and report, our report), then our polite DISCONNECT with
+// Stop's fallback (stopDisconnect, closing by 'ping'), and one line in place of the session's
+// "S/N with X" (pingResult): the best reading each way, with the one rule's word
+// (public/snr-band.js). The hang-up comes once their report is in, or at the reply wait
+// (PING_REPLY_WAIT_MS + PING_REPLY_PER_VIA_MS a Via, from CONNECTED: their hello and report
+// come after our hello, one exchange more for each hop), and only once nothing is going
+// either way and the link has been quiet for HANGUP_QUIET_MS (as the queue's hang-up). Not
+// put in Recent; the queue holds (pumpRelay) while a ping runs, and its items' next tries
+// are not moved. The operator's Cancel, Stop, Disconnect and Force end it ("Ping X stopped").
+// The called station sees a plain link and its own "S/N with" line. state.ping { target,
+// vias, phase, startedAt } while it runs. Debug lines start "ping:".
+// ORTOO_PING_REPLY_WAIT_MS / ORTOO_PING_REPLY_PER_VIA_MS (read at startup) override them for tests.
+const PING_REPLY_WAIT_MS = envMs('ORTOO_PING_REPLY_WAIT_MS', 10000);
+const PING_REPLY_PER_VIA_MS = envMs('ORTOO_PING_REPLY_PER_VIA_MS', 8000);
+// { target, vias, phase: 'calling'|'measuring'|'closing', startedAt, linkedAt, end: ''|'done'|'peer'|'lost'|'stopped',
+//   replyTimer, hangTimer, flushed (our report's flush before the hang-up tried), heldSaid (the queue's debug line) }
+let pingJob = null;
+const pingVia = (vias) => (vias.length ? ` via ${vias.join(', ')}` : '');
+const pingReplyWaitMs = (n) => PING_REPLY_WAIT_MS + n * PING_REPLY_PER_VIA_MS;
+function pingPublic() {
+  const j = pingJob;
+  return j ? { target: j.target, vias: [...j.vias], phase: j.phase, startedAt: j.startedAt } : null;
+}
+function pingSetPhase(phase) {
+  pingJob.phase = phase;
+  setState({ ping: pingPublic() });
+}
+function pingClear(why) {
+  const j = pingJob;
+  if (!j) return;
+  pingJob = null;
+  clearTimeout(j.replyTimer);
+  clearTimeout(j.hangTimer);
+  debug(`ping: ${j.target} over (${why}) after ${Date.now() - j.startedAt} ms`);
+  setState({ ping: null });
+  if (j.heldSaid) setImmediate(pumpRelay); // the queue's items as they were
+}
+function pingStart(target, vias) {
+  pingJob = { target, vias: [...vias], phase: 'calling', startedAt: Date.now(), linkedAt: 0, end: '', replyTimer: null, hangTimer: null, flushed: false, heldSaid: false };
+  setState({ session: 'connecting', peer: target, ping: pingPublic() });
+}
+// The operator ended it (Cancel call, Stop, Disconnect, Force, a file's Stop); not once our own close is going.
+function pingStoppedBy(what) {
+  const j = pingJob;
+  if (!j || j.end || j.phase === 'closing') return;
+  j.end = 'stopped';
+  clearTimeout(j.replyTimer);
+  clearTimeout(j.hangTimer);
+  debug(`ping: ${what} by the operator while ${j.phase}`);
+}
+// After abortCall (Cancel call, Stop): a ping's call ended, its line given. true: the caller says nothing.
+function pingCallStopped() {
+  const j = pingJob;
+  if (!j || j.phase !== 'calling') return false;
+  addLog('sys', `Ping ${j.target}${pingVia(j.vias)} stopped`);
+  pingClear('call stopped by the operator');
+  return true;
+}
+function pingOnConnected(peer, outgoing) {
+  const j = pingJob;
+  if (!j || j.phase !== 'calling') return;
+  if (!outgoing || !sameCall(peer, j.target)) {
+    addLog('sys', `Ping ${j.target} cancelled: ${peer} connected first`, { tone: 'warn' });
+    pingClear(`${peer}'s link came up instead`);
+    return;
+  }
+  j.linkedAt = Date.now();
+  pingSetPhase('measuring');
+  const wait = pingReplyWaitMs(j.vias.length);
+  debug(`ping: linked to ${peer}${pingVia(j.vias)} after ${j.linkedAt - j.startedAt} ms; waiting up to ${wait} ms for its S/N report`);
+  j.replyTimer = setTimeout(() => {
+    j.replyTimer = null;
+    if (pingJob !== j || j.phase !== 'measuring' || j.end) return;
+    debug(`ping: no S/N report from ${j.target} within ${wait} ms; hanging up once quiet`);
+    pingHangUp();
+  }, wait);
+}
+// As the queue's hang-up (relayHangUp): nothing going either way and HANGUP_QUIET_MS of quiet,
+// our S/N report first (its head start), then DISCONNECT with Stop's fallback.
+function pingHangUp() {
+  const j = pingJob;
+  if (!j || j.phase !== 'measuring' || j.end) return;
+  clearTimeout(j.replyTimer);
+  j.replyTimer = null;
+  clearTimeout(j.hangTimer);
+  j.hangTimer = null;
+  if (state.session !== 'connected' || drain || stopping) return; // the link is closing already: its end gives the line
+  const quietFor = Date.now() - lastDataInAt;
+  if (uploads || txFile || awaitingConfirm.length || receivingFile() || pendingFwd || quietFor < HANGUP_QUIET_MS) {
+    j.hangTimer = setTimeout(pingHangUp, Math.max(250, HANGUP_QUIET_MS - quietFor));
+    return;
+  }
+  if (!j.flushed) {
+    j.flushed = true;
+    if (snrFlush({ hangUp: true })) { debug('ping: our S/N report before the hang-up'); j.hangTimer = setTimeout(pingHangUp, SNR_HANGUP_LEAD_MS); return; }
+  }
+  pingSetPhase('closing');
+  debug(`ping: done with ${j.target}; disconnecting`);
+  if (gentleLink()) { stopDisconnect(state.peer, 'Ping done', { by: 'ping' }); return; }
+  discBy = 'ping';
+  varaSend('DISCONNECT');
+  setState({ session: 'disconnecting' });
+}
+// The call did not connect: callFailText's cases in a ping's words.
+function pingFailText(c, j) {
+  const head = `Ping ${j.target}${pingVia(j.vias)}`;
+  if (c && !c.clearSeen) return `${head}: channel busy, ping cancelled`;
+  if (!j.vias.length) return `${head}: no answer (busy, out of range, or not listening)`;
+  const all = [...j.vias, j.target];
+  const modems = j.vias.length > 1 ? 'their modems aren\'t' : 'its modem isn\'t';
+  return `${head}: no answer (${all.slice(0, -1).join(', ')} or ${all[all.length - 1]} not reachable, or ${modems} running --digi)`;
+}
+// The result: the best reading each way (session max), "18.2 dB good" (snrText, snrBand's word).
+// Routed: VardeFM's SN is the last hop's, so the stations named are the hop's (startSnrSession).
+function pingResult(s, peer, j) {
+  const end = j.end || (j.phase === 'closing' ? 'done' : 'peer');
+  const r = s.route;
+  const head = `Ping ${peer}${pingVia(r)}`;
+  const val = (st) => (st.n ? `${snrText(st.max)} dB ${snrBand(st.max).word}` : '');
+  const rx = val(s.rxStats);
+  const tx = val(s.txStats);
+  if (!rx && !tx && (end === 'peer' || end === 'lost')) return { text: `${head}: link lost before any reading`, tone: 'warn' };
+  const iHear = r.length ? `I hear ${r[0]}` : 'I hear them';
+  const theyHear = r.length ? `${peer} hears ${r[r.length - 1]}` : 'they hear me';
+  const rxPart = rx ? `${iHear} ${rx}` : `${iHear}: not known${snLinesExpected() ? '' : ' (this modem gives no S/N)'}`;
+  const txWhy = end !== 'done' ? '' : s.ortoo ? ' (no report came)' : ` (${peer} sent no S/N report: not running Ortoo?)`;
+  const txPart = tx ? `${theyHear} ${tx}` : `${theyHear}: not known${txWhy}`;
+  const tail = !r.length ? '(direct)' : r.length === 1 ? '(last hop only)' : `(last hops only; ${r.slice(0, -1).map((c, i) => `${c} to ${r[i + 1]}`).join(', ')} not measured)`;
+  const lead = { done: `${head}: `, peer: `${head}: they hung up; `, lost: `${head}: link lost; `, stopped: `${head} stopped; ` }[end];
+  debug(`ping: result (${end}): RX ${rx || 'none'} (${s.rxStats.n} reading(s)), TX ${tx || 'none'} (${s.txStats.n} report(s))`);
+  return { text: `${lead}${rxPart}, ${txPart} ${tail}`, tone: end === 'peer' || end === 'lost' ? 'warn' : undefined };
 }
 
 // "15:12 (in 5 min)"
@@ -6182,6 +6365,45 @@ const routes = {
     sendJson(res, 200, { ok: true });
   },
 
+  // Ping (see "Ping"): Connect's refusals in its order, in a ping's words, then the level
+  // test and the repeating 409; each a "ping: refused" debug line, no CONNECT sent.
+  'POST /api/ping': async (req, res) => {
+    const { target: rawTarget, via1, via2, force } = await readBody(req);
+    const target = String(rawTarget || '').trim().toUpperCase();
+    const refuse = (code, error, why = error) => {
+      debug(`ping: refused, ${why}; no CONNECT sent`);
+      return sendJson(res, code, { error });
+    };
+    if (!CALLSIGN_RE.test(target)) return refuse(400, 'Invalid callsign', `call sign ${JSON.stringify(target.slice(0, 20))}`);
+    if (sameCall(target, myCall())) return refuse(400, ownCallText(), `${target} is our own call sign`);
+    const vias = [via1, via2].map((v) => String(v || '').trim().toUpperCase()).filter(Boolean);
+    for (const v of vias) {
+      if (!CALLSIGN_RE.test(v)) return refuse(400, 'Invalid callsign', `Via ${JSON.stringify(v.slice(0, 20))}`);
+      if (sameCall(v, myCall())) return refuse(400, ownCallText(), `Via ${v} is our own call sign`);
+    }
+    if (state.vara !== 'online') return refuse(409, 'Ping: the modem is not connected.');
+    const p = state.peer || '?';
+    if (drain || state.session === 'disconnecting') return refuse(409, `Ping: not while the link with ${p} is closing.`);
+    if (state.session === 'connected') return refuse(409, `Ping: not while connected to ${p}. Disconnect first.`);
+    if (state.session === 'connecting') return refuse(409, relayJob && relayJob.phase === 'calling' ? `Ping: the queue is calling ${p}.` : `Ping: not while calling ${p}.`);
+    if (vias.length && !modemCaps().nativeVia) {
+      const m = state.modem;
+      const which = m && m.name === 'VardeFM' && m.version ? `VardeFM ${m.version}` : modemName();
+      const needs = m && m.name === 'VardeFM' ? ` (needs VardeFM ${VARDEFM_NATIVE_VIA.join('.')}+)` : '';
+      return refuse(409, `Not pinging ${target} via ${vias.join(', ')}: ${which} can't connect via other stations${needs}.`, `Via ${vias.join(' ')} on ${which}`);
+    }
+    if (levelTest || state.levelTest) return refuse(409, 'Ping: not during the level test.');
+    const repeating = repeatingRefusal(force, `Ping ${target}`);
+    if (repeating) { debug('ping: refused, repeating for other stations; no CONNECT sent'); return sendJson(res, 409, repeating); }
+    if (!varaSend(`CONNECT ${settings.callsign} ${target}${vias.length ? ` VIA ${vias.join(' ')}` : ''}`)) return refuse(409, 'Ping: the modem is not connected.', 'the CONNECT could not be sent');
+    pingStart(target, vias);
+    startCall(target, vias);
+    pendingConnect = { target, vias, ping: true }; // the route on CONNECTED; not put in Recent (onConnected)
+    addLog('sys', `Pinging ${target}${pingVia(vias)}…`);
+    debug(`ping: calling ${target}${pingVia(vias)}; the reply wait once linked ${pingReplyWaitMs(vias.length)} ms`);
+    return sendJson(res, 200, { ok: true });
+  },
+
   // Disconnect (link controls): polite. VardeFM, connected: operatorDisconnect
   // (waits for files going and their ACKs, then DISCONNECT with the fallback);
   // already disconnecting: force. {force: true}: Force disconnect. While
@@ -6192,6 +6414,7 @@ const routes = {
     if (state.session === 'idle') return sendJson(res, 409, { error: 'Not connected' });
     if (gentleLink() && state.session === 'connected') return sendJson(res, 200, { ok: true, mode: operatorDisconnect() });
     if (gentleLink()) { forceDisconnect(); return sendJson(res, 200, { ok: true, mode: 'force' }); }
+    pingStoppedBy('Disconnect');
     afterFileCancel('Disconnect');
     discBy = 'operator';
     varaSend('DISCONNECT');
@@ -6210,8 +6433,9 @@ const routes = {
     if (state.session !== 'connecting' || drain) return sendJson(res, 409, { error: 'Not calling' });
     afterFileCancel('Cancel call');
     if (state.modem) stopPressedLine('cancel-call');
+    pingStoppedBy('Cancel call');
     const c = abortCall();
-    addLog('sys', c ? `Call to ${c.target} cancelled` : 'Link aborted');
+    if (!pingCallStopped()) addLog('sys', c ? `Call to ${c.target} cancelled` : 'Link aborted');
     if (relayJob && relayJob.phase === 'calling') relayFail('call cancelled (Cancel call)');
     sendJson(res, 200, { ok: true, mode: 'idle' });
   },
