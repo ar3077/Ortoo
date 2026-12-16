@@ -353,11 +353,13 @@ Ping: check a path first
   1. Connect: Call station, and Via 1 / Via 2 if needed. Click Ping
      (between Cancel and Connect). Or click Ping in a Heard row (always
      direct).
-  2. The status bar says "Pinging K1ABC..." until it is done: up to 10
-     seconds for their report, 8 more for each Via.
+  2. The status bar says "Pinging K1ABC..." until it is done. Once
+     linked, it waits up to 10 seconds for their report, 8 more for each
+     Via.
   3. Read the Ping line in the messages.
-  Through a Via, only the last hop is measured: how well you hear Via 1,
-  and how well the far station hears the last Via ("last hop only").
+  Through a Via, each end measures only the hop next to it: how well you
+  hear Via 1, and how well the far station hears the last Via ("last hop
+  only"). With two Vias, the hop from Via 1 to Via 2 is not measured.
   The far station needs nothing new: it sees a short link. "They hear me"
   needs Ortoo there; without it the line says "not known".
   Disconnect stops a ping. Queued files wait until it is over.

@@ -5624,7 +5624,7 @@ function levelFoldRx(f, text) {
   const early = levelFoldSnEarly.get(t.src);
   levelFoldSnEarly.delete(t.src);
   run.sn = early && early.k === t.k && early.n === t.n && now - early.at <= UNPROTO_SN_WINDOW_MS ? early.db : null;
-  if (!run.entry) run.entry = addLog('rx', levelFoldText(run), { peer: f.src, via: 'broadcast' }, { file: false });
+  if (!run.entry) run.entry = addLog('rx', levelFoldText(run), { peer: f.src, via: 'broadcast', levelTest: true }, { file: false }); // levelTest: the page's bars (never on a typed look-alike)
   else updateLog(run.entry, { text: levelFoldText(run) }); // its time stays the first burst's (review 7)
   return true;
 }

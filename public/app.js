@@ -538,7 +538,6 @@ function linkUpParts(text) {
 // The Ping result line: "18.2 dB good" and ": not known"; the level test line: its last "S/N x dB"
 // or "S/N -". The text reads the same, but for "S/N -", which reads "S/N not known".
 const PING_SNR_RE = /(-?\d+\.\d) dB (?:good|fair|poor)|: not known/g;
-const LEVEL_LINE_RE = /^Level test, burst \d+ of \d+/;
 const LEVEL_SNR_RE = /S\/N (?:(-?\d+\.\d) dB|-)$/g;
 // text cut at each match of re (global); view(match) gives what replaces it.
 function withSnr(text, re, view) {
@@ -601,8 +600,9 @@ function renderLine(entry) {
           : `Broadcast from ${entry.peer || '?'}${entry.to ? ` to ${entry.to}` : ''}: `)
         : `${entry.kind === 'tx' ? me : (entry.peer || 'PEER')}: `;
     p.appendChild(who);
-    // A level test run's line (server.js levelFoldText): its S/N as snrView ("S/N -": not known).
-    if (entry.via === 'broadcast' && LEVEL_LINE_RE.test(entry.text)) {
+    // A level test run's line (server.js levelFoldRx marks it levelTest; a typed look-alike is not):
+    // its S/N as snrView ("S/N -": not known).
+    if (entry.levelTest) {
       p.append(...withSnr(entry.text, LEVEL_SNR_RE, (m) => ['S/N ', snrView(m[1] ? Number(m[1]) : null)]));
       return p;
     }
@@ -1375,6 +1375,7 @@ function renderHeard() {
     const act = td('', 'act');
     if (storeForward()) {
       const b = Object.assign(document.createElement('button'), { type: 'button', className: 'heard-sendfile', textContent: 'Send file…', title: `Send a file to ${h.callsign}` });
+      b.setAttribute('aria-label', `Send file to ${h.callsign}`);
       b.addEventListener('click', (e) => { e.stopPropagation(); dlgHeard.close(); openSendFile({ to: h.callsign }); });
       b.addEventListener('keydown', (e) => e.stopPropagation()); // Enter / Space: the button's own click, not the row's
       act.append(b);
@@ -1382,11 +1383,17 @@ function renderHeard() {
     // Ping: always direct (a Heard path is Ortoo relays, not digipeaters). syncHeardPing() enables it.
     const pb = Object.assign(document.createElement('button'), { type: 'button', className: 'heard-ping', textContent: 'Ping' });
     pb.dataset.call = h.callsign;
+    pb.setAttribute('aria-label', `Ping ${h.callsign}`);
     pb.addEventListener('click', async (e) => {
       e.stopPropagation();
+      if (pingSending) return;
+      $('heard-error').hidden = true;
       try {
         if (await startPing(h.callsign) !== null) dlgHeard.close();
-      } catch (err) { toast(err.message); }
+      } catch (err) { // in Heard itself: a toast would sit behind its backdrop
+        $('heard-error').textContent = err.message;
+        $('heard-error').hidden = false;
+      }
     });
     pb.addEventListener('keydown', (e) => e.stopPropagation()); // Enter / Space: the button's own click, not the row's
     act.append(pb);
@@ -1410,12 +1417,15 @@ function renderHeard() {
   syncHeardPing();
 }
 
-// Heard's Ping buttons: only while idle and online, never during a ping (state.ping).
+// Heard's Ping buttons: only while idle and online, never during a ping (state.ping), a level test
+// (the server refuses it) or while a Ping request is on its way (pingSending).
 function syncHeardPing() {
   const online = serverUp && state.vara === 'online';
   const why = !online ? 'Modem not connected'
     : state.ping ? `Not while pinging ${state.ping.target}`
-      : state.session !== 'idle' ? 'Not while a link is up or being made' : '';
+      : state.levelTest ? 'Not during a level test'
+        : state.session !== 'idle' ? 'Not while a link is up or being made'
+          : pingSending ? 'A ping is on its way' : '';
   for (const b of document.querySelectorAll('#heard-body .heard-ping')) {
     b.disabled = !!why;
     b.title = why || `Ping ${b.dataset.call}: a short call that measures the S/N both ways, then hangs up (direct)`;
@@ -1427,6 +1437,7 @@ function loadHeard() {
 }
 
 $('m-heard').addEventListener('click', () => {
+  $('heard-error').hidden = true;
   renderHeard();
   loadHeard();
   dlgHeard.showModal();
@@ -1460,9 +1471,20 @@ $('form-connect').addEventListener('submit', async (e) => {
 
 // Ping (server.js "Ping"): a short call, the S/N both ways, a polite hang-up, one line in the
 // messages. The repeating box as Connect's. Its answer, or null when the operator chose Wait.
-let pingSending = false; // the dialog's request (and the repeating box) still open
-function startPing(target, via1 = '', via2 = '') {
-  return askIfRepeating((force) => api('/api/ping', { target, via1, via2, ...(force ? { force } : {}) }));
+// pingSending: a Ping request (and the repeating box) still open, the dialog's or Heard's: every
+// Ping button disabled meanwhile, so a second press sends nothing.
+let pingSending = false;
+async function startPing(target, via1 = '', via2 = '') {
+  pingSending = true;
+  syncConnectDialog();
+  syncHeardPing();
+  try {
+    return await askIfRepeating((force) => api('/api/ping', { target, via1, via2, ...(force ? { force } : {}) }));
+  } finally {
+    pingSending = false;
+    syncConnectDialog();
+    syncHeardPing();
+  }
 }
 // The Connect dialog's Ping: its call sign and Vias, its errors in the dialog; it closes like Connect.
 $('btn-ping').addEventListener('click', async () => {
@@ -1476,17 +1498,12 @@ $('btn-ping').addEventListener('click', async () => {
   }
   const via1 = $('via1').disabled ? '' : $('via1').value.trim().toUpperCase();
   const via2 = $('via2').disabled ? '' : $('via2').value.trim().toUpperCase();
-  pingSending = true;
-  $('btn-ping').disabled = true;
   try {
     if (await startPing(target, via1, via2) === null) return; // Wait: the dialog stays, as typed
-    ui.dlgConnect.close();
+    ui.dlgConnect.close(); // no ui.message.focus(): the box is disabled until a chat link is up
   } catch (err) {
     $('connect-error').textContent = err.message;
     $('connect-error').hidden = false;
-  } finally {
-    pingSending = false;
-    syncConnectDialog();
   }
   return undefined;
 });

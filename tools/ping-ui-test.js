@@ -11,7 +11,7 @@
 //                   nothing sent; a server refusal ("The station you call can't also be a Via.")
 //                   in the dialog's error, the dialog open; Ping K1PER via W6ABC: "CONNECT N0PUI
 //                   K1PER VIA W6ABC", the dialog closes, the status bar "Pinging K1PER via
-//                   W6ABC…", the message box focused; reopened while it runs: no Ping, no Connect
+//                   W6ABC…"; reopened while it runs: no Ping, no Connect
 //   status-heard    a ping from the dialog: "Pinging K1PER…" while it runs (calling, measuring,
 //                   our own close); Heard's row: a Ping button next to Send file…, disabled while
 //                   the ping runs, enabled after; its click pings direct ("CONNECT N0PUI K1PER",
@@ -110,7 +110,6 @@ const pageState = () => evalIn(`(() => ({
   error: $('connect-error').hidden ? '' : $('connect-error').textContent,
   pingBtn: $('btn-ping') ? { hidden: $('btn-ping').hidden, disabled: $('btn-ping').disabled } : null,
   connect: { hidden: $('btn-connect').hidden },
-  messageFocused: document.activeElement === ui.message,
   heardError: $('heard-error') && !$('heard-error').hidden ? $('heard-error').textContent : '',
 }))()`);
 // One Heard row's buttons: [{ cls, text, disabled, title }].
@@ -209,7 +208,6 @@ let ortoo; let edge;
       await waitFor(async () => !(await pageState()).connectOpen, 3000, 'the dialog closed').catch(() => null);
       p = await waitFor(async () => { const s = await pageState(); return s.ping && s; }, 3000, 'state.ping').catch(() => pageState());
       check(!p.connectOpen, 'the dialog closed');
-      check(p.messageFocused, 'the message box has the focus, as after Connect');
       check(p.status === 'Pinging K1PER via W6ABC…', `status bar: "${p.status}"`);
       await evalIn('openConnect()');
       p = await pageState();

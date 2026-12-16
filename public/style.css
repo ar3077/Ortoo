@@ -548,7 +548,10 @@ code { font-family: var(--mono); color: var(--text); }
 /* Wider than dialog.wide: both S/N columns carry bars + number + word (snrView). */
 #dlg-heard.wide { width: min(760px, calc(100vw - 32px)); }
 .heard-table td.act { padding: 2px 8px; text-align: right; white-space: nowrap; }
-.heard-table .heard-sendfile { padding: 2px 8px; font-size: 0.9em; }
+/* Send file… and Ping: the same size, apart, dimmed when disabled (button { color: inherit } hides the browser's grey). */
+.heard-table td.act button { padding: 2px 8px; font-size: 0.9em; }
+.heard-table td.act button + button { margin-left: 6px; }
+.heard-table td.act button:disabled { opacity: .5; cursor: default; }
 .heard-table tbody tr { cursor: pointer; }
 .heard-table tbody tr:hover, .heard-table tbody tr:focus { background: var(--chrome-hi); outline: none; }
 .heard-table tbody tr:focus-visible { box-shadow: inset 0 0 0 1px var(--accent); }
