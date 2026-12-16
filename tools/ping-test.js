@@ -231,6 +231,13 @@ async function fresh(f) {
     if (!f.snrAt && /\x01SNR -?\d/.test(t)) f.snrAt = Date.now();
   }, 10);
 }
+// Drop the modem connection and wait for N0PNG to be back (offline first: the kick is not seen at once).
+async function reconnect(f) {
+  f.kick();
+  await waitFor(() => !online(FX), 5000, 'N0PNG offline');
+  await waitFor(() => online(FX) && idle(FX), 20000, 'N0PNG back online');
+  await sleep(1500);
+}
 const dataText = (f) => Buffer.concat(f.data).toString('latin1');
 // Ping, and wait for its CONNECT line at the fake; { r, at }.
 async function pingNow(f, target, vias = [], extra = {}) {
@@ -399,10 +406,8 @@ async function run() {
     const f = await fakeStation();
     await fresh(f);
     f.wrongUnprotoSn = true;
-    f.kick();
     try {
-      await waitFor(() => online(FX) && idle(FX), 20000, 'N0PNG back online');
-      await sleep(1500);
+      await reconnect(f);
       f.reset(); f.wrongUnprotoSn = true;
       const s0 = Date.now();
       await pingNow(f, 'K2NON');
@@ -412,8 +417,7 @@ async function run() {
       check(pingLines(FX, s0)[1] && pingLines(FX, s0)[1].text === want, `${fmtLines(pingLines(FX, s0))} (want "${want}")`);
     } finally {
       f.wrongUnprotoSn = false;
-      f.kick();
-      await waitFor(() => online(FX), 20000, 'N0PNG back online').catch(() => null);
+      await reconnect(f).catch(() => null);
     }
   });
 
@@ -554,16 +558,21 @@ async function run() {
     const row = [...FX.rows.values()].find((e) => e.name === 'held.txt');
     answer(f, 'K1PER', '18.0');
     await ortooReply(f, { db: '18.0' });
-    await waitFor(() => idle(FX) && pingLines(FX, s0).length >= 2, 10000, 'the result');
+    // Not idle(): the queue may call K1PER as soon as the ping is over.
+    await waitFor(() => pingLines(FX, s0).length >= 2 && FX.state.ping === null, 10000, 'the result');
+    await sleep(300);
     check(!/held\.txt|#/.test(dataText(f).replace(/\x01[^\r]*/g, '')), `nothing but control messages on the ping link: ${JSON.stringify(dataText(f)).slice(0, 200)}`);
+    // After the ping the queue may call at once (our own new file goes at once): only after the ping's DISCONNECT.
     const r2 = row && FX.rows.get(row.id);
-    check(r2 && r2.status === 'queued', `the row still queued (${r2 && r2.status})`);
+    check(r2 && ['queued', 'calling'].includes(r2.status), `the row queued or called after the ping (${r2 && r2.status})`);
+    const later = f.connects.filter((c) => c.at >= s0).slice(1);
+    check(later.every((c) => c.at > discAfter(f, s0)[0]), `the queue's call only after the ping's DISCONNECT (${later.length} call(s))`);
     check(debugSince(FX, n0, /relay: .*held: a ping/).length >= 1, `"relay: ... held: a ping" debug line (${debugSince(FX, n0, /relay: .*held/).length})`);
     const relayQ = (await api(FX, 'GET', '/api/relay')).json;
     const item = relayQ && (relayQ.items || relayQ).find && (relayQ.items || relayQ).find((i) => i.name === 'held.txt');
     check(item && !item.attempts && !(item.nextAt > Date.now() + 60000), `the item: ${JSON.stringify(item && { status: item.status, attempts: item.attempts, nextAt: item.nextAt })}`);
-    for (const d of FX.rows.values()) if (['queued', 'rqueued'].includes(d.status)) await post(FX, '/api/relay/cancel', { id: d.id }).catch(() => {});
-    if (!idle(FX)) { await post(FX, '/api/call/cancel'); }
+    if (FX.state.session === 'connecting') await post(FX, '/api/call/cancel');
+    for (const d of FX.rows.values()) if (['queued', 'rqueued', 'calling'].includes(d.status)) await post(FX, '/api/relay/cancel', { id: d.id }).catch(() => {});
   });
 
   await scenario('rx-file', 'K1PER sends a file on our ping link after its report: taken, then the hang-up', async () => {
@@ -609,6 +618,7 @@ async function run() {
     const mock = startMockNet({
       control: 0, rate: 4000, airScale: 0.25,
       stations: { N3LO: A.port, 'N3LO-7': 7720, W6ABC: B.port, K6DEF: D.port },
+      versions: { N3LO: 'VardeFM 0.3.2-ortoo.1', 'N3LO-7': 'VardeFM 0.3.2-ortoo.1', W6ABC: 'VardeFM 0.3.2-ortoo.1', K6DEF: 'VardeFM 0.3.2-ortoo.1' },
       hear: [['N3LO', 'W6ABC'], ['N3LO', 'N3LO-7'], ['N3LO-7', 'K6DEF']],
       digi: ['N3LO-7'],
       snr: { 'N3LO|W6ABC': 21.3, 'N3LO|N3LO-7': 18.2, 'N3LO-7|K6DEF': 12.0 },
