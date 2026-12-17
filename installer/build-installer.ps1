@@ -1,6 +1,6 @@
 # build-installer.ps1 - builds Ortoo's per-user installer, Ortoo-<version>-Setup.exe (release step 2c).
 #
-#   powershell -NoProfile -ExecutionPolicy Bypass -File installer\build-installer.ps1 -Tag v0.1.0
+#   powershell -NoProfile -ExecutionPolicy Bypass -File installer\build-installer.ps1 -Tag v0.1.1
 #   powershell -NoProfile -ExecutionPolicy Bypass -File installer\build-installer.ps1 -Test [-Commit <rev>]
 #     [-Vardefm <exe>] [-VardeFMRepo <dir>] [-Iscc <exe>] [-Iss <file>] [-WorkDir <dir>] [-Cache <dir>]
 #

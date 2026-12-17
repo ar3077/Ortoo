@@ -44,7 +44,7 @@ press Enter. Or use the "Ortoo data folder" shortcut.
 1. Open the Releases page:
      https://github.com/ar3077/Ortoo/releases
    Under the release, in Assets, download only one file:
-   Ortoo-[version]-Setup.exe (for example Ortoo-0.1.0-Setup.exe).
+   Ortoo-[version]-Setup.exe (for example Ortoo-0.1.1-Setup.exe).
    The green Code button (Download ZIP) and the "Source code" files under
    Assets are the source code, not the installer.
    Save the file, for example in Downloads.
@@ -59,7 +59,7 @@ press Enter. Or use the "Ortoo data folder" shortcut.
    powershell, press Enter. Type this line (use your version number), then
    press Enter:
 
-     Get-FileHash .\Ortoo-0.1.0-Setup.exe -Algorithm SHA256
+     Get-FileHash .\Ortoo-0.1.1-Setup.exe -Algorithm SHA256
 
    Compare the Hash it prints with the SHA-256 on the Releases page. If they
    differ, do not run the file. Download it again.

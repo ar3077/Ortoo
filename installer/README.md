@@ -28,7 +28,7 @@ for the current user only (`%LOCALAPPDATA%\Programs\Ortoo`), with the station's 
 
 A release, from its tag (`package.json`'s version must equal the tag without the `v`):
 
-    powershell -NoProfile -ExecutionPolicy Bypass -File installer\build-installer.ps1 -Tag v0.1.0
+    powershell -NoProfile -ExecutionPolicy Bypass -File installer\build-installer.ps1 -Tag v0.1.1
 
 A test build of a commit (default `HEAD`), version `<version>-dev+<12-hex commit>[.<label>]`, passed to the
 Inno script with `/DOrtooTest=1` (an `Ortoo Test` install, below; `-TestLabel <a-z0-9>` tells two test
