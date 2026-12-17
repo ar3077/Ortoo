@@ -5,29 +5,29 @@
 // closed)", no hello, no "Connected to", not in Recent); the call fails -> "Call to X cancelled";
 // the answer window from our PTT OFF passes -> ABORT. The window: min(3.5 s + 4.5 s per digi,
 // VardeFM's own connect retry wait (vardefm-link connect_wait_s: 1.2 s + per digi 2 bursts + 0.9 s)
-// less 0.3 s + 0.2 s per digi); a busy channel at its end: ABORT at BUSY OFF (+150 ms for a
+// less 0.1 s + 0.2 s per digi); a busy channel at its end: ABORT at BUSY OFF (+100 ms for a
 // CONNECTED). A retry's PTT ON: the window once more from its PTT OFF; a second retry: ABORT.
 // A second press: ABORT at once.
 //
 //   node tools/cancel-test.js [workdir] [--only name,name]
 //
 // Scripted fake VardeFM N0CAN (7980/7981, dead KISS 7989, HTTP 3446): our ConnectReq bursts are
-// played as PTT ON / OFF, 1000 ms each, so the windows are 0.9 s direct, 3.6 s via 1, 6.3 s via 2.
+// played as PTT ON / OFF, 1000 ms each, so the windows are 1.1 s direct, 3.8 s via 1, 6.5 s via 2.
 //
 //   no-ptt          no PTT ON yet: ABORT at once (mode 'idle'), "Call to K1PER cancelled", no pending
 //   answered-direct pressed during our burst: mode 'cancelling', state.cancelPending { target,
-//                   vias, since, until, extended }; the channel busy at the window's end (0.9 s):
+//                   vias, since, until, extended }; the channel busy at the window's end (1.1 s):
 //                   held; BUSY OFF + CONNECTED: ABORT at once, nothing on the data port, no
 //                   "Connected to", "Call to K1ANS cancelled (it answered; link closed)", not in
 //                   Recent, state.cancelPending null; debug lines
-//   answered-via    via W6ABC: CONNECTED 3.0 s after our PTT OFF (inside 3.6 s): ABORT then, not
+//   answered-via    via W6ABC: CONNECTED 3.0 s after our PTT OFF (inside 3.8 s): ABORT then, not
 //                   before; via W6ABC, W6DEF: no ABORT at 4.5 s (past 1 Via's window), CONNECTED
-//                   at 5.5 s (inside 6.3 s): ABORT then
+//                   at 5.5 s (inside 6.5 s): ABORT then
 //   call-fails      the modem gives up (DISCONNECTED) in the window: "Call to K1PER cancelled", no
 //                   "No answer" line, no ABORT
-//   window-passes   direct: ABORT 0.9 s after our PTT OFF (0.75-1.4 s), "Call to K1PER cancelled";
-//                   via W6ABC: 3.6 s (3.45-4.1 s); pressed after the window: ABORT at once
-//   retry-extend    a retry's PTT ON in the window: no ABORT until 0.9 s after ITS PTT OFF; a second
+//   window-passes   direct: ABORT 1.1 s after our PTT OFF, "Call to K1PER cancelled"; via W6ABC:
+//                   3.8 s; pressed after the window: ABORT at once
+//   retry-extend    a retry's PTT ON in the window: no ABORT until 1.1 s after ITS PTT OFF; a second
 //                   retry's PTT ON: ABORT at once
 //   second-press    Cancel call again while pending: ABORT at once; Disconnect while pending: the same
 //   queue           the queue's call cancelled by Disconnect, the channel held busy 4 s past the
@@ -35,6 +35,12 @@
 //                   queue's "call cancelled (Disconnect); next try at" line
 //   other-station   pending for K1PER, K9XYZ's CONNECTED: handled as today (the link with K9XYZ up,
 //                   no ABORT), state.cancelPending null
+//   busy-ends       BUSY OFF with no CONNECTED: ABORT 100 ms later; a busy channel: ABORT at the busy
+//                   limit (ORTOO_CANCEL_BUSY_MAX_MS 3 s here), counted once from the hold's start;
+//                   pressed after the window while busy: held, then CONNECTED -> ABORT
+//   ends-otherwise  DISCONNECTED near the window's end: one "Call to K1PER cancelled", no ABORT,
+//                   no "No answer"; /api/abort: ABORT and the line; the modem connection lost:
+//                   pending over; after the answered ABORT the next CONNECT is held (abortWait)
 //   ping            a ping pending: CONNECTED -> ABORT, "Ping K1PER stopped", no hello, state.ping
 //                   null; the window passes -> "Ping K1PER stopped"
 //
@@ -51,7 +57,7 @@ const { fakeVarde } = require('./fake-modems');
 
 const REPO = path.join(__dirname, '..');
 const SERVER_JS = path.join(REPO, 'server.js');
-const FX = { call: 'N0CAN', port: 7980, http: 3446, kissPort: 7989, env: { ORTOO_PING_REPLY_WAIT_MS: '3000' } };
+const FX = { call: 'N0CAN', port: 7980, http: 3446, kissPort: 7989, env: { ORTOO_PING_REPLY_WAIT_MS: '3000', ORTOO_CANCEL_BUSY_MAX_MS: '3000' } };
 
 const args = process.argv.slice(2);
 const onlyArg = args.indexOf('--only');
@@ -251,7 +257,7 @@ async function run() {
     const off = await b.off;
     await sleep(300);
     const cp2 = FX.state.cancelPending;
-    check(cp2 && cp2.until && Math.abs(cp2.until - (off + 900)) < 150, `until: our PTT OFF + 900 ms (${cp2 && cp2.until ? cp2.until - off : 'none'})`);
+    check(cp2 && cp2.until && Math.abs(cp2.until - (off + 1100)) < 150, `until: our PTT OFF + 1100 ms (${cp2 && cp2.until ? cp2.until - off : 'none'})`);
     f.busyOn(); // the answer on its way
     await sleep(1200); // past the window
     check(!aborts(f, t).length && FX.state.session === 'connecting', `held while busy: ABORT ${aborts(f, t).length}, ${FX.state.session}`);
@@ -271,7 +277,7 @@ async function run() {
     check(!((st.json.recentPaths || []).some((p) => p.target === 'K1ANS')), 'not in Recent');
     check(FX.state.cancelPending === null && idle(FX), `after: ${JSON.stringify(FX.state.cancelPending)}, ${FX.state.session}`);
     for (const re of [/cancel: pending \(our call on the air since its PTT ON\): ABORT at once if K1ANS answers, else when the answer window ends/,
-      /cancel: the answer window: 900 ms from our PTT OFF \(direct; VardeFM retries after 1200 ms\)/,
+      /cancel: the answer window: 1100 ms from our PTT OFF \(direct; VardeFM retries after 1200 ms\)/,
       /cancel: channel busy at the window's end: ABORT at BUSY OFF unless CONNECTED/,
       /cancel: K1ANS answered: ABORT at once \(its Disc goes in our answer slot\)/]) {
       check(debugSince(FX, n0, re).length === 1, `debug: ${re}`);
@@ -318,9 +324,9 @@ async function run() {
     check(!aborts(f, t).length && FX.state.cancelPending === null, `ABORT ${aborts(f, t).length}, pending ${JSON.stringify(FX.state.cancelPending)}`);
   });
 
-  await scenario('window-passes', 'no answer: ABORT at the window\'s end (direct 0.9 s, via 3.6 s); pressed after it: at once', async () => {
+  await scenario('window-passes', 'no answer: ABORT at the window\'s end (direct 1.1 s, via 3.8 s); pressed after it: at once', async () => {
     const f = await fakeStation();
-    for (const [vias, w] of [[[], 900], [['W6ABC'], 3600]]) {
+    for (const [vias, w] of [[[], 1100], [['W6ABC'], 3800]]) {
       await fresh(f);
       const n0 = debugText(FX).length;
       const b = await callNow(f, { callsign: 'K1PER', via1: vias[0] });
@@ -360,11 +366,11 @@ async function run() {
     await sleep(100);
     check(FX.state.cancelPending && FX.state.cancelPending.extended === true, `extended: ${JSON.stringify(FX.state.cancelPending)}`);
     const off = await b.off;
-    await sleep(600);
-    check(!aborts(f, t).length, 'no ABORT 600 ms after the retry\'s PTT OFF');
+    await sleep(800);
+    check(!aborts(f, t).length, 'no ABORT 800 ms after the retry\'s PTT OFF');
     await waitFor(() => aborts(f, t).length, 3000, 'ABORT').catch(() => null);
     const ab = aborts(f, t);
-    check(ab.length === 1 && ab[0].at - off >= 750 && ab[0].at - off <= 1400, `ABORT ${ab.length ? `${ab[0].at - off} ms after the retry's PTT OFF` : 'none'}`);
+    check(ab.length === 1 && ab[0].at - off >= 950 && ab[0].at - off <= 1600, `ABORT ${ab.length ? `${ab[0].at - off} ms after the retry's PTT OFF` : 'none'}`);
     check(debugSince(FX, n0, /cancel: a retry keyed \(PTT ON\): the window once more from its PTT OFF/).length === 1, 'debug: a retry');
     // A second retry: ABORT at once.
     await fresh(f);
@@ -418,7 +424,7 @@ async function run() {
     const r = await post(FX, '/api/disconnect');
     check(r.json && r.json.mode === 'cancelling', `Disconnect: ${res(r)}`);
     f.busyOn();
-    await sleep(Math.max(0, off + 900 + 4000 - Date.now()));
+    await sleep(Math.max(0, off + 1100 + 2500 - Date.now())); // inside the 3 s busy limit (ORTOO_CANCEL_BUSY_MAX_MS)
     check(f.connects.length === n && FX.state.session === 'connecting' && !aborts(f, t).length, `held: ${f.connects.length - n} new CONNECT, ${FX.state.session}, ABORT ${aborts(f, t).length}`);
     f.busyOff();
     await waitFor(() => aborts(f, t).length, 1500, 'ABORT').catch(() => null);
@@ -445,6 +451,106 @@ async function run() {
     await post(FX, '/api/disconnect', { force: true });
   });
 
+  await scenario('busy-ends', 'the window ends busy, BUSY OFF with no CONNECTED: ABORT 100 ms later; a busy channel: ABORT at the busy limit (3 s here), not re-armed by each burst; pressed after the window while busy: held', async () => {
+    const f = await fakeStation();
+    await fresh(f);
+    let b = await callNow(f);
+    let off = await b.off;
+    let t = Date.now();
+    await cancel();
+    f.busyOn();
+    await sleep(Math.max(0, off + 1600 - Date.now()));
+    const bo = Date.now();
+    f.busyOff();
+    await waitFor(() => aborts(f, t).length, 1000, 'ABORT').catch(() => null);
+    let ab = aborts(f, t);
+    check(ab.length === 1 && ab[0].at - bo >= 80 && ab[0].at - bo <= 300, `BUSY OFF, no CONNECTED: ABORT ${ab.length ? `${ab[0].at - bo} ms after BUSY OFF` : 'none'}`);
+    await sleep(300);
+    check(logsSince(FX, t, /^Call to K1PER cancelled$/).length === 1, `log: ${fmtLines(logsSince(FX, t))}`);
+    // The busy limit, from the hold's start: bursts on and off (each under the limit) don't re-arm it.
+    await fresh(f);
+    b = await callNow(f);
+    off = await b.off;
+    t = Date.now();
+    await cancel();
+    f.busyOn();
+    await sleep(Math.max(0, off + 1100 + 50 - Date.now()));
+    const hold = Date.now();
+    for (let i = 0; i < 4; i++) { await sleep(900); f.busyOff(); await sleep(30); f.busyOn(); }
+    await waitFor(() => aborts(f, t).length, 3000, 'ABORT').catch(() => null);
+    ab = aborts(f, t);
+    check(ab.length === 1 && ab[0].at - hold >= 2800 && ab[0].at - hold <= 3400, `busy limit: ABORT ${ab.length ? `${ab[0].at - hold} ms after the hold began` : 'none'}`);
+    f.busyOff();
+    // Pressed after the window, the channel busy (the answer coming): held, then CONNECTED -> ABORT.
+    await fresh(f);
+    b = await callNow(f);
+    off = await b.off;
+    f.busyOn();
+    await sleep(Math.max(0, off + 1500 - Date.now()));
+    t = Date.now();
+    const r = await cancel();
+    check(r.json && r.json.mode === 'cancelling', `pressed late, busy: ${res(r)}`);
+    await sleep(300);
+    f.busyOff();
+    const ca = Date.now();
+    f.connected(FX.call, 'K1PER');
+    await waitFor(() => aborts(f, t).length, 1000, 'ABORT').catch(() => null);
+    ab = aborts(f, t);
+    check(ab.length === 1 && ab[0].at >= ca, `then CONNECTED: ABORT ${ab.length ? `${ab[0].at - ca} ms after it` : 'none'}`);
+  });
+
+  await scenario('ends-otherwise', 'while pending: DISCONNECTED near the window\'s end (the drain): one "Call to K1PER cancelled", no ABORT, no "No answer"; /api/abort: ABORT, the line; the modem connection lost: pending over; the answered ABORT holds the next CONNECT', async () => {
+    const f = await fakeStation();
+    await fresh(f);
+    let b = await callNow(f);
+    let off = await b.off;
+    let t = Date.now();
+    await cancel();
+    await sleep(Math.max(0, off + 900 - Date.now()));
+    f.calling = false; f.say('DISCONNECTED');
+    await sleep(1500);
+    let ls = logsSince(FX, t);
+    check(ls.filter((l) => l.text === 'Call to K1PER cancelled').length === 1 && !ls.some((l) => /^No answer|^Channel busy/.test(l.text)) && !aborts(f, t).length,
+      `the modem gave up: ${fmtLines(ls)}, ABORT ${aborts(f, t).length}`);
+    // Stop (/api/abort) while pending.
+    await fresh(f);
+    b = await callNow(f, { callsign: 'K1PER', via1: 'W6ABC' });
+    await b.off;
+    t = Date.now();
+    await cancel();
+    await sleep(300);
+    await post(FX, '/api/abort');
+    await waitFor(() => aborts(f, t).length && idle(FX), 1500, 'ABORT').catch(() => null);
+    await sleep(300);
+    check(aborts(f, t).length === 1 && logsSince(FX, t, /^Call to K1PER cancelled$/).length === 1 && FX.state.cancelPending === null, `Stop: ABORT ${aborts(f, t).length}, ${fmtLines(logsSince(FX, t))}`);
+    // The modem connection lost while pending.
+    await fresh(f);
+    b = await callNow(f, { callsign: 'K1PER', via1: 'W6ABC' });
+    await b.off;
+    await cancel();
+    await sleep(300);
+    f.kick();
+    await waitFor(() => !online(FX), 5000, 'offline').catch(() => null);
+    await sleep(300);
+    check(FX.state.cancelPending === null, `offline: pending ${JSON.stringify(FX.state.cancelPending)}`);
+    await waitFor(() => online(FX) && idle(FX), 20000, 'online again');
+    await sleep(1500);
+    // The answered ABORT: VardeFM's Disc exchange may hold our next CONNECT (abortWait).
+    await fresh(f);
+    b = await callNow(f);
+    await b.off;
+    await cancel();
+    await sleep(200);
+    f.connected(FX.call, 'K1PER');
+    await waitFor(() => idle(FX), 2000, 'idle').catch(() => null);
+    await sleep(800);
+    const n0 = debugText(FX).length;
+    await post(FX, '/api/connect', { callsign: 'K1PER' });
+    await sleep(300);
+    check(debugSince(FX, n0, /call to K1PER: \d+ ms after our ABORT of a live link \(0 digipeater\(s\)\): the modem may hold the CONNECT/).length === 1, 'the next call: held for the Disc exchange (abortWait)');
+    await cancel();
+  });
+
   await scenario('ping', 'a ping pending: CONNECTED -> ABORT, "Ping K1PER stopped", no hello; the window passes -> "Ping K1PER stopped"', async () => {
     const f = await fakeStation();
     await fresh(f);
@@ -467,7 +573,7 @@ async function run() {
     t = Date.now();
     await cancel();
     await waitFor(() => aborts(f, t).length, 3000, 'ABORT').catch(() => null);
-    check(aborts(f, t).length === 1 && aborts(f, t)[0].at - off >= 750, `window over: ABORT ${aborts(f, t).length ? `${aborts(f, t)[0].at - off} ms after our PTT OFF` : 'none'}`);
+    check(aborts(f, t).length === 1 && aborts(f, t)[0].at - off >= 950, `window over: ABORT ${aborts(f, t).length ? `${aborts(f, t)[0].at - off} ms after our PTT OFF` : 'none'}`);
     await sleep(500);
     ls = logsSince(FX, t, /^Ping/);
     check(ls.length === 1 && ls[0].text === 'Ping K1PER stopped' && FX.state.ping === null, `window over: ${fmtLines(ls)}`);

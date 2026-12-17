@@ -664,6 +664,7 @@ scenario('cancel-docs', '(pending cancel) Help, Connect, and the Full Guide, 9: 
   const conn = (html.match(/<dt>Connect<\/dt><dd>(.*?)<\/dd>/) || [])[1] || '';
   const hw = 'Once your call is on the air, <em>Cancel call</em> waits a few seconds (<em>Cancelling…</em>) and closes the link at once if the station answers, so it is not left waiting; press it again to stop at once.';
   check(conn.includes(hw), `Help, Connect: "${hw}"`);
+  check(conn.includes('anything you typed still goes first. If the other station doesn\'t answer, it turns into <em>Force disconnect</em>'), 'Help, Connect: the Force disconnect sentence still follows Disconnect\'s (review: not after Cancel call\'s)');
   const s9 = flat(section(readText(GUIDE), 9));
   const gw = 'Cancel call: once your call is on the air, Ortoo waits a few seconds (Cancelling...) and closes the link at once if the station answers, so it is not left waiting. Press it again to stop at once.';
   check(s9.includes(gw), `Full Guide, 9: "${gw}"`);
