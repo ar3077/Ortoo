@@ -332,7 +332,10 @@ async function run() {
       check(ab.length === 1 && ab[0].at - off >= w - 150 && ab[0].at - off <= w + 500, `${vias.length} Via(s): ABORT ${ab.length ? `${ab[0].at - off} ms after our PTT OFF` : 'none'} (window ${w})`);
       await sleep(400);
       check(logsSince(FX, t, /^Call to K1PER cancelled$/).length === 1 && idle(FX), `log: ${fmtLines(logsSince(FX, t))}`);
-      check(debugSince(FX, n0, new RegExp(`cancel: the answer window is over \\(${w} ms after our PTT OFF\\): ABORT`)).length === 1, 'debug: the window is over');
+      // The window counts our burst as timed (PTT ON to OFF: a few ms over BURST): within 50 ms.
+      const over = debugSince(FX, n0, /cancel: the answer window is over \((\d+) ms after our PTT OFF\): ABORT/);
+      const ms = over.length ? Number(/\((\d+) ms/.exec(over[0])[1]) : -1;
+      check(over.length === 1 && ms >= w && ms <= w + 50, `debug: the window is over (${ms} ms, ${w} wanted)`);
     }
     await fresh(f);
     const b = await callNow(f);
