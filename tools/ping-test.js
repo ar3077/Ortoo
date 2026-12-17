@@ -48,6 +48,8 @@
 //                   'force', ABORT within 1 s once clear, no DISCONNECT), "Ping K1PER stopped; I
 //                   hear them ..."; the channel busy: no ABORT until BUSY OFF; Stop (/api/abort):
 //                   the same; a plain Connect's Disconnect still sends DISCONNECT (no ABORT)
+//   sendfile-refused (R1) Send File while a ping runs (calling or linked; To another station, To the
+//                   pinged one, or on the link): 409 "Not while pinging K1PER.", nothing queued or sent
 //   peer-ends       the peer's Disc before its report: "Ping K1PER: they hung up; I hear them
 //                   ..." (warn); the modem connection lost before any reading: "Ping K1PER: link
 //                   lost before any reading"; after one: "Ping K1PER: link lost; I hear them ..."
@@ -621,6 +623,31 @@ async function run() {
     const pd = await post(FX, '/api/disconnect');
     await waitFor(() => idle(FX), 6000, 'idle').catch(() => null);
     check(pd.json && pd.json.mode === 'disconnect' && discAfter(f, t).length === 1 && !aborts(f, t).length, `plain link: ${res(pd)}, DISCONNECT ${discAfter(f, t).length}, ABORT ${aborts(f, t).length}`);
+  });
+
+  await scenario('sendfile-refused', '(R1) Send File while a ping runs, calling or linked, queued or on the link: 409 "Not while pinging K1PER.", nothing queued or sent', async () => {
+    const f = await fakeStation();
+    await fresh(f);
+    const s0 = Date.now();
+    const rows0 = FX.rows.size;
+    await pingNow(f, 'K1PER');
+    const send = (hdr) => api(FX, 'POST', '/api/sendfile', Buffer.from('hello file'), { 'Content-Type': 'application/octet-stream', 'X-Filename': 'a.txt', ...hdr });
+    let r = await send({ 'X-To': 'K9XYZ' });
+    check(r.status === 409 && r.json && r.json.error === 'Not while pinging K1PER.', `calling, To K9XYZ: ${res(r)}`);
+    r = await send({ 'X-To': 'K1PER' });
+    check(r.status === 409 && r.json && r.json.error === 'Not while pinging K1PER.', `calling, To K1PER: ${res(r)}`);
+    answer(f, 'K1PER', '18.2');
+    await waitFor(() => f.helloAt, 3000, 'our hello');
+    const d0 = f.data.length;
+    r = await send({});
+    check(r.status === 409 && r.json && r.json.error === 'Not while pinging K1PER.', `linked, on the link: ${res(r)}`);
+    r = await send({ 'X-To': 'K1PER' });
+    check(r.status === 409 && r.json && r.json.error === 'Not while pinging K1PER.', `linked, To K1PER: ${res(r)}`);
+    await sleep(300);
+    check(FX.rows.size === rows0 && !Buffer.concat(f.data.slice(d0)).toString('latin1').includes('a.txt'), `nothing queued (${FX.rows.size - rows0} rows) or sent`);
+    await waitFor(() => idle(FX) && pingLines(FX, s0).length >= 2, 15000, 'the ping over').catch(() => null);
+    r = await send({ 'X-To': 'K9XYZ' });
+    check(r.status !== 409 || (r.json && r.json.error !== 'Not while pinging K1PER.'), `after the ping: not refused for it (${res(r)})`);
   });
 
   await scenario('peer-ends', 'the peer hangs up first: "they hung up; ..." (warn); the modem connection lost: "link lost before any reading" / "link lost; ..."', async () => {

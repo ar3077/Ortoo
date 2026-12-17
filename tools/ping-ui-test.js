@@ -16,7 +16,8 @@
 //                   our own close); Heard's row: a Ping button next to Send file…, disabled while
 //                   the ping runs, enabled after; its click pings direct ("CONNECT N0PUI K1PER",
 //                   no VIA) and closes Heard; disabled: "Not while pinging K1PER"; the buttons
-//                   named "Send file to K1PER" / "Ping K1PER" (aria-label)
+//                   named "Send file to K1PER" / "Ping K1PER" (aria-label); Send file… and the Send
+//                   File menu item disabled while the ping runs ("Not while pinging K1PER")
 //   lines           the message pane: the ping's result line with bars + coloured number + word
 //                   for each reading (the scheme's --scr-ok / --scr-warn, --scr-muted for "not
 //                   known"), its text unchanged; the level test line ("Level test, burst 3 of
@@ -233,6 +234,9 @@ let ortoo; let edge;
       check(b && b.length === 2 && b[0].text === 'Send file…' && b[1].text === 'Ping' && /heard-ping/.test(b[1].cls), `the row's buttons: ${JSON.stringify(b && b.map((x) => x.text))}`);
       check(b && b[1] && b[1].disabled && b[1].title === 'Not while pinging K1PER', `Ping disabled while the ping runs: "${b && b[1] && b[1].title}"`);
       check(b && b[0].aria === 'Send file to K1PER' && b[1].aria === 'Ping K1PER', `named for screen readers: ${JSON.stringify(b && b.map((x) => x.aria))}`);
+      check(b && b[0].disabled && b[0].title === 'Not while pinging K1PER', `Send file… disabled while the ping runs: "${b && b[0].title}"`);
+      const mf = await evalIn("({ disabled: $('m-sendfile').disabled, title: $('m-sendfile').title })");
+      check(mf.disabled && mf.title === 'Not while pinging K1PER', `the Send File menu item: ${JSON.stringify(mf)}`);
       await ortooReply('19.5');
       await waitFor(async () => (await pageState()).ping && (await pageState()).ping.phase === 'closing', 6000, 'our close');
       p = await pageState();
@@ -243,6 +247,7 @@ let ortoo; let edge;
       check(!/Pinging/.test(p.status), `over: "${p.status}"`);
       b = await heardButtons('K1PER');
       check(b && b[1] && !b[1].disabled && /K1PER/.test(b[1].title), `Ping enabled again (${b && b[1] && b[1].title})`);
+      check(b && !b[0].disabled && b[0].title === 'Send a file to K1PER', `Send file… enabled again (${b && b[0].title})`);
       await sleep(2600);
       f.reset();
       const n0 = f.connects.length;
