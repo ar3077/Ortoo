@@ -366,6 +366,10 @@ Ping: check a path first
   channel, and anything still going is cut. Queued files wait until it
   is over.
 
+Cancel call: once your call is on the air, Ortoo waits a few seconds
+  (Cancelling...) and closes the link at once if the station answers, so
+  it is not left waiting. Press it again to stop at once.
+
 Settings at the station in the middle
   - Station Setup, "Digipeater: repeat for other stations" (for Connect
     Via). Off by default. Ticked, Start Ortoo runs the modem as a

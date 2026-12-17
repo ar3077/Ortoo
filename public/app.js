@@ -129,7 +129,7 @@ function toast(text) {
 // the gap wait after a file's Stop) -> Connect. linkButton() only decides; the
 // page (or a later layout) applies it. state.closing: server.js closingNow().
 // action: 'connect' (the Connect dialog) | 'cancelCall' | 'disconnect' | 'force' | null.
-const LINK_LABELS = ['Connect', 'Cancel call', 'Disconnect', 'Disconnecting…', 'Force disconnect'];
+const LINK_LABELS = ['Connect', 'Cancel call', 'Cancelling…', 'Disconnect', 'Disconnecting…', 'Force disconnect'];
 function linkButton(s, { serverUp: up = true } = {}) {
   const peer = s.peer || 'the station';
   const c = s.closing || null;
@@ -137,6 +137,11 @@ function linkButton(s, { serverUp: up = true } = {}) {
     return { label: 'Connect', action: null, disabled: true, title: up ? 'Modem not connected' : `${appName} server not reachable` };
   }
   if (s.session === 'idle') return { label: 'Connect', action: 'connect', disabled: false, title: 'Call a station' };
+  // The pending cancel (server.js): waiting to close the call if it answers; a press stops now.
+  if (s.session === 'connecting' && s.cancelPending) {
+    return { label: 'Cancelling…', action: 'cancelCall', disabled: false,
+      title: `Waiting to close the call to ${s.cancelPending.target} if it answers. Press again to stop now (it may stay half-open there for minutes)` };
+  }
   if (s.session === 'connecting') return { label: 'Cancel call', action: 'cancelCall', disabled: false, title: `Stop calling ${peer}` };
   if (c && (c.mode === 'force' || c.mode === 'drain')) {
     return { label: 'Disconnecting…', action: null, disabled: true,
@@ -265,6 +270,7 @@ function repeatingTip() {
 function onlineStatusText() {
   // Our ping (server.js "Ping", state.ping): "Pinging X…" while it runs, through our own close
   // too; a close the operator started (Disconnect, Force), or one gone unanswered, says its own.
+  if (state.cancelPending && state.session === 'connecting') return `Cancelling the call to ${state.cancelPending.target}: closing it at once if it answers…`;
   const pg = state.ping;
   const ownClose = !state.closing || (state.closing.by === 'ping' && !state.closing.timedOut);
   if (pg && state.session !== 'idle' && ownClose) return `Pinging ${pg.target}${pg.vias && pg.vias.length ? ` via ${pg.vias.join(', ')}` : ''}…`;

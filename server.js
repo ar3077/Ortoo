@@ -290,6 +290,7 @@ const state = {
   levelTest: null,        // our level test bursts while they run: { seconds, total, sent, startedAt, endsAt }: see "Level test bursts"
   digiActive: null,       // the running modem (Digipeater) repeating for others now: { since, lastAt, count }, or null: see "Digipeater repeats"
   ping: null,             // our ping while it runs: { target, vias, phase: 'calling'|'measuring'|'closing', startedAt (ms) }: see "Ping"
+  cancelPending: null,    // Cancel call waiting for the answer window: { target, vias, since, until, extended }: see "Pending cancel"
 };
 // The running level test (server side: its timers and the tab that started it); see "Level test bursts".
 let levelTest = null;
@@ -1083,7 +1084,11 @@ function handleVaraLine(line) {
       linkEndPtt(on);
       // The call's first burst, the modem started it; not our Disc repeats in the hold.
       if (on && call && !call.airAt && !inAbortHold()) call.airAt = Date.now();
+      // Our bursts while we call: the pending cancel's window counts from the last PTT OFF.
+      if (call && on) call.pttOnAt = Date.now();
+      if (call && !on && call.pttOnAt) { call.pttOffAt = Date.now(); call.burstMs = call.pttOffAt - call.pttOnAt; }
       setState({ ptt: on });
+      if (cancelPending) cancelOnPtt(on);
       if (on && state.digi) digiPttOn(); // its modem log line (Digipeater repeats)
       if (on) pttStuckStart(); else pttStuckClear('PTT OFF');
       if (on) stopOnOwnBusy(); else stopOnPttOff();
@@ -1101,6 +1106,7 @@ function handleVaraLine(line) {
       setState({ busy: on });
       uiRelayChannelChanged(on);
       if (!on) stopOnBusyOff();
+      if (cancelPending) cancelOnBusy(on);
       break;
     }
     case 'BUFFER':
@@ -1322,6 +1328,7 @@ function pickPeer(calls) {
 // saved, so failed or mistyped calls never end up in the list.
 const MAX_RECENT_PATHS = 10;
 let pendingConnect = null; // { target, vias }
+let cancelPending = null; // see "Pending cancel"
 
 // Send File → Recent: a Send File confirmed delivered (the in-session ACK on a
 // link, the direct send's ACK, or a relayed file's receipt) is saved with the
@@ -1357,6 +1364,7 @@ function rememberPath({ target: rawTarget, vias: rawVias }) {
 }
 
 function onConnected(tokens) {
+  if (cancelPending && cancelOnConnected(tokens)) return; // the station we cancelled answered: ABORT
   abortWait = null; // a link is up: the last ABORT's hold is over (inAbortHold)
   helloDirect = false; // this link's route: not known yet (stopHops)
   const { calls, digis, bw } = parseConnected(tokens);
@@ -3212,6 +3220,7 @@ function endCall() {
   call = null;
   if (c) clearTimeout(c.timer);
   pendingConnect = null;
+  if (cancelPending) { clearTimeout(cancelPending.timer); cancelPending = null; setState({ cancelPending: null }); }
   return c;
 }
 function abortCall() {
@@ -3230,6 +3239,170 @@ function abortCall() {
   setState({ session: 'idle', peer: null });
   return endCall();
 }
+// ---- Pending cancel (ping-stop-report section 3, option B; on-air 12-16 (b), (c)) ----------
+//
+// VardeFM's ABORT while it calls closes at once and sends nothing (vardefm-link abort:
+// Connecting -> close). Once our ConnectReq is on the air, a station that heard it answers with
+// its ConnectAck and is left half-open for minutes (on air: 4 min 30 s). So once a PTT ON has
+// been seen since our CONNECT, Cancel call (or Disconnect while calling) waits instead:
+//   - CONNECTED from the called station: ABORT at once. VardeFM is connected then, so its ABORT
+//     sends the Disc in our answer slot (repeated, its Aborting state). No hello, no VIA, no
+//     "Connected to" line, nothing in Recent.
+//   - the call fails (the modem gives up, or Ortoo's call timeout): nothing more to send.
+//   - the answer window passes: ABORT. The window, from our last PTT OFF: 3.5 s + 4.5 s per
+//     digipeater, but inside VardeFM's own retry wait (vardefm-link connect_wait_s: its response
+//     timeout 1.2 s + per digipeater a ConnectReq and a ConnectAck burst, two 0.2 s turnarounds
+//     and a 0.5 s hop margin), less CANCEL_MARGIN_MS and CANCEL_MARGIN_PER_DIGI_MS a digipeater
+//     (our burst, PTT ON to OFF, is a little longer than its air time). Direct that is 0.9 s:
+//     on air the answer's BUSY ON came 0.86-0.94 s after our PTT OFF.
+//   - the channel busy at the window's end (the answer, or a digipeater's repeat, on its way;
+//     VardeFM's retry waits for a clear channel too): ABORT at BUSY OFF unless CONNECTED within
+//     CANCEL_BUSY_GRACE_MS (on air CONNECTED came in the same ms as BUSY OFF), at most
+//     CANCEL_BUSY_MAX_MS.
+//   - a retry's PTT ON in the window: the window once more from its PTT OFF; a second: ABORT.
+// The queue doesn't call meanwhile (the session stays 'connecting'). A second press: ABORT at
+// once. Another station's CONNECTED meanwhile: as any link (the pending cancel is over).
+// A modem run as a digipeater: its repeats' PTT count as ours here too (see the PTT case, 3c).
+const CANCEL_MARGIN_MS = 300;
+const CANCEL_MARGIN_PER_DIGI_MS = 200;
+const CANCEL_BUSY_GRACE_MS = 150;
+const CANCEL_BUSY_MAX_MS = 10000;
+const CANCEL_BURST_GUESS_MS = 2000; // a ConnectReq's burst, narrow (1.99 s air), if none was timed
+const vardeConnectWaitMs = (hops, burstMs) => 1200 + hops * (2 * burstMs + 900);
+function cancelWindowMs(hops, burstMs) {
+  return Math.max(0, Math.min(3500 + 4500 * hops, vardeConnectWaitMs(hops, burstMs) - CANCEL_MARGIN_MS - CANCEL_MARGIN_PER_DIGI_MS * hops));
+}
+function cancelSync() {
+  const p = cancelPending;
+  setState({ cancelPending: p ? { target: p.target, vias: [...p.vias], since: p.since, until: p.until, extended: p.extended } : null });
+}
+// Cancel call, or Disconnect while calling (what): ABORT at once, or the pending cancel. Returns
+// the answer's mode: 'cancelling' (pending) or 'idle'.
+function cancelCallPressed(what) {
+  afterFileCancel(what);
+  if (state.modem) stopPressedLine('cancel-call');
+  if (cancelPending) {
+    debug(`cancel: ${what} pressed again while pending: ABORT now`);
+    cancelAbortNow(cancelPending.what);
+    return 'idle';
+  }
+  // Any PTT ON since our CONNECT (call.pttOnAt), also in an ABORT's hold (call.airAt skips those: a
+  // Disc repeat or our ConnectReq, we can't tell): at worst one window waited for nothing.
+  if (call && call.pttOnAt && state.modem && !drain && cancelStart(what)) return 'cancelling';
+  cancelAbortNow(what);
+  return 'idle';
+}
+// ABORT now; the line ("Call to X cancelled", "Ping X stopped") and the queue's.
+function cancelAbortNow(what, { answered = false } = {}) {
+  pingStoppedBy(what);
+  const c = abortCall(); // idle; clears the pending cancel (endCall)
+  cancelEndLine(c, what, answered);
+}
+function cancelEndLine(c, what, answered) {
+  if (!pingCallStopped()) addLog('sys', c ? `Call to ${c.target} cancelled${answered ? ' (it answered; link closed)' : ''}` : 'Link aborted');
+  if (relayJob && relayJob.phase === 'calling') relayFail(`call cancelled (${what})`);
+}
+// true: pending. false: the window is already over on a clear channel (the caller ABORTs).
+function cancelStart(what) {
+  const c = call;
+  const hops = c.vias.length;
+  if (!state.ptt && c.pttOffAt) {
+    const w = cancelWindowMs(hops, c.burstMs || CANCEL_BURST_GUESS_MS);
+    if (Date.now() >= c.pttOffAt + w && !peerBusy()) {
+      debug(`cancel: the answer window is already over (${Date.now() - c.pttOffAt} ms after our PTT OFF, window ${w} ms): ABORT at once`);
+      return false;
+    }
+  }
+  c.cancelling = true;
+  c.cancelWhat = what;
+  cancelPending = { target: c.target, vias: [...c.vias], since: Date.now(), phase: 'tx', until: null, extended: false, timer: null, windowMs: 0, what };
+  debug(`cancel: pending (our call on the air since its PTT ON): ABORT at once if ${c.target} answers, else when the answer window ends`);
+  if (!state.ptt) cancelWindowFrom(c.pttOffAt || Date.now());
+  else cancelSync();
+  return true;
+}
+function cancelWindowFrom(offAt) {
+  const p = cancelPending;
+  const hops = p.vias.length;
+  const burst = (call && call.burstMs) || CANCEL_BURST_GUESS_MS;
+  const w = cancelWindowMs(hops, burst);
+  Object.assign(p, { phase: 'window', until: offAt + w, windowMs: w });
+  debug(`cancel: the answer window: ${w} ms from our PTT OFF (${hops ? `${hops} digipeater${hops > 1 ? 's' : ''}` : 'direct'}; VardeFM retries after ${vardeConnectWaitMs(hops, burst)} ms)`);
+  clearTimeout(p.timer);
+  p.timer = setTimeout(cancelWindowEnd, Math.max(0, p.until - Date.now()));
+  if (p.until <= Date.now() && peerBusy()) { clearTimeout(p.timer); cancelWindowEnd(); return; } // pressed late, the answer coming
+  cancelSync();
+}
+function cancelWindowEnd() {
+  const p = cancelPending;
+  if (!p || p.phase !== 'window') return;
+  if (peerBusy()) {
+    Object.assign(p, { phase: 'busy', until: null });
+    debug(`cancel: channel busy at the window's end: ABORT at BUSY OFF unless CONNECTED (at most ${CANCEL_BUSY_MAX_MS} ms)`);
+    cancelBusyMax(p);
+    cancelSync();
+    return;
+  }
+  debug(`cancel: the answer window is over (${p.windowMs} ms after our PTT OFF): ABORT`);
+  cancelAbortNow(p.what);
+}
+function cancelBusyMax(p) {
+  clearTimeout(p.timer);
+  p.timer = setTimeout(() => {
+    if (cancelPending !== p) return;
+    debug(`cancel: still busy after ${CANCEL_BUSY_MAX_MS} ms: ABORT`);
+    cancelAbortNow(p.what);
+  }, CANCEL_BUSY_MAX_MS);
+}
+function cancelOnBusy(on) {
+  const p = cancelPending;
+  if (!p || p.phase !== 'busy') return;
+  if (on) { cancelBusyMax(p); return; } // another burst: wait for its end
+  clearTimeout(p.timer);
+  p.timer = setTimeout(() => {
+    if (cancelPending !== p) return;
+    debug(`cancel: BUSY OFF, no CONNECTED within ${CANCEL_BUSY_GRACE_MS} ms: ABORT`);
+    cancelAbortNow(p.what);
+  }, CANCEL_BUSY_GRACE_MS);
+}
+function cancelOnPtt(on) {
+  const p = cancelPending;
+  if (on) {
+    if (p.phase === 'tx') return;
+    if (p.extended) { debug('cancel: a second retry keyed: ABORT'); cancelAbortNow(p.what); return; }
+    clearTimeout(p.timer);
+    Object.assign(p, { phase: 'tx', until: null, extended: true, timer: null });
+    debug('cancel: a retry keyed (PTT ON): the window once more from its PTT OFF');
+    cancelSync();
+    return;
+  }
+  if (p.phase === 'tx') cancelWindowFrom(Date.now());
+}
+// CONNECTED while pending. true: it was the station we cancelled, now ABORTed (onConnected stops).
+function cancelOnConnected(tokens) {
+  const p = cancelPending;
+  const peer = pickPeer(parseConnected(tokens).calls) || '';
+  if (!sameCall(peer, p.target)) {
+    debug(`cancel: ${peer || 'a station'} connected, not ${p.target}: the pending cancel is over; as any link`);
+    clearTimeout(p.timer);
+    cancelPending = null;
+    if (call) call.cancelling = false;
+    cancelSync();
+    return false;
+  }
+  debug(`cancel: ${p.target} answered: ABORT at once (its Disc goes in our answer slot)`);
+  pingStoppedBy(p.what);
+  clearStop('ABORT sent');
+  varaSend('ABORT');
+  // VardeFM is connected now: its Disc exchange may hold the next CONNECT, as a live link's (abortCall).
+  abortedAt = Date.now();
+  const hops = Math.min(p.vias.length, ABORT_WAIT_MS.length - 1);
+  abortWait = { at: abortedAt, ms: ABORT_WAIT_MS[hops], hops };
+  setState({ session: 'idle', peer: null });
+  cancelEndLine(endCall(), p.what, true);
+  return true;
+}
+
 // ---- Stop on a live link (VardeFM: modemCaps gentleStop) ------------------
 //
 // VardeFM's ABORT sends one Disc burst at once, whatever the channel, never
@@ -3967,6 +4140,12 @@ const callFailText = (c) => {
 };
 // One line for a call that did not connect; the queue's line also says what happens next.
 function callFailed(c) {
+  if (c && c.cancelling) { // the operator's pending cancel: the call ended by itself
+    debug(`cancel: the call to ${c.target} ended without connecting after ${Date.now() - c.startedAt} ms: nothing more to send`);
+    cancelEndLine(c, c.cancelWhat, false);
+    abortWait = null;
+    return;
+  }
   if (pingJob && pingJob.phase === 'calling') {
     const text = pingFailText(c, pingJob);
     debug(`ping: call to ${pingJob.target} ended without connecting after ${Date.now() - c.startedAt} ms: ${text}`);
@@ -6440,7 +6619,7 @@ const routes = {
   // Disconnect (link controls): polite. VardeFM, connected: operatorDisconnect
   // (waits for files going and their ACKs, then DISCONNECT with the fallback);
   // already disconnecting: force. {force: true}: Force disconnect. While
-  // calling: as Cancel call (ABORT). In the drain: as before (DISCONNECT), same answer.
+  // calling: as Cancel call (ABORT, or the pending cancel). In the drain: as before (DISCONNECT), same answer.
   // A ping's link (measuring): Force disconnect at once (pingForceStop, on-air 12-16 (a)).
   'POST /api/disconnect': async (req, res) => {
     const body = await readBody(req).catch(() => ({}));
@@ -6451,15 +6630,7 @@ const routes = {
     // Still calling (ours, a ping's or the queue's): as Cancel call, ABORT at once. A DISCONNECT
     // here made the link's end look like a live link's and left the call and its Connect path
     // set (pendingConnect), holding the queue until the next call.
-    if (state.session === 'connecting' && !drain) {
-      pingStoppedBy('Disconnect');
-      afterFileCancel('Disconnect');
-      if (state.modem) stopPressedLine('cancel-call');
-      const c = abortCall();
-      if (!pingCallStopped()) addLog('sys', c ? `Call to ${c.target} cancelled` : 'Link aborted');
-      if (relayJob && relayJob.phase === 'calling') relayFail('call cancelled (Disconnect)');
-      return sendJson(res, 200, { ok: true, mode: 'idle' });
-    }
+    if (state.session === 'connecting' && !drain) return sendJson(res, 200, { ok: true, mode: cancelCallPressed('Disconnect') });
     afterFileCancel('Disconnect');
     discBy = 'operator';
     varaSend('DISCONNECT');
@@ -6473,16 +6644,12 @@ const routes = {
     sendJson(res, 200, { ok: true });
   },
 
-  // Cancel call: our call or the queue's, before CONNECTED (both modems: ABORT at once).
+  // Cancel call: our call or the queue's, before CONNECTED: ABORT at once, or (VardeFM, our
+  // ConnectReq on the air) the pending cancel. Mode 'idle' or 'cancelling'.
   'POST /api/call/cancel': (req, res) => {
     if (state.session !== 'connecting' || drain) return sendJson(res, 409, { error: 'Not calling' });
-    afterFileCancel('Cancel call');
-    if (state.modem) stopPressedLine('cancel-call');
-    pingStoppedBy('Cancel call');
-    const c = abortCall();
-    if (!pingCallStopped()) addLog('sys', c ? `Call to ${c.target} cancelled` : 'Link aborted');
-    if (relayJob && relayJob.phase === 'calling') relayFail('call cancelled (Cancel call)');
-    sendJson(res, 200, { ok: true, mode: 'idle' });
+    // Once our call is on the air: the pending cancel (see there).
+    return sendJson(res, 200, { ok: true, mode: cancelCallPressed('Cancel call') });
   },
 
   // A file's own Stop (its Deliveries row or progress line): only while that file
