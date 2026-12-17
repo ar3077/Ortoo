@@ -55,8 +55,10 @@
 //                   lost before any reading"; after one: "Ping K1PER: link lost; I hear them ..."
 //   other-station   while calling K1PER, K9XYZ's link comes up: "Ping K1PER cancelled: K9XYZ
 //                   connected first", that link left up (no DISCONNECT), state.ping null
-//   queue-held      a file for K1PER queued during the ping: not sent on the ping link (still
-//                   queued, a "relay: held: a ping" debug line); the queue's next try is NOT moved
+//   queue-held      a file for K1PER queued before the ping (Send File is refused during one, R1),
+//                   its call cancelled, Retry during the ping: not called or sent on the ping link
+//                   (still queued, a "relay: held: a ping" debug line); its tries and next try
+//                   NOT moved
 //   rx-file         K1PER sends us a file after its report: taken (delivered), then the hang-up
 //   report-held     our data stuck in the modem (BUFFER > 0) holds our report: the hang-up sends
 //                   it anyway (DISCONNECT lets queued data go first), 250 ms ahead of DISCONNECT
@@ -648,6 +650,9 @@ async function run() {
     await waitFor(() => idle(FX) && pingLines(FX, s0).length >= 2, 15000, 'the ping over').catch(() => null);
     r = await send({ 'X-To': 'K9XYZ' });
     check(r.status !== 409 || (r.json && r.json.error !== 'Not while pinging K1PER.'), `after the ping: not refused for it (${res(r)})`);
+    // Leave nothing queued for the scenarios after this one.
+    if (FX.state.session === 'connecting') await post(FX, '/api/call/cancel');
+    for (const d of FX.rows.values()) if (['queued', 'rqueued', 'calling'].includes(d.status)) await post(FX, '/api/relay/cancel', { id: d.id }).catch(() => {});
   });
 
   await scenario('peer-ends', 'the peer hangs up first: "they hung up; ..." (warn); the modem connection lost: "link lost before any reading" / "link lost; ..."', async () => {
@@ -700,15 +705,25 @@ async function run() {
     check(!logsSince(FX, s0, /^Ping K1PER: /).length && logsSince(FX, s0, /^S\/N with K9XYZ/).length === 1, `K9XYZ's link ends with its own S/N line: ${fmtLines(logsSince(FX, s0, /^(S\/N|Ping)/))}`);
   });
 
-  await scenario('queue-held', 'a file for K1PER queued during the ping: not sent on the ping link; its next try not moved', async () => {
+  // Send File is refused during a ping (R1), so the file is queued first: its call cancelled at
+  // once (next try later), then Retry during the ping makes it due.
+  await scenario('queue-held', 'a file for K1PER queued before the ping, made due (Retry) during it: not called or sent on the ping link; its next try not moved', async () => {
     const f = await fakeStation();
     await fresh(f);
+    const q = await api(FX, 'POST', '/api/sendfile', Buffer.from('held during the ping\n'), { 'Content-Type': 'application/octet-stream', 'X-Filename': 'held.txt', 'X-To': 'K1PER' });
+    check(q.status === 200 && q.json && q.json.queued, `queued: ${res(q)}`);
+    await waitFor(() => f.connects.length, 8000, 'the queue\'s CONNECT');
+    await post(FX, '/api/call/cancel'); // no PTT ON yet: ABORT at once
+    await waitFor(() => idle(FX), 3000, 'idle');
+    await sleep(1500); // ABORT_SETTLE_MS
+    const row = [...FX.rows.values()].find((e) => e.name === 'held.txt');
+    const relayItem = async () => { const j = (await api(FX, 'GET', '/api/relay')).json; const l = j && (j.items || j); return l && l.find && l.find((i) => i.name === 'held.txt'); };
+    const a0 = ((await relayItem()) || {}).attempts;
     const n0 = debugText(FX).length;
     const s0 = Date.now();
     await pingNow(f, 'K1PER');
-    const q = await api(FX, 'POST', '/api/sendfile', Buffer.from('held during the ping\n'), { 'Content-Type': 'application/octet-stream', 'X-Filename': 'held.txt', 'X-To': 'K1PER' });
-    check(q.status === 200 && q.json && q.json.queued, `queued: ${res(q)}`);
-    const row = [...FX.rows.values()].find((e) => e.name === 'held.txt');
+    const rt = await post(FX, '/api/relay/retry', { id: row && row.id });
+    check(rt.status === 200, `Retry during the ping: ${res(rt)}`);
     answer(f, 'K1PER', '18.0');
     await ortooReply(f, { db: '18.0' });
     // Not idle(): the queue may call K1PER as soon as the ping is over.
@@ -721,9 +736,8 @@ async function run() {
     const later = f.connects.filter((c) => c.at >= s0).slice(1);
     check(later.every((c) => c.at > discAfter(f, s0)[0]), `the queue's call only after the ping's DISCONNECT (${later.length} call(s))`);
     check(debugSince(FX, n0, /relay: .*held: a ping/).length >= 1, `"relay: ... held: a ping" debug line (${debugSince(FX, n0, /relay: .*held/).length})`);
-    const relayQ = (await api(FX, 'GET', '/api/relay')).json;
-    const item = relayQ && (relayQ.items || relayQ).find && (relayQ.items || relayQ).find((i) => i.name === 'held.txt');
-    check(item && !item.attempts && !(item.nextAt > Date.now() + 60000), `the item: ${JSON.stringify(item && { status: item.status, attempts: item.attempts, nextAt: item.nextAt })}`);
+    const item = await relayItem();
+    check(item && a0 === 1 && item.attempts === a0 && !(item.nextAt > Date.now() + 60000), `the item: ${JSON.stringify(item && { status: item.status, attempts: item.attempts, nextAt: item.nextAt })}, attempts before the ping ${a0}`);
     if (FX.state.session === 'connecting') await post(FX, '/api/call/cancel');
     for (const d of FX.rows.values()) if (['queued', 'rqueued', 'calling'].includes(d.status)) await post(FX, '/api/relay/cancel', { id: d.id }).catch(() => {});
   });
