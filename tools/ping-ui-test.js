@@ -35,6 +35,9 @@
 //   operator-close  Disconnect during a ping (the channel busy): the force close's "Closing the link
 //                   to K1PER when the channel is clear…", not "Pinging"; the link button: "Disconnect"
 //                   with "Stop the ping to K1PER: ..." while it measures, then "Disconnecting…" disabled
+//   cancelling      Cancel call once our call is on the air (PTT ON seen), the channel busy: the link
+//                   button "Cancelling…" (enabled, action cancelCall, its title), the status bar
+//                   "Cancelling the call to K1PER: closing it at once if it answers…"; pressed again: ABORT
 //   unknown-grey    "not known" in the frame: its own lighter grey (--unknown), --muted
 //                   unchanged; at least 4.5:1 on the status bar and in Heard; the message pane
 //                   keeps --scr-muted
@@ -438,6 +441,28 @@ let ortoo; let edge;
       check(p.status === 'Closing the link to K1PER when the channel is clear…', `status bar: "${p.status}"`);
       lb = await evalIn('linkButton(state)');
       check(lb.label === 'Disconnecting…' && lb.disabled && lb.title === 'Closing the link to K1PER at the next clear channel', `link button, force close: ${JSON.stringify(lb)}`);
+      f.busyOff();
+      await toIdle();
+    });
+
+    await scenario('cancelling', 'Cancel call after our call is on the air: "Cancelling…" (enabled, its title), the status bar; pressed again: ABORT at once, idle', async () => {
+      await toIdle();
+      await apiPost('/api/connect', { callsign: 'K1PER' });
+      await waitFor(() => f.calling, 3000, 'CONNECT');
+      f.pttOn(); await sleep(300); f.pttOff();
+      f.busyOn(); // the window ends busy: the pending cancel waits
+      await evalIn('ui.mConnect.click()');
+      await waitFor(async () => (await apiGet('/api/state')).state.cancelPending, 3000, 'cancelPending').catch(() => null);
+      await sleep(300);
+      const v = await evalIn(`(() => { const on = [...ui.mConnect.children].find((s) => s.classList.contains('on'));
+        return { shown: on ? on.textContent : '', disabled: ui.mConnect.disabled, title: ui.mConnect.title, action: ui.mConnect.dataset.action, status: ui.status.textContent }; })()`);
+      check(v.shown === 'Cancelling…' && !v.disabled && v.action === 'cancelCall', `the link button: ${JSON.stringify(v)}`);
+      check(v.title === 'Waiting to close the call to K1PER if it answers. Press again to stop now (it may stay half-open there for minutes)', `its title: "${v.title}"`);
+      check(v.status === 'Cancelling the call to K1PER: closing it at once if it answers…', `status bar: "${v.status}"`);
+      const n = f.lines.length;
+      await evalIn('ui.mConnect.click()');
+      await waitFor(async () => (await apiGet('/api/state')).state.session === 'idle', 2000, 'idle').catch(() => null);
+      check(f.lines.slice(n).some((x) => /^ABORT$/.test(x.l)) && (await apiGet('/api/state')).state.session === 'idle', 'pressed again: ABORT, idle');
       f.busyOff();
       await toIdle();
     });

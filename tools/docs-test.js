@@ -105,6 +105,8 @@
 //             with Ping; the Full Guide, 9: "Ping: check a path first" (the wait counted once linked;
 //             last hop only: each end measures the hop next to it, Via 1 to Via 2 not measured; the
 //             far station needs nothing new); the Quick Start's line under 5. MAKE A CONTACT.
+// cancel-docs (pending cancel) Help's Connect entry and the Full Guide, 9: what Cancel call does
+//             once the call is on the air (waits, closes at once if it answers; press again).
 // width      no line of either guide is over 80 columns, but a command line (indented 5 or more).
 
 'use strict';
@@ -655,6 +657,16 @@ scenario('ping-docs', '(Ping stage 3) Help: the Ping entry, Heard\'s Ping, Conne
   const ql = '   - Ping (in Connect, or in a Heard row): checks the S/N both ways.';
   const c5 = qs.slice(qs.indexOf('5. MAKE A CONTACT'), qs.indexOf('6. STOP'));
   check(c5.split(/\r?\n/).includes(ql), `Quick Start, 5. MAKE A CONTACT: "${ql}"`);
+});
+
+scenario('cancel-docs', '(pending cancel) Help, Connect, and the Full Guide, 9: one plain sentence on what Cancel call does now', () => {
+  const html = flat(readText(path.join(REPO, 'public', 'index.html')));
+  const conn = (html.match(/<dt>Connect<\/dt><dd>(.*?)<\/dd>/) || [])[1] || '';
+  const hw = 'Once your call is on the air, <em>Cancel call</em> waits a few seconds (<em>Cancelling…</em>) and closes the link at once if the station answers, so it is not left waiting; press it again to stop at once.';
+  check(conn.includes(hw), `Help, Connect: "${hw}"`);
+  const s9 = flat(section(readText(GUIDE), 9));
+  const gw = 'Cancel call: once your call is on the air, Ortoo waits a few seconds (Cancelling...) and closes the link at once if the station answers, so it is not left waiting. Press it again to stop at once.';
+  check(s9.includes(gw), `Full Guide, 9: "${gw}"`);
 });
 
 scenario('width','no line of either guide over 80 columns (command lines, indented 5 or more, excepted)', () => {

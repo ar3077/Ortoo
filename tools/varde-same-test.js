@@ -657,7 +657,7 @@ const clip = (s, n = 400) => (s === undefined ? '(none)' : s.length > n ? `${s.s
 //   digiActive  (digi indicator): no digipeater runs, so no repeats
 // A change that adds a key to /api/state must add it here, and run varde-same.
 const STATE_LINE = 'state: GET /api/state -> 200 ';
-const NEW_STATE_KEYS = ['digi', 'pttStuck', 'modemAudio', 'levelTest', 'digiActive', 'ping'];
+const NEW_STATE_KEYS = ['digi', 'pttStuck', 'modemAudio', 'levelTest', 'digiActive', 'ping', 'cancelPending'];
 function withoutDigi(api, fails) {
   return api.map((l) => {
     if (!l.startsWith(STATE_LINE)) return l;
