@@ -32,7 +32,8 @@
 //   second-press    Cancel call again while pending: ABORT at once; Disconnect while pending: the same
 //   queue           the queue's call cancelled by Disconnect, the channel held busy 4 s past the
 //                   window: no new CONNECT meanwhile, session 'connecting'; BUSY OFF: ABORT, the
-//                   queue's "call cancelled (Disconnect); next try at" line
+//                   queue's "call cancelled (Disconnect); next try at" line; Cancel call, then
+//                   Disconnect (the second press): the line names Disconnect
 //   other-station   pending for K1PER, K9XYZ's CONNECTED: handled as today (the link with K9XYZ up,
 //                   no ABORT), state.cancelPending null
 //   busy-ends       BUSY OFF with no CONNECTED: ABORT 100 ms later; a busy channel: ABORT at the busy
@@ -410,7 +411,7 @@ async function run() {
     }
   });
 
-  await scenario('queue', 'the queue\'s call cancelled: no new CONNECT while pending; then its "call cancelled" line', async () => {
+  await scenario('queue', 'the queue\'s call cancelled: no new CONNECT while pending; then its "call cancelled" line, naming the second press', async () => {
     const f = await fakeStation();
     await fresh(f);
     const name = 'pending-q.txt';
@@ -433,6 +434,24 @@ async function run() {
     check(aborts(f, t).length === 1 && ql.length === 1 && /: call cancelled \(Disconnect\); next try at /.test(ql[0].text), `ABORT ${aborts(f, t).length}, ${fmtLines(ql)}`);
     const row = [...FX.rows.values()].find((e) => e.name === name);
     if (row) await post(FX, '/api/relay/cancel', { id: row.id });
+    // Cancel call, then Disconnect as the second press: the queue's line names the second (the button that ended it).
+    await fresh(f);
+    const name2 = 'pending-q2.txt';
+    const q2 = await api(FX, 'POST', '/api/sendfile', Buffer.from('queued file 2'), { 'Content-Type': 'application/octet-stream', 'X-Filename': name2, 'X-To': 'K1PER' });
+    check(q2.status === 200, `queued again: ${res(q2)}`);
+    await waitFor(() => f.connects.length, 8000, 'the queue\'s CONNECT');
+    await burst(f).off;
+    const t2 = Date.now();
+    const r1 = await cancel();
+    await sleep(200);
+    const r2 = await post(FX, '/api/disconnect');
+    await waitFor(() => aborts(f, t2).length, 1500, 'ABORT').catch(() => null);
+    await sleep(500);
+    const ql2 = logsSince(FX, t2, /call cancelled/);
+    check(r1.json && r1.json.mode === 'cancelling' && r2.json && r2.json.mode === 'idle' && ql2.length === 1 && /: call cancelled \(Disconnect\); next try at /.test(ql2[0].text),
+      `Cancel call, then Disconnect: ${res(r1)}, ${res(r2)}, ${fmtLines(ql2)}`);
+    const row2 = [...FX.rows.values()].find((e) => e.name === name2);
+    if (row2) await post(FX, '/api/relay/cancel', { id: row2.id });
   });
 
   await scenario('other-station', 'pending for K1PER, K9XYZ connects: as today (its link up, no ABORT), the pending cancel over', async () => {
