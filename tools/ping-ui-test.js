@@ -459,6 +459,7 @@ let ortoo; let edge;
       check(v.shown === 'Cancelling…' && !v.disabled && v.action === 'cancelCall', `the link button: ${JSON.stringify(v)}`);
       check(v.title === 'Waiting to close the call to K1PER if it answers. Press again to stop now (it may stay half-open there for minutes)', `its title: "${v.title}"`);
       check(v.status === 'Cancelling the call to K1PER: closing it at once if it answers…', `status bar: "${v.status}"`);
+      await sleep(1300); // past the link button's double-click guard (LINK_PRESS_GUARD_MS 1500)
       const n = f.lines.length;
       await evalIn('ui.mConnect.click()');
       await waitFor(async () => (await apiGet('/api/state')).state.session === 'idle', 2000, 'idle').catch(() => null);
