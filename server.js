@@ -6665,6 +6665,8 @@ const routes = {
   // sent at once on that link, as always. Otherwise the file is queued: Ortoo
   // calls the first hop itself (or uses the link if it is with that station).
   'POST /api/sendfile': async (req, res) => {
+    // Not during a ping (R1): its link closes at once on Disconnect and would cut the file.
+    if (pingJob) return sendJson(res, 409, { error: `Not while pinging ${pingJob.target}.` });
     const header = (k) => { try { return decodeURIComponent(req.headers[k] || '').trim().toUpperCase(); } catch { return ''; } };
     const to = header('x-to') || (state.session === 'connected' ? state.peer : '');
     const vias = [header('x-via1'), header('x-via2')].filter(Boolean);

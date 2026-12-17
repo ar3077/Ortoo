@@ -467,10 +467,11 @@ function renderState() {
   renderAfterFileText();
   lvRefresh();
   const sf = storeForward();
-  $('m-sendfile').disabled = sf ? !online : (!connected || sending);
-  $('m-sendfile').title = sf
+  const pingNow = state.ping ? `Not while pinging ${state.ping.target}` : ''; // server.js refuses it too (R1)
+  $('m-sendfile').disabled = !!pingNow || (sf ? !online : (!connected || sending));
+  $('m-sendfile').title = pingNow || (sf
     ? (online ? 'Send a file, directly or through up to two relays (Via)' : 'Modem not connected')
-    : sending ? 'A file is already being sent' : 'Send a file to the connected station' + needLink;
+    : sending ? 'A file is already being sent' : 'Send a file to the connected station' + needLink);
 
   // file transfer progress
   const t = state.transfer;
@@ -1380,6 +1381,7 @@ function renderHeard() {
     if (storeForward()) {
       const b = Object.assign(document.createElement('button'), { type: 'button', className: 'heard-sendfile', textContent: 'Send file…', title: `Send a file to ${h.callsign}` });
       b.setAttribute('aria-label', `Send file to ${h.callsign}`);
+      b.dataset.call = h.callsign;
       b.addEventListener('click', (e) => { e.stopPropagation(); dlgHeard.close(); openSendFile({ to: h.callsign }); });
       b.addEventListener('keydown', (e) => e.stopPropagation()); // Enter / Space: the button's own click, not the row's
       act.append(b);
@@ -1430,6 +1432,11 @@ function syncHeardPing() {
       : state.levelTest ? 'Not during a level test'
         : state.session !== 'idle' ? 'Not while a link is up or being made'
           : pingSending ? 'A ping is on its way' : '';
+  // Send file…: not during a ping either (server.js refuses it, R1).
+  for (const b of document.querySelectorAll('#heard-body .heard-sendfile')) {
+    b.disabled = !!state.ping;
+    b.title = state.ping ? `Not while pinging ${state.ping.target}` : `Send a file to ${b.dataset.call}`;
+  }
   for (const b of document.querySelectorAll('#heard-body .heard-ping')) {
     b.disabled = !!why;
     b.title = why || `Ping ${b.dataset.call}: a short call that measures the S/N both ways, then hangs up (direct)`;
