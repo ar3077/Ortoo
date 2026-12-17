@@ -1059,6 +1059,7 @@ function handleVaraLine(line) {
       clearStop('DISCONNECTED'); // the link is down: no ABORT for it
       snrDropReply('DISCONNECTED');
       linkEndClassify(); // VardeFM: ours / the peer's / lost, from the lines before it
+      if (cancelPending) cancelOnDisconnected();
       startDrain(); // finalized by finishDrain() once the data port goes quiet
       break;
     case 'PTT': {
@@ -3253,20 +3254,25 @@ function abortCall() {
 //     digipeater, but inside VardeFM's own retry wait (vardefm-link connect_wait_s: its response
 //     timeout 1.2 s + per digipeater a ConnectReq and a ConnectAck burst, two 0.2 s turnarounds
 //     and a 0.5 s hop margin), less CANCEL_MARGIN_MS and CANCEL_MARGIN_PER_DIGI_MS a digipeater
-//     (our burst, PTT ON to OFF, is a little longer than its air time). Direct that is 0.9 s:
-//     on air the answer's BUSY ON came 0.86-0.94 s after our PTT OFF.
+//     (our burst, PTT ON to OFF, is a little longer than its air time). Direct that is 1.1 s,
+//     still before the 1.2 s retry: on air the answer's BUSY ON came 0.86-0.94 s after our PTT
+//     OFF, so it is inside the window and the busy hold below takes over.
 //   - the channel busy at the window's end (the answer, or a digipeater's repeat, on its way;
 //     VardeFM's retry waits for a clear channel too): ABORT at BUSY OFF unless CONNECTED within
-//     CANCEL_BUSY_GRACE_MS (on air CONNECTED came in the same ms as BUSY OFF), at most
-//     CANCEL_BUSY_MAX_MS.
+//     CANCEL_BUSY_GRACE_MS (on air CONNECTED came in the same ms as BUSY OFF; short, as
+//     VardeFM's retry may key 0.3 s after BUSY OFF, its BUSY_RECHECK_S), at most
+//     CANCEL_BUSY_MAX_MS from the hold's start (not counted again for each burst).
+//   - DISCONNECTED (the modem gave up) while pending: no ABORT; the drain's end says
+//     "Call to X cancelled" (callFailed), the timers and hooks idle meanwhile (phase 'drain').
 //   - a retry's PTT ON in the window: the window once more from its PTT OFF; a second: ABORT.
 // The queue doesn't call meanwhile (the session stays 'connecting'). A second press: ABORT at
 // once. Another station's CONNECTED meanwhile: as any link (the pending cancel is over).
 // A modem run as a digipeater: its repeats' PTT count as ours here too (see the PTT case, 3c).
-const CANCEL_MARGIN_MS = 300;
+const CANCEL_MARGIN_MS = 100;
 const CANCEL_MARGIN_PER_DIGI_MS = 200;
-const CANCEL_BUSY_GRACE_MS = 150;
-const CANCEL_BUSY_MAX_MS = 10000;
+const CANCEL_BUSY_GRACE_MS = 100;
+// ORTOO_CANCEL_BUSY_MAX_MS (read at startup) overrides it for tests.
+const CANCEL_BUSY_MAX_MS = Number(process.env.ORTOO_CANCEL_BUSY_MAX_MS) > 0 ? Number(process.env.ORTOO_CANCEL_BUSY_MAX_MS) : 10000;
 const CANCEL_BURST_GUESS_MS = 2000; // a ConnectReq's burst, narrow (1.99 s air), if none was timed
 const vardeConnectWaitMs = (hops, burstMs) => 1200 + hops * (2 * burstMs + 900);
 function cancelWindowMs(hops, burstMs) {
@@ -3283,7 +3289,7 @@ function cancelCallPressed(what) {
   if (state.modem) stopPressedLine('cancel-call');
   if (cancelPending) {
     debug(`cancel: ${what} pressed again while pending: ABORT now`);
-    cancelAbortNow(cancelPending.what);
+    cancelAbortNow(what);
     return 'idle';
   }
   // Any PTT ON since our CONNECT (call.pttOnAt), also in an ABORT's hold (call.airAt skips those: a
@@ -3346,18 +3352,20 @@ function cancelWindowEnd() {
   debug(`cancel: the answer window is over (${p.windowMs} ms after our PTT OFF): ABORT`);
   cancelAbortNow(p.what);
 }
+// The busy hold's limit, from its start (busyUntil): bursts on and off don't move it.
 function cancelBusyMax(p) {
+  if (!p.busyUntil) p.busyUntil = Date.now() + CANCEL_BUSY_MAX_MS;
   clearTimeout(p.timer);
   p.timer = setTimeout(() => {
     if (cancelPending !== p) return;
     debug(`cancel: still busy after ${CANCEL_BUSY_MAX_MS} ms: ABORT`);
     cancelAbortNow(p.what);
-  }, CANCEL_BUSY_MAX_MS);
+  }, Math.max(0, p.busyUntil - Date.now()));
 }
 function cancelOnBusy(on) {
   const p = cancelPending;
   if (!p || p.phase !== 'busy') return;
-  if (on) { cancelBusyMax(p); return; } // another burst: wait for its end
+  if (on) { cancelBusyMax(p); return; } // another burst: wait for its end (the limit stays)
   clearTimeout(p.timer);
   p.timer = setTimeout(() => {
     if (cancelPending !== p) return;
@@ -3367,6 +3375,7 @@ function cancelOnBusy(on) {
 }
 function cancelOnPtt(on) {
   const p = cancelPending;
+  if (p.phase === 'drain') return;
   if (on) {
     if (p.phase === 'tx') return;
     if (p.extended) { debug('cancel: a second retry keyed: ABORT'); cancelAbortNow(p.what); return; }
@@ -3377,6 +3386,16 @@ function cancelOnPtt(on) {
     return;
   }
   if (p.phase === 'tx') cancelWindowFrom(Date.now());
+}
+// DISCONNECTED while pending: the modem gave up. Nothing more to send: the timers stop, the
+// hooks idle (phase 'drain'); the drain's end calls callFailed ("Call to X cancelled").
+function cancelOnDisconnected() {
+  const p = cancelPending;
+  if (!p || p.phase === 'drain') return;
+  clearTimeout(p.timer);
+  Object.assign(p, { phase: 'drain', timer: null, until: null });
+  debug(`cancel: DISCONNECTED while pending: the modem gave up the call to ${p.target}; no ABORT`);
+  cancelSync();
 }
 // CONNECTED while pending. true: it was the station we cancelled, now ABORTed (onConnected stops).
 function cancelOnConnected(tokens) {
@@ -6627,7 +6646,8 @@ const routes = {
     if (state.session === 'idle') return sendJson(res, 409, { error: 'Not connected' });
     if (gentleLink() && state.session === 'connected') return sendJson(res, 200, { ok: true, mode: operatorDisconnect() });
     if (gentleLink()) { forceDisconnect(); return sendJson(res, 200, { ok: true, mode: 'force' }); }
-    // Still calling (ours, a ping's or the queue's): as Cancel call, ABORT at once. A DISCONNECT
+    // Still calling (ours, a ping's or the queue's): as Cancel call (ABORT at once, or the pending
+    // cancel once our call is on the air). A DISCONNECT
     // here made the link's end look like a live link's and left the call and its Connect path
     // set (pendingConnect), holding the queue until the next call.
     if (state.session === 'connecting' && !drain) return sendJson(res, 200, { ok: true, mode: cancelCallPressed('Disconnect') });
