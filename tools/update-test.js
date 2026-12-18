@@ -37,13 +37,20 @@
 //   errors          by hand, one plain line each: 404, 403, 429, 500, not JSON, a bad tag, no
 //                   answer within the timeout (ORTOO_UPDATE_TIMEOUT_MS 1500: "1.5 s"), not
 //                   reachable; phase 'error', latest null; no line in the messages
-//   startup         20 s after start by default (none within 3 s here); with ORTOO_UPDATE_START_MS:
+//   startup         20 s after start by default (none by 19 s, one by 23 s); with ORTOO_UPDATE_START_MS:
 //                   none before it, one check after; a newer version: one line "Ortoo 0.1.2 is
 //                   available (Update: Optional): Help > Check for updates..." (without the
 //                   parenthesis when the body has no Update line); a check by hand then adds no
 //                   second line; the same version or an error: no line (quiet), state.update
 //                   says by 'startup'; checkUpdates false: no request at all, also when turned off
 //                   after the start but before the check's time
+//   newest          (review 1) state.update.newest: the last newer version found, kept through a
+//                   failed or a running check, null once a check finds none
+//   join-startup    (review 2, 3) a check by hand joining the startup check, and the startup check's
+//                   time coming during one by hand: one request, by 'hand', the startup line once
+//   api-local       (review 7) ORTOO_UPDATE_API only http://127.0.0.1 / http://localhost[:port][/]:
+//                   anything else: "ORTOO_UPDATE_API is not a local test address (http://127.0.0.1 or
+//                   http://localhost): no update checks." (409), also for ORTOO_UPDATE_AS
 //   sent            one GET of /repos/ar3077/Ortoo/releases/latest, no query, User-Agent "Ortoo",
 //                   Accept application/vnd.github+json, X-GitHub-Api-Version 2022-11-28; no
 //                   Cookie, no Authorization; no header carries the call sign or the version
@@ -90,6 +97,7 @@ const T_RATE = 'GitHub refused the check for now (too many checks from this netw
 const T_404 = 'GitHub has no release of Ortoo yet.';
 const tHttp = (n) => `GitHub answered with an error (HTTP ${n}). Try again later.`;
 const T_NOT_UNDERSTOOD = `GitHub's answer was not understood. See the releases page: ${RELEASES}`;
+const WHY_API = 'ORTOO_UPDATE_API is not a local test address (http://127.0.0.1 or http://localhost): no update checks.';
 const startupLine = (v, line) => `Ortoo ${v} is available${line ? ` (${line})` : ''}: Help > Check for updates...`;
 
 const results = [];
@@ -233,7 +241,7 @@ let gh;
       await startOrtoo(REPO, { env: AS, settings: QUIET });
       const before = (await stateNow()).log.length;
       const c = await api('POST', '/api/update/check');
-      const want = { phase: 'result', by: 'hand', current: '0.1.1', latest: { version: '0.1.2', line: 'Update: Optional', url: 'https://github.com/ar3077/Ortoo/releases/tag/v0.1.2', newer: true }, error: null };
+      const want = { phase: 'result', by: 'hand', current: '0.1.1', latest: { version: '0.1.2', line: 'Update: Optional', url: 'https://github.com/ar3077/Ortoo/releases/tag/v0.1.2', newer: true }, error: null, newest: '0.1.2' };
       check(c.status === 200 && c.json && J(steady(c.json.update)) === J(want), `POST: ${c.status} ${c.txt}`);
       check(c.json && c.json.update && Number.isFinite(c.json.update.at) && Math.abs(Date.now() - c.json.update.at) < 10000, `update.at is the time of the check (${c.json && c.json.update && c.json.update.at})`);
       const g = await api('GET', '/api/update');
@@ -289,6 +297,7 @@ let gh;
         ['http://github.com/ar3077/Ortoo/releases/tag/v0.1.2', RELEASES],
         ['https://github.com/ar3077/Ortoo/releases/tag/v0.1.2"><script>x</script>', RELEASES],
         ['https://github.com/someone/Ortoo/releases/tag/v0.1.2', RELEASES],
+        ['https://github.com/ar3077/Ortoo/releases/tag/v0.1.1', RELEASES], // (review 8) another release's page
         [null, RELEASES],
       ]) {
         gh.reply = { status: 200, json: release('0.1.2', { htmlUrl: u }) };
@@ -311,6 +320,8 @@ let gh;
         ['tag without v', { status: 200, json: release('0.1.2', { tag: '0.1.2' }) }, T_NOT_UNDERSTOOD],
         ['tag v0.1', { status: 200, json: release('0.1.2', { tag: 'v0.1' }) }, T_NOT_UNDERSTOOD],
         ['tag v0.1.2-beta', { status: 200, json: release('0.1.2', { tag: 'v0.1.2-beta' }) }, T_NOT_UNDERSTOOD],
+        ['tag v00.1.1 (review 8: leading zeros)', { status: 200, json: release('0.1.2', { tag: 'v00.1.1' }) }, T_NOT_UNDERSTOOD],
+        ['a reply over 1 MB (review 8)', { status: 200, json: release('0.1.2', { body: `Update: Optional\n${'x'.repeat(1100000)}` }) }, T_NOT_UNDERSTOOD],
         ['no answer within the timeout', { delayMs: 3000, status: 200, json: release('0.1.2') }, T_TIMEOUT],
       ]) {
         gh.reply = reply;
@@ -330,12 +341,15 @@ let gh;
     });
 
     await scenario('startup', 'the startup check: when, its one line, quiet otherwise, off with checkUpdates false', async () => {
-      // Default delay: 20 s. None within 3 s.
+      // Default delay: 20 s (review 5: the Full Guide says 20 seconds). None by 19 s, one by 23 s.
       gh.requests = [];
       gh.reply = { status: 200, json: release('0.1.2') };
       await startOrtoo(REPO, { env: AS });
-      await sleep(3000);
-      check(gh.requests.length === 0, `default delay: no check within 3 s (${gh.requests.length})`);
+      const tDef = Date.now();
+      await sleep(19000 - (Date.now() - tDef));
+      const by19 = gh.requests.length;
+      await becomes(() => gh.requests.length > 0, 4000);
+      check(by19 === 0 && gh.requests.length === 1, `default delay 20 s: none by 19 s (${by19}), one by 23 s (${gh.requests.length})`);
       // ORTOO_UPDATE_START_MS 1500: none at 0.7 s, one by 4 s.
       gh.requests = [];
       await startOrtoo(REPO, { env: { ...AS, ORTOO_UPDATE_START_MS: '1500' } });
@@ -385,6 +399,70 @@ let gh;
       await sleep(2500);
       s = await stateNow();
       check(gh.requests.length === 0 && s.state.update === null, `turned off before the startup check's time: no request (${gh.requests.length}), state.update null`);
+    });
+
+    await scenario('newest', '(review 1) state.update.newest: the last newer version found, kept through a failed or a running check', async () => {
+      await startOrtoo(REPO, { env: AS, settings: QUIET });
+      gh.reply = { status: 200, json: release('0.1.2') };
+      let u = (await api('POST', '/api/update/check')).json.update;
+      check(u.newest === '0.1.2', `found 0.1.2: newest "0.1.2" (${J(u)})`);
+      gh.reply = { status: 403, json: { message: 'rate limit' } };
+      u = (await api('POST', '/api/update/check')).json.update;
+      check(u.phase === 'error' && u.latest === null && u.newest === '0.1.2', `a failed check after it: newest still "0.1.2" (${J(u)})`);
+      gh.reply = { delayMs: 1200, status: 200, json: release('0.1.2') };
+      const pending = api('POST', '/api/update/check');
+      await sleep(400);
+      const s = await stateNow();
+      check(s.state.update.phase === 'checking' && s.state.update.newest === '0.1.2', `while a check runs: newest still "0.1.2" (${J(s.state.update)})`);
+      await pending;
+      gh.reply = { status: 200, json: release('0.1.1') };
+      u = (await api('POST', '/api/update/check')).json.update;
+      check(u.phase === 'result' && u.newest === null, `a check finding no newer version: newest null (${J(u)})`);
+    });
+
+    await scenario('join-startup', '(review 2, 3) the startup check and a check by hand at once: one request, by hand, the startup line once', async () => {
+      // A check by hand joins the running startup check.
+      gh.reply = { delayMs: 1500, status: 200, json: release('0.1.2') };
+      gh.requests = [];
+      await startOrtoo(REPO, { env: { ...AS, ORTOO_UPDATE_START_MS: '300', ORTOO_UPDATE_TIMEOUT_MS: '5000' } });
+      await becomes(() => gh.requests.length > 0, 3000);
+      const c = await api('POST', '/api/update/check');
+      await sleep(300);
+      let s = await stateNow();
+      let lines = s.log.filter((l) => l.text === startupLine('0.1.2', 'Update: Optional'));
+      check(gh.requests.length === 1 && c.json.update.by === 'hand' && s.state.update.by === 'hand' && lines.length === 1,
+        `by hand joining the startup check: one request (${gh.requests.length}), by 'hand' (${c.json.update.by}), the startup line once (${lines.length})`);
+      // The startup check's time comes while a check by hand runs: it joins, and its line is still written.
+      gh.reply = { delayMs: 2000, status: 200, json: release('0.1.2') };
+      gh.requests = [];
+      await startOrtoo(REPO, { env: { ...AS, ORTOO_UPDATE_START_MS: '1000', ORTOO_UPDATE_TIMEOUT_MS: '5000' } });
+      const c2 = await api('POST', '/api/update/check');
+      await sleep(300);
+      s = await stateNow();
+      lines = s.log.filter((l) => l.text === startupLine('0.1.2', 'Update: Optional'));
+      check(gh.requests.length === 1 && c2.json.update.by === 'hand' && lines.length === 1,
+        `the startup check joining one by hand: one request (${gh.requests.length}), by 'hand', the startup line once (${lines.length})`);
+    });
+
+    await scenario('api-local', '(review 7) ORTOO_UPDATE_API only as http://127.0.0.1 or http://localhost: anything else, no update checks', async () => {
+      const rel = installed('inst-api', '0.1.1');
+      for (const bad of ['https://api.example.com', `http://example.com:${GH}`, `http://127.0.0.1.example.com:${GH}`, `https://127.0.0.1:${GH}`, 'file:///C:/x']) {
+        gh.requests = [];
+        await startOrtoo(rel, { env: { ORTOO_UPDATE_API: bad } });
+        const g = await api('GET', '/api/update');
+        const c = await api('POST', '/api/update/check');
+        check(g.json && g.json.allowed === false && g.json.why === WHY_API && c.status === 409 && c.json.error === WHY_API,
+          `an installed release with ORTOO_UPDATE_API ${bad}: not allowed, "${WHY_API}", 409 (${g.txt} / ${c.status})`);
+      }
+      await startOrtoo(REPO, { env: { ORTOO_UPDATE_API: `http://example.com:${GH}`, ORTOO_UPDATE_AS: '0.1.1' } });
+      const g = await api('GET', '/api/update');
+      check(g.json && g.json.allowed === false && g.json.why === WHY_API, `a checkout with ORTOO_UPDATE_AS and a foreign ORTOO_UPDATE_API: not allowed (${g.txt})`);
+      for (const good of [`http://localhost:${GH}`, `http://127.0.0.1:${GH}/`]) {
+        gh.reply = { status: 200, json: release('0.1.2') };
+        await startOrtoo(rel, { env: { ORTOO_UPDATE_API: good } });
+        const c = await api('POST', '/api/update/check');
+        check(c.status === 200 && c.json.update.latest && c.json.update.latest.version === '0.1.2', `ORTOO_UPDATE_API ${good}: allowed, it asks the fake (${c.status})`);
+      }
     });
 
     await scenario('sent', 'exactly what is sent to GitHub: one GET, no query, three headers set, nothing about the station', async () => {

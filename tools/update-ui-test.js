@@ -34,6 +34,9 @@
 //              checkbox greyed with the why as its tooltip
 //   startup    the startup check's line in the messages; the Help item says "(0.1.2)" without the
 //              dialog being opened
+//   reopen     (review 4) closed and reopened while the answer is slow: one request, the result
+//   (startup)  also (review 1) a failed check after it keeps "(0.1.2)"; (review 6) a failed startup
+//              check: no line, the item plain, no dialog
 //   setting    Chat Setup: the checkbox (its label), on by default; off and Save: checkUpdates
 //              false, shown off again; on and Save: true
 
@@ -294,6 +297,33 @@ let edge; let gh;
       check(ok, `the messages: "${STARTUP}"`);
       check(await becomes(async () => await itemText() === 'Check for updates... (0.1.2)', 2000), `the Help item: "${await itemText()}"`);
       check(!(await dialog()).open, 'no dialog opened by itself');
+      // (review 1) a failed check by hand after it: the item keeps "(0.1.2)".
+      gh.reply = { status: 403, json: { message: 'rate limit' } };
+      await openUpdate();
+      const d = await settled();
+      await closeUpdate();
+      check(d.errors.length === 1 && await itemText() === 'Check for updates... (0.1.2)', `a failed check after it: the item still "(0.1.2)" (${J(d.texts)}, "${await itemText()}")`);
+      // (review 6) a startup check that fails: nothing on the page.
+      gh.reply = { status: 404, json: { message: 'Not Found' } };
+      await startOrtoo({ env: { ...AS, ORTOO_UPDATE_START_MS: '300' } });
+      await waitFor(() => evalIn("!!state.update && state.update.phase === 'error'"), 5000, 'the failed startup check');
+      await sleep(500);
+      const noisy = await evalIn("[...document.getElementById('screen').children].map((l) => l.textContent).filter((t) => /GitHub|update|release/i.test(t))");
+      check(!noisy.length && await itemText() === 'Check for updates...' && !(await dialog()).open, `a failed startup check: no line, the item plain, no dialog (${J(noisy)})`);
+    });
+
+    await scenario('reopen', '(review 4) closed and reopened during a slow answer: one request, the answer shown once', async () => {
+      gh.reply = { delayMs: 1100, status: 200, json: release('0.1.2') }; // under the 1.5 s timeout
+      await startOrtoo({ env: AS, settings: QUIET });
+      gh.requests = [];
+      await openUpdate();
+      await sleep(300);
+      await closeUpdate();
+      await openUpdate();
+      const d0 = await dialog();
+      const d = await settled();
+      check(d0.texts.includes(T_CHECKING) && d.texts[0] === T_NEWER && gh.requests.length === 1, `reopened: checking, then "${T_NEWER}"; one request (${gh.requests.length}; ${J(d.texts)})`);
+      await closeUpdate();
     });
 
     await scenario('setting', 'Chat Setup: "Check for updates when Ortoo starts", on by default; off / on with Save', async () => {
