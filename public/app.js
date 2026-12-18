@@ -1162,7 +1162,7 @@ $('upd-yes').addEventListener('click', async () => {
   }
 });
 $('upd-cancel').addEventListener('click', () => {
-  fetch('/api/update/cancel', { method: 'POST' }).catch(() => { /* the state shows it */ });
+  fetch('/api/update/cancel', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' }).catch(() => { /* the state shows it */ });
 });
 // A new state.update: the updating flag, the banner; the dialog follows an install's phases.
 function onUpdateState() {

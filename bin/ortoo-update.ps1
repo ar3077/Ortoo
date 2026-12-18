@@ -6,14 +6,18 @@
 #   powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "<data>\updates\ortoo-update.ps1"
 #       -Setup "<data>\updates\Ortoo-<v>-Setup.exe" -Version "<v>" -Data "<data>" -App "<app>" -From "<old v>"
 #
+# 0. Writes <data>\updates\pending.json { version, from, at } (Setup may stop and restart the old
+#    Ortoo before step 2: that Ortoo waits for result.json).
 # 1. Runs Setup /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /LOG="<data>\updates\setup-<v>.log" and
 #    waits for it. Setup stops this station's Ortoo first (the old install's Stop). A silent Setup
 #    never starts the new Ortoo; when it fails after its Stop, it starts the old one again.
 # 2. Writes <data>\updates\result.json { version, from, exit, at, log } (UTF-8, no BOM; "error"
-#    too when Setup could not be run: exit -1). The Ortoo that starts next reads it: one line.
+#    too when Setup could not be run: exit -1), then deletes pending.json. The Ortoo that starts
+#    next reads it: one line.
 # 3. Starts Ortoo (<app>\bin\ortoo-start.ps1 -NoBrowser -NoPageBox -Answer no), but only if none
 #    runs on this data folder (port.txt's pid alive and a node process): after a failed update the
-#    old Ortoo may be running again, and a second one is never started.
+#    old Ortoo may be running again, and a second one is never started. When that can't be told
+#    (port.txt unreadable), or result.json could not be written, Ortoo is started all the same.
 # Exit code: 0 (what happened is in result.json).
 
 param(
@@ -26,8 +30,22 @@ param(
 $ErrorActionPreference = 'Stop'
 
 $updates = Join-Path $Data 'updates'
-if (-not (Test-Path -LiteralPath $updates)) { New-Item -ItemType Directory -Path $updates | Out-Null }
+$null = [IO.Directory]::CreateDirectory($updates) # [brackets] in a path are no wildcards here
 $log = Join-Path $updates "setup-$Version.log"
+$utf8 = New-Object Text.UTF8Encoding $false
+$pending = Join-Path $updates 'pending.json'
+
+# Written to a .tmp file first, then moved: the Ortoo reading it never sees half of it.
+function Write-JsonFile([string]$file, $value) {
+    $tmp = "$file.tmp"
+    [IO.File]::WriteAllText($tmp, ($value | ConvertTo-Json), $utf8)
+    Move-Item -LiteralPath $tmp -Destination $file -Force
+}
+
+# 0. pending.json
+try {
+    Write-JsonFile $pending ([ordered]@{ version = $Version; from = $From; at = (Get-Date).ToUniversalTime().ToString('o') })
+} catch { }
 
 # 1. Setup, silent. Not Start-Process -Wait: it also waits for every process Setup starts (an old
 # Ortoo started again would hold it).
@@ -45,9 +63,10 @@ try {
 # 2. result.json
 $result = [ordered]@{ version = $Version; from = $From; exit = $exit; at = (Get-Date).ToUniversalTime().ToString('o'); log = $log }
 if ($err) { $result.error = $err }
-[IO.File]::WriteAllText((Join-Path $updates 'result.json'), ($result | ConvertTo-Json), (New-Object Text.UTF8Encoding $false))
+try { Write-JsonFile (Join-Path $updates 'result.json') $result } catch { }
+try { [IO.File]::Delete($pending) } catch { }
 
-# 3. Ortoo, unless one runs on this data folder.
+# 3. Ortoo, unless one runs on this data folder (not known: started).
 function Test-OrtooRunning {
     $f = Join-Path $Data 'port.txt'
     if (-not (Test-Path -LiteralPath $f)) { return $false }
@@ -57,7 +76,9 @@ function Test-OrtooRunning {
     $proc = Get-Process -Id $id -ErrorAction SilentlyContinue
     return [bool]($proc -and $proc.ProcessName -eq 'node')
 }
-if (-not (Test-OrtooRunning)) {
+$running = $false
+try { $running = Test-OrtooRunning } catch { $running = $false }
+if (-not $running) {
     $start = Join-Path $App 'bin\ortoo-start.ps1'
     $ps = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
     & $ps -NoProfile -NonInteractive -ExecutionPolicy Bypass -WindowStyle Hidden -File $start -NoBrowser -NoPageBox -Answer no | Out-Null

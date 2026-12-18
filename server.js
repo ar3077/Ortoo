@@ -6301,6 +6301,7 @@ function readUpdateResult() {
   let raw;
   try { raw = fs.readFileSync(f, 'utf8'); } catch { return null; }
   try { fs.unlinkSync(f); } catch (err) { debug(`update: could not delete ${f}: ${err.message}`); }
+  try { fs.rmSync(path.join(updatesDir(), 'pending.json'), { force: true }); } catch { /* the launcher's */ }
   let r = null;
   try { r = JSON.parse(raw.replace(/^\uFEFF/, '')); } catch { /* below */ }
   if (!r || typeof r !== 'object' || !VERSION_RE.test(String(r.version)) || !Number.isInteger(r.exit)) {
@@ -6319,15 +6320,37 @@ function readUpdateResult() {
   return { updated, text };
 }
 // Setup started, and this Ortoo still runs (Setup refused before stopping it): result.json comes
-// while it does.
+// while it does. None within UPDATE_BACK_MS: failed, with Setup's log (Install allowed again).
 function watchUpdateResult(job) {
+  const since = Date.now();
   const t = setInterval(() => {
     if (updateJob !== job) { clearInterval(t); return; }
     const r = readUpdateResult();
-    if (!r) return;
+    if (!r && Date.now() - since < UPDATE_BACK_MS) return;
     clearInterval(t);
     updateJob = null;
-    setState({ update: r.updated ? job.base : { ...job.base, phase: 'failed', error: r.text, progress: null } });
+    if (r) { setState({ update: r.updated ? job.base : { ...job.base, phase: 'failed', error: r.text, progress: null } }); return; }
+    const text = `Setup did not report back within ${secondsText(UPDATE_BACK_MS)}. Setup's log: ${path.join(updatesDir(), `setup-${job.asset.version}.log`)}`;
+    debug(`update: install ${job.asset.version}: ${text}`);
+    setState({ update: { ...job.base, phase: 'failed', error: text, progress: null } });
+  }, UPDATE_POLL_MS);
+  t.unref();
+}
+// At startup. <data>\updates\pending.json (the launcher's, while Setup runs) and no result.json yet:
+// Setup restarted this Ortoo before the launcher wrote it. Its line once it comes; none within
+// UPDATE_BACK_MS: pending.json dropped.
+function startupUpdateResult() {
+  if (readUpdateResult()) return;
+  const pending = path.join(updatesDir(), 'pending.json');
+  if (!fs.existsSync(pending)) return;
+  debug(`update: ${pending} is there: waiting for result.json`);
+  const since = Date.now();
+  const t = setInterval(() => {
+    if (readUpdateResult()) { clearInterval(t); return; }
+    if (Date.now() - since < UPDATE_BACK_MS) return;
+    clearInterval(t);
+    try { fs.rmSync(pending, { force: true }); } catch { /* below */ }
+    debug(`update: no result.json within ${secondsText(UPDATE_BACK_MS)}: ${pending} dropped`);
   }, UPDATE_POLL_MS);
   t.unref();
 }
@@ -6799,6 +6822,7 @@ function startStationSetup() {
 // hidden console, as the Start menu shortcut's; out of our job; our console's Ctrl+C, from Stop,
 // does not reach it) and exits. cmd (tests): a node script run in PowerShell's place, detached,
 // with -File <ps1> and the same arguments. Its environment: ours, ORTOO_SETTINGS this data folder's.
+// The update's runs in <data>\updates (where its copy is), not in the folder Setup replaces.
 function launchOutside(ps1, args, cmd, what) {
   const env = { ...process.env, ORTOO_SETTINGS: path.resolve(SETTINGS_PATH) };
   const psExe = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
@@ -6815,7 +6839,7 @@ function launchOutside(ps1, args, cmd, what) {
   return new Promise((resolve) => {
     let done = false;
     const end = (why) => { if (!done) { done = true; resolve(why); } };
-    const p = spawn(exe, argv, { stdio: 'ignore', windowsHide: true, env, ...(cmd ? { detached: true } : {}) });
+    const p = spawn(exe, argv, { stdio: 'ignore', windowsHide: true, env, ...(what === 'update' ? { cwd: path.dirname(ps1) } : {}), ...(cmd ? { detached: true } : {}) });
     p.once('error', (err) => end(err.message));
     if (cmd) { p.once('spawn', () => { p.unref(); end(''); }); return; }
     p.once('exit', (code) => end(code === 0 ? '' : `its launcher exited with code ${code}`));
@@ -6827,6 +6851,13 @@ function sendJson(res, status, body) {
   res.writeHead(status, { 'Content-Type': 'application/json' });
   res.end(JSON.stringify(body));
 }
+
+// A POST sent as JSON (Content-Type application/json): no form of another site can send that
+// without the browser asking this server first (and it answers no such question).
+function isJsonPost(req) {
+  return /^application\/json\s*(;|$)/i.test(String(req.headers['content-type'] || ''));
+}
+const UPDATE_JSON = 'Send this as JSON (Content-Type: application/json).';
 
 function readBody(req) {
   return new Promise((resolve, reject) => {
@@ -6892,12 +6923,15 @@ const routes = {
     sendJson(res, 200, { update: await checkForUpdate('hand') });
   },
   // Install { version }: the newer version the last check found (see "update install").
+  // Only as JSON: a page of another site can post a form here, never JSON without asking first.
+  // The body is read before anything is checked: two requests at once can't both pass the checks.
   'POST /api/update/install': async (req, res) => {
+    if (!isJsonPost(req)) return sendJson(res, 415, { error: UPDATE_JSON });
+    const { version } = await readBody(req).catch(() => ({}));
     const why = updateWhy();
     if (why) return sendJson(res, 409, { error: why });
     const busy = updateBlock();
     if (busy) return sendJson(res, 409, { error: busy });
-    const { version } = await readBody(req).catch(() => ({}));
     const u = state.update;
     const l = u && (u.phase === 'result' || u.phase === 'failed') ? u.latest : null;
     if (!l || !l.newer || version !== l.version || !updateAsset) { // updateAsset: the same check's
@@ -6905,10 +6939,13 @@ const routes = {
     }
     if (updateAsset.problem) return sendJson(res, 409, { error: updateAsset.problem });
     if (!INSTALLED && !process.env.ORTOO_UPDATE_CMD) return sendJson(res, 409, { error: `This copy of ${APP_NAME} runs from a folder: it can't install an update.` });
+    // A test address serves test bytes: those never reach the real launcher (and so a real Setup).
+    if (UPDATE_API_ENV && !process.env.ORTOO_UPDATE_CMD) return sendJson(res, 409, { error: 'ORTOO_UPDATE_API is set (a test address): this copy never runs a Setup, only ORTOO_UPDATE_CMD.' });
     sendJson(res, 202, { update: startInstall(updateAsset) });
   },
   // Cancel: stops the download (not once Setup was started); state.update back to the check's result.
   'POST /api/update/cancel': async (req, res) => {
+    if (!isJsonPost(req)) return sendJson(res, 415, { error: UPDATE_JSON });
     const job = updateJob;
     if (!job) return sendJson(res, 409, { error: 'No update is being downloaded.' });
     if (job.launched) return sendJson(res, 409, { error: 'Setup has been started: it can no longer be cancelled here.' });
@@ -7666,7 +7703,7 @@ function onListening(port) {
   console.log(where);
   debug(where);
   writeLogHeader(); // before any connection messages reach the log file
-  readUpdateResult(); // an update that just ran: its one line
+  startupUpdateResult(); // an update that just ran: its one line
   pruneUpdates();
   // KISS is started (or not) after modem detection: see finishDetection().
   relayQueueChanged(); // the page's count of queued relay items
