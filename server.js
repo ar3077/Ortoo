@@ -6089,13 +6089,16 @@ function checkForUpdate(by) {
   })();
   return run.promise;
 }
-// Once the server listens: the startup check, UPDATE_START_MS later, if offered and not turned off.
+// Once the server listens: the startup check, UPDATE_START_MS later, if offered; and if "Check for
+// updates when Ortoo starts" is on then (settings.checkUpdates, missing = on: it may be turned off
+// meanwhile).
 function scheduleStartupUpdateCheck() {
   const why = updateWhy();
   if (why) { debug(`update: no startup check: ${why}`); return; }
-  if (settings.checkUpdates === false) { debug('update: no startup check (Check for updates when Ortoo starts is off)'); return; }
-  debug(`update: the startup check in ${secondsText(UPDATE_START_MS)}`);
-  setTimeout(() => { if (settings.checkUpdates !== false) checkForUpdate('startup'); }, UPDATE_START_MS).unref();
+  setTimeout(() => {
+    if (settings.checkUpdates === false) { debug('update: no startup check (Check for updates when Ortoo starts is off)'); return; }
+    checkForUpdate('startup');
+  }, UPDATE_START_MS).unref();
 }
 
 // A guide as it is on disk now (read on each request), as plain text.
