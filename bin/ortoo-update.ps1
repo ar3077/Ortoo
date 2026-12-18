@@ -6,10 +6,13 @@
 #   powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "<data>\updates\ortoo-update.ps1"
 #       -Setup "<data>\updates\Ortoo-<v>-Setup.exe" -Version "<v>" -Data "<data>" -App "<app>" -From "<old v>"
 #
+# One at a time: a second launcher (started late, after Install again) exits 0 at once and leaves
+# Setup and result.json to the first (<data>\updates\update.lock, held while it runs).
 # 0. Writes <data>\updates\pending.json { version, from, at } (Setup may stop and restart the old
 #    Ortoo before step 2: that Ortoo waits for result.json).
-# 1. Runs Setup /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /LOG="<data>\updates\setup-<v>.log" and
-#    waits for it. Setup stops this station's Ortoo first (the old install's Stop). A silent Setup
+# 1. Runs Setup /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /LOG="<data>\updates\setup-<v>.log"
+#    /DATADIR="<data>" (a test build's data folder; a release's is always %LOCALAPPDATA%\Ortoo and it
+#    ignores /DATADIR) and waits for it. Setup stops this station's Ortoo first (the old install's Stop). A silent Setup
 #    never starts the new Ortoo; when it fails after its Stop, it starts the old one again.
 # 2. Writes <data>\updates\result.json { version, from, exit, at, log } (UTF-8, no BOM; "error"
 #    too when Setup could not be run: exit -1), then deletes pending.json. The Ortoo that starts
@@ -42,6 +45,9 @@ function Write-JsonFile([string]$file, $value) {
     Move-Item -LiteralPath $tmp -Destination $file -Force
 }
 
+# One launcher at a time.
+try { $lock = [IO.File]::Open((Join-Path $updates 'update.lock'), 'OpenOrCreate', 'ReadWrite', 'None') } catch { exit 0 }
+
 # 0. pending.json
 try {
     Write-JsonFile $pending ([ordered]@{ version = $Version; from = $From; at = (Get-Date).ToUniversalTime().ToString('o') })
@@ -52,7 +58,7 @@ try {
 $exit = -1
 $err = $null
 try {
-    $p = Start-Process -FilePath $Setup -ArgumentList @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', "/LOG=`"$log`"") -WindowStyle Hidden -PassThru
+    $p = Start-Process -FilePath $Setup -ArgumentList @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', "/LOG=`"$log`"", "/DATADIR=`"$Data`"") -WindowStyle Hidden -PassThru
     $null = $p.Handle # keeps the exit code readable after the process ends
     $p.WaitForExit()
     $exit = $p.ExitCode
@@ -83,4 +89,5 @@ if (-not $running) {
     $ps = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
     & $ps -NoProfile -NonInteractive -ExecutionPolicy Bypass -WindowStyle Hidden -File $start -NoBrowser -NoPageBox -Answer no | Out-Null
 }
+$lock.Close()
 exit 0

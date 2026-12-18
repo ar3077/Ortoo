@@ -1153,10 +1153,11 @@ $('upd-yes').addEventListener('click', async () => {
     const j = await r.json().catch(() => ({}));
     updRefused = r.ok ? '' : j.error || `Install failed (HTTP ${r.status}).`;
     const now = state.update && INSTALL_PHASES.includes(state.update.phase) ? state.update : null; // the state may be ahead
-    if ($('dlg-update').open) renderUpdateDialog({ u: r.ok ? now || j.update : u });
+    // Refused because another tab started the install meanwhile: that install, not the click's view.
+    if ($('dlg-update').open) renderUpdateDialog({ u: now || (r.ok ? j.update : u) });
   } catch (err) {
     updRefused = `Install failed: ${err.message}`;
-    renderUpdateDialog({ u });
+    renderUpdateDialog({ u: (state.update && INSTALL_PHASES.includes(state.update.phase) ? state.update : null) || u });
   } finally {
     $('upd-yes').disabled = false;
   }
@@ -1200,6 +1201,16 @@ function renderUpdating() {
   b.hidden = false;
   if (!late && !serverUp) updBackTimer = setTimeout(() => { renderUpdating(); renderState(); }, Math.max(0, x.at + x.backMs - Date.now()) + 50);
 }
+// The check's answer a, unless the events (b, state.update) already showed a later step of the same
+// install: further downloaded, or Setup starting.
+const INSTALL_STEP = { downloading: 1, starting: 2 };
+function laterInstall(a, b) {
+  const x = INSTALL_STEP[a && a.phase];
+  const y = INSTALL_STEP[b && b.phase];
+  if (!x || !y || y < x) return a;
+  if (y > x) return b;
+  return x === 1 && a.progress && b.progress && b.progress.done > a.progress.done ? b : a;
+}
 async function openUpdate() {
   const seq = ++updateSeq;
   updConfirm = false;
@@ -1215,7 +1226,7 @@ async function openUpdate() {
     const r = await fetch('/api/update/check', { method: 'POST' });
     const j = await r.json().catch(() => ({}));
     if (seq !== updateSeq) return;
-    renderUpdateDialog(r.ok && j.update ? { u: j.update } : { error: j.error || `The check failed (HTTP ${r.status}).` });
+    renderUpdateDialog(r.ok && j.update ? { u: laterInstall(j.update, state.update) } : { error: j.error || `The check failed (HTTP ${r.status}).` });
   } catch (err) {
     if (seq === updateSeq) renderUpdateDialog({ error: `The check failed: ${err.message}` });
   }

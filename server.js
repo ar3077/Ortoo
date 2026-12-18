@@ -6004,13 +6004,23 @@ function aboutInfo() {
 // hand shows its result (or its one line) in the dialog only. A check asked while one runs joins it.
 // Tests only: ORTOO_UPDATE_API (the fake GitHub's base URL: only http://127.0.0.1 or http://localhost,
 // anything else turns the checks off, so it can never point an installed Ortoo at another server),
-// ORTOO_UPDATE_AS (the version to act as; with a local ORTOO_UPDATE_API it lifts the rule above),
-// ORTOO_UPDATE_TIMEOUT_MS, ORTOO_UPDATE_START_MS.
+// ORTOO_UPDATE_AS (the version to act as; with a local ORTOO_UPDATE_API it lifts the rule above;
+// or "label=X.Y.Z,label=X.Y.Z": an installed test build acts as the version its -TestLabel names, so
+// that a real update from test build a to test build b can be tried), ORTOO_UPDATE_TIMEOUT_MS,
+// ORTOO_UPDATE_START_MS; for Install ORTOO_UPDATE_CMD (with ORTOO_UPDATE_API only),
+// ORTOO_UPDATE_REAL_SETUP and ORTOO_UPDATE_LAUNCH_MS (see "update install").
 const UPDATE_API_ENV = process.env.ORTOO_UPDATE_API || '';
 const UPDATE_API_LOCAL = !UPDATE_API_ENV || /^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?\/?$/.test(UPDATE_API_ENV);
 const UPDATE_API = (UPDATE_API_ENV && UPDATE_API_LOCAL ? UPDATE_API_ENV : 'https://api.github.com').replace(/\/+$/, '');
 const VERSION_RE = /^\d+\.\d+\.\d+$/;
-const UPDATE_AS = UPDATE_API_ENV && VERSION_RE.test(process.env.ORTOO_UPDATE_AS || '') ? process.env.ORTOO_UPDATE_AS : null; // a foreign ORTOO_UPDATE_API: updateWhy refuses first
+// An installed test build's -TestLabel (version.txt "X.Y.Z-dev+<12 hex>.<label>"), else null.
+const TEST_LABEL = (/^\d+\.\d+\.\d+-dev\+[0-9a-f]{12}\.([a-z0-9]{1,16})$/.exec(ABOUT.version) || [])[1] || null;
+const UPDATE_AS = (() => { // a foreign ORTOO_UPDATE_API: updateWhy refuses first
+  const v = UPDATE_API_ENV ? process.env.ORTOO_UPDATE_AS || '' : '';
+  if (VERSION_RE.test(v)) return v;
+  const m = TEST_LABEL && v.split(',').map((x) => /^([a-z0-9]{1,16})=(\d+\.\d+\.\d+)$/.exec(x.trim())).find((x) => x && x[1] === TEST_LABEL);
+  return m ? m[2] : null;
+})();
 const UPDATE_MAX_BYTES = 1000000;
 const UPDATE_TIMEOUT_MS = envMs('ORTOO_UPDATE_TIMEOUT_MS', 10000);
 const UPDATE_START_MS = envMs('ORTOO_UPDATE_START_MS', 20000);
@@ -6186,6 +6196,13 @@ async function fileSha(file, size) {
     return h.digest('hex');
   } catch { return null; }
 }
+// ORTOO_UPDATE_CMD (tests): a node script run in the launcher's place; honoured with ORTOO_UPDATE_API
+// only. ORTOO_UPDATE_REAL_SETUP=1: an installed test build runs its real launcher, and so a real
+// Setup, with a test address (installer-test). ORTOO_UPDATE_LAUNCH_MS: how long the launcher's
+// start may take (20 s); longer is taken as started.
+const UPDATE_CMD = UPDATE_API_ENV ? process.env.ORTOO_UPDATE_CMD || '' : '';
+const UPDATE_REAL_SETUP = process.env.ORTOO_UPDATE_REAL_SETUP === '1' && !!TEST_LABEL;
+const UPDATE_LAUNCH_MS = envMs('ORTOO_UPDATE_LAUNCH_MS', 20000);
 // Starts an install of the asset; returns state.update (downloading).
 function startInstall(asset) {
   const base = updateBase(state.update);
@@ -6291,7 +6308,7 @@ async function launchUpdate(exe, version) {
   const ps1 = path.join(updatesDir(), 'ortoo-update.ps1');
   try { fs.copyFileSync(src, ps1); } catch (err) { throw no(err.code || err.message); }
   const args = ['-Setup', exe, '-Version', version, '-Data', path.dirname(updatesDir()), '-App', path.dirname(path.dirname(src)), '-From', updateCurrent()];
-  const failed = await launchOutside(ps1, args, process.env.ORTOO_UPDATE_CMD, 'update');
+  const failed = await launchOutside(ps1, args, UPDATE_CMD, 'update', { launchMs: UPDATE_LAUNCH_MS, lateOk: true });
   if (failed) throw no(failed);
 }
 // <data>\updates\result.json (the launcher's, after Setup): one line in the messages, then deleted.
@@ -6823,13 +6840,17 @@ function startStationSetup() {
 // does not reach it) and exits. cmd (tests): a node script run in PowerShell's place, detached,
 // with -File <ps1> and the same arguments. Its environment: ours, ORTOO_SETTINGS this data folder's.
 // The update's runs in <data>\updates (where its copy is), not in the folder Setup replaces.
-function launchOutside(ps1, args, cmd, what) {
+// launchMs: how long its launcher may take; lateOk: one that takes longer is taken as started (the
+// update: it may still start it, so failing would let Install start a second one).
+function launchOutside(ps1, args, cmd, what, { launchMs = 20000, lateOk = false } = {}) {
   const env = { ...process.env, ORTOO_SETTINGS: path.resolve(SETTINGS_PATH) };
   const psExe = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
   let exe; let argv;
   if (cmd) { exe = process.execPath; argv = [cmd, '-File', ps1, ...args]; } else {
     const q = (s) => `'${String(s).replace(/'/g, "''")}'`;
-    const inner = `-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "${ps1}"${args.map((a) => (/^-[A-Za-z]+$/.test(a) ? ` ${a}` : ` "${a}"`)).join('')}`;
+    // "...": backslashes before the closing quote doubled (-Data "D:\\" for D:\), else it escapes the quote.
+    const dq = (s) => `"${String(s).replace(/\\+$/, (b) => b + b)}"`;
+    const inner = `-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File ${dq(ps1)}${args.map((a) => (/^-[A-Za-z]+$/.test(a) ? ` ${a}` : ` ${dq(a)}`)).join('')}`;
     const script = `$ErrorActionPreference = 'Stop'; Start-Process -FilePath ${q(psExe)} -WindowStyle Hidden -ArgumentList ${q(inner)}`;
     exe = psExe;
     argv = ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', Buffer.from(script, 'utf16le').toString('base64')];
@@ -6843,7 +6864,11 @@ function launchOutside(ps1, args, cmd, what) {
     p.once('error', (err) => end(err.message));
     if (cmd) { p.once('spawn', () => { p.unref(); end(''); }); return; }
     p.once('exit', (code) => end(code === 0 ? '' : `its launcher exited with code ${code}`));
-    setTimeout(() => end('its launcher did not finish within 20 s'), 20000).unref();
+    setTimeout(() => {
+      if (!lateOk) { end(`its launcher did not finish within ${secondsText(launchMs)}`); return; }
+      debug(`${what}: its launcher did not finish within ${secondsText(launchMs)}: taken as started`);
+      end('');
+    }, launchMs).unref();
   });
 }
 
@@ -6938,9 +6963,10 @@ const routes = {
       return sendJson(res, 400, { error: 'That is not the newer version the last check found: check for updates again.' });
     }
     if (updateAsset.problem) return sendJson(res, 409, { error: updateAsset.problem });
-    if (!INSTALLED && !process.env.ORTOO_UPDATE_CMD) return sendJson(res, 409, { error: `This copy of ${APP_NAME} runs from a folder: it can't install an update.` });
-    // A test address serves test bytes: those never reach the real launcher (and so a real Setup).
-    if (UPDATE_API_ENV && !process.env.ORTOO_UPDATE_CMD) return sendJson(res, 409, { error: 'ORTOO_UPDATE_API is set (a test address): this copy never runs a Setup, only ORTOO_UPDATE_CMD.' });
+    if (!INSTALLED && !UPDATE_CMD) return sendJson(res, 409, { error: `This copy of ${APP_NAME} runs from a folder: it can't install an update.` });
+    // A test address serves test bytes: those never reach the real launcher (and so a real Setup),
+    // but in an installed test build with ORTOO_UPDATE_REAL_SETUP=1 (installer-test's end to end).
+    if (UPDATE_API_ENV && !UPDATE_CMD && !UPDATE_REAL_SETUP) return sendJson(res, 409, { error: 'ORTOO_UPDATE_API is set (a test address): this copy never runs a Setup, only ORTOO_UPDATE_CMD.' });
     sendJson(res, 202, { update: startInstall(updateAsset) });
   },
   // Cancel: stops the download (not once Setup was started); state.update back to the check's result.
