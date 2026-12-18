@@ -6900,7 +6900,7 @@ const routes = {
     const { version } = await readBody(req).catch(() => ({}));
     const u = state.update;
     const l = u && (u.phase === 'result' || u.phase === 'failed') ? u.latest : null;
-    if (!l || !l.newer || typeof version !== 'string' || version !== l.version || !updateAsset || updateAsset.version !== version) {
+    if (!l || !l.newer || version !== l.version || !updateAsset) { // updateAsset: the same check's
       return sendJson(res, 400, { error: 'That is not the newer version the last check found: check for updates again.' });
     }
     if (updateAsset.problem) return sendJson(res, 409, { error: updateAsset.problem });
