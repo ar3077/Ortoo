@@ -234,6 +234,9 @@
 //                  if no Ortoo runs on the data folder (port.txt's pid alive and node): never a second
 //                  Ortoo after a failed update (Q8); a pid gone or not node: started; Setup missing:
 //                  exit -1 with the reason, Ortoo started.
+//                  Review: result.json not writable or port.txt not readable: Ortoo started all the
+//                  same; Setup in a [bracket] folder runs; <data>\updates\pending.json { version,
+//                  from } is there while Setup runs and gone after result.json.
 
 'use strict';
 
@@ -3246,6 +3249,41 @@ $o.v = Get-OrtooSetupValues $p (ConvertFrom-OrtooDeviceList $env:OT_PC) (Join-Pa
       if (wantStart) check(startLines.length === 1 && startLines[0] === `NoBrowser=True NoPageBox=True Answer=no Settings=${path.join(data, 'settings.json')}`, `${what}: Start run once, -NoBrowser -NoPageBox -Answer no, ORTOO_SETTINGS (${JSON.stringify(startLines)})`);
       else check(startLines.length === 0, `${what}: Start not run (${JSON.stringify(startLines)})`);
       check(r.code === 0, `${what}: exit 0 (${r.code}${r.err.trim() ? `; ${r.err.trim().split(/\r?\n/)[0]}` : ''})`);
+    }
+    // Stage 2 review: what goes wrong around Setup never keeps Ortoo from being started.
+    const bdl = path.join(root, '[x] down loads');
+    fs.mkdirSync(bdl, { recursive: true });
+    const bsetup = path.join(bdl, 'Ortoo-0.1.2-Setup.cmd');
+    fs.writeFileSync(bsetup, '@echo off\r\n>>"%~dp0args.txt" echo %*\r\nif exist "%OT_PENDING%" copy /y "%OT_PENDING%" "%~dp0pending-seen.txt" >nul\r\nexit /b %FAKE_SETUP_EXIT%\r\n');
+    for (const [kind, what] of [
+      ['result-dir', 'result.json cannot be written (a folder of that name): Ortoo started all the same'],
+      ['port-dir', 'port.txt cannot be read (a folder of that name): Ortoo started'],
+      ['brackets', 'Setup in a folder with [brackets]: Setup run, its exit in result.json'],
+      ['pending', 'pending.json written before Setup ({ version, from }), deleted after result.json'],
+    ]) {
+      const data = path.join(root, `data ${++n}`);
+      const updates = path.join(data, 'updates');
+      fs.mkdirSync(updates, { recursive: true });
+      if (kind === 'result-dir') fs.mkdirSync(path.join(updates, 'result.json'));
+      if (kind === 'port-dir') fs.mkdirSync(path.join(data, 'port.txt'));
+      for (const f of [path.join(bdl, 'args.txt'), path.join(bdl, 'pending-seen.txt'), path.join(app, 'bin', 'started.txt')]) fs.rmSync(f, { force: true });
+      const r = await ps(`$ErrorActionPreference = 'Stop'; & ${q(upd)} -Setup ${q(bsetup)} -Version '0.1.2' -Data ${q(data)} -App ${q(app)} -From '0.1.1'; exit $LASTEXITCODE`,
+        { ORTOO_SETTINGS: path.join(data, 'settings.json'), FAKE_SETUP_EXIT: '0', OT_PENDING: path.join(updates, 'pending.json') });
+      const started = readText(path.join(app, 'bin', 'started.txt'));
+      const startLines = started ? started.trim().split(/\r?\n/) : [];
+      check(startLines.length === 1, `${what}: Start run once (${JSON.stringify(startLines)})`);
+      check(r.code === 0, `${what}: exit 0 (${r.code}${r.err.trim() ? `; ${r.err.trim().split(/\r?\n/)[0]}` : ''})`);
+      if (kind === 'brackets' || kind === 'pending') {
+        let res = null;
+        try { res = JSON.parse(fs.readFileSync(path.join(updates, 'result.json'), 'utf8')); } catch { /* none */ }
+        check(readText(path.join(bdl, 'args.txt')) !== null && res && res.exit === 0, `${what}: Setup run, result.json exit 0 (${JSON.stringify(res)})`);
+      }
+      if (kind === 'pending') {
+        let seen = null;
+        try { seen = JSON.parse(readText(path.join(bdl, 'pending-seen.txt'))); } catch { /* none */ }
+        check(seen && seen.version === '0.1.2' && seen.from === '0.1.1', `${what}: Setup saw pending.json ${JSON.stringify(seen)}`);
+        check(!fs.existsSync(path.join(updates, 'pending.json')), `${what}: pending.json gone afterwards (${fs.readdirSync(updates).join(', ')})`);
+      }
     }
   });
 

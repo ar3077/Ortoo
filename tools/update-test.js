@@ -98,10 +98,20 @@
 //                   Install allowed again
 //   prune           at startup: the last 2 Setup.exe and the last 3 setup-*.log (by time) kept in
 //                   updates\, .part files deleted, other files kept
+// Stage 2 review findings:
+//   install-twice   (1) two Install requests at once: one 202, one 409; the launcher runs once
+//   result-later    (2) <data>\updates\pending.json (the launcher's, while Setup runs) at startup: the
+//                   result line once result.json comes (Setup restarted the old Ortoo before the
+//                   launcher wrote it); none by ORTOO_UPDATE_BACK_MS: pending.json dropped, no line
+//   starting-deadline  (3) no result.json within ORTOO_UPDATE_BACK_MS while this Ortoo still runs:
+//                   phase failed "Setup did not report back within ...", Install allowed again
+//   install-json    (5) Install / Cancel only with Content-Type application/json: 415 otherwise
+//   real-launcher-refused  (6) ORTOO_UPDATE_API set without ORTOO_UPDATE_CMD: no launcher ever runs
 
 'use strict';
 
 const fs = require('fs');
+const http = require('http');
 const os = require('os');
 const path = require('path');
 const { spawn } = require('child_process');
@@ -164,6 +174,8 @@ const tUpdating = (v) => `Updating to Ortoo ${v}: Setup runs now; Ortoo stops an
 const T_UPDATED = (v) => `Updated to Ortoo ${v}.`;
 const t5 = (v, cur, log) => `The update to ${v} did not finish. Ortoo ${cur} is as it was. Setup's log: ${log}`;
 const t7 = (v, log) => `Setup refused the update to ${v} (something was still running). Nothing was changed. Setup's log: ${log}`;
+const T_JSON = 'Send this as JSON (Content-Type: application/json).';
+const T_TEST_ADDRESS = 'ORTOO_UPDATE_API is set (a test address): this copy never runs a Setup, only ORTOO_UPDATE_CMD.';
 const tOther = (n, cur, log) => `Setup ended with code ${n}; Ortoo ${cur} is as it was. Setup's log: ${log}`;
 
 const results = [];
@@ -236,7 +248,7 @@ async function stopOrtoo() {
 }
 async function api(method, p, body) {
   const r = await fetch(`http://127.0.0.1:${HTTP}${p}`, {
-    method, headers: body ? { 'Content-Type': 'application/json' } : {}, body: body ? JSON.stringify(body) : undefined,
+    method, headers: body || method === 'POST' ? { 'Content-Type': 'application/json' } : {}, body: body ? JSON.stringify(body) : method === 'POST' ? '{}' : undefined,
   });
   const txt = await r.text();
   let json = null; try { json = JSON.parse(txt); } catch { /* not JSON */ }
@@ -938,6 +950,109 @@ let gh;
       const left = filesIn(updatesOf(d));
       const want = ['Ortoo-0.0.9-Setup.exe', 'Ortoo-0.1.1-Setup.exe', 'notes.txt', 'ortoo-update.ps1', 'setup-0.0.9.log', 'setup-0.1.0.log', 'setup-0.1.1.log'].sort();
       check(J(left) === J(want), `kept: ${J(left)} (want ${J(want)})`);
+    });
+
+    // ---------------------------------------------- stage 2 review findings --
+
+    await scenario('install-twice', '(review 1) two Install requests at once (a double click, two tabs): one install, the other "An update is starting already."', async () => {
+      gh.download = { bytes: PAYLOAD };
+      const d = await startOrtoo(REPO, { env: INST, settings: QUIET });
+      await found('0.1.2');
+      // The first request's body comes 400 ms late (a slow page, a busy PC): the second comes meanwhile.
+      const slow = () => new Promise((resolve) => {
+        const req = http.request({ host: '127.0.0.1', port: HTTP, path: '/api/update/install', method: 'POST', headers: { 'Content-Type': 'application/json' } }, (res) => {
+          let txt = '';
+          res.on('data', (c) => { txt += c; });
+          res.on('end', () => { let json = null; try { json = JSON.parse(txt); } catch { /* not JSON */ } resolve({ status: res.statusCode, txt, json }); });
+        });
+        req.on('error', (e) => resolve({ status: 0, txt: e.message, json: null }));
+        req.flushHeaders();
+        setTimeout(() => req.end(JSON.stringify({ version: '0.1.2' })), 400);
+      });
+      const first = slow();
+      await sleep(100);
+      const rs = await Promise.all([first, install('0.1.2')]);
+      const codes = rs.map((r) => r.status).sort();
+      check(J(codes) === J([202, 409]) && rs.some((r) => r.status === 409 && r.json.error === T_STARTING), `one 202, one 409 "${T_STARTING}" (${J(rs.map((r) => `${r.status} ${r.txt.slice(0, 80)}`))})`);
+      await waitPhase(['starting', 'failed']).catch(() => null);
+      await sleep(1000);
+      const runs = (() => { try { return fs.readFileSync(path.join(updatesOf(d), 'launcher-runs.txt'), 'utf8').trim().split(/\r?\n/).filter(Boolean); } catch { return []; } })();
+      check(runs.length === 1, `the launcher ran once (${runs.length})`);
+    });
+
+    await scenario('result-later', '(review 2) Setup restarted the old Ortoo before the launcher wrote result.json: pending.json at startup, the line once result.json comes; none by ORTOO_UPDATE_BACK_MS: pending.json dropped', async () => {
+      let log = null;
+      const d = await startOrtoo(REPO, {
+        env: { ...AS, ORTOO_UPDATE_BACK_MS: '6000' },
+        settings: QUIET,
+        before: (dd) => {
+          fs.mkdirSync(updatesOf(dd), { recursive: true });
+          fs.writeFileSync(path.join(updatesOf(dd), 'pending.json'), JSON.stringify({ version: '0.1.2', from: '0.1.1', at: new Date().toISOString() }));
+          log = path.join(updatesOf(dd), 'setup-0.1.2.log');
+        },
+      });
+      await sleep(1500);
+      fs.writeFileSync(path.join(updatesOf(d), 'result.json'), JSON.stringify({ version: '0.1.2', from: '0.1.1', exit: 5, at: new Date().toISOString(), log }));
+      const ok = await becomes(async () => (await stateNow()).log.some((l) => l.text === t5('0.1.2', '0.1.1', log)), 4000);
+      check(ok, `result.json 1.5 s after the start: "${t5('0.1.2', '0.1.1', log)}"`);
+      await sleep(300);
+      check(!fs.existsSync(path.join(updatesOf(d), 'result.json')) && !fs.existsSync(path.join(updatesOf(d), 'pending.json')), `result.json and pending.json deleted (${filesIn(updatesOf(d)).join(', ')})`);
+      // No result.json within ORTOO_UPDATE_BACK_MS: pending.json dropped, no line.
+      const d2 = await startOrtoo(REPO, {
+        env: { ...AS, ORTOO_UPDATE_BACK_MS: '1500' },
+        settings: QUIET,
+        before: (dd) => { fs.mkdirSync(updatesOf(dd), { recursive: true }); fs.writeFileSync(path.join(updatesOf(dd), 'pending.json'), '{}'); },
+      });
+      const gone = await becomes(() => !fs.existsSync(path.join(updatesOf(d2), 'pending.json')), 5000);
+      const s = await stateNow();
+      check(gone && !s.log.some((l) => /update|Setup/i.test(l.text)), `none within 1.5 s: pending.json dropped, no line (${filesIn(updatesOf(d2)).join(', ')})`);
+    });
+
+    await scenario('starting-deadline', '(review 3) Setup started but no result.json within ORTOO_UPDATE_BACK_MS while this Ortoo still runs: phase failed with Setup\'s log; Install and Change... allowed again', async () => {
+      gh.download = { bytes: PAYLOAD };
+      const d = await startOrtoo(REPO, { env: { ...INST, ORTOO_UPDATE_BACK_MS: '1500', ORTOO_SETUP_CMD: SETUP_CMD }, settings: QUIET });
+      await found('0.1.2');
+      await install('0.1.2');
+      const s1 = await waitPhase('starting').catch(() => null);
+      const want = `Setup did not report back within 1.5 s. Setup's log: ${path.join(updatesOf(d), 'setup-0.1.2.log')}`;
+      const u = await waitPhase('failed', 5000).catch(() => null);
+      check(s1 && u && u.error === want, `then phase failed: "${want}" (${J(u)})`);
+      const r = await install('0.1.2');
+      check(r.status === 202, `Install allowed again (${r.status} ${r.txt.slice(0, 120)})`);
+    });
+
+    await scenario('install-json', '(review 5) Install and Cancel only as JSON (a page of another site can post a form, never JSON without asking): 415 otherwise, nothing started', async () => {
+      gh.download = { bytes: PAYLOAD };
+      const d = await startOrtoo(REPO, { env: INST, settings: QUIET });
+      const before = await found('0.1.2');
+      gh.requests = [];
+      for (const [what, ct] of [['text/plain', 'text/plain'], ['a form', 'application/x-www-form-urlencoded'], ['no Content-Type', null]]) {
+        const r = await fetch(`http://127.0.0.1:${HTTP}/api/update/install`, { method: 'POST', headers: ct ? { 'Content-Type': ct } : {}, body: JSON.stringify({ version: '0.1.2', a: '=' }) });
+        const j = await r.json().catch(() => ({}));
+        check(r.status === 415 && j.error === T_JSON, `Install as ${what}: 415 "${T_JSON}" (${r.status} ${J(j)})`);
+      }
+      const c = await fetch(`http://127.0.0.1:${HTTP}/api/update/cancel`, { method: 'POST', headers: { 'Content-Type': 'text/plain' }, body: '{}' });
+      check(c.status === 415, `Cancel as text/plain: 415 (${c.status})`);
+      await sleep(500);
+      const s = await stateNow();
+      check(J(s.state.update) === J(before) && dlRequests().length === 0 && !launcherArgs(d), `nothing started (${s.state.update.phase}, ${dlRequests().length} requests)`);
+    });
+
+    await scenario('real-launcher-refused', '(review 6) an installed copy pointed at a test address (ORTOO_UPDATE_API) without ORTOO_UPDATE_CMD: Install refused, no launcher runs, nothing downloaded', async () => {
+      // bin\ortoo-update.ps1 here is a harmless stand-in that only leaves a mark.
+      const app = installed('inst-stub', '0.1.1');
+      const bin = path.join(path.dirname(app), 'bin');
+      fs.mkdirSync(bin, { recursive: true });
+      const mark = path.join(path.dirname(app), 'stub-ran.txt');
+      fs.writeFileSync(bin + '\\ortoo-update.ps1', `# update-test stand-in: leaves a mark only.\r\nSet-Content -LiteralPath '${mark.replace(/'/g, "''")}' -Value 'ran'\r\n`);
+      gh.download = { bytes: PAYLOAD };
+      await startOrtoo(app, { env: { ORTOO_UPDATE_API: API }, settings: QUIET });
+      await found('0.1.2');
+      gh.requests = [];
+      const r = await install('0.1.2');
+      await sleep(2500);
+      check(r.status === 409 && r.json && r.json.error === T_TEST_ADDRESS, `409 "${T_TEST_ADDRESS}" (${r.status} ${r.txt.slice(0, 160)})`);
+      check(!fs.existsSync(mark) && dlRequests().length === 0, `no launcher ran (${fs.existsSync(mark)}), nothing downloaded (${dlRequests().length})`);
     });
   } catch (err) {
     out(`setup failed: ${err.stack || err.message}`);

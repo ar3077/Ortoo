@@ -4,7 +4,8 @@
 //   node fake-launcher.js -File <data>\updates\ortoo-update.ps1 -Setup <exe> -Version <v>
 //        -Data <data> -App <app> -From <v>
 //
-// and records them, with ORTOO_SETTINGS, in <data>\updates\launcher-args.json. It runs no
+// and records them, with ORTOO_SETTINGS, in <data>\updates\launcher-args.json (and one line per
+// run in launcher-runs.txt). It runs no
 // Setup and starts nothing. With ORTOO_FAKE_SETUP_EXIT set (in Ortoo's environment, which it
 // inherits) it then writes <data>\updates\result.json as the real launcher does after Setup:
 // { version, from, exit, at, log }, ORTOO_FAKE_SETUP_DELAY_MS (default 300) later.
@@ -20,6 +21,7 @@ const data = arg('-Data');
 const updates = path.join(data, 'updates');
 fs.mkdirSync(updates, { recursive: true });
 fs.writeFileSync(path.join(updates, 'launcher-args.json'), JSON.stringify({ argv, settings: process.env.ORTOO_SETTINGS || null, at: Date.now() }, null, 2));
+fs.appendFileSync(path.join(updates, 'launcher-runs.txt'), `${Date.now()}\n`); // one line per run
 
 const exit = process.env.ORTOO_FAKE_SETUP_EXIT;
 if (exit !== undefined && exit !== '') {
