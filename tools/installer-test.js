@@ -1182,6 +1182,8 @@ async function run() {
     return t.trim().split(',').filter(Boolean).length;
   };
   const logLines = (st) => ((st && st.log) || []).map((l) => l.text);
+  // The launcher gone (it runs Start synchronously, which waits for Ortoo and the modem): up to 30 s.
+  const launcherGone = async () => { for (let i = 0; i < 60; i++) { if (launcherRuns() === 0) return 0; await sleep(500); } return launcherRuns(); };
   // (stage 3 review 1) what the update starts outside the test install's folder: the launcher
   // (<data>\updates\ortoo-update.ps1), Setup (<data>\updates\*.exe) and Setup's own children (setup.tmp
   // in %TEMP%): ended at the end of a scenario, before killUnder, so a late one starts no stray Ortoo.
@@ -1257,9 +1259,10 @@ async function run() {
       const slog = readText(path.join(upd, 'setup-0.1.2.log')) || '';
       check(/Data folder: .*data/.test(slog) && slog.includes(`Data folder: ${IN.data}`), `Setup's log in <data>\\updates, on this data folder (/DATADIR) (${(/Data folder: [^\r\n]*/.exec(slog) || ['none'])[0]})`);
       check(!fs.existsSync(path.join(upd, 'result.json')) && !fs.existsSync(path.join(upd, 'pending.json')), 'result.json and pending.json gone (read)');
-      await sleep(5000);
+      const left = await launcherGone();
+      await sleep(2000);
       const n = runningOf();
-      check(n.node === 1 && n.modem === 1 && launcherRuns() === 0, `exactly one Ortoo: ${n.node} node.exe, ${n.modem} vardefm.exe of the test install; no launcher left (${launcherRuns()})`);
+      check(n.node === 1 && n.modem === 1 && left === 0, `exactly one Ortoo: ${n.node} node.exe, ${n.modem} vardefm.exe of the test install; the launcher gone within 30 s (${left} left)`);
       const ul = (readText(path.join(upd, 'update.log')) || '').trim().split(/\r?\n/).slice(-2).map((l) => l.replace(/^\S+ /, ''));
       check(ul[0] === 'update to 0.1.2: Setup exit 0' && /^update to 0\.1\.2: (no Ortoo running|pid \d+ is not an Ortoo running): Ortoo started$/.test(ul[1] || ''), `the launcher's update.log: Setup exit 0, it started Ortoo (${JSON.stringify(ul)})`);
       check(gh.requests.some((q) => q.path === '/repos/ar3077/Ortoo/releases/latest') && gh.requests.some((q) => /^\/cdn\//.test(q.path)), 'the check and the download went to the fake GitHub');
@@ -1299,9 +1302,10 @@ async function run() {
       check(done && lines.includes(line), `the old Ortoo answers again (new pid ${done ? done.pid : '-'}) with "${line}" (${JSON.stringify(lines)})`);
       const slog = readText(log) || '';
       check(/Starting the old Ortoo again/.test(slog), 'Setup\'s log: it started the old Ortoo again');
-      await sleep(8000); // the launcher: Setup's exit, result.json, no second Start
+      const left = await launcherGone(); // the launcher: Setup's exit, result.json, no second Start
+      await sleep(2000);
       const n = runningOf();
-      check(n.node === 1 && n.modem === 1 && launcherRuns() === 0, `exactly one Ortoo: ${n.node} node.exe, ${n.modem} vardefm.exe; no launcher left (${launcherRuns()})`);
+      check(n.node === 1 && n.modem === 1 && left === 0, `exactly one Ortoo: ${n.node} node.exe, ${n.modem} vardefm.exe; the launcher gone within 30 s (${left} left)`);
       const ul = (readText(path.join(IN.data, 'updates', 'update.log')) || '').trim().split(/\r?\n/).slice(-2).map((l) => l.replace(/^\S+ /, ''));
       check(ul[0] === 'update to 0.1.3: Setup exit 5' && ul[1] === `update to 0.1.3: Ortoo runs on this data folder (pid ${done && done.pid}): not started`,
         `the launcher's update.log: Setup exit 5; the old Ortoo (pid ${done && done.pid}) runs: not started (${JSON.stringify(ul)})`);
