@@ -868,6 +868,7 @@ helpMenu.addEventListener('keydown', (e) => {
 });
 const openTab = (url) => window.open(url, '_blank', 'noopener');
 $('mi-about').addEventListener('click', () => { closeMenus(); openAbout(); });
+$('mi-update').addEventListener('click', () => { closeMenus(); openUpdate(); });
 $('mi-quickstart').addEventListener('click', () => { closeMenus(); openTab('/help/quick-start'); });
 $('mi-guide').addEventListener('click', () => { closeMenus(); openTab('/help/guide'); });
 $('mi-topics').addEventListener('click', () => { closeMenus(); ui.dlgHelp.showModal(); });
@@ -1061,6 +1062,63 @@ async function openAbout() {
     $('about-error').hidden = false;
   }
 }
+// Help > Check for updates... (the server's "Update check"). /api/update says whether this copy is
+// offered releases (allowed, why) and what the last check found; opening the dialog checks GitHub
+// (by hand) unless this copy is not offered releases. The Help item names a newer version once any
+// check (the startup one too) has found one: state.update.
+let updateInfo = null;
+let updateSeq = 0; // the dialog's check now shown (a reopened dialog drops an older answer)
+const UPDATE_ITEM = 'Check for updates...';
+function renderUpdateItem() {
+  const u = state.update;
+  const v = u && u.latest && u.latest.newer ? u.latest.version : null;
+  $('mi-update').querySelector('.label').textContent = v ? `${UPDATE_ITEM} (${v})` : UPDATE_ITEM;
+}
+async function loadUpdateInfo() {
+  const r = await fetch('/api/update');
+  if (!r.ok) throw new Error(`/api/update: ${r.status}`);
+  updateInfo = await r.json();
+  return updateInfo;
+}
+// The dialog: a status line (checking, the why, the result), or an error line; for a result, the
+// release page link; for a newer version, its Update line, the warnings and how to install it.
+function renderUpdateDialog({ status = '', error = '', u = null } = {}) {
+  const show = (id, text) => { const el = $(id); el.hidden = !text; if (text) el.textContent = text; };
+  const l = u && u.phase === 'result' ? u.latest : null;
+  const newer = !!(l && l.newer);
+  if (u && u.phase === 'error') error = u.error || 'The check failed.';
+  if (l) {
+    status = newer ? `${appName} ${l.version} is available. You have ${u.current}.`
+      : l.version === u.current ? `${appName} ${u.current} is the latest version.` : `You have ${u.current}; the latest release is ${l.version}.`;
+  }
+  show('upd-status', error ? '' : status);
+  show('upd-error', error);
+  show('upd-line', newer ? l.line || '' : '');
+  $('upd-warn-all').hidden = !(newer && l.line === 'Update: All stations together');
+  $('upd-warn-digi').hidden = !(newer && state.digi);
+  show('upd-how', newer ? `To install it, download Ortoo-${l.version}-Setup.exe from the release page and run it (Full Guide, section 10).` : '');
+  $('upd-link-p').hidden = !l;
+  if (l) $('upd-link').href = l.url;
+}
+async function openUpdate() {
+  const seq = ++updateSeq;
+  const checking = `Checking GitHub for a newer ${appName}...`;
+  renderUpdateDialog(updateInfo && !updateInfo.allowed ? { status: updateInfo.why } : { status: checking });
+  $('dlg-update').showModal();
+  try {
+    const info = await loadUpdateInfo();
+    if (seq !== updateSeq) return;
+    if (!info.allowed) { renderUpdateDialog({ status: info.why }); return; }
+    renderUpdateDialog({ status: checking });
+    const r = await fetch('/api/update/check', { method: 'POST' });
+    const j = await r.json().catch(() => ({}));
+    if (seq !== updateSeq) return;
+    renderUpdateDialog(r.ok && j.update ? { u: j.update } : { error: j.error || `The check failed (HTTP ${r.status}).` });
+  } catch (err) {
+    if (seq === updateSeq) renderUpdateDialog({ error: `The check failed: ${err.message}` });
+  }
+}
+
 // Copy: "label: value" lines, for a problem report. If the browser refuses the clipboard (a policy, the
 // page not focused), the table is selected instead, for Ctrl+C. (No execCommand('copy') fallback: it is
 // deprecated, and the test keeps the real clipboard out of reach.)
@@ -1163,12 +1221,15 @@ function connectEvents() {
     ui.screen.scrollTop = ui.screen.scrollHeight;
     loadHeard(); // (re)sync after a reconnect: 'heard' events may have been missed
     loadAbout().catch((err) => applyAboutInfo(err.message)); // this server's copy of Ortoo (another may have started)
+    loadUpdateInfo().catch(() => { /* the dialog asks again */ });
+    renderUpdateItem();
   });
   es.addEventListener('state', (e) => {
     const was = state.session;
     const wasPeer = state.peer;
     state = JSON.parse(e.data);
     renderState();
+    renderUpdateItem();
     stationStateChanged();
     if (was !== state.session || wasPeer !== state.peer) rerenderQueueRows(); // Cancel / Retry now follow the link
     // New link (incoming or outgoing): put the cursor in the message box.
@@ -1554,6 +1615,10 @@ function openChatSetup() {
   f.saveLog.checked = settings.saveLog !== false;
   f.relayFiles.checked = settings.relayFiles !== false;
   f.relayBroadcasts.checked = settings.relayBroadcasts !== false;
+  f.checkUpdates.checked = settings.checkUpdates !== false; // missing = on
+  const updWhy = updateInfo && !updateInfo.allowed ? updateInfo.why : '';
+  f.checkUpdates.disabled = !!updWhy;
+  $('lbl-check-updates').title = updWhy;
   updateLogPath();
   $('settings-error').hidden = true;
   ui.dlgSettings.showModal();
@@ -1576,6 +1641,7 @@ $('form-settings').addEventListener('submit', async (e) => {
       saveLog: f.saveLog.checked,
       relayFiles: f.relayFiles.checked,
       relayBroadcasts: f.relayBroadcasts.checked,
+      checkUpdates: f.checkUpdates.checked,
     });
     ui.dlgSettings.close();
   } catch (err) {

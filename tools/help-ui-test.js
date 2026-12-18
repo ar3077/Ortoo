@@ -317,7 +317,7 @@ let edge;
       await key('#m-help', 'ArrowDown');
       check(await menuOpen() && await evalIn("document.activeElement && document.activeElement.id === 'mi-about'"), 'ArrowDown on Help: open, About Ortoo... focused');
       await key('#mi-about', 'ArrowDown');
-      check(await evalIn("document.activeElement && document.activeElement.id === 'mi-quickstart'"), 'ArrowDown: Quick Start focused');
+      check(await evalIn("document.activeElement && document.activeElement.id === 'mi-update'"), 'ArrowDown: Check for updates... focused');
       await key('#mi-quickstart', 'Escape');
       check(!await menuOpen() && await evalIn("document.activeElement && document.activeElement.id === 'm-help'"), 'Escape: closed, Help focused');
 

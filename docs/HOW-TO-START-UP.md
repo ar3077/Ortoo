@@ -456,6 +456,17 @@ CQ and Broadcast through a digipeater
 
 10. UPDATE AND ROLL BACK
 ------------------------
+Check for updates: in Ortoo, Help > Check for updates... asks GitHub
+whether a newer Ortoo is out. It shows the new version, the first line of
+its release notes (Update: Optional, or Update: All stations together) and
+a link to the release page. Install it as below. "Check for updates when
+Ortoo starts" (Chat Setup, on by default) asks once, 20 seconds after each
+start, and writes one line in the messages only when a newer version is
+out. Ortoo sends GitHub nothing but the request itself: no call sign, no
+settings, nothing about your station. GitHub sees your internet address,
+as with any web page. Only an installed release checks; a test build does
+not.
+
 Update:
 1. Download the new Setup.exe from the latest release (section 1).
 2. Run it. You do not have to uninstall first.

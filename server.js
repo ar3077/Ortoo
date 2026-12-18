@@ -291,6 +291,7 @@ const state = {
   digiActive: null,       // the running modem (Digipeater) repeating for others now: { since, lastAt, count }, or null: see "Digipeater repeats"
   ping: null,             // our ping while it runs: { target, vias, phase: 'calling'|'measuring'|'closing', startedAt (ms) }: see "Ping"
   cancelPending: null,    // Cancel call waiting for the answer window: { target, vias, since, until, extended }: see "Pending cancel"
+  update: null,           // the last update check, or the one running: { phase, by, at, current, latest, error }: see "Update check"
 };
 // The running level test (server side: its timers and the tab that started it); see "Level test bursts".
 let levelTest = null;
@@ -5983,6 +5984,120 @@ function aboutInfo() {
   };
 }
 
+// ----------------------------------------------------------- update check --
+// Help > Check for updates... and the startup check (update stage 1: the check only; installing is
+// stage 2). Asks GitHub's /repos/ar3077/Ortoo/releases/latest (never a draft or a pre-release) and
+// compares its tag with this version. Offered only in an installed release build (INSTALLED, its
+// version X.Y.Z): a test build ("-dev+") or a checkout / the stick bundle is not offered releases.
+// Sent: that GET with three headers (User-Agent "Ortoo", Accept, X-GitHub-Api-Version), nothing
+// about the station. state.update, null until a check runs:
+//   { phase: 'checking' | 'result' | 'error', by: 'startup' | 'hand', at (ms, the last check ended),
+//     current, latest: { version, line, url, newer } | null, error: one plain line | null }
+// line: the release body's first line, only as "Update: Optional" / "Update: All stations together"
+// (README "Updates"); url: the release page, only as https://github.com/ar3077/Ortoo/releases/tag/...
+// The startup check (settings.checkUpdates; missing = on) runs once, UPDATE_START_MS after the server
+// listens, and is quiet unless it finds a newer version: then one line in the messages. A check by
+// hand shows its result (or its one line) in the dialog only. A check asked while one runs joins it.
+// Tests only: ORTOO_UPDATE_API (the fake GitHub's base URL), ORTOO_UPDATE_AS (the version to act as;
+// with ORTOO_UPDATE_API it lifts the rule above), ORTOO_UPDATE_TIMEOUT_MS, ORTOO_UPDATE_START_MS.
+const UPDATE_API = (process.env.ORTOO_UPDATE_API || 'https://api.github.com').replace(/\/+$/, '');
+const VERSION_RE = /^\d+\.\d+\.\d+$/;
+const UPDATE_AS = process.env.ORTOO_UPDATE_API && VERSION_RE.test(process.env.ORTOO_UPDATE_AS || '') ? process.env.ORTOO_UPDATE_AS : null;
+const UPDATE_TIMEOUT_MS = envMs('ORTOO_UPDATE_TIMEOUT_MS', 10000);
+const UPDATE_START_MS = envMs('ORTOO_UPDATE_START_MS', 20000);
+const UPDATE_RELEASES = 'https://github.com/ar3077/Ortoo/releases';
+const UPDATE_LINE_RE = /^Update: (Optional|All stations together)(?: - .*)?$/;
+const UPDATE_URL_RE = /^https:\/\/github\.com\/ar3077\/Ortoo\/releases\/tag\/[A-Za-z0-9._-]+$/;
+const updateCurrent = () => UPDATE_AS || ABOUT.version;
+// Why this copy is not offered releases ('' if it is).
+function updateWhy() {
+  if (UPDATE_AS) return '';
+  if (!INSTALLED) return `This copy of ${APP_NAME} runs from a folder, not from the installer: it is not offered releases.`;
+  if (!VERSION_RE.test(ABOUT.version)) return `This is a test build (${ABOUT.version}): it is not offered releases.`;
+  return '';
+}
+function updateInfo() {
+  const why = updateWhy();
+  return { allowed: !why, why, current: updateCurrent(), checkAtStartup: settings.checkUpdates !== false, update: state.update };
+}
+// a, b: X.Y.Z. -1, 0 or 1.
+function versionCmp(a, b) {
+  const x = a.split('.').map(Number); const y = b.split('.').map(Number);
+  for (let i = 0; i < 3; i++) if (x[i] !== y[i]) return x[i] < y[i] ? -1 : 1;
+  return 0;
+}
+// GitHub's release JSON: { version, line, url }, or null if it is not one Ortoo understands.
+function readRelease(j) {
+  if (!j || typeof j !== 'object' || Array.isArray(j)) return null;
+  const m = /^v(\d+\.\d+\.\d+)$/.exec(typeof j.tag_name === 'string' ? j.tag_name : '');
+  if (!m) return null;
+  const lm = UPDATE_LINE_RE.exec(typeof j.body === 'string' ? j.body.split(/\r?\n/)[0].trim() : '');
+  return { version: m[1], line: lm ? `Update: ${lm[1]}` : null, url: typeof j.html_url === 'string' && UPDATE_URL_RE.test(j.html_url) ? j.html_url : UPDATE_RELEASES };
+}
+const updateFail = (text) => Object.assign(new Error(text), { userText: text });
+const secondsText = (ms) => `${Number((ms / 1000).toFixed(1))} s`;
+async function fetchLatestRelease(current) {
+  const url = `${UPDATE_API}/repos/ar3077/Ortoo/releases/latest`;
+  debug(`update: GET ${url}`);
+  let res; let text;
+  try {
+    res = await fetch(url, {
+      headers: { 'User-Agent': 'Ortoo', Accept: 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28' },
+      signal: AbortSignal.timeout(UPDATE_TIMEOUT_MS),
+    });
+    text = await res.text();
+  } catch (err) {
+    debug(`update: ${err.name}: ${err.message}${err.cause ? ` (${err.cause.code || err.cause.message})` : ''}`);
+    throw updateFail(err.name === 'TimeoutError' ? `GitHub did not answer within ${secondsText(UPDATE_TIMEOUT_MS)}. Try again later.` : 'Could not reach GitHub (no internet?). Try again later.');
+  }
+  debug(`update: HTTP ${res.status}, ${text.length} bytes`);
+  if (res.status === 404) throw updateFail(`GitHub has no release of ${APP_NAME} yet.`);
+  if (res.status === 403 || res.status === 429) throw updateFail('GitHub refused the check for now (too many checks from this network). Try again in an hour.');
+  if (!res.ok) throw updateFail(`GitHub answered with an error (HTTP ${res.status}). Try again later.`);
+  let j = null;
+  try { j = JSON.parse(text); } catch { /* not JSON */ }
+  const rel = readRelease(j);
+  if (!rel) throw updateFail(`GitHub's answer was not understood. See the releases page: ${UPDATE_RELEASES}`);
+  const newer = versionCmp(rel.version, current) > 0;
+  debug(`update: the latest release is ${rel.version} (this is ${current}${newer ? ', older' : ''})`);
+  return { ...rel, newer };
+}
+let updateRun = null;          // the check now running: { by, startup, promise }
+let updateAnnounced = false;   // the startup check's line was written (once per run of Ortoo)
+// Runs a check (by 'startup' or 'hand'), or joins the one running; resolves to state.update.
+function checkForUpdate(by) {
+  if (updateRun) {
+    if (by === 'hand' && updateRun.by !== 'hand') { updateRun.by = 'hand'; setState({ update: { ...state.update, by: 'hand' } }); }
+    return updateRun.promise;
+  }
+  const current = updateCurrent();
+  const run = { by, startup: by === 'startup' };
+  updateRun = run;
+  setState({ update: { phase: 'checking', by, at: state.update ? state.update.at : null, current, latest: null, error: null } });
+  run.promise = (async () => {
+    let latest = null; let error = null;
+    try { latest = await fetchLatestRelease(current); } catch (err) { error = err.userText || `The check failed (${err.message}).`; }
+    updateRun = null;
+    const update = { phase: error ? 'error' : 'result', by: run.by, at: Date.now(), current, latest, error };
+    setState({ update });
+    if (error) debug(`update: ${error}${run.startup ? ' (the startup check: not shown)' : ''}`);
+    if (run.startup && !updateAnnounced && latest && latest.newer) {
+      updateAnnounced = true;
+      addLog('sys', `${APP_NAME} ${latest.version} is available${latest.line ? ` (${latest.line})` : ''}: Help > Check for updates...`);
+    }
+    return update;
+  })();
+  return run.promise;
+}
+// Once the server listens: the startup check, UPDATE_START_MS later, if offered and not turned off.
+function scheduleStartupUpdateCheck() {
+  const why = updateWhy();
+  if (why) { debug(`update: no startup check: ${why}`); return; }
+  if (settings.checkUpdates === false) { debug('update: no startup check (Check for updates when Ortoo starts is off)'); return; }
+  debug(`update: the startup check in ${secondsText(UPDATE_START_MS)}`);
+  setTimeout(() => { if (settings.checkUpdates !== false) checkForUpdate('startup'); }, UPDATE_START_MS).unref();
+}
+
 // A guide as it is on disk now (read on each request), as plain text.
 function serveGuide(which, res) {
   const g = GUIDES[which];
@@ -6511,6 +6626,13 @@ const routes = {
 
   // Help > About Ortoo..., and the guides (see "about, the guides").
   'GET /api/about': (req, res) => sendJson(res, 200, aboutInfo()),
+  // Help > Check for updates... (see "Update check").
+  'GET /api/update': (req, res) => sendJson(res, 200, updateInfo()),
+  'POST /api/update/check': async (req, res) => {
+    const why = updateWhy();
+    if (why) return sendJson(res, 409, { error: why });
+    sendJson(res, 200, { update: await checkForUpdate('hand') });
+  },
   'GET /help/quick-start': (req, res) => serveGuide('quick-start', res),
   'GET /help/guide': (req, res) => serveGuide('guide', res),
 
@@ -6948,6 +7070,7 @@ const routes = {
     }
     if (body.listen !== undefined) next.listen = Boolean(body.listen);
     if (body.autoDisconnectAfterFile !== undefined) next.autoDisconnectAfterFile = Boolean(body.autoDisconnectAfterFile);
+    if (body.checkUpdates !== undefined) next.checkUpdates = Boolean(body.checkUpdates);
     if (body.saveLog !== undefined) next.saveLog = Boolean(body.saveLog);
     if (body.relayFiles !== undefined) next.relayFiles = Boolean(body.relayFiles);
     if (body.relayBroadcasts !== undefined) next.relayBroadcasts = Boolean(body.relayBroadcasts);
@@ -7246,6 +7369,7 @@ function onListening(port) {
   debug(`---- ${APP_NAME} server start (pid ${process.pid}, node ${process.version}) ----`);
   debug(`http: listening on 127.0.0.1:${port}${port !== HTTP_PORT ? ` (port ${HTTP_PORT} was busy)` : ''}`);
   debug(`settings: ${SETTINGS_PATH}`);
+  scheduleStartupUpdateCheck();
   debug(`Modem: host=${settings.varaHost} cmdPort=${settings.varaCmdPort} dataPort=${settings.varaDataPort} `
     + `callsign=${settings.callsign}`);
   debug(`debug log: ${DEBUG_LOG}`);
