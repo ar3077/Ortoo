@@ -3396,7 +3396,7 @@ $o.v = Get-OrtooSetupValues $p (ConvertFrom-OrtooDeviceList $env:OT_PC) (Join-Pa
   });
 }
 
-// runInstall// runInstall with extra environment variables.
+// runInstall with extra environment variables.
 function runInstallEnv(bin, argv, env = {}) {
   const saved = {};
   for (const k of Object.keys(env)) { saved[k] = process.env[k]; process.env[k] = env[k]; }
