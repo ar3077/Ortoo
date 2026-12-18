@@ -1,20 +1,22 @@
-// update-ui-test.js — the update check on the page (update stage 1: check only, no install), in
+// update-ui-test.js — the update check and install on the page (update stages 1 and 2), in
 // headless Edge: Help > Check for updates..., its dialog, the Help item's "(x.y.z)", the startup
-// line, and Chat Setup's "Check for updates when Ortoo starts".
+// line, Chat Setup's "Check for updates when Ortoo starts"; Install with its confirm, progress,
+// Cancel, its refusal and failure lines, the updating banner and the offline texts.
 //
 //   node tools/update-ui-test.js [workdir] [--only name,name]
 //
 // One Ortoo at a time on HTTP 3463 (CDP 9297); the fake GitHub (tools/update/fake-github.js) on
 // 7994, through ORTOO_UPDATE_API with ORTOO_UPDATE_AS 0.1.1 (a checkout acting as release
 // 0.1.1). No modem (7996: nothing listens). Scratch settings only; window.open is recorded, not
-// used; nothing goes to the real GitHub.
+// used; nothing goes to the real GitHub. Install runs tools/update/fake-launcher.js
+// (ORTOO_UPDATE_CMD): no Setup runs; the fake serves a made-up 400 kB Setup.exe.
 //
 // The dialog (#dlg-update, "Check for updates"): opening it checks GitHub (by hand) and shows:
 //   checking   "Checking GitHub for a newer Ortoo..."
 //   newer      "Ortoo 0.1.2 is available. You have 0.1.1." / the release's Update line ("Update:
-//              Optional") / "Release notes on GitHub" (the release page, a new tab) / "To install
-//              it, download Ortoo-0.1.2-Setup.exe from the release page and run it (Full Guide,
-//              section 10)."; with "Update: All stations together" also "This version changes
+//              Optional") / "Release notes on GitHub" (the release page, a new tab) / "Ortoo stops
+//              for about a minute, updates and starts again. Your settings and messages are kept."
+//              and [Install 0.1.2]; with "Update: All stations together" also "This version changes
 //              what goes over the air: agree on a time and update every station before the next
 //              net."; when this station is a digipeater (state.digi) also "Stations that use you
 //              as a Via lose that path while Ortoo updates."
@@ -39,6 +41,17 @@
 //              check: no line, the item plain, no dialog
 //   setting    Chat Setup: the checkbox (its label), on by default; off and Save: checkUpdates
 //              false, shown off again; on and Save: true
+//   install    (stage 2) Install 0.1.2: the confirm "... Install now?" [Cancel] [Install now]; Cancel
+//              sends nothing; Install now: "Downloading Ortoo 0.1.2... n.n of 0.4 MB" with [Cancel];
+//              Cancel: back to the newer view; a download that does not match: its line, Install
+//              offered again; refused (a checkout without ORTOO_UPDATE_CMD): the 409's line under
+//              the button, the newer view kept
+//   starting   Setup started: the dialog closes; the banner "Updating to Ortoo 0.1.2: Ortoo stops
+//              and starts again in about a minute. Keep this page open."; Ortoo gone: the status bar
+//              "Updating to Ortoo 0.1.2..." (not "Lost connection"); after ORTOO_UPDATE_BACK_MS
+//              (4 s here; 3 min by default): "Ortoo has not come back. Start it from the Start menu
+//              (Start Ortoo). Setup's log: <data>\updates\setup-0.1.2.log" in both; kept in
+//              sessionStorage; an Ortoo back with no update starting: banner and texts gone
 
 'use strict';
 
@@ -47,7 +60,8 @@ const os = require('os');
 const path = require('path');
 const { spawn } = require('child_process');
 const { launchEdge } = require('./edge');
-const { fakeGitHub, release } = require('./update/fake-github');
+const crypto = require('crypto');
+const { fakeGitHub, release, DL_RE, CDN_RE } = require('./update/fake-github');
 
 const REPO = path.join(__dirname, '..');
 const CDP = 9297;
@@ -69,7 +83,15 @@ const J = (v) => JSON.stringify(v);
 const WHY_CHECKOUT = 'This copy of Ortoo runs from a folder, not from the installer: it is not offered releases.';
 const T_CHECKING = 'Checking GitHub for a newer Ortoo...';
 const T_NEWER = 'Ortoo 0.1.2 is available. You have 0.1.1.';
-const T_HOW = 'To install it, download Ortoo-0.1.2-Setup.exe from the release page and run it (Full Guide, section 10).';
+const T_STOPS = 'Ortoo stops for about a minute, updates and starts again. Your settings and messages are kept.';
+const T_INSTALL = 'Install 0.1.2';
+const T_CONFIRM = 'Ortoo stops for about a minute, updates and starts again. Your settings and messages are kept. Install now?';
+const PROGRESS_RE = /^Downloading Ortoo 0\.1\.2\.\.\. \d+\.\d of 0\.4 MB$/;
+const T_SHA = 'The download does not match GitHub\'s SHA-256; it was deleted. Nothing was changed. Try again later.';
+const T_NOT_INSTALLED = 'This copy of Ortoo runs from a folder: it can\'t install an update.';
+const T_BANNER = 'Updating to Ortoo 0.1.2: Ortoo stops and starts again in about a minute. Keep this page open.';
+const T_OFFLINE = 'Updating to Ortoo 0.1.2...';
+const tNotBack = (log) => `Ortoo has not come back. Start it from the Start menu (Start Ortoo). Setup's log: ${log}`;
 const T_ALL = 'This version changes what goes over the air: agree on a time and update every station before the next net.';
 const T_DIGI = 'Stations that use you as a Via lose that path while Ortoo updates.';
 const T_LATEST = 'Ortoo 0.1.1 is the latest version.';
@@ -121,7 +143,7 @@ async function evalIn(expr) {
 let ortoo = null;
 let runN = 0;
 let dataDir = null;
-async function startOrtoo({ env = {}, settings = {}, runJson = null } = {}) {
+async function startOrtoo({ env = {}, settings = {}, runJson = null, nav = true } = {}) {
   await stopOrtoo();
   dataDir = path.join(workdir, `data-${++runN}`);
   fs.mkdirSync(path.join(dataDir, 'files'), { recursive: true });
@@ -132,13 +154,14 @@ async function startOrtoo({ env = {}, settings = {}, runJson = null } = {}) {
     kissHost: '127.0.0.1', kissPort: MODEM + 2, ...settings,
   }, null, 2));
   if (runJson) fs.writeFileSync(path.join(dataDir, 'run.json'), JSON.stringify(runJson));
-  const clean = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('ORTOO_UPDATE_')));
+  const clean = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^ORTOO_(UPDATE_|FAKE_SETUP_|SETUP_)/.test(k)));
   const o = fs.openSync(path.join(dataDir, 'server.out'), 'a');
   ortoo = spawn(process.execPath, [path.join(REPO, 'server.js')], {
     env: { ...clean, ORTOO_SETTINGS: settingsPath, PORT: String(HTTP), ...env }, stdio: ['ignore', o, o], windowsHide: true,
   });
   fs.closeSync(o);
   await waitFor(async () => (await fetch(`http://127.0.0.1:${HTTP}/api/state`)).ok, 20000, 'Ortoo');
+  if (!nav) return;
   await send('Page.navigate', { url: `http://127.0.0.1:${HTTP}/` });
   await waitFor(() => evalIn("typeof renderState === 'function' && serverUp === true && !!settings.callsign"), 20000, 'page');
   await evalIn('(() => { window.__opened = []; window.open = (...a) => { window.__opened.push(a); return null; }; return true; })()');
@@ -172,6 +195,7 @@ const dialog = () => evalIn(`(() => {
     title: (d.querySelector('h2') || {}).textContent,
     texts: [...d.querySelectorAll('p')].filter(vis).map((p) => p.textContent.trim()).filter(Boolean),
     errors: [...d.querySelectorAll('p.error')].filter(vis).map((p) => p.textContent.trim()),
+    buttons: [...d.querySelectorAll('button')].filter(vis).map((b) => b.textContent.trim()),
     link: vis(a) ? { text: a.textContent.trim(), href: a.getAttribute('href'), target: a.target, rel: a.rel } : null,
     all: d.textContent,
   };
@@ -187,6 +211,14 @@ const settled = () => waitFor(async () => { const d = await dialog(); return d &
 const API = `http://127.0.0.1:${GH}`;
 const AS = { ORTOO_UPDATE_API: API, ORTOO_UPDATE_AS: '0.1.1', ORTOO_UPDATE_TIMEOUT_MS: '1500' };
 const QUIET = { checkUpdates: false };
+// Install (stage 2): the made-up Setup.exe and a release pointing at the fake.
+const PAYLOAD = crypto.randomBytes(400000);
+const SHA = crypto.createHash('sha256').update(PAYLOAD).digest('hex');
+const relInstall = (v = '0.1.2') => release(v, { base: API, asset: { size: PAYLOAD.length, digest: `sha256:${SHA}` } });
+const INST = { ...AS, ORTOO_UPDATE_CMD: path.join(__dirname, 'update', 'fake-launcher.js') };
+const dlRequests = () => gh.requests.filter((r) => DL_RE.test(r.path) || CDN_RE.test(r.path));
+const statusText = () => evalIn("document.getElementById('status').textContent");
+const banner = () => evalIn("(() => { const b = document.getElementById('updating-banner'); return b && !b.hidden && b.offsetParent !== null ? b.textContent.trim() : null; })()");
 
 let edge; let gh;
 (async () => {
@@ -226,7 +258,8 @@ let edge; let gh;
       const d = await settled();
       check(d.texts[0] === T_NEWER, `"${T_NEWER}" (${J(d.texts)})`);
       check(d.texts.includes('Update: Optional'), `the release's line "Update: Optional" (${J(d.texts)})`);
-      check(d.texts.includes(T_HOW), `"${T_HOW}"`);
+      check(d.texts.includes(T_STOPS), `"${T_STOPS}"`);
+      check(d.buttons.includes(T_INSTALL) && d.buttons.includes('Close'), `the buttons [${T_INSTALL}] [Close] (${J(d.buttons)})`);
       check(!d.texts.includes(T_ALL) && !d.texts.includes(T_DIGI) && !d.errors.length, `no warnings, no error (${J(d.texts)})`);
       check(d.link && d.link.text === T_LINK && d.link.href === 'https://github.com/ar3077/Ortoo/releases/tag/v0.1.2' && d.link.target === '_blank' && /noopener/.test(d.link.rel),
         `the link "${T_LINK}": the release page in a new tab (${J(d.link)})`);
@@ -263,7 +296,7 @@ let edge; let gh;
         gh.reply = reply;
         await openUpdate();
         const d = await settled();
-        check(d.texts[0] === want && (isError ? d.errors.includes(want) : !d.errors.length) && !d.link === isError && !d.texts.includes(T_HOW),
+        check(d.texts[0] === want && (isError ? d.errors.includes(want) : !d.errors.length) && !d.link === isError && !d.texts.includes(T_STOPS) && !d.buttons.some((b) => /^Install/.test(b)),
           `${what}: "${want}"${isError ? ' (an error)' : ''} (${J(d.texts)}, link ${J(d.link)})`);
         await closeUpdate();
         // (mutation check) after each: no newer version, the item plain.
@@ -345,6 +378,84 @@ let edge; let gh;
       await waitFor(() => evalIn("!document.getElementById('dlg-settings').open"), 3000, 'Save');
       s = await api('GET', '/api/settings');
       check(s.checkUpdates === true, `on and Save: checkUpdates true (${J(s.checkUpdates)})`);
+    });
+
+    await scenario('install', '(stage 2) Install: the confirm, progress and Cancel, a bad download, a refusal', async () => {
+      gh.reply = { status: 200, json: relInstall('0.1.2') };
+      gh.download = { bytes: PAYLOAD, chunkMs: 150 }; // about 4 s
+      await startOrtoo({ env: INST, settings: QUIET });
+      await openUpdate();
+      let d = await settled();
+      check(d.texts[0] === T_NEWER && d.buttons.includes(T_INSTALL), `newer: [${T_INSTALL}] (${J(d.buttons)})`);
+      gh.requests = [];
+      await click('#upd-install');
+      d = await dialog();
+      check(d.texts.includes(T_CONFIRM) && d.buttons.includes('Cancel') && d.buttons.includes('Install now') && !d.buttons.includes(T_INSTALL),
+        `the confirm: "${T_CONFIRM}" [Cancel] [Install now] (${J(d.texts)} ${J(d.buttons)})`);
+      await click('#upd-no');
+      await sleep(300);
+      d = await dialog();
+      check(!d.texts.includes(T_CONFIRM) && d.buttons.includes(T_INSTALL) && d.texts.includes(T_STOPS) && dlRequests().length === 0, `Cancel: back, nothing sent (${J(d.buttons)}, ${dlRequests().length})`);
+      await click('#upd-install');
+      await click('#upd-yes');
+      d = await waitFor(async () => { const x = await dialog(); return x.texts.some((t) => PROGRESS_RE.test(t)) ? x : null; }, 5000, 'the progress line');
+      check(d.open && d.buttons.includes('Cancel') && !d.buttons.includes(T_INSTALL) && !d.texts.includes(T_CONFIRM), `downloading: "${d.texts.find((t) => PROGRESS_RE.test(t))}" [Cancel] (${J(d.buttons)})`);
+      const p1 = d.texts.find((t) => PROGRESS_RE.test(t));
+      await sleep(1000);
+      const p2 = (await dialog()).texts.find((t) => PROGRESS_RE.test(t));
+      check(p2 && p2 !== p1, `the progress moves ("${p1}" -> "${p2}")`);
+      await click('#upd-cancel');
+      await waitFor(() => evalIn("state.update && state.update.phase === 'result'"), 5000, 'the cancel');
+      await sleep(300);
+      d = await dialog();
+      check(d.open && d.texts[0] === T_NEWER && d.buttons.includes(T_INSTALL) && !d.texts.some((t) => PROGRESS_RE.test(t)) && !d.errors.length, `Cancel: the newer view again (${J(d.texts)} ${J(d.buttons)})`);
+      // A download that does not match: its line, Install offered again.
+      gh.download = { bytes: PAYLOAD, mode: 'wrong' };
+      await click('#upd-install');
+      await click('#upd-yes');
+      d = await waitFor(async () => { const x = await dialog(); return x.errors.length ? x : null; }, 5000, 'the failure');
+      check(d.errors[0] === T_SHA && d.buttons.includes(T_INSTALL), `a bad download: "${T_SHA}", [${T_INSTALL}] again (${J(d.errors)} ${J(d.buttons)})`);
+      check(!/VARA/i.test(d.all), 'no VARA in the dialog');
+      await closeUpdate();
+      // Refused: a checkout without ORTOO_UPDATE_CMD. The 409's line under the button.
+      gh.requests = [];
+      await startOrtoo({ env: AS, settings: QUIET });
+      await openUpdate();
+      await settled();
+      await click('#upd-install');
+      await click('#upd-yes');
+      d = await waitFor(async () => { const x = await dialog(); return x.errors.length ? x : null; }, 5000, 'the refusal');
+      check(d.errors[0] === T_NOT_INSTALLED && d.texts[0] === T_NEWER && d.buttons.includes(T_INSTALL) && dlRequests().length === 0,
+        `refused: "${T_NOT_INSTALLED}" under the button, the newer view kept, nothing sent (${J(d.texts)} ${J(d.buttons)})`);
+      await closeUpdate();
+    });
+
+    await scenario('starting', '(stage 2) Setup started: the banner; Ortoo gone: "Updating..." then, after ORTOO_UPDATE_BACK_MS, the not-come-back text; cleared when Ortoo is back', async () => {
+      gh.reply = { status: 200, json: relInstall('0.1.2') };
+      gh.download = { bytes: PAYLOAD };
+      await startOrtoo({ env: { ...INST, ORTOO_UPDATE_BACK_MS: '4000' }, settings: QUIET });
+      const log = path.join(dataDir, 'updates', 'setup-0.1.2.log');
+      await openUpdate();
+      await settled();
+      await click('#upd-install');
+      await click('#upd-yes');
+      await waitFor(async () => !(await dialog()).open && await banner(), 8000, 'the banner');
+      const tStart = Date.now();
+      check(await banner() === T_BANNER, `the dialog closed; the banner "${T_BANNER}" ("${await banner()}")`);
+      await stopOrtoo(); // as Setup stops it
+      const off = await becomes(async () => await statusText() === T_OFFLINE, 3000);
+      check(off && await banner() === T_BANNER, `Ortoo gone: the status bar "${T_OFFLINE}" ("${await statusText()}"), the banner kept`);
+      const early = await statusText();
+      const back = await becomes(async () => await statusText() === tNotBack(log), 9000);
+      const at = Date.now() - tStart;
+      check(early === T_OFFLINE && back && at >= 3500, `after 4 s: "${tNotBack(log)}" (at ${at} ms; "${await statusText()}")`);
+      check(await banner() === tNotBack(log), `the banner says it too ("${await banner()}")`);
+      const kept = await evalIn("sessionStorage.getItem('ortoo-updating')");
+      check(kept && JSON.parse(kept).version === '0.1.2' && JSON.parse(kept).log === log, `kept in sessionStorage (${kept})`);
+      // Ortoo back, no update starting: the banner and texts gone.
+      await startOrtoo({ env: AS, settings: QUIET, nav: false });
+      const clear = await becomes(async () => await evalIn('serverUp === true') && !(await banner()) && await statusText() !== T_OFFLINE, 15000);
+      check(clear && await evalIn("sessionStorage.getItem('ortoo-updating')") === null, `back: no banner, the status bar "${await statusText()}", sessionStorage cleared`);
     });
   } catch (err) {
     out(`setup failed: ${err.stack || err.message}`);

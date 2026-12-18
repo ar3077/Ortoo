@@ -111,10 +111,12 @@
 //             far station needs nothing new); the Quick Start's line under 5. MAKE A CONTACT.
 // cancel-docs (pending cancel) Help's Connect entry and the Full Guide, 9: what Cancel call does
 //             once the call is on the air (waits, closes at once if it answers; press again).
-// update-docs (update stage 1) Help's "Check for updates" entry (after Settings): what it shows, the
-//             startup option (Chat Setup, on by default), nothing sent but the request, only an
-//             installed release; the Full Guide, 10: the same before "Update:", with the 20 s and
-//             "GitHub sees your internet address".
+// update-docs (update stages 1 and 2) Help's "Check for updates" entry (after Settings): what it
+//             shows, Install (download, SHA-256, Ortoo stops about a minute; settings and messages
+//             kept; nothing without your click), the startup option (Chat Setup, on by default),
+//             nothing sent but the request and the download, only an installed release; the Full
+//             Guide, 10: the same before "Update:", with the 20 s, the updates folder (the last
+//             two Setup.exe, Setup's log) and "GitHub sees your internet address".
 // width      no line of either guide is over 80 columns, but a command line (indented 5 or more).
 
 'use strict';
@@ -702,26 +704,32 @@ scenario('width','no line of either guide over 80 columns (command lines, indent
   }
 });
 
-scenario('update-docs', '(update stage 1) Help: Check for updates (what it shows, the startup option, nothing sent but the request, installed releases only); the Full Guide, 10: the same', () => {
+scenario('update-docs', '(update stages 1 and 2) Help: Check for updates (what it shows, Install, the startup option, what is sent, installed releases only); the Full Guide, 10: the same', () => {
   const html = flat(readText(path.join(REPO, 'public', 'index.html')));
   const dd = (html.match(/<dt>Check for updates<\/dt><dd>(.*?)<\/dd>/) || [])[1] || '';
   check(dd.length > 0, `Help has a "Check for updates" entry (${dd.length} chars)`);
   check(/<dt>Settings<\/dt><dd>(?:(?!<dt>).)*<\/dd>\s*<dt>Check for updates<\/dt>/.test(html), 'Help: Check for updates right after Settings');
   for (const w of ['Help &rarr; <em>Check for updates...</em> asks GitHub whether a newer <span data-app-name>Ortoo</span> is out:',
     'its version, the first line of its release notes (<em>Update: Optional</em> or <em>Update: All stations together</em>) and a link to the release page.',
-    'Install it with its Setup.exe (Full Guide, section 10).',
+    '<em>Install</em> downloads its Setup.exe, checks it against the SHA-256 GitHub gives for it, and runs it: <span data-app-name>Ortoo</span> stops for about a minute, updates and starts again; your settings and messages are kept.',
+    'Nothing is installed without your click.',
     '<em>Check for updates when Ortoo starts</em> (Chat Setup, on by default) asks once at each start and writes one line in the messages only when a newer version is out.',
-    'It sends GitHub nothing but the request: no call sign, no settings.', 'Only an installed release checks.']) {
+    'It sends GitHub nothing but the request and, for Install, the download: no call sign, no settings.', 'Only an installed release checks.']) {
     check(dd.includes(w), `Help, Check for updates: "${w}"`);
   }
+  check(!dd.includes('Install it with its Setup.exe'), 'Help: the stage 1 hand-install sentence is gone');
   const s10 = flat(section(readText(GUIDE), 10));
   for (const w of ['Check for updates: in Ortoo, Help > Check for updates... asks GitHub whether a newer Ortoo is out.',
-    'It shows the new version, the first line of its release notes (Update: Optional, or Update: All stations together) and a link to the release page. Install it as below.',
+    'It shows the new version, the first line of its release notes (Update: Optional, or Update: All stations together) and a link to the release page.',
+    'Install (in that window, then Install now) downloads its Setup.exe, checks it against the SHA-256 GitHub gives for it, and runs it: Ortoo stops for about a minute, updates and starts again. Your settings and messages are kept.',
+    'The downloaded Setup.exe files are kept in %LOCALAPPDATA%\\Ortoo\\updates (the last two, for a roll back), with Setup\'s log.',
     '"Check for updates when Ortoo starts" (Chat Setup, on by default) asks once, 20 seconds after each start, and writes one line in the messages only when a newer version is out.',
-    'Ortoo sends GitHub nothing but the request itself: no call sign, no settings, nothing about your station. GitHub sees your internet address, as with any web page.',
-    'Only an installed release checks; a test build does not.']) {
+    'Ortoo sends GitHub nothing but the request itself and, for Install, the download: no call sign, no settings, nothing about your station. GitHub sees your internet address, as with any web page.',
+    'Only an installed release checks; a test build does not.',
+    'To install by hand instead, follow the steps below.']) {
     check(s10.includes(w), `Full Guide, 10: "${w}"`);
   }
+  check(!s10.includes('Install it as below.'), 'Full Guide, 10: the stage 1 "Install it as below." is gone');
   check(s10.indexOf('Check for updates: in Ortoo') >= 0 && s10.indexOf('Check for updates: in Ortoo') < s10.indexOf('Update: 1. Download'), 'Full Guide, 10: before "Update: 1. Download ..."');
 });
 

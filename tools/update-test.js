@@ -57,6 +57,47 @@
 //   join            two checks by hand at once: one request, the same answer for both
 //   setting         checkUpdates: missing = on; POST /api/settings false / true, and GET /api/update's
 //                   checkAtStartup follows
+//
+// Install (update stage 2, C:\temp\update-check-proposal.txt 5 and 8). ORTOO_UPDATE_CMD names
+// tools/update/fake-launcher.js: Ortoo runs it in place of PowerShell and bin\ortoo-update.ps1,
+// with the same arguments; it records them and runs no Setup (with ORTOO_FAKE_SETUP_EXIT it then
+// writes result.json as the real launcher does). The fake GitHub serves a 400 kB Setup.exe made
+// up per run, with its SHA-256 in the release's asset; the asset's link points at the fake.
+//
+//   install-rules   POST /api/update/install { version }: not offered: 409 with the why; not the newer
+//                   version the last check found (none yet, another, the same version): 400; a
+//                   checkout without ORTOO_UPDATE_CMD (no real Setup ever runs from a checkout): 409
+//   install-asset   the release's Ortoo-<v>-Setup.exe: none, no SHA-256, a size outside 1 byte to
+//                   200 MB, a link not to <api>/ar3077/Ortoo/releases/download/v<v>/<name> (the real
+//                   GitHub's included, while ORTOO_UPDATE_API is set): 409, one line each; nothing
+//                   downloaded
+//   install-refuse  (a fake VardeFM on 7960 / 7961, KISS 7962) calling, linked, a file going, a ping,
+//                   a level test, a queued delivery in progress, Station Setup opening: 409 with
+//                   Change...'s texts and "Ortoo is pinging X: wait for the ping to end." / "A level
+//                   test is running: wait for it to end."; nothing downloaded
+//   download        202, phase downloading with progress { done, total }, then starting: the file in
+//                   <data>\updates (no .part), the launcher with -File <data>\updates\ortoo-update.ps1
+//                   (a copy of bin\ortoo-update.ps1) -Setup -Version -Data -App -From and
+//                   ORTOO_SETTINGS; state.update log and backMs (180000); the line "Updating to Ortoo
+//                   0.1.2: ..."; sent: one GET of the asset's link (User-Agent "Ortoo", no Cookie or
+//                   Authorization, nothing about the station), the redirect followed; then Install
+//                   "An update is starting already.", Change... refused, Cancel refused, a check joins
+//   download-bad    wrong bytes, too few, too many: "does not match GitHub's SHA-256"; the connection
+//                   reset, refused, HTTP 404, no data for ORTOO_UPDATE_STALL_MS: "The download stopped
+//                   (<reason>)"; updates\ not writable: "could not be saved"; no bin\ortoo-update.ps1:
+//                   "Setup could not be started", the verified file kept and used again; each: phase
+//                   failed, no .part, nothing run, Install allowed again
+//   cancel          during the download: POST /api/update/cancel puts state.update back as it was,
+//                   the .part deleted, nothing run; a second cancel 409; meanwhile Install 409 and a
+//                   check gets the download's state without asking GitHub
+//   reuse           a verified Ortoo-<v>-Setup.exe already there: no download; a wrong one: downloaded
+//                   again
+//   result          result.json at startup: one line (0, or any exit with the version now running:
+//                   "Updated to Ortoo X."; 5, 7, other: warn, with Setup's log), then deleted; not JSON:
+//                   deleted, no line; an Ortoo still running when it comes: the line, phase failed,
+//                   Install allowed again
+//   prune           at startup: the last 2 Setup.exe and the last 3 setup-*.log (by time) kept in
+//                   updates\, .part files deleted, other files kept
 
 'use strict';
 
@@ -64,7 +105,10 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { spawn } = require('child_process');
-const { fakeGitHub, release, LATEST } = require('./update/fake-github');
+const net = require('net');
+const crypto = require('crypto');
+const { fakeGitHub, release, LATEST, DL_RE, CDN_RE } = require('./update/fake-github');
+const { fakeVarde } = require('./fake-modems');
 
 const REPO = path.join(__dirname, '..');
 const HTTP = 3461;
@@ -99,6 +143,28 @@ const tHttp = (n) => `GitHub answered with an error (HTTP ${n}). Try again later
 const T_NOT_UNDERSTOOD = `GitHub's answer was not understood. See the releases page: ${RELEASES}`;
 const WHY_API = 'ORTOO_UPDATE_API is not a local test address (http://127.0.0.1 or http://localhost): no update checks.';
 const startupLine = (v, line) => `Ortoo ${v} is available${line ? ` (${line})` : ''}: Help > Check for updates...`;
+// Install (proposal 5 and 8).
+const T_NOT_FOUND = 'That is not the newer version the last check found: check for updates again.';
+const T_NOT_INSTALLED = 'This copy of Ortoo runs from a folder: it can\'t install an update.';
+const tNoAsset = (v) => `The release has no Ortoo-${v}-Setup.exe. Install it by hand from the release page.`;
+const tNoDigest = (v) => `GitHub gave no SHA-256 for Ortoo-${v}-Setup.exe. Install it by hand from the release page.`;
+const tAssetBad = (v) => `GitHub's details of Ortoo-${v}-Setup.exe were not understood. Install it by hand from the release page.`;
+const T_STARTING = 'An update is starting already.';
+const T_CHANGE_UPDATING = 'An update is starting: Ortoo stops in a moment.';
+const T_SETUP_HOLD = 'Station Setup is opening already: Ortoo stops in a moment.';
+const tPinging = (c) => `Ortoo is pinging ${c}: wait for the ping to end.`;
+const T_LEVEL = 'A level test is running: wait for it to end.';
+const T_SHA = 'The download does not match GitHub\'s SHA-256; it was deleted. Nothing was changed. Try again later.';
+const tStopped = (r) => `The download stopped (${r}). Nothing was changed. Try again.`;
+const tSave = (r) => `The download could not be saved (${r}). Nothing was changed.`;
+const tLaunch = (r) => `Setup could not be started (${r}). Nothing was changed.`;
+const T_NO_JOB = 'No update is being downloaded.';
+const T_LAUNCHED = 'Setup has been started: it can no longer be cancelled here.';
+const tUpdating = (v) => `Updating to Ortoo ${v}: Setup runs now; Ortoo stops and starts again in about a minute.`;
+const T_UPDATED = (v) => `Updated to Ortoo ${v}.`;
+const t5 = (v, cur, log) => `The update to ${v} did not finish. Ortoo ${cur} is as it was. Setup's log: ${log}`;
+const t7 = (v, log) => `Setup refused the update to ${v} (something was still running). Nothing was changed. Setup's log: ${log}`;
+const tOther = (n, cur, log) => `Setup ended with code ${n}; Ortoo ${cur} is as it was. Setup's log: ${log}`;
 
 const results = [];
 let checks;
@@ -139,17 +205,18 @@ function installed(name, version) {
 let ortoo = null;
 let runN = 0;
 // Starts Ortoo from serverDir with these ORTOO_UPDATE_* (and other) variables; settings extra.
-async function startOrtoo(serverDir, { env = {}, settings = {} } = {}) {
+async function startOrtoo(serverDir, { env = {}, settings = {}, before = null } = {}) {
   await stopOrtoo();
   const dataDir = path.join(workdir, `data-${++runN}`);
   fs.mkdirSync(path.join(dataDir, 'files'), { recursive: true });
+  if (before) before(dataDir);
   const settingsPath = path.join(dataDir, 'settings.json');
   fs.writeFileSync(settingsPath, JSON.stringify({
     callsign: CALL, varaHost: '127.0.0.1', varaCmdPort: MODEM, varaDataPort: MODEM + 1,
     httpPort: HTTP, listen: true, modem: 'auto', saveLog: false, downloadDir: path.join(dataDir, 'files'),
     kissHost: '127.0.0.1', kissPort: MODEM + 2, ...settings,
   }, null, 2));
-  const clean = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('ORTOO_UPDATE_')));
+  const clean = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^ORTOO_(UPDATE_|FAKE_SETUP_|SETUP_)/.test(k)));
   const o = fs.openSync(path.join(dataDir, 'server.out'), 'a');
   ortoo = spawn(process.execPath, [path.join(serverDir, 'server.js')], {
     env: { ...clean, ORTOO_SETTINGS: settingsPath, PORT: String(HTTP), ...env }, stdio: ['ignore', o, o], windowsHide: true,
@@ -182,6 +249,27 @@ const steady = (u) => (u && typeof u === 'object' ? Object.fromEntries(Object.en
 const API = `http://127.0.0.1:${GH}`;
 const AS = { ORTOO_UPDATE_API: API, ORTOO_UPDATE_AS: '0.1.1', ORTOO_UPDATE_TIMEOUT_MS: '1500' };
 const QUIET = { checkUpdates: false }; // no startup check: the checks by hand alone
+
+// Install: the made-up Setup.exe the fake serves, and a release pointing at it.
+const PAYLOAD = crypto.randomBytes(400000);
+const SHA = crypto.createHash('sha256').update(PAYLOAD).digest('hex');
+const sha = (f) => crypto.createHash('sha256').update(fs.readFileSync(f)).digest('hex');
+const relInstall = (v = '0.1.2', { asset = {}, assets = null } = {}) => release(v, { base: API, asset: { size: PAYLOAD.length, digest: `sha256:${SHA}`, ...asset }, assets });
+const FAKE_LAUNCHER = path.join(__dirname, 'update', 'fake-launcher.js');
+const INST = { ...AS, ORTOO_UPDATE_CMD: FAKE_LAUNCHER };
+const SETUP_CMD = path.join(workdir, 'setup-cmd.js'); // Change...'s stand-in: does nothing
+fs.writeFileSync(SETUP_CMD, "'use strict';\n// Station Setup's stand-in for update-test: runs nothing.\n");
+const install = (version) => api('POST', '/api/update/install', { version });
+const updatesOf = (d) => path.join(d, 'updates');
+const exeOf = (d, v = '0.1.2') => path.join(updatesOf(d), `Ortoo-${v}-Setup.exe`);
+const dlRequests = () => gh.requests.filter((r) => DL_RE.test(r.path) || CDN_RE.test(r.path));
+const launcherArgs = (d) => { try { return JSON.parse(fs.readFileSync(path.join(updatesOf(d), 'launcher-args.json'), 'utf8')); } catch { return null; } };
+const filesIn = (d) => { try { return fs.readdirSync(d).sort(); } catch { return []; } };
+async function found(v = '0.1.2', opts = {}) {
+  gh.reply = { status: 200, json: relInstall(v, opts) };
+  return (await api('POST', '/api/update/check')).json.update;
+}
+const waitPhase = (phases, ms = 10000) => waitFor(async () => { const u = (await stateNow()).state.update; return u && [].concat(phases).includes(u.phase) ? u : null; }, ms, `phase ${phases}`);
 
 let gh;
 (async () => {
@@ -507,6 +595,344 @@ let gh;
       await startOrtoo(REPO, { env: AS });
       g = await api('GET', '/api/update');
       check(g.json && g.json.checkAtStartup === true, `not in settings.json: on (${g.txt})`);
+    });
+
+    // ------------------------------------------------------------- install --
+
+    await scenario('install-rules', 'POST /api/update/install: not offered 409; not the newer version found 400; a checkout without ORTOO_UPDATE_CMD 409', async () => {
+      gh.requests = [];
+      await startOrtoo(REPO, { env: { ORTOO_UPDATE_API: API, ORTOO_UPDATE_CMD: FAKE_LAUNCHER }, settings: QUIET });
+      let r = await install('0.1.2');
+      check(r.status === 409 && r.json && r.json.error === WHY_CHECKOUT, `not offered: 409 "${WHY_CHECKOUT}" (${r.status} ${r.txt})`);
+      const d = await startOrtoo(REPO, { env: INST, settings: QUIET });
+      r = await install('0.1.2');
+      check(r.status === 400 && r.json && r.json.error === T_NOT_FOUND, `before any check: 400 "${T_NOT_FOUND}" (${r.status} ${r.txt})`);
+      await found('0.1.2');
+      for (const v of ['0.1.3', '0.1.1', '', undefined, 12, '0.1.2 ', 'v0.1.2']) {
+        r = await install(v);
+        check(r.status === 400 && r.json && r.json.error === T_NOT_FOUND, `version ${J(v)} (0.1.2 found): 400 (${r.status} ${r.txt})`);
+      }
+      gh.reply = { status: 200, json: relInstall('0.1.1') };
+      await api('POST', '/api/update/check');
+      r = await install('0.1.1');
+      check(r.status === 400 && r.json && r.json.error === T_NOT_FOUND, `the check found the same version: 400 (${r.status} ${r.txt})`);
+      check(dlRequests().length === 0 && !fs.existsSync(updatesOf(d)), `nothing downloaded (${dlRequests().length}), no updates folder`);
+      // A checkout acting as a release, without ORTOO_UPDATE_CMD: a real Setup would run; refused.
+      const d2 = await startOrtoo(REPO, { env: AS, settings: QUIET });
+      await found('0.1.2');
+      r = await install('0.1.2');
+      check(r.status === 409 && r.json && r.json.error === T_NOT_INSTALLED, `a checkout without ORTOO_UPDATE_CMD: 409 "${T_NOT_INSTALLED}" (${r.status} ${r.txt})`);
+      check(dlRequests().length === 0 && !fs.existsSync(updatesOf(d2)), `nothing downloaded (${dlRequests().length})`);
+    });
+
+    await scenario('install-asset', 'the release\'s Ortoo-<v>-Setup.exe: missing, no SHA-256, a bad size or link: 409, one line each; nothing downloaded', async () => {
+      const d = await startOrtoo(REPO, { env: INST, settings: QUIET });
+      gh.requests = [];
+      const own = `${API}/ar3077/Ortoo/releases/download/v0.1.2/Ortoo-0.1.2-Setup.exe`;
+      for (const [what, opts, want] of [
+        ['no assets', { assets: [] }, tNoAsset('0.1.2')],
+        ['only a zip', { asset: { name: 'Ortoo-0.1.2-Setup.zip' } }, tNoAsset('0.1.2')],
+        ['the 0.1.1 Setup.exe only', { asset: { name: 'Ortoo-0.1.1-Setup.exe' } }, tNoAsset('0.1.2')],
+        ['no digest', { asset: { digest: undefined } }, tNoDigest('0.1.2')],
+        ['a sha1 digest', { asset: { digest: `sha1:${'a'.repeat(40)}` } }, tNoDigest('0.1.2')],
+        ['a short sha256', { asset: { digest: 'sha256:abc123' } }, tNoDigest('0.1.2')],
+        ['size 0', { asset: { size: 0 } }, tAssetBad('0.1.2')],
+        ['size over 200 MB', { asset: { size: 200000001 } }, tAssetBad('0.1.2')],
+        ['size as text', { asset: { size: '400000' } }, tAssetBad('0.1.2')],
+        ['a link to another host', { asset: { browser_download_url: 'https://evil.example/ar3077/Ortoo/releases/download/v0.1.2/Ortoo-0.1.2-Setup.exe' } }, tAssetBad('0.1.2')],
+        ['the real GitHub\'s link while ORTOO_UPDATE_API is set', { asset: { browser_download_url: 'https://github.com/ar3077/Ortoo/releases/download/v0.1.2/Ortoo-0.1.2-Setup.exe' } }, tAssetBad('0.1.2')],
+        ['another release\'s link', { asset: { browser_download_url: own.replace('/v0.1.2/', '/v0.1.1/') } }, tAssetBad('0.1.2')],
+        ['the link with a query', { asset: { browser_download_url: `${own}?x=1` } }, tAssetBad('0.1.2')],
+      ]) {
+        const u = await found('0.1.2', opts);
+        const r = await install('0.1.2');
+        const s = await stateNow();
+        check(u.latest && u.latest.newer && r.status === 409 && r.json && r.json.error === want && s.state.update.phase === 'result',
+          `${what}: the check still finds 0.1.2; Install 409 "${want}" (${r.status} ${r.txt}; phase ${s.state.update.phase})`);
+      }
+      check(dlRequests().length === 0 && filesIn(updatesOf(d)).filter((f) => /\.exe|\.part/.test(f)).length === 0, `nothing downloaded (${dlRequests().length}; ${filesIn(updatesOf(d)).join(', ')})`);
+    });
+
+    await scenario('install-refuse', 'calling, linked, a file going, a ping, a level test, a queued delivery, Station Setup opening: 409 with the texts; nothing downloaded', async () => {
+      const FXP = 7960;
+      const f = fakeVarde(FXP, { goBox: false });
+      const kissSocks = new Set();
+      const kiss = net.createServer((sock) => { kissSocks.add(sock); sock.on('error', () => {}); sock.on('close', () => kissSocks.delete(sock)); }).listen(FXP + 2, '127.0.0.1');
+      const ports = { varaCmdPort: FXP, varaDataPort: FXP + 1, kissPort: FXP + 2 };
+      const online = () => waitFor(async () => { const x = (await stateNow()).state; return x.vara === 'online' && x.kiss === 'online'; }, 15000, 'modem and KISS online');
+      const idle = () => waitFor(async () => (await stateNow()).state.session === 'idle', 10000, 'idle');
+      const refused = async (what, want) => {
+        const r = await install('0.1.2');
+        const ok = want instanceof RegExp ? want.test((r.json && r.json.error) || '') : r.json && r.json.error === want;
+        check(r.status === 409 && ok, `${what}: 409 "${want}" (${r.status} ${r.txt})`);
+      };
+      const fresh = async () => {
+        f.reset(); f.calling = false; f.linked = false;
+        const d = await startOrtoo(REPO, { env: { ...INST, ORTOO_SETUP_CMD: SETUP_CMD }, settings: { ...QUIET, ...ports } });
+        await online();
+        await found('0.1.2');
+        return d;
+      };
+      try {
+        gh.requests = [];
+        // Calling, then linked, then a file going on the link.
+        await fresh();
+        await api('POST', '/api/connect', { callsign: 'K1ABC' });
+        await waitFor(() => f.calling, 3000, 'CONNECT');
+        await refused('calling', 'Ortoo is calling K1ABC: Cancel call first.');
+        f.connected(CALL, 'K1ABC');
+        await waitFor(async () => (await stateNow()).state.session === 'connected', 3000, 'connected');
+        await refused('linked', 'Ortoo is linked with K1ABC: Disconnect first.');
+        f.holdBuffer = true;
+        const sf = await fetch(`http://127.0.0.1:${HTTP}/api/sendfile`, { method: 'POST', headers: { 'Content-Type': 'application/octet-stream', 'X-Filename': 'big.txt' }, body: Buffer.alloc(20000, 65) });
+        check(sf.ok, `a file sent on the link (${sf.status})`);
+        await waitFor(async () => (await stateNow()).state.transfers.length > 0, 5000, 'the file going');
+        await refused('a file going', 'A file is going (big.txt): wait for it, or Stop it.');
+        // A ping.
+        await fresh();
+        const p = await api('POST', '/api/ping', { target: 'K1PER' });
+        await waitFor(async () => (await stateNow()).state.ping, 3000, 'state.ping');
+        check(p.status === 200, `ping K1PER started (${p.status} ${p.txt})`);
+        await refused('a ping', tPinging('K1PER'));
+        // A level test.
+        await fresh();
+        const lt = await api('POST', '/api/leveltest', { id: 'upd-test', action: 'start', seconds: 15 });
+        check(lt.status === 200, `a level test started (${lt.status} ${lt.txt})`);
+        await refused('a level test', T_LEVEL);
+        await api('POST', '/api/leveltest', { id: 'upd-test', action: 'stop' });
+        // A queued delivery in progress (the queue calling).
+        await fresh();
+        await idle();
+        const q = await fetch(`http://127.0.0.1:${HTTP}/api/sendfile`, { method: 'POST', headers: { 'Content-Type': 'application/octet-stream', 'X-Filename': 'q.txt', 'X-To': 'K1PER' }, body: Buffer.from('queued for K1PER\n') });
+        check(q.ok, `a file queued for K1PER (${q.status})`);
+        await waitFor(() => f.calling, 20000, 'the queue\'s CONNECT');
+        await refused('a queued delivery in progress', /^A queued delivery is in progress \(.+ to K1PER\): wait for it, or cancel it in Deliveries\.$/);
+        // Station Setup opening (Change...: its stand-in runs nothing).
+        await fresh();
+        const ss = await api('POST', '/api/station-setup');
+        check(ss.status === 202, `Change... started (${ss.status} ${ss.txt})`);
+        await refused('Station Setup opening', T_SETUP_HOLD);
+        check(dlRequests().length === 0, `nothing downloaded (${dlRequests().length})`);
+      } finally {
+        await stopOrtoo();
+        f.stop();
+        for (const sock of kissSocks) sock.destroy();
+        await new Promise((r) => kiss.close(r));
+      }
+    });
+
+    await scenario('download', 'the download (a redirect), its size and SHA-256, the launcher and its arguments; what is sent; then refused as starting', async () => {
+      gh.download = { bytes: PAYLOAD, chunkMs: 40 }; // 25 pieces: about 1 s
+      const d = await startOrtoo(REPO, { env: { ...INST, ORTOO_SETUP_CMD: SETUP_CMD }, settings: QUIET });
+      const before = await found('0.1.2');
+      const n0 = (await stateNow()).log.length;
+      gh.requests = [];
+      const r = await install('0.1.2');
+      check(r.status === 202 && r.json && r.json.update && r.json.update.phase === 'downloading' && J(r.json.update.progress) === J({ done: 0, total: PAYLOAD.length }),
+        `202, phase downloading, progress { done: 0, total: ${PAYLOAD.length} } (${r.status} ${r.txt.slice(0, 300)})`);
+      const seen = [];
+      let u = null;
+      const end = Date.now() + 15000;
+      while (Date.now() < end) {
+        u = (await stateNow()).state.update;
+        seen.push(u);
+        if (u.phase === 'starting' || u.phase === 'failed') break;
+        await sleep(100);
+      }
+      const mids = seen.filter((x) => x.phase === 'downloading' && x.progress && x.progress.done > 0 && x.progress.done < PAYLOAD.length && x.progress.total === PAYLOAD.length);
+      check(mids.length >= 2 && mids[mids.length - 1].progress.done > mids[0].progress.done, `progress while downloading (${mids.map((x) => x.progress.done).join(', ')})`);
+      check(u && u.phase === 'starting' && u.error === null && u.progress === null && u.latest && u.latest.version === '0.1.2' && u.newest === before.newest,
+        `then phase starting, latest kept (${J(u)})`);
+      check(u && u.log === path.join(updatesOf(d), 'setup-0.1.2.log') && u.backMs === 180000, `state.update log ${J(u && u.log)}, backMs ${J(u && u.backMs)} (180000)`);
+      const exe = exeOf(d);
+      check(fs.existsSync(exe) && sha(exe) === SHA && !fs.existsSync(`${exe}.part`), `${exe}: the SHA-256 matches, no .part (${filesIn(updatesOf(d)).join(', ')})`);
+      const la = await waitFor(() => launcherArgs(d), 5000, 'the launcher');
+      const ps1 = path.join(updatesOf(d), 'ortoo-update.ps1');
+      const want = ['-File', ps1, '-Setup', exe, '-Version', '0.1.2', '-Data', d, '-App', REPO, '-From', '0.1.1'];
+      check(J(la.argv) === J(want), `the launcher's arguments: ${J(la.argv)}`);
+      check(la.settings === path.join(d, 'settings.json'), `ORTOO_SETTINGS ${la.settings}`);
+      check(fs.existsSync(ps1) && fs.readFileSync(ps1).equals(fs.readFileSync(path.join(REPO, 'bin', 'ortoo-update.ps1'))), `${ps1}: a copy of bin\\ortoo-update.ps1`);
+      const lines = (await stateNow()).log.slice(n0);
+      check(lines.length === 1 && lines[0].text === tUpdating('0.1.2') && lines[0].kind === 'sys' && !lines[0].tone, `one line "${tUpdating('0.1.2')}" (${J(lines.map((l) => l.text))})`);
+      // What was sent: one GET of the asset's link, its redirect followed.
+      const q = gh.requests;
+      check(q.length === 2 && q.every((x) => x.method === 'GET') && q[0].url === '/ar3077/Ortoo/releases/download/v0.1.2/Ortoo-0.1.2-Setup.exe' && q[1].url === '/cdn/v0.1.2/Ortoo-0.1.2-Setup.exe',
+        `sent: GET the asset's link, then its redirect (${J(q.map((x) => `${x.method} ${x.url}`))})`);
+      const h = (q[0] && q[0].headers) || {};
+      check(h['user-agent'] === 'Ortoo' && !('cookie' in h) && !('authorization' in h), `User-Agent "Ortoo", no Cookie, no Authorization (${J(h)})`);
+      const leak = q.flatMap((x) => Object.entries(x.headers)).filter(([, v]) => new RegExp(`${CALL}|0\\.1\\.1`, 'i').test(String(v)));
+      check(!leak.length, `no header carries the call sign or this version (${J(leak)})`);
+      // Starting: refused, and Change... too; Cancel refused; a check joins (asks GitHub nothing).
+      let x = await install('0.1.2');
+      check(x.status === 409 && x.json.error === T_STARTING, `Install again: 409 "${T_STARTING}" (${x.status} ${x.txt})`);
+      x = await api('POST', '/api/station-setup');
+      check(x.status === 409 && x.json.error === T_CHANGE_UPDATING, `Change...: 409 "${T_CHANGE_UPDATING}" (${x.status} ${x.txt})`);
+      const st = await api('GET', '/api/station');
+      check(st.json && st.json.change && st.json.change.ok === false && st.json.change.why === T_CHANGE_UPDATING, `GET /api/station: change.why "${T_CHANGE_UPDATING}" (${J(st.json && st.json.change)})`);
+      x = await api('POST', '/api/update/cancel');
+      check(x.status === 409 && x.json.error === T_LAUNCHED, `Cancel: 409 "${T_LAUNCHED}" (${x.status} ${x.txt})`);
+      gh.requests = [];
+      x = await api('POST', '/api/update/check');
+      check(x.status === 200 && x.json.update.phase === 'starting' && gh.requests.length === 0, `a check: the starting state, GitHub not asked (${x.status} ${x.json.update.phase}, ${gh.requests.length})`);
+    });
+
+    await scenario('download-bad', 'a bad download: wrong, short, long, reset, refused, 404, stalled; not writable; no launcher: phase failed, one line, nothing run', async () => {
+      const d = await startOrtoo(REPO, { env: { ...INST, ORTOO_UPDATE_STALL_MS: '1000' }, settings: QUIET });
+      await found('0.1.2');
+      for (const [mode, want, extra] of [
+        ['wrong', T_SHA], ['short', T_SHA], ['long', T_SHA],
+        ['reset', tStopped('the connection was lost')], ['refuse', tStopped('could not reach GitHub')],
+        ['status', tStopped('HTTP 404'), { status: 404 }], ['stall', tStopped('no data for 1 s')],
+      ]) {
+        gh.download = { bytes: PAYLOAD, mode, ...(extra || {}) };
+        const r = await install('0.1.2');
+        const u = r.status === 202 ? await waitPhase(['failed', 'starting'], 15000).catch(() => null) : null;
+        check(r.status === 202 && u && u.phase === 'failed' && u.error === want && u.progress === null && u.latest && u.latest.version === '0.1.2',
+          `${mode}: phase failed, "${want}", latest kept (${r.status}; ${J(u)})`);
+        await sleep(200);
+        const left = filesIn(updatesOf(d)).filter((x) => /\.exe|\.part|launcher-args/.test(x));
+        check(!left.length, `${mode}: no .part, no exe, nothing run (${left.join(', ') || 'none'})`);
+      }
+      const s = await stateNow();
+      check(s.log.filter((l) => /download|Setup/i.test(l.text)).length === 0, `no lines in the messages (${s.log.filter((l) => /download|Setup/i.test(l.text)).map((l) => l.text).join(' | ') || 'none'})`);
+      // updates\ is a file: nothing can be saved.
+      gh.download = { bytes: PAYLOAD };
+      const d2 = await startOrtoo(REPO, { env: INST, settings: QUIET });
+      fs.writeFileSync(updatesOf(d2), 'not a folder');
+      await found('0.1.2');
+      let r = await install('0.1.2');
+      let u = r.status === 202 ? await waitPhase(['failed', 'starting']).catch(() => null) : null;
+      check(u && u.phase === 'failed' && u.error === tSave('EEXIST'), `updates\\ not a folder: "${tSave('EEXIST')}" (${r.status}; ${J(u)})`);
+      // No bin\ortoo-update.ps1 (an installed layout without bin\): Setup not started; the verified file kept and used again.
+      const d3 = await startOrtoo(installed('inst-nobin', '0.1.1'), { env: { ORTOO_UPDATE_API: API, ORTOO_UPDATE_CMD: FAKE_LAUNCHER }, settings: QUIET });
+      await found('0.1.2');
+      gh.requests = [];
+      r = await install('0.1.2');
+      u = r.status === 202 ? await waitPhase(['failed', 'starting']).catch(() => null) : null;
+      const why = tLaunch('no bin\\ortoo-update.ps1 in this copy of Ortoo');
+      check(u && u.phase === 'failed' && u.error === why, `no bin\\ortoo-update.ps1: "${why}" (${r.status}; ${J(u)})`);
+      check(fs.existsSync(exeOf(d3)) && sha(exeOf(d3)) === SHA && !launcherArgs(d3), `the verified Setup.exe kept, nothing run (${filesIn(updatesOf(d3)).join(', ')})`);
+      const n1 = dlRequests().length;
+      r = await install('0.1.2');
+      u = r.status === 202 ? await waitPhase(['failed', 'starting']).catch(() => null) : null;
+      check(r.status === 202 && u && u.phase === 'failed' && dlRequests().length === n1, `Install again: allowed, the kept file used, no second download (${r.status}; ${dlRequests().length - n1} new requests)`);
+    });
+
+    await scenario('cancel', 'Cancel during the download: state.update as it was, the .part deleted, nothing run; Install and a check meanwhile', async () => {
+      gh.download = { bytes: PAYLOAD, chunkMs: 200 }; // about 5 s
+      const d = await startOrtoo(REPO, { env: INST, settings: QUIET });
+      await found('0.1.2');
+      const before = (await stateNow()).state.update;
+      gh.requests = [];
+      const r = await install('0.1.2');
+      check(r.status === 202, `Install: 202 (${r.status})`);
+      await waitFor(async () => { const u = (await stateNow()).state.update; return u.phase === 'downloading' && u.progress.done > 0; }, 5000, 'some bytes');
+      check(fs.existsSync(`${exeOf(d)}.part`), `downloading into ${path.basename(exeOf(d))}.part`);
+      let x = await install('0.1.2');
+      check(x.status === 409 && x.json.error === T_STARTING, `Install again meanwhile: 409 "${T_STARTING}" (${x.status} ${x.txt})`);
+      x = await api('POST', '/api/update/check');
+      check(x.status === 200 && x.json.update.phase === 'downloading' && !gh.requests.some((q) => q.path === LATEST), `a check meanwhile: the download's state, GitHub not asked (${x.json.update.phase})`);
+      x = await api('POST', '/api/update/cancel');
+      const s = await stateNow();
+      check(x.status === 200 && J(s.state.update) === J(before), `Cancel: 200, state.update as it was (${x.status}; ${J(s.state.update)})`);
+      const gone = await becomes(() => !fs.existsSync(`${exeOf(d)}.part`), 3000);
+      await sleep(1500);
+      check(gone && !fs.existsSync(exeOf(d)) && !launcherArgs(d), `the .part deleted, no exe, nothing run (${filesIn(updatesOf(d)).join(', ') || 'none'})`);
+      x = await api('POST', '/api/update/cancel');
+      check(x.status === 409 && x.json.error === T_NO_JOB, `Cancel again: 409 "${T_NO_JOB}" (${x.status} ${x.txt})`);
+      gh.download = { bytes: PAYLOAD };
+      x = await install('0.1.2');
+      const u = x.status === 202 ? await waitPhase(['starting', 'failed']).catch(() => null) : null;
+      check(u && u.phase === 'starting', `Install after the cancel: starts (${x.status}; ${J(u && u.phase)})`);
+    });
+
+    await scenario('reuse', 'a verified Setup.exe already there: no download; a wrong one: downloaded again', async () => {
+      gh.download = { bytes: PAYLOAD };
+      let d = await startOrtoo(REPO, { env: INST, settings: QUIET, before: (dd) => { fs.mkdirSync(updatesOf(dd), { recursive: true }); fs.writeFileSync(exeOf(dd), PAYLOAD); } });
+      await found('0.1.2');
+      gh.requests = [];
+      let r = await install('0.1.2');
+      let u = r.status === 202 ? await waitPhase(['starting', 'failed']).catch(() => null) : null;
+      let la = await waitFor(() => launcherArgs(d), 5000, 'the launcher').catch(() => null);
+      check(u && u.phase === 'starting' && dlRequests().length === 0 && la && la.argv[la.argv.indexOf('-Setup') + 1] === exeOf(d),
+        `a verified one there: no download (${dlRequests().length}), the launcher given it (${J(u && u.phase)}; ${J(la && la.argv)})`);
+      d = await startOrtoo(REPO, { env: INST, settings: QUIET, before: (dd) => { fs.mkdirSync(updatesOf(dd), { recursive: true }); fs.writeFileSync(exeOf(dd), Buffer.from(PAYLOAD.map((b) => b ^ 1))); } });
+      await found('0.1.2');
+      gh.requests = [];
+      r = await install('0.1.2');
+      u = r.status === 202 ? await waitPhase(['starting', 'failed']).catch(() => null) : null;
+      la = await waitFor(() => launcherArgs(d), 5000, 'the launcher').catch(() => null);
+      check(u && u.phase === 'starting' && dlRequests().length === 2 && sha(exeOf(d)) === SHA && la, `a wrong one there: downloaded again (${dlRequests().length} requests), replaced (${J(u && u.phase)})`);
+    });
+
+    await scenario('result', 'result.json at startup: one line, then deleted; not JSON: deleted, no line; one coming while Ortoo still runs', async () => {
+      for (const [as, exit, want, tone] of [
+        ['0.1.2', 0, () => T_UPDATED('0.1.2'), undefined],
+        ['0.1.1', 5, (log) => t5('0.1.2', '0.1.1', log), 'warn'],
+        ['0.1.1', 7, (log) => t7('0.1.2', log), 'warn'],
+        ['0.1.1', 2, (log) => tOther(2, '0.1.1', log), 'warn'],
+        ['0.1.1', 0, (log) => tOther(0, '0.1.1', log), 'warn'], // exit 0, but the old version runs: the line follows the version
+        ['0.1.2', 5, () => T_UPDATED('0.1.2'), undefined], // the new version runs: updated, whatever the code
+      ]) {
+        let log = null;
+        const d = await startOrtoo(REPO, {
+          env: { ...AS, ORTOO_UPDATE_AS: as },
+          settings: QUIET,
+          before: (dd) => {
+            fs.mkdirSync(updatesOf(dd), { recursive: true });
+            log = path.join(updatesOf(dd), 'setup-0.1.2.log');
+            fs.writeFileSync(path.join(updatesOf(dd), 'result.json'), JSON.stringify({ version: '0.1.2', from: '0.1.1', exit, at: new Date().toISOString(), log }));
+          },
+        });
+        const text = want(log);
+        const ok = await becomes(async () => (await stateNow()).log.some((l) => l.text === text), 3000);
+        const s = await stateNow();
+        const lines = s.log.filter((l) => /update|Setup/i.test(l.text));
+        check(ok && lines.length === 1 && lines[0].kind === 'sys' && lines[0].tone === tone, `running ${as}, exit ${exit}: "${text}"${tone ? ` (${tone})` : ''} (${J(lines)})`);
+        check(!fs.existsSync(path.join(updatesOf(d), 'result.json')), `running ${as}, exit ${exit}: result.json deleted`);
+      }
+      const d = await startOrtoo(REPO, { env: AS, settings: QUIET, before: (dd) => { fs.mkdirSync(updatesOf(dd), { recursive: true }); fs.writeFileSync(path.join(updatesOf(dd), 'result.json'), 'not json'); } });
+      await sleep(800);
+      let s = await stateNow();
+      check(!fs.existsSync(path.join(updatesOf(d), 'result.json')) && !s.log.some((l) => /update|Setup/i.test(l.text)), `not JSON: deleted, no line (${s.log.map((l) => l.text).filter((t) => /update|Setup/i.test(t)).join(' | ') || 'none'})`);
+      // While this Ortoo still runs (Setup refused before stopping it): the line, phase failed, Install allowed again.
+      gh.download = { bytes: PAYLOAD };
+      const d2 = await startOrtoo(REPO, { env: { ...INST, ORTOO_FAKE_SETUP_EXIT: '7', ORTOO_FAKE_SETUP_DELAY_MS: '500' }, settings: QUIET });
+      await found('0.1.2');
+      await install('0.1.2');
+      await waitPhase('starting').catch(() => null);
+      const log = path.join(updatesOf(d2), 'setup-0.1.2.log');
+      const u = await waitPhase('failed', 6000).catch(() => null);
+      s = await stateNow();
+      const lines = s.log.filter((l) => l.text === t7('0.1.2', log));
+      check(u && u.error === t7('0.1.2', log) && lines.length === 1 && lines[0].tone === 'warn' && !fs.existsSync(path.join(updatesOf(d2), 'result.json')),
+        `result.json while running: the line (warn), phase failed with it, deleted (${J(u)})`);
+      const r = await install('0.1.2');
+      check(r.status === 202, `Install allowed again (${r.status} ${r.txt.slice(0, 200)})`);
+    });
+
+    await scenario('prune', 'at startup: the last 2 Setup.exe and the last 3 setup logs kept, .part deleted, other files kept', async () => {
+      const now = Date.now() / 1000;
+      // Times not in version order: by time, not by name.
+      const exes = [['0.1.2', 5], ['0.0.9', 1], ['0.1.0', 4], ['0.1.1', 2]]; // hours ago
+      const logs = [['0.1.2', 6], ['0.0.9', 1], ['0.1.0', 3], ['0.1.1', 2], ['0.0.8', 5]];
+      const d = await startOrtoo(REPO, {
+        env: AS,
+        settings: QUIET,
+        before: (dd) => {
+          const u = updatesOf(dd);
+          fs.mkdirSync(u, { recursive: true });
+          for (const [v, h] of exes) { const f = path.join(u, `Ortoo-${v}-Setup.exe`); fs.writeFileSync(f, v); fs.utimesSync(f, now - h * 3600, now - h * 3600); }
+          for (const [v, h] of logs) { const f = path.join(u, `setup-${v}.log`); fs.writeFileSync(f, v); fs.utimesSync(f, now - h * 3600, now - h * 3600); }
+          fs.writeFileSync(path.join(u, 'Ortoo-0.1.3-Setup.exe.part'), 'half');
+          fs.writeFileSync(path.join(u, 'ortoo-update.ps1'), '# kept');
+          fs.writeFileSync(path.join(u, 'notes.txt'), 'kept');
+        },
+      });
+      await sleep(800);
+      const left = filesIn(updatesOf(d));
+      const want = ['Ortoo-0.0.9-Setup.exe', 'Ortoo-0.1.1-Setup.exe', 'notes.txt', 'ortoo-update.ps1', 'setup-0.0.9.log', 'setup-0.1.0.log', 'setup-0.1.1.log'].sort();
+      check(J(left) === J(want), `kept: ${J(left)} (want ${J(want)})`);
     });
   } catch (err) {
     out(`setup failed: ${err.stack || err.message}`);

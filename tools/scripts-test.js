@@ -224,6 +224,16 @@
 //                  the bundle check (exit 1 before it, its programs only, not our own parents; -Check
 //                  too); prune / same-version failures are warnings; a leftover debug log is no clash;
 //                  MIGRATED.txt nowhere still exit 0; -Check -App sees programs run from the install.
+//
+// The update's launcher (bin\ortoo-update.ps1, update stage 2: Help > Check for updates..., Install;
+// Ortoo copies it to <data>\updates and starts it outside its job):
+// update-launcher  a stand-in Setup (a .cmd in a folder with spaces, exiting 0, 5, 7 or 2) run as
+//                  /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /LOG="<data>\updates\setup-<v>.log";
+//                  <data>\updates\result.json { version, from, exit, at, log } (UTF-8, no BOM); then
+//                  <app>\bin\ortoo-start.ps1 (a stand-in) -NoBrowser -NoPageBox -Answer no, but only
+//                  if no Ortoo runs on the data folder (port.txt's pid alive and node): never a second
+//                  Ortoo after a failed update (Q8); a pid gone or not node: started; Setup missing:
+//                  exit -1 with the reason, Ortoo started.
 
 'use strict';
 
@@ -3175,6 +3185,68 @@ $o.v = Get-OrtooSetupValues $p (ConvertFrom-OrtooDeviceList $env:OT_PC) (Join-Pa
     const a = await launchConsole([anode, standInJs(dir, mark)], 'node.exe', {});
     const r10 = await runInstallEnv(bin, ['-Check', '-Data', dc, '-App', app, '-Bundle', path.join(dir, 'no-bundle')]);
     check(r10.code === 2 && new RegExp(`pid ${a.pid}`).test(r10.text), `-Check -App: a node.exe from <app>\\node running: exit 2, named (${r10.code})`);
+  });
+
+  await scenario('update-launcher', 'ortoo-update.ps1 (Help > Check for updates..., Install): Setup silent with its log, result.json, Ortoo started only when none runs on the data folder; never a second one (exit 0 / 5 / 7 / 2)', async () => {
+    // Paths with spaces: the program folder, the download folder, each data folder.
+    const root = path.join(workdir, 'update launcher');
+    const app = path.join(root, 'Program Files', 'Ortoo');
+    fs.mkdirSync(path.join(app, 'bin'), { recursive: true });
+    // Start's stand-in: one line per run, with what it was given.
+    fs.writeFileSync(path.join(app, 'bin', 'ortoo-start.ps1'), [
+      '# ortoo-start.ps1 stand-in (scripts-test update-launcher): records its run.',
+      'param([switch]$NoBrowser, [int]$Timeout = 20, [string]$Answer, [switch]$NoPageBox)',
+      '$line = "NoBrowser=$NoBrowser NoPageBox=$NoPageBox Answer=$Answer Settings=$env:ORTOO_SETTINGS"',
+      "Add-Content -LiteralPath (Join-Path $PSScriptRoot 'started.txt') -Value $line",
+      '',
+    ].join('\r\n'));
+    // Setup's stand-in: records its arguments, exits with FAKE_SETUP_EXIT.
+    const dl = path.join(root, 'down loads');
+    fs.mkdirSync(dl, { recursive: true });
+    const setup = path.join(dl, 'Ortoo-0.1.2-Setup.cmd');
+    fs.writeFileSync(setup, '@echo off\r\n>>"%~dp0args.txt" echo %*\r\nexit /b %FAKE_SETUP_EXIT%\r\n');
+    const upd = path.join(REPO, 'bin', 'ortoo-update.ps1');
+    check(fs.existsSync(upd), `${upd} is there`);
+    // A pid that is gone, and one that runs but is not node.
+    const gonePid = await new Promise((r) => { const p = spawn(process.execPath, ['-e', '0']); p.on('exit', () => r(p.pid)); });
+    const other = spawn('ping.exe', ['-n', '60', '127.0.0.1'], { stdio: 'ignore', windowsHide: true });
+    cleanups.push(async () => { try { other.kill(); } catch { /* gone */ } });
+    const q = (s) => `'${String(s).replace(/'/g, "''")}'`;
+    let n = 0;
+    for (const [exit, running, wantStart, what] of [
+      [0, null, true, 'exit 0, nothing running: the new Ortoo started'],
+      [0, process.pid, false, 'exit 0, an Ortoo running (node): none started'],
+      [5, process.pid, false, 'exit 5, the old Ortoo restarted by Setup (node): none started'],
+      [5, null, true, 'exit 5, nothing running: Ortoo started'],
+      [7, process.pid, false, 'exit 7, the old Ortoo still running (node): none started'],
+      [2, gonePid, true, 'exit 2, port.txt naming a pid that is gone: Ortoo started'],
+      [5, other.pid, true, 'exit 5, port.txt naming a pid that is not node: Ortoo started'],
+      ['missing', null, true, 'Setup missing: exit -1 with the reason, Ortoo started'],
+    ]) {
+      const data = path.join(root, `data ${++n}`);
+      fs.mkdirSync(path.join(data, 'updates'), { recursive: true });
+      if (running) fs.writeFileSync(path.join(data, 'port.txt'), `${HTTP} ${running}`);
+      for (const f of [path.join(dl, 'args.txt'), path.join(app, 'bin', 'started.txt')]) fs.rmSync(f, { force: true });
+      const exe = exit === 'missing' ? path.join(dl, 'no-such-Setup.exe') : setup;
+      const r = await ps(`$ErrorActionPreference = 'Stop'; & ${q(upd)} -Setup ${q(exe)} -Version '0.1.2' -Data ${q(data)} -App ${q(app)} -From '0.1.1'; exit $LASTEXITCODE`,
+        { ORTOO_SETTINGS: path.join(data, 'settings.json'), FAKE_SETUP_EXIT: String(exit) });
+      const log = path.join(data, 'updates', 'setup-0.1.2.log');
+      const args = readText(path.join(dl, 'args.txt'));
+      if (exit === 'missing') check(args === null, `${what}: no Setup run`);
+      else check(args !== null && args.trim() === `/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /LOG="${log}"`, `${what}: Setup's arguments ${JSON.stringify(args && args.trim())}`);
+      const raw = fs.existsSync(path.join(data, 'updates', 'result.json')) ? fs.readFileSync(path.join(data, 'updates', 'result.json')) : null;
+      let res = null;
+      try { res = JSON.parse(raw.toString('utf8')); } catch { /* none, or not JSON */ }
+      const wantExit = exit === 'missing' ? -1 : exit;
+      check(raw && raw[0] !== 0xEF && res && res.version === '0.1.2' && res.from === '0.1.1' && res.exit === wantExit && res.log === log
+        && Math.abs(Date.parse(res.at) - Date.now()) < 120000 && (exit === 'missing' ? typeof res.error === 'string' && res.error.length > 0 : res.error === undefined),
+      `${what}: result.json (UTF-8, no BOM) ${raw ? raw.toString('utf8').replace(/\s+/g, ' ') : 'missing'}`);
+      const started = readText(path.join(app, 'bin', 'started.txt'));
+      const startLines = started ? started.trim().split(/\r?\n/) : [];
+      if (wantStart) check(startLines.length === 1 && startLines[0] === `NoBrowser=True NoPageBox=True Answer=no Settings=${path.join(data, 'settings.json')}`, `${what}: Start run once, -NoBrowser -NoPageBox -Answer no, ORTOO_SETTINGS (${JSON.stringify(startLines)})`);
+      else check(startLines.length === 0, `${what}: Start not run (${JSON.stringify(startLines)})`);
+      check(r.code === 0, `${what}: exit 0 (${r.code}${r.err.trim() ? `; ${r.err.trim().split(/\r?\n/)[0]}` : ''})`);
+    }
   });
 
 }
