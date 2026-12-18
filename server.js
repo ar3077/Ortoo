@@ -5985,8 +5985,8 @@ function aboutInfo() {
 }
 
 // ----------------------------------------------------------- update check --
-// Help > Check for updates... and the startup check (update stage 1: the check only; installing is
-// stage 2). Asks GitHub's /repos/ar3077/Ortoo/releases/latest (never a draft or a pre-release) and
+// Help > Check for updates... and the startup check (update stage 1; Install: "update install"
+// below). Asks GitHub's /repos/ar3077/Ortoo/releases/latest (never a draft or a pre-release) and
 // compares its tag with this version. Offered only in an installed release build (INSTALLED, its
 // version X.Y.Z): a test build ("-dev+") or a checkout / the stick bundle is not offered releases.
 // Sent: that GET with three headers (User-Agent "Ortoo", Accept, X-GitHub-Api-Version), nothing
@@ -6046,6 +6046,7 @@ function readRelease(j) {
 }
 const updateFail = (text) => Object.assign(new Error(text), { userText: text });
 const secondsText = (ms) => `${Number((ms / 1000).toFixed(1))} s`;
+// Resolves to { latest: { version, line, url, newer }, asset: readAsset's }.
 async function fetchLatestRelease(current) {
   const url = `${UPDATE_API}/repos/ar3077/Ortoo/releases/latest`;
   debug(`update: GET ${url}`);
@@ -6070,12 +6071,14 @@ async function fetchLatestRelease(current) {
   if (!rel) throw updateFail(`GitHub's answer was not understood. See the releases page: ${UPDATE_RELEASES}`);
   const newer = versionCmp(rel.version, current) > 0;
   debug(`update: the latest release is ${rel.version} (this is ${current}${newer ? ', older' : ''})`);
-  return { ...rel, newer };
+  return { latest: { ...rel, newer }, asset: readAsset(j, rel.version) };
 }
 let updateRun = null;          // the check now running: { by, startup, promise }
 let updateAnnounced = false;   // the startup check's line was written (once per run of Ortoo)
 // Runs a check (by 'startup' or 'hand'), or joins the one running; resolves to state.update.
+// While an install goes (downloading, Setup starting) no check runs: its state is the answer.
 function checkForUpdate(by) {
+  if (updateJob) return Promise.resolve(state.update);
   if (updateRun) {
     if (by === 'hand' && updateRun.by !== 'hand') { updateRun.by = 'hand'; setState({ update: { ...state.update, by: 'hand' } }); }
     if (by === 'startup') updateRun.startup = true; // its line is still written, if it finds one
@@ -6088,7 +6091,7 @@ function checkForUpdate(by) {
   setState({ update: { phase: 'checking', by, at: state.update ? state.update.at : null, current, latest: null, error: null, newest } });
   run.promise = (async () => {
     let latest = null; let error = null;
-    try { latest = await fetchLatestRelease(current); } catch (err) { error = err.userText || `The check failed (${err.message}).`; }
+    try { ({ latest, asset: updateAsset } = await fetchLatestRelease(current)); } catch (err) { error = err.userText || `The check failed (${err.message}).`; }
     updateRun = null;
     const update = { phase: error ? 'error' : 'result', by: run.by, at: Date.now(), current, latest, error, newest: error ? newest : latest.newer ? latest.version : null };
     setState({ update });
@@ -6111,6 +6114,235 @@ function scheduleStartupUpdateCheck() {
     if (settings.checkUpdates === false) { debug('update: no startup check (Check for updates when Ortoo starts is off)'); return; }
     checkForUpdate('startup');
   }, UPDATE_START_MS).unref();
+}
+
+// ---------------------------------------------------------- update install --
+// Help > Check for updates..., Install (update stage 2; C:\temp\update-check-proposal.txt 5). Only
+// after a check found a newer version, for that version, and only when nothing is going on (see
+// updateBlock). The release's asset Ortoo-<v>-Setup.exe (readAsset: its size and GitHub's SHA-256
+// digest; its link only <GitHub>/ar3077/Ortoo/releases/download/v<v>/<name>, the fake's own address
+// in tests) is downloaded to <data>\updates\<name>.part (its redirect followed), its size and SHA-256
+// checked while it comes, then renamed. One there already with the right SHA-256 is used as is.
+// Then bin\ortoo-update.ps1 is copied to <data>\updates (Setup replaces {app}\bin while it runs) and
+// started outside our job, as Change... is (launchOutside), with -Setup -Version -Data -App -From.
+// It runs Setup silently (the old Ortoo is stopped by Setup), writes <data>\updates\result.json and
+// starts Ortoo if none runs on this data folder. The Ortoo that starts next reads result.json (one
+// line), and keeps the last 2 Setup.exe and the last 3 Setup logs in updates\ (pruneUpdates).
+// state.update during an install: the check's result plus
+//   phase 'downloading' (progress { done, total }) | 'starting' (log: Setup's log, backMs: how long
+//   the page waits for Ortoo to come back) | 'failed' (error: one plain line); Cancel puts back the
+//   check's result. The asset (link, size, SHA-256) stays here.
+// Tests only: ORTOO_UPDATE_CMD (a node script run in PowerShell's place with the same arguments: no
+// Setup runs from a test), ORTOO_UPDATE_STALL_MS (no data for this long: the download stopped; 60 s),
+// ORTOO_UPDATE_BACK_MS (3 min).
+const UPDATE_DL = UPDATE_API_ENV && UPDATE_API_LOCAL ? UPDATE_API : 'https://github.com';
+const UPDATE_MAX_SETUP = 200000000;
+const UPDATE_STALL_MS = envMs('ORTOO_UPDATE_STALL_MS', 60000);
+const UPDATE_BACK_MS = envMs('ORTOO_UPDATE_BACK_MS', 180000);
+const UPDATE_POLL_MS = 1000;
+const UPDATE_MISMATCH = 'The download does not match GitHub\'s SHA-256; it was deleted. Nothing was changed. Try again later.';
+const updatesDir = () => path.join(path.dirname(path.resolve(SETTINGS_PATH)), 'updates');
+let updateAsset = null; // the last check's asset: { version, name, size, sha256, url, problem }
+let updateJob = null;   // the install now going: { asset, base, ac, cancelled, stalled, launched, done }
+// The release's Ortoo-<version>-Setup.exe as GitHub describes it; problem: why it can't be used.
+function readAsset(j, version) {
+  const name = `Ortoo-${version}-Setup.exe`;
+  const own = { version, name, size: null, sha256: null, url: null };
+  const a = Array.isArray(j.assets) ? j.assets.find((x) => x && typeof x === 'object' && x.name === name) : null;
+  if (!a) return { ...own, problem: `The release has no ${name}. Install it by hand from the release page.` };
+  const dm = /^sha256:([0-9a-f]{64})$/i.exec(typeof a.digest === 'string' ? a.digest : '');
+  if (!dm) return { ...own, problem: `GitHub gave no SHA-256 for ${name}. Install it by hand from the release page.` };
+  const url = `${UPDATE_DL}/ar3077/Ortoo/releases/download/v${version}/${name}`;
+  if (!Number.isInteger(a.size) || a.size < 1 || a.size > UPDATE_MAX_SETUP || a.browser_download_url !== url) {
+    return { ...own, problem: `GitHub's details of ${name} were not understood. Install it by hand from the release page.` };
+  }
+  return { version, name, size: a.size, sha256: dm[1].toLowerCase(), url, problem: null };
+}
+// Why Install can't start now ('' if it can): an install already going, a ping, a level test, and
+// what blocks Change... (linkWorkBlock).
+function updateBlock() {
+  if (updateJob) return 'An update is starting already.';
+  if (state.ping) return `${APP_NAME} is pinging ${state.ping.target}: wait for the ping to end.`;
+  if (levelTest || state.levelTest) return 'A level test is running: wait for it to end.';
+  return linkWorkBlock();
+}
+// The check's result as it was before Install (what Cancel puts back).
+const updateBase = (u) => ({ phase: 'result', by: u.by, at: u.at, current: u.current, latest: u.latest, error: null, newest: u.newest });
+const stoppedText = (why) => `The download stopped (${why}). Nothing was changed. Try again.`;
+const savedFail = (err) => updateFail(`The download could not be saved (${err.code || err.message}). Nothing was changed.`);
+const CANCELLED = Symbol('cancelled');
+// The download cut off: cancelled, stalled, or the connection (why).
+function cutOff(job, err, why) {
+  debug(`update: download: ${err.name}: ${err.message}${err.cause ? ` (${err.cause.code || err.cause.message})` : ''}`);
+  if (job.cancelled) return Object.assign(new Error('cancelled'), { [CANCELLED]: true });
+  return updateFail(stoppedText(job.stalled ? `no data for ${secondsText(UPDATE_STALL_MS)}` : why));
+}
+// SHA-256 of a file of this size, or null (missing, another size, unreadable).
+async function fileSha(file, size) {
+  try {
+    if (fs.statSync(file).size !== size) return null;
+    const h = crypto.createHash('sha256');
+    for await (const chunk of fs.createReadStream(file)) h.update(chunk);
+    return h.digest('hex');
+  } catch { return null; }
+}
+// Starts an install of the asset; returns state.update (downloading).
+function startInstall(asset) {
+  const base = updateBase(state.update);
+  const job = { asset, base, ac: new AbortController(), cancelled: false, stalled: false, launched: false, done: null };
+  updateJob = job;
+  setState({ update: { ...base, phase: 'downloading', progress: { done: 0, total: asset.size } } });
+  debug(`update: install ${asset.version}: ${asset.url} (${asset.size} bytes, SHA-256 ${asset.sha256})`);
+  job.done = runInstall(job);
+  return state.update;
+}
+function installFailed(job, text) {
+  if (updateJob === job) updateJob = null;
+  debug(`update: install ${job.asset.version}: ${text}`);
+  setState({ update: { ...job.base, phase: 'failed', error: text, progress: null } });
+}
+async function runInstall(job) {
+  const { asset, base } = job;
+  let exe;
+  try { exe = await fetchSetup(job); } catch (err) {
+    if (err[CANCELLED] || job.cancelled) return; // Cancel puts the state back
+    installFailed(job, err.userText || `The download failed (${err.message}). Nothing was changed. Try again.`);
+    return;
+  }
+  if (job.cancelled) return;
+  job.launched = true;
+  setState({ update: { ...base, phase: 'starting', progress: null, log: path.join(updatesDir(), `setup-${asset.version}.log`), backMs: UPDATE_BACK_MS } });
+  try { await launchUpdate(exe, asset.version); } catch (err) {
+    installFailed(job, err.userText || `Setup could not be started (${err.message}). Nothing was changed.`);
+    return;
+  }
+  addLog('sys', `Updating to ${APP_NAME} ${asset.version}: Setup runs now; ${APP_NAME} stops and starts again in about a minute.`);
+  watchUpdateResult(job);
+}
+// The Setup.exe: the one there if its SHA-256 matches, else downloaded. Resolves to its path.
+async function fetchSetup(job) {
+  const { asset } = job;
+  const dir = updatesDir();
+  try { fs.mkdirSync(dir, { recursive: true }); } catch (err) { throw savedFail(err); }
+  const exe = path.join(dir, asset.name);
+  const part = `${exe}.part`;
+  if (fs.existsSync(exe)) {
+    if (await fileSha(exe, asset.size) === asset.sha256) { debug(`update: ${exe} is there already, its SHA-256 matches: used as is`); return exe; }
+    debug(`update: ${exe} is there but does not match: downloaded again`);
+    try { fs.rmSync(exe, { force: true }); } catch (err) { throw savedFail(err); }
+  }
+  let fh;
+  try { fh = await fs.promises.open(part, 'w'); } catch (err) { throw savedFail(err); }
+  const hash = crypto.createHash('sha256');
+  let done = 0; let shownAt = 0; let ok = false; let stallTimer = null;
+  const alive = () => { clearTimeout(stallTimer); stallTimer = setTimeout(() => { job.stalled = true; job.ac.abort(); }, UPDATE_STALL_MS); };
+  try {
+    alive();
+    let res;
+    try {
+      res = await fetch(asset.url, { headers: { 'User-Agent': 'Ortoo' }, signal: job.ac.signal });
+    } catch (err) { throw cutOff(job, err, 'could not reach GitHub'); }
+    debug(`update: download: HTTP ${res.status} from ${res.url}`);
+    if (!res.ok) throw updateFail(stoppedText(`HTTP ${res.status}`));
+    try {
+      for await (const chunk of res.body) {
+        alive();
+        done += chunk.length;
+        if (done > asset.size) throw updateFail(UPDATE_MISMATCH);
+        hash.update(chunk);
+        try { await fh.write(chunk); } catch (err) { throw savedFail(err); }
+        if (Date.now() - shownAt >= 250 && updateJob === job && !job.cancelled) {
+          shownAt = Date.now();
+          setState({ update: { ...state.update, progress: { done, total: asset.size } } });
+        }
+      }
+    } catch (err) {
+      if (err.userText) throw err;
+      throw cutOff(job, err, 'the connection was lost');
+    }
+    if (done !== asset.size || hash.digest('hex') !== asset.sha256) {
+      debug(`update: download: ${done} of ${asset.size} bytes, the SHA-256 does not match`);
+      throw updateFail(UPDATE_MISMATCH);
+    }
+    ok = true;
+  } finally {
+    clearTimeout(stallTimer);
+    if (!ok) job.ac.abort();
+    await fh.close().catch(() => {});
+    if (!ok) try { fs.rmSync(part, { force: true }); } catch (err) { debug(`update: could not delete ${part}: ${err.message}`); }
+  }
+  try { fs.renameSync(part, exe); } catch (err) {
+    try { fs.rmSync(part, { force: true }); } catch { /* left: pruned at the next start */ }
+    throw savedFail(err);
+  }
+  debug(`update: ${exe}: ${done} bytes, the SHA-256 matches`);
+  return exe;
+}
+// bin\ortoo-update.ps1 of this copy: <checkout>\bin, or {app}\bin beside {app}\app\server.js.
+function updateScript() {
+  return [path.join(__dirname, 'bin', 'ortoo-update.ps1'), path.join(__dirname, '..', 'bin', 'ortoo-update.ps1')]
+    .find((f) => { try { return fs.statSync(f).isFile(); } catch { return false; } }) || null;
+}
+// Copies the launcher to updates\ and starts it outside our job; throws (userText) if it can't.
+async function launchUpdate(exe, version) {
+  const src = updateScript();
+  const no = (why) => updateFail(`Setup could not be started (${why}). Nothing was changed.`);
+  if (!src) throw no(`no bin\\ortoo-update.ps1 in this copy of ${APP_NAME}`);
+  const ps1 = path.join(updatesDir(), 'ortoo-update.ps1');
+  try { fs.copyFileSync(src, ps1); } catch (err) { throw no(err.code || err.message); }
+  const args = ['-Setup', exe, '-Version', version, '-Data', path.dirname(updatesDir()), '-App', path.dirname(path.dirname(src)), '-From', updateCurrent()];
+  const failed = await launchOutside(ps1, args, process.env.ORTOO_UPDATE_CMD, 'update');
+  if (failed) throw no(failed);
+}
+// <data>\updates\result.json (the launcher's, after Setup): one line in the messages, then deleted.
+// The line follows the version now running, not Setup's exit code. Returns { updated, text } or null.
+function readUpdateResult() {
+  const f = path.join(updatesDir(), 'result.json');
+  let raw;
+  try { raw = fs.readFileSync(f, 'utf8'); } catch { return null; }
+  try { fs.unlinkSync(f); } catch (err) { debug(`update: could not delete ${f}: ${err.message}`); }
+  let r = null;
+  try { r = JSON.parse(raw.replace(/^\uFEFF/, '')); } catch { /* below */ }
+  if (!r || typeof r !== 'object' || !VERSION_RE.test(String(r.version)) || !Number.isInteger(r.exit)) {
+    debug(`update: result.json not understood, deleted: ${raw.slice(0, 300)}`);
+    return null;
+  }
+  debug(`update: result.json: ${JSON.stringify(r)}`);
+  const cur = updateCurrent();
+  const log = typeof r.log === 'string' && r.log ? r.log : path.join(updatesDir(), `setup-${r.version}.log`);
+  const updated = r.version === cur;
+  const text = updated ? `Updated to ${APP_NAME} ${cur}.`
+    : r.exit === 5 ? `The update to ${r.version} did not finish. ${APP_NAME} ${cur} is as it was. Setup's log: ${log}`
+      : r.exit === 7 ? `Setup refused the update to ${r.version} (something was still running). Nothing was changed. Setup's log: ${log}`
+        : `Setup ended with code ${r.exit}; ${APP_NAME} ${cur} is as it was. Setup's log: ${log}`;
+  addLog('sys', text, updated ? {} : { tone: 'warn' });
+  return { updated, text };
+}
+// Setup started, and this Ortoo still runs (Setup refused before stopping it): result.json comes
+// while it does.
+function watchUpdateResult(job) {
+  const t = setInterval(() => {
+    if (updateJob !== job) { clearInterval(t); return; }
+    const r = readUpdateResult();
+    if (!r) return;
+    clearInterval(t);
+    updateJob = null;
+    setState({ update: r.updated ? job.base : { ...job.base, phase: 'failed', error: r.text, progress: null } });
+  }, UPDATE_POLL_MS);
+  t.unref();
+}
+// At startup: the last 2 Setup.exe and the last 3 Setup logs kept (by time), .part files deleted.
+function pruneUpdates() {
+  const dir = updatesDir();
+  let names;
+  try { names = fs.readdirSync(dir); } catch { return; }
+  const newest = (re) => names.filter((n) => re.test(n))
+    .map((n) => { try { return { n, t: fs.statSync(path.join(dir, n)).mtimeMs }; } catch { return null; } })
+    .filter(Boolean).sort((a, b) => b.t - a.t).map((x) => x.n);
+  const drop = [...newest(/^Ortoo-\d+\.\d+\.\d+-Setup\.exe$/i).slice(2), ...newest(/^setup-.*\.log$/i).slice(3), ...names.filter((n) => /\.part$/i.test(n))];
+  for (const n of drop) {
+    try { fs.rmSync(path.join(dir, n), { force: true }); debug(`update: removed ${path.join(dir, n)}`); } catch (err) { debug(`update: could not remove ${n}: ${err.message}`); }
+  }
 }
 
 // A guide as it is on disk now (read on each request), as plain text.
@@ -6246,14 +6478,21 @@ function readDataJson(name) {
 // second one (another tab, a second click) is refused meanwhile.
 let stationSetupAt = 0;
 const STATION_SETUP_HOLD_MS = 60000;
-// Why Change... can't run now ('' if it can). Only what is going on now blocks it: Setup already
-// starting, a relay delivery in progress (not one only queued), a file going, a call, a link.
-function stationChangeBlock() {
+// What going on now blocks Change... and Install ('' if nothing): Station Setup already starting, a
+// relay delivery in progress (not one only queued), a file going, a call, a link.
+function linkWorkBlock() {
   if (stationSetupAt && Date.now() - stationSetupAt < STATION_SETUP_HOLD_MS) return 'Station Setup is opening already: Ortoo stops in a moment.';
   if (relayJob) return `A queued delivery is in progress (${relayLabel(relayJob.item)} to ${relayJob.item.nextHop}): wait for it, or cancel it in Deliveries.`;
   if (state.transfers.length) return `A file is going (${state.transfers.map((t) => t.name).join(', ')}): wait for it, or Stop it.`;
   if (state.session === 'connecting') return `Ortoo is calling ${state.peer}: Cancel call first.`;
   if (state.session === 'connected' || state.session === 'disconnecting') return `Ortoo is linked with ${state.peer}: Disconnect first.`;
+  return '';
+}
+// Why Change... can't run now ('' if it can): linkWorkBlock, an update starting, no Station Setup.
+function stationChangeBlock() {
+  const busy = linkWorkBlock();
+  if (busy) return busy;
+  if (updateJob) return `An update is starting: ${APP_NAME} stops in a moment.`;
   if (!setupScript()) return 'Station Setup is not part of this copy of Ortoo (no bin\\ortoo-setup.ps1).';
   return '';
 }
@@ -6549,26 +6788,30 @@ function stationInfo() {
 function pidAlive(pid) {
   try { process.kill(pid, 0); return true; } catch (err) { return err.code === 'EPERM'; }
 }
-// Starts Station Setup; resolves '' once it is started, else why not. A PowerShell started
+// Starts Station Setup (ortoo-setup.ps1 -StopFirst); resolves '' once it is started, else why not.
+function startStationSetup() {
+  return launchOutside(setupScript(), ['-StopFirst'], process.env.ORTOO_SETUP_CMD, 'station setup');
+}
+// Starts a PowerShell script with these arguments (a switch as -Name, any other quoted) so that it
+// outlives this process; resolves '' once it is started, else why not. A PowerShell started
 // detached (no console) exits at once without running anything, and one started as our child
 // is in our job object: so a short-lived hidden PowerShell starts it with Start-Process (its own
 // hidden console, as the Start menu shortcut's; out of our job; our console's Ctrl+C, from Stop,
-// does not reach it) and exits.
-function startStationSetup() {
-  const ps1 = setupScript();
+// does not reach it) and exits. cmd (tests): a node script run in PowerShell's place, detached,
+// with -File <ps1> and the same arguments. Its environment: ours, ORTOO_SETTINGS this data folder's.
+function launchOutside(ps1, args, cmd, what) {
   const env = { ...process.env, ORTOO_SETTINGS: path.resolve(SETTINGS_PATH) };
-  const cmd = process.env.ORTOO_SETUP_CMD;
   const psExe = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
   let exe; let argv;
-  if (cmd) { exe = process.execPath; argv = [cmd, '-File', ps1, '-StopFirst']; } else {
+  if (cmd) { exe = process.execPath; argv = [cmd, '-File', ps1, ...args]; } else {
     const q = (s) => `'${String(s).replace(/'/g, "''")}'`;
-    const inner = `-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "${ps1}" -StopFirst`;
+    const inner = `-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "${ps1}"${args.map((a) => (/^-[A-Za-z]+$/.test(a) ? ` ${a}` : ` "${a}"`)).join('')}`;
     const script = `$ErrorActionPreference = 'Stop'; Start-Process -FilePath ${q(psExe)} -WindowStyle Hidden -ArgumentList ${q(inner)}`;
     exe = psExe;
     argv = ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', Buffer.from(script, 'utf16le').toString('base64')];
-    debug(`station setup: ${script}`);
+    debug(`${what}: ${script}`);
   }
-  debug(`station setup: ${exe} ${cmd ? argv.join(' ') : '(launcher)'}`);
+  debug(`${what}: ${exe} ${cmd ? argv.join(' ') : '(launcher)'}`);
   return new Promise((resolve) => {
     let done = false;
     const end = (why) => { if (!done) { done = true; resolve(why); } };
@@ -6647,6 +6890,35 @@ const routes = {
     const why = updateWhy();
     if (why) return sendJson(res, 409, { error: why });
     sendJson(res, 200, { update: await checkForUpdate('hand') });
+  },
+  // Install { version }: the newer version the last check found (see "update install").
+  'POST /api/update/install': async (req, res) => {
+    const why = updateWhy();
+    if (why) return sendJson(res, 409, { error: why });
+    const busy = updateBlock();
+    if (busy) return sendJson(res, 409, { error: busy });
+    const { version } = await readBody(req).catch(() => ({}));
+    const u = state.update;
+    const l = u && (u.phase === 'result' || u.phase === 'failed') ? u.latest : null;
+    if (!l || !l.newer || typeof version !== 'string' || version !== l.version || !updateAsset || updateAsset.version !== version) {
+      return sendJson(res, 400, { error: 'That is not the newer version the last check found: check for updates again.' });
+    }
+    if (updateAsset.problem) return sendJson(res, 409, { error: updateAsset.problem });
+    if (!INSTALLED && !process.env.ORTOO_UPDATE_CMD) return sendJson(res, 409, { error: `This copy of ${APP_NAME} runs from a folder: it can't install an update.` });
+    sendJson(res, 202, { update: startInstall(updateAsset) });
+  },
+  // Cancel: stops the download (not once Setup was started); state.update back to the check's result.
+  'POST /api/update/cancel': async (req, res) => {
+    const job = updateJob;
+    if (!job) return sendJson(res, 409, { error: 'No update is being downloaded.' });
+    if (job.launched) return sendJson(res, 409, { error: 'Setup has been started: it can no longer be cancelled here.' });
+    job.cancelled = true;
+    job.ac.abort();
+    await job.done;
+    if (updateJob === job) updateJob = null;
+    setState({ update: job.base });
+    debug(`update: install ${job.asset.version}: cancelled`);
+    sendJson(res, 200, { update: state.update });
   },
   'GET /help/quick-start': (req, res) => serveGuide('quick-start', res),
   'GET /help/guide': (req, res) => serveGuide('guide', res),
@@ -7394,6 +7666,8 @@ function onListening(port) {
   console.log(where);
   debug(where);
   writeLogHeader(); // before any connection messages reach the log file
+  readUpdateResult(); // an update that just ran: its one line
+  pruneUpdates();
   // KISS is started (or not) after modem detection: see finishDetection().
   relayQueueChanged(); // the page's count of queued relay items
   connectVara();

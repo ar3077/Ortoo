@@ -250,7 +250,11 @@ function closingText(c, s) {
 }
 
 function statusText() {
-  if (!serverUp) return `Lost connection to ${appName} server. Reconnecting…`;
+  if (!serverUp) {
+    const x = readUpdating(); // an update started from this page's Ortoo: it stops and starts again
+    if (x) return updatingLate(x) ? notBackText(x) : `Updating to ${appName} ${x.version}...`;
+    return `Lost connection to ${appName} server. Reconnecting…`;
+  }
   if (state.vara === 'connecting') return 'Connecting to modem…';
   if (state.vara !== 'online') return state.varaError
     ? `Modem offline: ${state.varaError}`
@@ -1066,9 +1070,20 @@ async function openAbout() {
 // offered releases (allowed, why) and what the last check found; opening the dialog checks GitHub
 // (by hand) unless this copy is not offered releases. The Help item names a newer version once any
 // check (the startup one too) has found one: state.update.newest.
+// Install (the server's "update install"): [Install x.y.z], a confirm in the dialog, then the
+// download's progress with [Cancel], its failure line, or the server's refusal under the button.
+// Once Setup is started (state.update phase 'starting') the dialog closes and the updating banner
+// shows; the page remembers it (sessionStorage), so while Ortoo is gone the status bar says
+// "Updating to Ortoo x.y.z...", and after state.update.backMs (3 min) that Ortoo has not come back.
+// An Ortoo that answers with no update starting clears it.
 let updateInfo = null;
 let updateSeq = 0; // the dialog's check now shown (a reopened dialog drops an older answer)
+let updConfirm = false; // the dialog shows Install's confirm
+let updRefused = '';    // the server's refusal of the last Install, shown under the button
+let updShown = null;    // the state.update the dialog shows
 const UPDATE_ITEM = 'Check for updates...';
+const UPDATING_KEY = 'ortoo-updating';
+const INSTALL_PHASES = ['downloading', 'starting', 'failed'];
 function renderUpdateItem() {
   const u = state.update;
   const v = u ? u.newest : null; // kept through a failed or a running check
@@ -1080,28 +1095,115 @@ async function loadUpdateInfo() {
   updateInfo = await r.json();
   return updateInfo;
 }
+const mbText = (n) => (n / 1048576).toFixed(1);
 // The dialog: a status line (checking, the why, the result), or an error line; for a result, the
-// release page link; for a newer version, its Update line, the warnings and how to install it.
+// release page link; for a newer version, its Update line, the warnings and [Install x.y.z] (or its
+// confirm); while downloading, the progress and [Cancel].
 function renderUpdateDialog({ status = '', error = '', u = null } = {}) {
+  updShown = u;
   const show = (id, text) => { const el = $(id); el.hidden = !text; if (text) el.textContent = text; };
-  const l = u && u.phase === 'result' ? u.latest : null;
+  const ph = u ? u.phase : null;
+  const l = ph === 'result' || ph === 'failed' ? u.latest : null; // a failed install keeps the result
   const newer = !!(l && l.newer);
-  if (u && u.phase === 'error') error = u.error || 'The check failed.';
+  const going = ph === 'downloading';
+  if (ph === 'error' || ph === 'failed') error = u.error || 'The check failed.';
+  if (ph === 'checking') status = `Checking GitHub for a newer ${appName}...`;
+  if (ph === 'starting' && u.latest) status = `Updating to ${appName} ${u.latest.version}: Setup runs now.`;
   if (l) {
     status = newer ? `${appName} ${l.version} is available. You have ${u.current}.`
       : l.version === u.current ? `${appName} ${u.current} is the latest version.` : `You have ${u.current}; the latest release is ${l.version}.`;
   }
+  const stops = `${appName} stops for about a minute, updates and starts again. Your settings and messages are kept.`;
+  if (!newer) updConfirm = false;
   show('upd-status', error ? '' : status);
   show('upd-error', error);
   show('upd-line', newer ? l.line || '' : '');
   $('upd-warn-all').hidden = !(newer && l.line === 'Update: All stations together');
   $('upd-warn-digi').hidden = !(newer && state.digi);
-  show('upd-how', newer ? `To install it, download Ortoo-${l.version}-Setup.exe from the release page and run it (Full Guide, section 10).` : '');
+  show('upd-how', newer && !updConfirm ? stops : '');
+  $('upd-confirm').hidden = !(newer && updConfirm);
+  $('upd-confirm-text').textContent = `${stops} Install now?`;
+  $('upd-install').hidden = !newer || updConfirm;
+  if (newer) $('upd-install').textContent = `Install ${l.version}`;
+  show('upd-progress', going ? `Downloading ${appName} ${u.latest.version}... ${mbText(u.progress.done)} of ${mbText(u.progress.total)} MB` : '');
+  $('upd-cancel').hidden = !going;
+  show('upd-refused', newer ? updRefused : '');
   $('upd-link-p').hidden = !l;
   if (l) $('upd-link').href = l.url;
 }
+$('upd-install').addEventListener('click', () => {
+  updConfirm = true;
+  updRefused = '';
+  renderUpdateDialog({ u: updShown });
+  $('upd-no').focus();
+});
+$('upd-no').addEventListener('click', () => {
+  updConfirm = false;
+  renderUpdateDialog({ u: updShown });
+  $('upd-install').focus();
+});
+$('upd-yes').addEventListener('click', async () => {
+  const u = updShown;
+  updConfirm = false;
+  $('upd-yes').disabled = true;
+  try {
+    const r = await fetch('/api/update/install', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ version: u && u.latest ? u.latest.version : '' }),
+    });
+    const j = await r.json().catch(() => ({}));
+    updRefused = r.ok ? '' : j.error || `Install failed (HTTP ${r.status}).`;
+    const now = state.update && INSTALL_PHASES.includes(state.update.phase) ? state.update : null; // the state may be ahead
+    if ($('dlg-update').open) renderUpdateDialog({ u: r.ok ? now || j.update : u });
+  } catch (err) {
+    updRefused = `Install failed: ${err.message}`;
+    renderUpdateDialog({ u });
+  } finally {
+    $('upd-yes').disabled = false;
+  }
+});
+$('upd-cancel').addEventListener('click', () => {
+  fetch('/api/update/cancel', { method: 'POST' }).catch(() => { /* the state shows it */ });
+});
+// A new state.update: the updating flag, the banner; the dialog follows an install's phases.
+function onUpdateState() {
+  const u = state.update;
+  if (u && u.phase === 'starting' && u.latest) rememberUpdating(u);
+  else if (serverUp) forgetUpdating();
+  renderUpdating();
+  const dlg = $('dlg-update');
+  if (!dlg.open) return;
+  if (u && u.phase === 'starting') { dlg.close(); return; }
+  const install = (x) => !!x && INSTALL_PHASES.includes(x.phase);
+  if (install(u) || install(updShown)) renderUpdateDialog({ u });
+}
+function readUpdating() {
+  try { const x = JSON.parse(sessionStorage.getItem(UPDATING_KEY)); return x && x.version ? x : null; } catch { return null; }
+}
+function rememberUpdating(u) {
+  const x = readUpdating();
+  if (x && x.version === u.latest.version) return; // its clock runs from the first time seen
+  try { sessionStorage.setItem(UPDATING_KEY, JSON.stringify({ version: u.latest.version, log: u.log, backMs: u.backMs, at: Date.now() })); } catch { /* no storage: no banner */ }
+}
+function forgetUpdating() {
+  try { sessionStorage.removeItem(UPDATING_KEY); } catch { /* no storage */ }
+}
+const updatingLate = (x) => !serverUp && Date.now() - x.at >= x.backMs;
+const notBackText = (x) => `${appName} has not come back. Start it from the Start menu (Start ${appName}). Setup's log: ${x.log}`;
+let updBackTimer = null;
+function renderUpdating() {
+  const x = readUpdating();
+  const b = $('updating-banner');
+  clearTimeout(updBackTimer);
+  if (!x) { b.hidden = true; return; }
+  const late = updatingLate(x);
+  b.textContent = late ? notBackText(x) : `Updating to ${appName} ${x.version}: ${appName} stops and starts again in about a minute. Keep this page open.`;
+  b.hidden = false;
+  if (!late && !serverUp) updBackTimer = setTimeout(() => { renderUpdating(); renderState(); }, Math.max(0, x.at + x.backMs - Date.now()) + 50);
+}
 async function openUpdate() {
   const seq = ++updateSeq;
+  updConfirm = false;
+  updRefused = '';
   const checking = `Checking GitHub for a newer ${appName}...`;
   renderUpdateDialog(updateInfo && !updateInfo.allowed ? { status: updateInfo.why } : { status: checking });
   $('dlg-update').showModal();
@@ -1223,6 +1325,7 @@ function connectEvents() {
     loadAbout().catch((err) => applyAboutInfo(err.message)); // this server's copy of Ortoo (another may have started)
     loadUpdateInfo().catch(() => { /* the dialog asks again */ });
     renderUpdateItem();
+    onUpdateState();
   });
   es.addEventListener('state', (e) => {
     const was = state.session;
@@ -1230,6 +1333,7 @@ function connectEvents() {
     state = JSON.parse(e.data);
     renderState();
     renderUpdateItem();
+    onUpdateState();
     stationStateChanged();
     if (was !== state.session || wasPeer !== state.peer) rerenderQueueRows(); // Cancel / Retry now follow the link
     // New link (incoming or outgoing): put the cursor in the message box.
@@ -1255,7 +1359,7 @@ function connectEvents() {
   es.addEventListener('heard', (e) => { heard = JSON.parse(e.data); if (dlgHeard.open) renderHeard(); });
   es.addEventListener('level', (e) => onLevel(JSON.parse(e.data)));
   es.addEventListener('rxpeak', (e) => onRxPeak(JSON.parse(e.data)));
-  es.onerror = () => { serverUp = false; renderState(); };
+  es.onerror = () => { serverUp = false; renderState(); renderUpdating(); };
 }
 
 // ------------------------------------------------------------ dialogs --
