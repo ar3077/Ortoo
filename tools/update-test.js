@@ -446,7 +446,9 @@ let gh;
 
     await scenario('api-local', '(review 7) ORTOO_UPDATE_API only as http://127.0.0.1 or http://localhost: anything else, no update checks', async () => {
       const rel = installed('inst-api', '0.1.1');
-      for (const bad of ['https://api.example.com', `http://example.com:${GH}`, `http://127.0.0.1.example.com:${GH}`, `https://127.0.0.1:${GH}`, 'file:///C:/x']) {
+      // (mutation check) only addresses that never leave this PC: a mistake must not reach any other host.
+      for (const bad of [`http://127.0.0.2:${DEAD}`, `http://127.0.0.10:${DEAD}`, `https://127.0.0.1:${DEAD}`, `ftp://127.0.0.1:${DEAD}`,
+        `http://[::1]:${DEAD}`, `http://127.0.0.1:${DEAD}/x`, 'file:///C:/x']) {
         gh.requests = [];
         await startOrtoo(rel, { env: { ORTOO_UPDATE_API: bad } });
         const g = await api('GET', '/api/update');
@@ -454,7 +456,7 @@ let gh;
         check(g.json && g.json.allowed === false && g.json.why === WHY_API && c.status === 409 && c.json.error === WHY_API,
           `an installed release with ORTOO_UPDATE_API ${bad}: not allowed, "${WHY_API}", 409 (${g.txt} / ${c.status})`);
       }
-      await startOrtoo(REPO, { env: { ORTOO_UPDATE_API: `http://example.com:${GH}`, ORTOO_UPDATE_AS: '0.1.1' } });
+      await startOrtoo(REPO, { env: { ORTOO_UPDATE_API: `http://127.0.0.2:${DEAD}`, ORTOO_UPDATE_AS: '0.1.1' } });
       const g = await api('GET', '/api/update');
       check(g.json && g.json.allowed === false && g.json.why === WHY_API, `a checkout with ORTOO_UPDATE_AS and a foreign ORTOO_UPDATE_API: not allowed (${g.txt})`);
       for (const good of [`http://localhost:${GH}`, `http://127.0.0.1:${GH}/`]) {
