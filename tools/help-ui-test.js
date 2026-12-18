@@ -33,7 +33,8 @@
 //   Windows         os.release() + ' ' + process.arch
 //
 //   menu          Help is a menu (button #m-help, #help-menu) after the own call, at the right
-//                 end; items About Ortoo... / Quick Start / Full Guide / Help topics... /
+//                 end; items About Ortoo... / Check for updates... (update stage 1) / Quick Start /
+//                 Full Guide / Help topics... /
 //                 Report a problem, two separators; click, ArrowDown, Escape, click outside as
 //                 the Settings menu; opening one closes the other; Quick Start, Full Guide and
 //                 Report a problem open a new tab (window.open(url, '_blank', 'noopener')); at
@@ -292,8 +293,8 @@ let edge;
       check(s.lastIsHelp, 'the last item of the top bar is the Help menu (div.menu with #m-help)');
       check(s.beforeIsCall, 'the own call (#mycall) just before it');
       check(s.popup === 'menu' && s.role === 'menu', `#m-help aria-haspopup "${s.popup}", #help-menu role "${s.role}"`);
-      check(JSON.stringify(s.items) === JSON.stringify(['About Ortoo...', 'Quick Start', 'Full Guide', 'Help topics...', 'Report a problem']), `items: ${s.items.join(' | ')}`);
-      check(JSON.stringify(s.ids) === JSON.stringify(['mi-about', 'mi-quickstart', 'mi-guide', 'mi-topics', 'mi-report']), `item ids: ${s.ids.join(' ')}`);
+      check(JSON.stringify(s.items) === JSON.stringify(['About Ortoo...', 'Check for updates...', 'Quick Start', 'Full Guide', 'Help topics...', 'Report a problem']), `items: ${s.items.join(' | ')}`);
+      check(JSON.stringify(s.ids) === JSON.stringify(['mi-about', 'mi-update', 'mi-quickstart', 'mi-guide', 'mi-topics', 'mi-report']), `item ids: ${s.ids.join(' ')}`);
       check(s.seps === 2, `${s.seps} separators (hr)`);
       check(s.hidden === true, 'closed at first');
 

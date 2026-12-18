@@ -1,0 +1,328 @@
+// update-ui-test.js — the update check on the page (update stage 1: check only, no install), in
+// headless Edge: Help > Check for updates..., its dialog, the Help item's "(x.y.z)", the startup
+// line, and Chat Setup's "Check for updates when Ortoo starts".
+//
+//   node tools/update-ui-test.js [workdir] [--only name,name]
+//
+// One Ortoo at a time on HTTP 3463 (CDP 9297); the fake GitHub (tools/update/fake-github.js) on
+// 7994, through ORTOO_UPDATE_API with ORTOO_UPDATE_AS 0.1.1 (a checkout acting as release
+// 0.1.1). No modem (7996: nothing listens). Scratch settings only; window.open is recorded, not
+// used; nothing goes to the real GitHub.
+//
+// The dialog (#dlg-update, "Check for updates"): opening it checks GitHub (by hand) and shows:
+//   checking   "Checking GitHub for a newer Ortoo..."
+//   newer      "Ortoo 0.1.2 is available. You have 0.1.1." / the release's Update line ("Update:
+//              Optional") / "Release notes on GitHub" (the release page, a new tab) / "To install
+//              it, download Ortoo-0.1.2-Setup.exe from the release page and run it (Full Guide,
+//              section 10)."; with "Update: All stations together" also "This version changes
+//              what goes over the air: agree on a time and update every station before the next
+//              net."; when this station is a digipeater (state.digi) also "Stations that use you
+//              as a Via lose that path while Ortoo updates."
+//   latest     "Ortoo 0.1.1 is the latest version."
+//   older      "You have 0.1.1; the latest release is 0.1.0."
+//   error      the server's one line (an error paragraph)
+//   not offered  the server's why, and no check
+//
+//   menu       Help: About Ortoo... / Check for updates... (#mi-update) / Quick Start / ...; the item
+//              plain until a newer version is found
+//   newer      the dialog: checking first, then the newer texts, the link (href, _blank, noopener),
+//              no warnings; the Help item then "Check for updates... (0.1.2)"; no VARA
+//   warnings   "Update: All stations together": its warning; a digipeater: its warning
+//   others     the latest, an older release, an error (404)
+//   not-offered  a checkout without overrides: the why in the dialog, no request; Chat Setup's
+//              checkbox greyed with the why as its tooltip
+//   startup    the startup check's line in the messages; the Help item says "(0.1.2)" without the
+//              dialog being opened
+//   setting    Chat Setup: the checkbox (its label), on by default; off and Save: checkUpdates
+//              false, shown off again; on and Save: true
+
+'use strict';
+
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const { spawn } = require('child_process');
+const { launchEdge } = require('./edge');
+const { fakeGitHub, release } = require('./update/fake-github');
+
+const REPO = path.join(__dirname, '..');
+const CDP = 9297;
+const HTTP = 3463;
+const GH = 7994;
+const MODEM = 7996;
+const CALL = 'K9UPD';
+const args = process.argv.slice(2);
+const onlyAt = args.indexOf('--only');
+const only = onlyAt >= 0 ? String(args[onlyAt + 1] || '').split(',').filter(Boolean) : null;
+const positional = args.filter((a, i) => !(onlyAt >= 0 && (i === onlyAt || i === onlyAt + 1)));
+const workdir = path.resolve(positional[0] || fs.mkdtempSync(path.join(os.tmpdir(), 'ortoo-update-ui-test-')));
+fs.mkdirSync(workdir, { recursive: true });
+const sleep = (ms) => new Promise((r) => { setTimeout(r, ms); });
+const t0 = Date.now();
+const out = (...p) => console.log(`[${String(((Date.now() - t0) / 1000).toFixed(1)).padStart(5)} s]`, ...p);
+const J = (v) => JSON.stringify(v);
+
+const WHY_CHECKOUT = 'This copy of Ortoo runs from a folder, not from the installer: it is not offered releases.';
+const T_CHECKING = 'Checking GitHub for a newer Ortoo...';
+const T_NEWER = 'Ortoo 0.1.2 is available. You have 0.1.1.';
+const T_HOW = 'To install it, download Ortoo-0.1.2-Setup.exe from the release page and run it (Full Guide, section 10).';
+const T_ALL = 'This version changes what goes over the air: agree on a time and update every station before the next net.';
+const T_DIGI = 'Stations that use you as a Via lose that path while Ortoo updates.';
+const T_LATEST = 'Ortoo 0.1.1 is the latest version.';
+const T_OLDER = 'You have 0.1.1; the latest release is 0.1.0.';
+const T_404 = 'GitHub has no release of Ortoo yet.';
+const T_LINK = 'Release notes on GitHub';
+const T_SETTING = 'Check for updates when Ortoo starts (asks GitHub; nothing is installed without your click)';
+const STARTUP = 'Ortoo 0.1.2 is available (Update: Optional): Help > Check for updates...';
+
+const results = [];
+let checks;
+const check = (ok, what) => { checks.push({ ok: !!ok, what }); out(`   ${ok ? 'ok  ' : 'FAIL'} ${what}`); return !!ok; };
+async function scenario(name, title, fn) {
+  if (only && !only.includes(name)) return;
+  out(`--- ${name}: ${title}`);
+  checks = [];
+  try { await fn(); } catch (err) { check(false, `error: ${err.stack || err.message}`); }
+  results.push({ name, title, ok: checks.length > 0 && checks.every((c) => c.ok) });
+}
+async function waitFor(fn, ms, what) {
+  const end = Date.now() + ms;
+  for (;;) {
+    try { const v = await fn(); if (v) return v; } catch { /* not yet */ }
+    if (Date.now() > end) throw new Error(`timed out waiting for ${what}`);
+    await sleep(100);
+  }
+}
+const becomes = (fn, ms) => waitFor(fn, ms, '').then(() => true, () => false);
+
+// ------------------------------------------------------------------ Edge --
+
+let ws; let id = 0;
+const pend = new Map();
+function send(method, params = {}) {
+  return new Promise((res) => {
+    const i = ++id;
+    pend.set(i, res);
+    ws.send(JSON.stringify({ id: i, method, params }));
+  });
+}
+async function evalIn(expr) {
+  const r = await send('Runtime.evaluate', { expression: expr, returnByValue: true, awaitPromise: true });
+  if (r.exceptionDetails) throw new Error(`eval: ${JSON.stringify(r.exceptionDetails).slice(0, 300)}`);
+  return r.result.value;
+}
+
+// ---------------------------------------------------------------- Ortoo --
+
+let ortoo = null;
+let runN = 0;
+let dataDir = null;
+async function startOrtoo({ env = {}, settings = {}, runJson = null } = {}) {
+  await stopOrtoo();
+  dataDir = path.join(workdir, `data-${++runN}`);
+  fs.mkdirSync(path.join(dataDir, 'files'), { recursive: true });
+  const settingsPath = path.join(dataDir, 'settings.json');
+  fs.writeFileSync(settingsPath, JSON.stringify({
+    callsign: CALL, varaHost: '127.0.0.1', varaCmdPort: MODEM, varaDataPort: MODEM + 1,
+    httpPort: HTTP, listen: true, modem: 'auto', saveLog: false, downloadDir: path.join(dataDir, 'files'),
+    kissHost: '127.0.0.1', kissPort: MODEM + 2, ...settings,
+  }, null, 2));
+  if (runJson) fs.writeFileSync(path.join(dataDir, 'run.json'), JSON.stringify(runJson));
+  const clean = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('ORTOO_UPDATE_')));
+  const o = fs.openSync(path.join(dataDir, 'server.out'), 'a');
+  ortoo = spawn(process.execPath, [path.join(REPO, 'server.js')], {
+    env: { ...clean, ORTOO_SETTINGS: settingsPath, PORT: String(HTTP), ...env }, stdio: ['ignore', o, o], windowsHide: true,
+  });
+  fs.closeSync(o);
+  await waitFor(async () => (await fetch(`http://127.0.0.1:${HTTP}/api/state`)).ok, 20000, 'Ortoo');
+  await send('Page.navigate', { url: `http://127.0.0.1:${HTTP}/` });
+  await waitFor(() => evalIn("typeof renderState === 'function' && serverUp === true && !!settings.callsign"), 20000, 'page');
+  await evalIn('(() => { window.__opened = []; window.open = (...a) => { window.__opened.push(a); return null; }; return true; })()');
+}
+async function stopOrtoo() {
+  if (!ortoo) return;
+  const p = ortoo;
+  ortoo = null;
+  if (p.exitCode !== null || p.signalCode !== null) return;
+  const gone = new Promise((r) => p.once('exit', r));
+  p.kill();
+  await gone;
+}
+async function api(method, p, body) {
+  const r = await fetch(`http://127.0.0.1:${HTTP}${p}`, { method, headers: body ? { 'Content-Type': 'application/json' } : {}, body: body ? JSON.stringify(body) : undefined });
+  return r.json();
+}
+
+// ------------------------------------------------------------- the page --
+
+const click = (sel) => evalIn(`(() => { const el = document.querySelector(${J(sel)}); if (!el) return false; el.click(); return true; })()`);
+const itemText = () => evalIn("(() => { const b = document.getElementById('mi-update'); return b ? ((b.querySelector('.label') || b).textContent || '').trim() : null; })()");
+// The dialog as shown: its visible paragraphs' text, the link, the error paragraph.
+const dialog = () => evalIn(`(() => {
+  const d = document.getElementById('dlg-update');
+  if (!d) return null;
+  const vis = (el) => !!el && !el.hidden && el.offsetParent !== null;
+  const a = d.querySelector('a#upd-link');
+  return {
+    open: d.open,
+    title: (d.querySelector('h2') || {}).textContent,
+    texts: [...d.querySelectorAll('p')].filter(vis).map((p) => p.textContent.trim()).filter(Boolean),
+    errors: [...d.querySelectorAll('p.error')].filter(vis).map((p) => p.textContent.trim()),
+    link: vis(a) ? { text: a.textContent.trim(), href: a.getAttribute('href'), target: a.target, rel: a.rel } : null,
+    all: d.textContent,
+  };
+})()`);
+async function openUpdate() {
+  await click('#m-help');
+  if (!await click('#mi-update')) throw new Error('no Check for updates... item (#mi-update)');
+  await waitFor(async () => (await dialog() || {}).open, 3000, 'the dialog');
+}
+const closeUpdate = () => evalIn("(() => { const d = document.getElementById('dlg-update'); if (d && d.open) d.close(); return true; })()");
+const settled = () => waitFor(async () => { const d = await dialog(); return d && d.open && !d.texts.includes(T_CHECKING) && d.texts.length ? d : null; }, 5000, 'the check to end');
+
+const API = `http://127.0.0.1:${GH}`;
+const AS = { ORTOO_UPDATE_API: API, ORTOO_UPDATE_AS: '0.1.1', ORTOO_UPDATE_TIMEOUT_MS: '1500' };
+const QUIET = { checkUpdates: false };
+
+let edge; let gh;
+(async () => {
+  out(`workdir ${workdir}`);
+  try {
+    gh = await fakeGitHub(GH);
+    edge = launchEdge({ cdp: CDP, profile: path.join(workdir, 'edge') });
+    await waitFor(async () => {
+      const p = (await (await fetch(`http://127.0.0.1:${CDP}/json/list`)).json()).find((t) => t.type === 'page');
+      if (!p) return false;
+      ws = new WebSocket(p.webSocketDebuggerUrl);
+      await new Promise((r, j) => { ws.onopen = r; ws.onerror = j; });
+      return true;
+    }, 20000, 'Edge');
+    ws.onmessage = (e) => {
+      const m = JSON.parse(e.data);
+      if (m.id && pend.has(m.id)) { pend.get(m.id)(m.result || { exceptionDetails: m.error }); pend.delete(m.id); }
+    };
+    await send('Page.enable');
+    await send('Runtime.enable');
+    await send('Emulation.setDeviceMetricsOverride', { width: 1100, height: 760, deviceScaleFactor: 1, mobile: false });
+
+    await scenario('menu', 'Help: Check for updates... right after About Ortoo...; plain until a newer version is found', async () => {
+      await startOrtoo({ env: AS, settings: QUIET });
+      const ids = await evalIn("[...document.querySelectorAll('#help-menu > button')].map((b) => b.id)");
+      check(J(ids.slice(0, 3)) === J(['mi-about', 'mi-update', 'mi-quickstart']), `Help items: ${ids.join(' ')}`);
+      check(await itemText() === 'Check for updates...', `the item: "${await itemText()}"`);
+    });
+
+    await scenario('newer', 'the dialog: checking, then a newer version; the link; the Help item then names it', async () => {
+      gh.reply = { delayMs: 800, status: 200, json: release('0.1.2') };
+      await startOrtoo({ env: AS, settings: QUIET });
+      await openUpdate();
+      const d0 = await dialog();
+      check(d0.texts.includes(T_CHECKING), `first: "${T_CHECKING}" (${J(d0.texts)})`);
+      check(d0.title === 'Check for updates', `title "${d0.title}"`);
+      const d = await settled();
+      check(d.texts[0] === T_NEWER, `"${T_NEWER}" (${J(d.texts)})`);
+      check(d.texts.includes('Update: Optional'), `the release's line "Update: Optional" (${J(d.texts)})`);
+      check(d.texts.includes(T_HOW), `"${T_HOW}"`);
+      check(!d.texts.includes(T_ALL) && !d.texts.includes(T_DIGI) && !d.errors.length, `no warnings, no error (${J(d.texts)})`);
+      check(d.link && d.link.text === T_LINK && d.link.href === 'https://github.com/ar3077/Ortoo/releases/tag/v0.1.2' && d.link.target === '_blank' && /noopener/.test(d.link.rel),
+        `the link "${T_LINK}": the release page in a new tab (${J(d.link)})`);
+      check(!/VARA/i.test(d.all), 'no VARA in the dialog');
+      check(await itemText() === 'Check for updates... (0.1.2)', `the Help item: "${await itemText()}"`);
+      await closeUpdate();
+    });
+
+    await scenario('warnings', '"Update: All stations together" and a digipeater: their warnings', async () => {
+      gh.reply = { status: 200, json: release('0.1.2', { body: 'Update: All stations together - this version changes what goes over the air\r\n' }) };
+      await startOrtoo({ env: AS, settings: QUIET });
+      await openUpdate();
+      let d = await settled();
+      check(d.texts.includes('Update: All stations together') && d.texts.includes(T_ALL), `All stations together: the line and "${T_ALL}" (${J(d.texts)})`);
+      check(!d.texts.includes(T_DIGI), 'not a digipeater: no digipeater warning');
+      await closeUpdate();
+      // A digipeater: run.json says the running modem (this test's own pid, alive) was started with digi.
+      gh.reply = { status: 200, json: release('0.1.2') };
+      await startOrtoo({ env: AS, settings: QUIET, runJson: { modem: { pid: process.pid }, station: { digi: true, digiCall: CALL } } });
+      await waitFor(() => evalIn('state.digi === ' + J(CALL)), 8000, 'state.digi');
+      await openUpdate();
+      d = await settled();
+      check(d.texts.includes(T_DIGI) && !d.texts.includes(T_ALL), `a digipeater: "${T_DIGI}" (${J(d.texts)})`);
+      await closeUpdate();
+    });
+
+    await scenario('others', 'the latest version, an older release, an error', async () => {
+      await startOrtoo({ env: AS, settings: QUIET });
+      for (const [what, reply, want, isError] of [
+        ['the same version', { status: 200, json: release('0.1.1') }, T_LATEST, false],
+        ['an older release', { status: 200, json: release('0.1.0') }, T_OLDER, false],
+        ['404', { status: 404, json: { message: 'Not Found' } }, T_404, true],
+      ]) {
+        gh.reply = reply;
+        await openUpdate();
+        const d = await settled();
+        check(d.texts[0] === want && (isError ? d.errors.includes(want) : !d.errors.length) && !d.link === isError && !d.texts.includes(T_HOW),
+          `${what}: "${want}"${isError ? ' (an error)' : ''} (${J(d.texts)}, link ${J(d.link)})`);
+        await closeUpdate();
+      }
+      check(await itemText() === 'Check for updates...', `no newer version: the item plain ("${await itemText()}")`);
+    });
+
+    await scenario('not-offered', 'a checkout without overrides: the why, no request; the setting greyed', async () => {
+      gh.requests = [];
+      await startOrtoo({ settings: QUIET });
+      await openUpdate();
+      const d = await waitFor(async () => { const x = await dialog(); return x.texts.length && !x.texts.includes(T_CHECKING) ? x : null; }, 3000, 'the why');
+      check(d.texts[0] === WHY_CHECKOUT && !d.link, `"${WHY_CHECKOUT}" (${J(d.texts)})`);
+      await sleep(500);
+      check(gh.requests.length === 0, `no request (${gh.requests.length})`);
+      await closeUpdate();
+      await click('#m-settings');
+      await click('#mi-chat-setup');
+      const cb = await waitFor(() => evalIn("(() => { const f = document.getElementById('form-settings'); const i = f && f.elements.checkUpdates; return document.getElementById('dlg-settings').open && i ? { disabled: i.disabled, title: (i.closest('label') || {}).title } : null; })()"), 3000, 'Chat Setup');
+      check(cb.disabled && cb.title === WHY_CHECKOUT, `Chat Setup: the checkbox greyed, tooltip the why (${J(cb)})`);
+      await evalIn("document.getElementById('dlg-settings').close(), true");
+    });
+
+    await scenario('startup', 'the startup line in the messages; the Help item names the version without the dialog', async () => {
+      gh.reply = { status: 200, json: release('0.1.2') };
+      await startOrtoo({ env: { ...AS, ORTOO_UPDATE_START_MS: '300' } });
+      const ok = await becomes(() => evalIn(`[...document.getElementById('screen').children].some((l) => l.textContent.includes(${J(STARTUP)}))`), 5000);
+      check(ok, `the messages: "${STARTUP}"`);
+      check(await becomes(async () => await itemText() === 'Check for updates... (0.1.2)', 2000), `the Help item: "${await itemText()}"`);
+      check(!(await dialog()).open, 'no dialog opened by itself');
+    });
+
+    await scenario('setting', 'Chat Setup: "Check for updates when Ortoo starts", on by default; off / on with Save', async () => {
+      await startOrtoo({ env: AS });
+      const openChat = async () => {
+        await click('#m-settings');
+        await click('#mi-chat-setup');
+        return waitFor(() => evalIn("(() => { const f = document.getElementById('form-settings'); const i = f && f.elements.checkUpdates; return document.getElementById('dlg-settings').open && i ? { checked: i.checked, disabled: i.disabled, label: (i.closest('label') || {}).textContent.trim() } : null; })()"), 3000, 'Chat Setup');
+      };
+      let cb = await openChat();
+      check(cb.label === T_SETTING && cb.checked && !cb.disabled, `"${T_SETTING}", on, not greyed (${J(cb)})`);
+      await evalIn("(() => { const f = document.getElementById('form-settings'); f.elements.checkUpdates.checked = false; f.requestSubmit(); return true; })()");
+      await waitFor(() => evalIn("!document.getElementById('dlg-settings').open"), 3000, 'Save');
+      let s = await api('GET', '/api/settings');
+      check(s.checkUpdates === false, `off and Save: checkUpdates false (${J(s.checkUpdates)})`);
+      cb = await openChat();
+      check(cb.checked === false, 'shown off again');
+      await evalIn("(() => { const f = document.getElementById('form-settings'); f.elements.checkUpdates.checked = true; f.requestSubmit(); return true; })()");
+      await waitFor(() => evalIn("!document.getElementById('dlg-settings').open"), 3000, 'Save');
+      s = await api('GET', '/api/settings');
+      check(s.checkUpdates === true, `on and Save: checkUpdates true (${J(s.checkUpdates)})`);
+    });
+  } catch (err) {
+    out(`setup failed: ${err.stack || err.message}`);
+    results.push({ name: 'setup', title: err.message, ok: false });
+  } finally {
+    try { ws && ws.close(); } catch { /* closed */ }
+    if (edge) { const { left } = await edge.close(); if (left.length) out(`Edge processes still running: ${left.join(', ')}`); }
+    await stopOrtoo();
+    if (gh) await gh.close();
+  }
+  out('=== summary');
+  for (const r of results) out(`${r.ok ? 'PASS' : 'FAIL'}  ${r.name}: ${r.title}`);
+  const failed = results.filter((r) => !r.ok).length;
+  out(failed ? `${failed} of ${results.length} FAILED` : `all ${results.length} passed`);
+  process.exit(failed ? 1 : 0);
+})();
