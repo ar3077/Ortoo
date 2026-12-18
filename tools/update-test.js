@@ -27,7 +27,7 @@
 //                   allowed, current 0.1.1, the startup check runs and finds 0.1.2
 //   newer           by hand: 200 { update } with phase 'result', by 'hand', current, latest
 //                   { version, line, url, newer: true }, error null; the same in GET /api/update and
-//                   state.update; no line in the messages
+//                   state.update; no line in the messages; current is the version acted as (0.0.5)
 //   latest-lower    the same version: newer false; an older one: newer false
 //   body-line       the release body's first line, shown only as "Update: Optional" or "Update: All
 //                   stations together" (optionally followed by " - ..."), else null
@@ -41,7 +41,8 @@
 //                   available (Update: Optional): Help > Check for updates..." (without the
 //                   parenthesis when the body has no Update line); a check by hand then adds no
 //                   second line; the same version or an error: no line (quiet), state.update
-//                   says by 'startup'; checkUpdates false: no request at all
+//                   says by 'startup'; checkUpdates false: no request at all, also when turned off
+//                   after the start but before the check's time
 //   sent            one GET of /repos/ar3077/Ortoo/releases/latest, no query, User-Agent "Ortoo",
 //                   Accept application/vnd.github+json, X-GitHub-Api-Version 2022-11-28; no
 //                   Cookie, no Authorization; no header carries the call sign or the version
@@ -234,6 +235,12 @@ let gh;
       const s = await stateNow();
       check(J(steady(s.state.update)) === J(want), `state.update: ${J(s.state.update)}`);
       check(s.log.length === before, `no line in the messages (${s.log.slice(before).map((l) => l.text).join(' | ') || 'none'})`);
+      // (mutation check) current is the version acted as, not package.json's.
+      await startOrtoo(REPO, { env: { ...AS, ORTOO_UPDATE_AS: '0.0.5' }, settings: QUIET });
+      const c5 = await api('POST', '/api/update/check');
+      const g5 = await api('GET', '/api/update');
+      check(c5.json && c5.json.update && c5.json.update.current === '0.0.5' && c5.json.update.latest.newer === true && g5.json.current === '0.0.5',
+        `ORTOO_UPDATE_AS 0.0.5: current "0.0.5" in the check and GET /api/update, 0.1.2 newer (${c5.txt} / ${g5.json && g5.json.current})`);
     });
 
     await scenario('latest-lower', 'the same version, or an older one: newer false', async () => {
@@ -365,6 +372,13 @@ let gh;
       await sleep(1500);
       s = await stateNow();
       check(gh.requests.length === 0 && s.state.update === null, `checkUpdates false: no request (${gh.requests.length}), state.update null (${J(s.state.update)})`);
+      // (mutation check) turned off after the start, before the check's time: none either.
+      gh.requests = [];
+      await startOrtoo(REPO, { env: { ...AS, ORTOO_UPDATE_START_MS: '1500' } });
+      await api('POST', '/api/settings', { checkUpdates: false });
+      await sleep(2500);
+      s = await stateNow();
+      check(gh.requests.length === 0 && s.state.update === null, `turned off before the startup check's time: no request (${gh.requests.length}), state.update null`);
     });
 
     await scenario('sent', 'exactly what is sent to GitHub: one GET, no query, three headers set, nothing about the station', async () => {
