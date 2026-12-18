@@ -117,6 +117,11 @@
 //                waits for result.json (pending.json) and says "The update to 0.1.3 did not finish.
 //                Ortoo 0.1.2 is as it was. Setup's log: ..."; the launcher starts no second one;
 //                {app} as before.
+// update-hand    the by-hand check's helpers: build a installed over b (as over new13 on the Go Box);
+//                tools\update\serve-fake.js serves build b as 0.1.2 on 127.0.0.1:3561 and prints each
+//                request; tools\update\hand-start.ps1 -NoBrowser -Api ... (the test install found through
+//                its uninstall entry) starts it; Install: b installed and started, "Updated to Ortoo
+//                0.1.2.", one Ortoo.
 // desktop-tasks  build b again with /MERGETASKS="!desktopicon": both desktop shortcuts ("Start Ortoo Test",
 //                "Stop Ortoo Test") gone, the Start menu group kept; again with "desktopicon": both back, each
 //                with its script (the update keeps them in step with the box); the .iss's one checkbox
@@ -1324,6 +1329,58 @@ async function run() {
     check(sameReal(), 'nothing of a real Ortoo touched');
   });
 
+  await scenario('update-hand', 'the by-hand check\'s helpers on this PC: build a installed over b (as over new13 on the Go Box); tools\\update\\serve-fake.js serves build b\'s Setup.exe as 0.1.2 and prints each request; tools\\update\\hand-start.ps1 (the test install found through its uninstall entry) starts a; Install: b installed and started, "Updated to Ortoo 0.1.2.", one Ortoo', async () => {
+    if (!IN.installed || !IN.b) throw new Skip('nothing installed, or no build b (install / update did not run)');
+    let r = await runSetup(IN.a.setup, setupArgs(path.join(IN.root, 'setup-hand-a.log')));
+    check(r.code === 0 && (readText(path.join(IN.app, 'version.txt')) || '').startsWith(`Ortoo ${IN.a.version} `), `build a installed over b (exit ${r.code})`);
+    const serveFake = path.join(REPO, 'tools', 'update', 'serve-fake.js');
+    const handStart = path.join(REPO, 'tools', 'update', 'hand-start.ps1');
+    check(fs.existsSync(serveFake) && fs.existsSync(handStart), 'tools\\update\\serve-fake.js and hand-start.ps1 are there');
+    if (!fs.existsSync(serveFake) || !fs.existsSync(handStart)) return;
+    let printed = '';
+    const fake = spawn(process.execPath, [serveFake, '--setup', IN.b.setup, '--version', '0.1.2', '--port', String(GH)], { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
+    fake.stdout.on('data', (d) => { printed += d; });
+    fake.stderr.on('data', (d) => { printed += d; });
+    cleanups.push(async () => { try { fake.kill(); } catch { /* gone */ } });
+    cleanups.push(async () => killUpdate());
+    for (let i = 0; i < 40 && !/listening/i.test(printed); i++) await sleep(250);
+    check(/listening on http:\/\/127\.0\.0\.1:3561/i.test(printed) && printed.includes(sha256(IN.b.setup)), `serve-fake.js: listening on 127.0.0.1:${GH}, the Setup.exe's SHA-256 shown (${JSON.stringify(printed.trim().split(/\r?\n/).slice(0, 3))})`);
+    try {
+      // The station as startInstalled sets it up (VB-Cable, PTT through the fake rigctld); then hand-start.ps1.
+      for (const pt of [HTTP, CMD, CMD + 1, KISS, RIG]) if (!(await portFree(pt))) throw new Error(`port ${pt} is in use`);
+      const dev = testDevices(path.join(IN.app, 'modem', 'vardefm.exe'));
+      fs.writeFileSync(path.join(IN.data, 'station.json'), JSON.stringify({ version: 1, ...dev, ptt: `rigctld:127.0.0.1:${RIG}`, txDelay: 0.25, mode: 'narrow', cmdPort: CMD, kissPort: KISS, extraArgs: [] }, null, 2));
+      const rig = fakeRigctld(RIG);
+      cleanups.push(async () => killUnder(IN.app));
+      r = await runPs1(handStart, ['-NoBrowser', '-Api', `http://127.0.0.1:${GH}`]);
+      say(r.text);
+      let run = null;
+      try { run = JSON.parse(readText(path.join(IN.data, 'run.json'))); } catch { /* below */ }
+      const pid = run && run.ortoo && run.ortoo.pid;
+      check(r.code === 0 && pid, `hand-start.ps1: exit 0, Ortoo started (${r.code}, pid ${pid})`);
+      if (!pid) return;
+      let info = null;
+      for (let i = 0; i < 40 && !(info && info.current); i++) { info = await getJson(HTTP, '/api/update'); await sleep(250); }
+      check(info && info.allowed && info.current === '0.1.1', `build a acts as 0.1.1, offered (${JSON.stringify(info)})`);
+      const done = await installAndWait('0.1.2', pid, /^Updated to Ortoo 0\.1\.2\.$/);
+      check(!!done, `b's Ortoo answers with "Updated to Ortoo 0.1.2." (${done ? done.pid : 'not within 4 min'})`);
+      check((readText(path.join(IN.app, 'version.txt')) || '').startsWith(`Ortoo ${IN.b.version} `), 'version.txt: build b');
+      const left = await launcherGone();
+      await sleep(2000);
+      const n = runningOf();
+      check(n.node === 1 && n.modem === 1 && left === 0, `exactly one Ortoo (${n.node} node.exe, ${n.modem} vardefm.exe; ${left} launcher left)`);
+      check(/GET \/repos\/ar3077\/Ortoo\/releases\/latest -> 200/.test(printed) && /GET \/ar3077\/Ortoo\/releases\/download\/v0\.1\.2\/Ortoo-0\.1\.2-Setup\.exe -> 302/.test(printed) && /GET \/cdn\/v0\.1\.2\/Ortoo-0\.1\.2-Setup\.exe -> 200/.test(printed),
+        `serve-fake.js printed each request: the check (200), the download (302), its redirect (200) (${JSON.stringify(printed.trim().split(/\r?\n/).slice(-4))})`);
+      r = await runPs1(path.join(IN.app, 'bin', 'ortoo-stop.ps1'), ['-Quiet'], { ORTOO_SETTINGS: path.join(IN.data, 'settings.json') });
+      check(r.code === 0, `b's Stop: exit 0 (${r.code})`);
+      rig.close();
+    } finally {
+      killUpdate();
+      try { fake.kill(); } catch { /* gone */ }
+    }
+    check(sameReal(), 'nothing of a real Ortoo touched');
+  });
+
   await scenario('desktop-tasks', 'the desktop box unticked in an update: both desktop shortcuts (Start, Stop) removed, the Start menu group kept; ticked again: both back with their scripts; one checkbox for both', async () => {
     if (!IN.installed || !IN.b || !IN.psLink) throw new Skip('nothing installed, or no build b (install / update did not run)');
     const tasks = ((readText(ISS) || '').split(/^\[Tasks\]\s*$/m)[1] || '').split(/^\[/m)[0].split(/\r?\n/).filter((l) => /^Name:/.test(l));
@@ -1940,7 +1997,7 @@ async function main() {
   try {
     await issText();
     if (!fs.existsSync(ISCC)) {
-      for (const n of ['build', 'build-crlf', 'build-refused', 'build-tag', 'install-refused', 'install', 'run-installed', 'update', 'update-cancelled', 'update-swap-fails', 'update-swap-stuck', 'update-swap-nofile', 'update-swap-nofile-stuck', 'update-backup-refused', 'update-swap-interactive', 'update-refused', 'update-refused-restart', 'update-check-refused', 'update-killed-restart', 'update-forced', 'update-e2e', 'update-e2e-held', 'uninstall-refused', 'uninstall', 'uninstall-forced', 'uninstall-fresh-delete', 'uninstall-app-held']) if (!only || only.includes(n)) results.push({ name: n, title: '', skipped: `no ISCC.exe at ${ISCC} (set ORTOO_ISCC)`, ok: false });
+      for (const n of ['build', 'build-crlf', 'build-refused', 'build-tag', 'install-refused', 'install', 'run-installed', 'update', 'update-cancelled', 'update-swap-fails', 'update-swap-stuck', 'update-swap-nofile', 'update-swap-nofile-stuck', 'update-backup-refused', 'update-swap-interactive', 'update-refused', 'update-refused-restart', 'update-check-refused', 'update-killed-restart', 'update-forced', 'update-e2e', 'update-e2e-held', 'update-hand', 'uninstall-refused', 'uninstall', 'uninstall-forced', 'uninstall-fresh-delete', 'uninstall-app-held']) if (!only || only.includes(n)) results.push({ name: n, title: '', skipped: `no ISCC.exe at ${ISCC} (set ORTOO_ISCC)`, ok: false });
     } else {
       if (!fs.existsSync(FORK_VARDEFM)) throw new Error(`vardefm.exe not found at ${FORK_VARDEFM}`);
       REAL_BEFORE = realState();

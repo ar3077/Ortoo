@@ -239,6 +239,11 @@
 //                  from } is there while Setup runs and gone after result.json.
 //                  Stage 3: Setup also gets /DATADIR="<data>" (a test build's data folder; a release
 //                  ignores it); two launchers at once: Setup and Start run once.
+// hand-start       tools\update\hand-start.ps1 (the by-hand update check) with -App / -Data (a stand-in
+//                  install): an installed test build started with ORTOO_UPDATE_API (http://127.0.0.1:7999
+//                  unless -Api), ORTOO_UPDATE_AS a=0.1.1,b=0.1.2 (unless -As), ORTOO_UPDATE_REAL_SETUP=1,
+//                  ORTOO_SETTINGS <data>\settings.json, ORTOO_UPDATE_CMD cleared; a release, no
+//                  version.txt, an -Api not on this PC: exit 1, Start not run.
 
 'use strict';
 
@@ -3345,9 +3350,53 @@ $o.v = Get-OrtooSetupValues $p (ConvertFrom-OrtooDeviceList $env:OT_PC) (Join-Pa
     }
   });
 
+  await scenario('hand-start', 'tools\\update\\hand-start.ps1 (the by-hand update check): starts an installed test build ("Ortoo Test") with ORTOO_UPDATE_API (local only), ORTOO_UPDATE_AS a=0.1.1,b=0.1.2, ORTOO_UPDATE_REAL_SETUP=1 and its data folder\'s ORTOO_SETTINGS; refuses a release, a copy with no version.txt, an address not on this PC', async () => {
+    const root = path.join(workdir, 'hand start');
+    const hs = path.join(REPO, 'tools', 'update', 'hand-start.ps1');
+    const J = JSON.stringify;
+    check(fs.existsSync(hs), `${hs} is there`);
+    const q = (s) => `'${String(s).replace(/'/g, "''")}'`;
+    // An installed copy's stand-in: its version.txt, and a Start that records what it was given.
+    const app = (name, version) => {
+      const a = path.join(root, name);
+      fs.mkdirSync(path.join(a, 'bin'), { recursive: true });
+      if (version) fs.writeFileSync(path.join(a, 'version.txt'), `Ortoo ${version} (abcdef1234567890abcdef1234567890abcdef12), VardeFM 0.3.2-ortoo.6, Node 24.23.0, built 2026-12-18T00:00:00Z\r\n`);
+      fs.writeFileSync(path.join(a, 'bin', 'ortoo-start.ps1'), [
+        '# ortoo-start.ps1 stand-in (scripts-test hand-start): records its run.',
+        'param([switch]$NoBrowser, [int]$Timeout = 20, [string]$Answer, [switch]$NoPageBox)',
+        '$line = "NoBrowser=$NoBrowser Api=$env:ORTOO_UPDATE_API As=$env:ORTOO_UPDATE_AS Real=$env:ORTOO_UPDATE_REAL_SETUP Cmd=$env:ORTOO_UPDATE_CMD Settings=$env:ORTOO_SETTINGS"',
+        "Add-Content -LiteralPath (Join-Path $PSScriptRoot 'started.txt') -Value $line",
+        '',
+      ].join('\r\n'));
+      return a;
+    };
+    const data = path.join(root, "data o'test");
+    fs.mkdirSync(data, { recursive: true });
+    const run = (a, extra = '') => ps(`$ErrorActionPreference = 'Stop'; & ${q(hs)} -App ${q(a)} -Data ${q(data)} ${extra}; exit $LASTEXITCODE`, { ORTOO_UPDATE_CMD: 'C:\\not-used.js' });
+    const started = (a) => (readText(path.join(a, 'bin', 'started.txt')) || '').trim().split(/\r?\n/).filter(Boolean);
+    const settings = path.join(data, 'settings.json');
+
+    const a1 = app('test a', '0.1.1-dev+0123456789ab.a');
+    let r = await run(a1, '-NoBrowser');
+    check(r.code === 0 && J(started(a1)) === J([`NoBrowser=True Api=http://127.0.0.1:7999 As=a=0.1.1,b=0.1.2 Real=1 Cmd= Settings=${settings}`]),
+      `a test build: Start run once with the defaults, -NoBrowser, ORTOO_UPDATE_CMD cleared (exit ${r.code}; ${J(started(a1))})`);
+    const a2 = app('test b', '0.1.1-dev+0123456789ab.b');
+    r = await run(a2, "-Api 'http://127.0.0.1:3561' -As 'b=0.1.2'");
+    check(r.code === 0 && J(started(a2)) === J([`NoBrowser=False Api=http://127.0.0.1:3561 As=b=0.1.2 Real=1 Cmd= Settings=${settings}`]), `-Api and -As given, the browser left to Start (exit ${r.code}; ${J(started(a2))})`);
+    for (const [name, version, extra, re, what] of [
+      ['release', '0.1.1', '', /not a test build/, 'a release (version.txt "Ortoo 0.1.1")'],
+      ['no version', null, '', /no version\.txt/, 'no version.txt'],
+      ['far api', '0.1.1-dev+0123456789ab.a', "-Api 'http://example.com:7999'", /127\.0\.0\.1/, 'an -Api not on this PC'],
+    ]) {
+      const a = app(name, version);
+      r = await run(a, extra);
+      const text = `${r.out}\n${r.err}`;
+      check(r.code === 1 && started(a).length === 0 && re.test(text), `${what}: exit 1, Start not run, says why (exit ${r.code}; ${JSON.stringify(text.trim().split(/\r?\n/)[0])})`);
+    }
+  });
 }
 
-// runInstall with extra environment variables.
+// runInstall// runInstall with extra environment variables.
 function runInstallEnv(bin, argv, env = {}) {
   const saved = {};
   for (const k of Object.keys(env)) { saved[k] = process.env[k]; process.env[k] = env[k]; }
