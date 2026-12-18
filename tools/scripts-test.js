@@ -3264,7 +3264,8 @@ $o.v = Get-OrtooSetupValues $p (ConvertFrom-OrtooDeviceList $env:OT_PC) (Join-Pa
       const data = path.join(root, `data ${++n}`);
       const updates = path.join(data, 'updates');
       fs.mkdirSync(updates, { recursive: true });
-      if (kind === 'result-dir') fs.mkdirSync(path.join(updates, 'result.json'));
+      // Folders by both names: the .tmp it is written to first, and the file it then replaces.
+      if (kind === 'result-dir') for (const f of ['result.json', 'result.json.tmp']) fs.mkdirSync(path.join(updates, f));
       if (kind === 'port-dir') fs.mkdirSync(path.join(data, 'port.txt'));
       for (const f of [path.join(bdl, 'args.txt'), path.join(bdl, 'pending-seen.txt'), path.join(app, 'bin', 'started.txt')]) fs.rmSync(f, { force: true });
       const r = await ps(`$ErrorActionPreference = 'Stop'; & ${q(upd)} -Setup ${q(bsetup)} -Version '0.1.2' -Data ${q(data)} -App ${q(app)} -From '0.1.1'; exit $LASTEXITCODE`,

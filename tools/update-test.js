@@ -1027,9 +1027,17 @@ let gh;
       const before = await found('0.1.2');
       gh.requests = [];
       for (const [what, ct] of [['text/plain', 'text/plain'], ['a form', 'application/x-www-form-urlencoded'], ['no Content-Type', null]]) {
-        const r = await fetch(`http://127.0.0.1:${HTTP}/api/update/install`, { method: 'POST', headers: ct ? { 'Content-Type': ct } : {}, body: JSON.stringify({ version: '0.1.2', a: '=' }) });
-        const j = await r.json().catch(() => ({}));
-        check(r.status === 415 && j.error === T_JSON, `Install as ${what}: 415 "${T_JSON}" (${r.status} ${J(j)})`);
+        // http.request, not fetch: fetch adds text/plain to a body sent without a Content-Type.
+        const r = await new Promise((resolve) => {
+          const req = http.request({ host: '127.0.0.1', port: HTTP, path: '/api/update/install', method: 'POST', headers: ct ? { 'Content-Type': ct } : {} }, (res) => {
+            let txt = '';
+            res.on('data', (c) => { txt += c; });
+            res.on('end', () => { let json = {}; try { json = JSON.parse(txt); } catch { /* not JSON */ } resolve({ status: res.statusCode, json, headers: req.getHeaders() }); });
+          });
+          req.on('error', (e) => resolve({ status: 0, json: { error: e.message }, headers: {} }));
+          req.end(JSON.stringify({ version: '0.1.2', a: '=' }));
+        });
+        check(r.status === 415 && r.json.error === T_JSON && (r.headers['content-type'] || null) === ct, `Install as ${what}: 415 "${T_JSON}" (${r.status} ${J(r.json)}; sent ${J(r.headers['content-type'] || null)})`);
       }
       const c = await fetch(`http://127.0.0.1:${HTTP}/api/update/cancel`, { method: 'POST', headers: { 'Content-Type': 'text/plain' }, body: '{}' });
       check(c.status === 415, `Cancel as text/plain: 415 (${c.status})`);
