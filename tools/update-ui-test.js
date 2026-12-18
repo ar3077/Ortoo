@@ -57,6 +57,8 @@
 //              with the refusal line
 //   stale-open (stage 3) the dialog opened during a download, its check's answer held until a newer
 //              progress event is in: the newer progress stays shown
+//   stale-cancel  (stage 3 review 2) the same, the download cancelled (another tab) before the answer
+//              is used: the newer view (Install offered), not the old progress
 
 'use strict';
 
@@ -229,8 +231,9 @@ const INST = { ...AS, ORTOO_UPDATE_CMD: path.join(__dirname, 'update', 'fake-lau
 const dlRequests = () => gh.requests.filter((r) => DL_RE.test(r.path) || CDN_RE.test(r.path));
 const statusText = () => evalIn("document.getElementById('status').textContent");
 // The page's next request whose URL has part: held back (mode 'before': ms before it is sent;
-// 'progress': sent at once, its answer given ms after state.update's progress next changes).
-// window.__held: 1 while held, 2 once answered.
+// 'progress': sent at once, its answer given ms after state.update's progress next changes; 'phase':
+// the same after its phase next changes). window.__held: 1 while held (3: 'phase', its answer in),
+// 2 once answered.
 const holdFetch = (part, mode, ms) => evalIn(`(() => {
   const real = window.__realFetch || (window.__realFetch = window.fetch.bind(window));
   const wait = (t) => new Promise((r) => setTimeout(r, t));
@@ -241,7 +244,14 @@ const holdFetch = (part, mode, ms) => evalIn(`(() => {
     window.fetch = real;
     window.__held = 1;
     let res;
-    if (${J(mode)} === 'before') { await wait(${ms}); res = await real(u, o); } else {
+    if (${J(mode)} === 'before') { await wait(${ms}); res = await real(u, o); } else if (${J(mode)} === 'phase') {
+      const at = state.update && state.update.phase;
+      res = await real(u, o);
+      window.__held = 3;
+      const t = Date.now();
+      while ((state.update && state.update.phase) === at && Date.now() - t < 8000) await wait(50);
+      await wait(${ms});
+    } else {
       const at = done();
       res = await real(u, o);
       const t = Date.now();
@@ -537,6 +547,25 @@ let edge; let gh;
       const want = await evalIn('(state.update.progress.done / 1048576).toFixed(1)');
       check(shown.endsWith(`${want} of 0.4 MB`) && want !== '0.1', `the newer progress shown: "${shown}" (the state: ${want} MB)`);
       await post('/api/update/cancel');
+    });
+
+    await scenario('stale-cancel', '(stage 3 review 2) the dialog opened during a download, the download cancelled in another tab before the check\'s answer is used: the newer view with [Install 0.1.2], not the old progress', async () => {
+      gh.reply = { status: 200, json: relInstall('0.1.2') };
+      gh.download = { bytes: PAYLOAD, chunk: 50000, chunkMs: 3000 };
+      await startOrtoo({ env: INST, settings: QUIET });
+      await api('POST', '/api/update/check');
+      const r = await post('/api/update/install', { version: '0.1.2' });
+      check(r.status === 202, `Install (by the API): 202 (${r.status})`);
+      await waitFor(() => evalIn("!!(state.update && state.update.phase === 'downloading')"), 5000, 'downloading');
+      await holdFetch('/api/update/check', 'phase', 300);
+      await openUpdate();
+      await waitFor(() => evalIn('window.__held === 3'), 6000, 'the check\'s answer').catch(() => null);
+      const c = await post('/api/update/cancel');
+      check(c.status === 200, `the other tab's Cancel: 200 (${c.status})`);
+      await waitFor(() => evalIn('window.__held === 2'), 6000, 'the answer used').catch(() => null);
+      await sleep(300);
+      const d = await dialog();
+      check(d.texts[0] === T_NEWER && d.buttons.includes(T_INSTALL) && !d.texts.some((t) => /^Downloading /.test(t)), `the newer view [${T_INSTALL}], no progress (${J(d.texts)} ${J(d.buttons)})`);
     });
 
   } catch (err) {

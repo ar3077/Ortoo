@@ -1182,6 +1182,14 @@ async function run() {
     return t.trim().split(',').filter(Boolean).length;
   };
   const logLines = (st) => ((st && st.log) || []).map((l) => l.text);
+  // (stage 3 review 1) what the update starts outside the test install's folder: the launcher
+  // (<data>\updates\ortoo-update.ps1), Setup (<data>\updates\*.exe) and Setup's own children (setup.tmp
+  // in %TEMP%): ended at the end of a scenario, before killUnder, so a late one starts no stray Ortoo.
+  const killUpdate = () => {
+    const u = path.join(IN.data, 'updates').replace(/'/g, "''");
+    const t = runPs1Text(`$all = @(Get-CimInstance Win32_Process); $own = @($all | Where-Object { ($_.Name -eq 'powershell.exe' -and $_.CommandLine -and $_.CommandLine.IndexOf('${u}\\ortoo-update.ps1', [StringComparison]::OrdinalIgnoreCase) -ge 0) -or ($_.ExecutablePath -and $_.ExecutablePath.StartsWith('${u}\\', [StringComparison]::OrdinalIgnoreCase)) }); $ids = @($own | ForEach-Object ProcessId); $kids = @($all | Where-Object { $ids -contains $_.ParentProcessId } | ForEach-Object ProcessId); @($ids + $kids) -join ','`);
+    for (const pid of t.trim().split(',').filter(Boolean).map(Number)) { try { process.kill(pid); } catch { /* gone */ } }
+  };
   // Starts Install of version v on the running test station; resolves when its Ortoo (old or new) answers
   // again with a new pid in run.json, and lineRe is in its messages.
   const installAndWait = async (v, oldPid, lineRe) => {
@@ -1223,6 +1231,7 @@ async function run() {
     const sha = crypto.createHash('sha256').update(setupBytes).digest('hex');
     const gh = await fakeGitHub(GH);
     cleanups.push(async () => gh.close());
+    cleanups.push(async () => killUpdate());
     gh.reply = { status: 200, json: release('0.1.2', { base: `http://127.0.0.1:${GH}`, asset: { size: setupBytes.length, digest: `sha256:${sha}` } }) };
     gh.download = { bytes: setupBytes };
     try {
@@ -1258,6 +1267,7 @@ async function run() {
       check(r.code === 0, `b's Stop: exit 0 (${r.code})`);
       st.rig && st.rig.close();
     } finally {
+      killUpdate();
       await gh.close();
     }
     check(sameReal(), 'nothing of a real Ortoo touched');
@@ -1270,6 +1280,7 @@ async function run() {
     const sha = crypto.createHash('sha256').update(setupBytes).digest('hex');
     const gh = await fakeGitHub(GH);
     cleanups.push(async () => gh.close());
+    cleanups.push(async () => killUpdate());
     gh.reply = { status: 200, json: release('0.1.3', { base: `http://127.0.0.1:${GH}`, asset: { size: setupBytes.length, digest: `sha256:${sha}` } }) };
     gh.download = { bytes: setupBytes };
     let lock = null;
@@ -1303,6 +1314,7 @@ async function run() {
       st.rig && st.rig.close();
     } finally {
       if (lock) await lock.release();
+      killUpdate();
       await gh.close();
     }
     check(sameReal(), 'nothing of a real Ortoo touched');

@@ -3252,7 +3252,7 @@ $o.v = Get-OrtooSetupValues $p (ConvertFrom-OrtooDeviceList $env:OT_PC) (Join-Pa
       else check(startLines.length === 0, `${what}: Start not run (${JSON.stringify(startLines)})`);
       // Stage 3: <data>\updates\update.log says what it did (Setup's exit; started, or why not).
       const ul = (readText(path.join(data, 'updates', 'update.log')) || '').trim().split(/\r?\n/).map((l) => l.replace(/^\S+ /, ''));
-      const setupLine = `update to 0.1.2: Setup exit ${wantExit}`;
+      const setupLine = `update to 0.1.2: Setup exit ${wantExit}${exit === 'missing' && res && res.error ? ` (${res.error})` : ''}`;
       const startLine = wantStart ? (running ? `update to 0.1.2: pid ${running} is not an Ortoo running: Ortoo started` : 'update to 0.1.2: no Ortoo running: Ortoo started')
         : `update to 0.1.2: Ortoo runs on this data folder (pid ${running}): not started`;
       check(ul.length === 2 && ul[0] === setupLine && ul[1] === startLine, `${what}: update.log "${setupLine}", "${startLine}" (${JSON.stringify(ul)})`);
@@ -3316,6 +3316,32 @@ $o.v = Get-OrtooSetupValues $p (ConvertFrom-OrtooDeviceList $env:OT_PC) (Join-Pa
       let res = null;
       try { res = JSON.parse(fs.readFileSync(path.join(data, 'updates', 'result.json'), 'utf8')); } catch { /* none */ }
       check(res && res.exit === 0 && rs.every((r) => r.code === 0), `${what}: result.json exit 0 (the first's), both exit 0 (${JSON.stringify(res)}; ${rs.map((r) => r.code).join(', ')})`);
+      // (stage 3 review 4) the second says so in update.log.
+      const ul = (readText(path.join(data, 'updates', 'update.log')) || '').trim().split(/\r?\n/).map((l) => l.replace(/^\S+ /, ''));
+      check(ul.filter((l) => l === 'update to 0.1.2: another launcher runs (update.lock): left to it').length === 1 && ul.filter((l) => /: Setup exit 0$/.test(l)).length === 1,
+        `${what}: update.log, once each: "another launcher runs (update.lock): left to it", "Setup exit 0" (${JSON.stringify(ul)})`);
+    }
+    // (stage 3 review 6) an update.lock file left by a launcher that crashed: no hold on it, Setup runs.
+    // (stage 3 review 4) the version already installed (a launcher started late, after the update it
+    // was for went through another one): no Setup, result.json exit 0, Ortoo started.
+    for (const [kind, what] of [['stale-lock', 'an update.lock left over'], ['installed', '<app>\\version.txt already names 0.1.2']]) {
+      const data = path.join(root, `data ${++n}`);
+      fs.mkdirSync(path.join(data, 'updates'), { recursive: true });
+      for (const f of [path.join(dl, 'args.txt'), path.join(app, 'bin', 'started.txt')]) fs.rmSync(f, { force: true });
+      const vt = path.join(app, 'version.txt');
+      if (kind === 'stale-lock') fs.writeFileSync(path.join(data, 'updates', 'update.lock'), '');
+      if (kind === 'installed') fs.writeFileSync(vt, 'Ortoo 0.1.2 (abcdef1234567890abcdef1234567890abcdef12), VardeFM 0.3.2-ortoo.6, Node 24.23.0, built 2026-12-18T00:00:00Z\r\n');
+      const r = await ps(`$ErrorActionPreference = 'Stop'; & ${q(upd)} -Setup ${q(setup)} -Version '0.1.2' -Data ${q(data)} -App ${q(app)} -From '0.1.1'; exit $LASTEXITCODE`,
+        { ORTOO_SETTINGS: path.join(data, 'settings.json'), FAKE_SETUP_EXIT: '0' });
+      fs.rmSync(vt, { force: true });
+      let res = null;
+      try { res = JSON.parse(fs.readFileSync(path.join(data, 'updates', 'result.json'), 'utf8')); } catch { /* none */ }
+      const ran = readText(path.join(dl, 'args.txt')) !== null;
+      const started = (readText(path.join(app, 'bin', 'started.txt')) || '').trim().split(/\r?\n/).filter(Boolean).length;
+      const ul = (readText(path.join(data, 'updates', 'update.log')) || '').trim().split(/\r?\n/).map((l) => l.replace(/^\S+ /, ''));
+      if (kind === 'stale-lock') check(ran && res && res.exit === 0 && started === 1 && r.code === 0, `${what}: Setup run, result.json exit 0, Start run, exit 0 (${ran}, ${JSON.stringify(res)}, ${started}, ${r.code})`);
+      else check(!ran && res && res.exit === 0 && started === 1 && r.code === 0 && ul[0] === 'update to 0.1.2: Ortoo 0.1.2 is installed already: Setup not run',
+        `${what}: no Setup, result.json exit 0, Start run, update.log says why (${ran}, ${JSON.stringify(res)}, ${started}, ${JSON.stringify(ul)})`);
     }
   });
 
