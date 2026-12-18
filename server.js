@@ -5992,25 +5992,34 @@ function aboutInfo() {
 // Sent: that GET with three headers (User-Agent "Ortoo", Accept, X-GitHub-Api-Version), nothing
 // about the station. state.update, null until a check runs:
 //   { phase: 'checking' | 'result' | 'error', by: 'startup' | 'hand', at (ms, the last check ended),
-//     current, latest: { version, line, url, newer } | null, error: one plain line | null }
+//     current, latest: { version, line, url, newer } | null, error: one plain line | null,
+//     newest: the last newer version found (kept through a failed or a running check; null once a
+//     check finds none): the Help item's "(x.y.z)" }
 // line: the release body's first line, only as "Update: Optional" / "Update: All stations together"
-// (README "Updates"); url: the release page, only as https://github.com/ar3077/Ortoo/releases/tag/...
+// (README "Updates"); url: the release page, only as https://github.com/ar3077/Ortoo/releases/tag/<its
+// tag>, else the releases page. A reply over UPDATE_MAX_BYTES, or a version with a leading zero, is
+// not understood.
 // The startup check (settings.checkUpdates; missing = on) runs once, UPDATE_START_MS after the server
 // listens, and is quiet unless it finds a newer version: then one line in the messages. A check by
 // hand shows its result (or its one line) in the dialog only. A check asked while one runs joins it.
-// Tests only: ORTOO_UPDATE_API (the fake GitHub's base URL), ORTOO_UPDATE_AS (the version to act as;
-// with ORTOO_UPDATE_API it lifts the rule above), ORTOO_UPDATE_TIMEOUT_MS, ORTOO_UPDATE_START_MS.
-const UPDATE_API = (process.env.ORTOO_UPDATE_API || 'https://api.github.com').replace(/\/+$/, '');
+// Tests only: ORTOO_UPDATE_API (the fake GitHub's base URL: only http://127.0.0.1 or http://localhost,
+// anything else turns the checks off, so it can never point an installed Ortoo at another server),
+// ORTOO_UPDATE_AS (the version to act as; with a local ORTOO_UPDATE_API it lifts the rule above),
+// ORTOO_UPDATE_TIMEOUT_MS, ORTOO_UPDATE_START_MS.
+const UPDATE_API_ENV = process.env.ORTOO_UPDATE_API || '';
+const UPDATE_API_LOCAL = !UPDATE_API_ENV || /^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?\/?$/.test(UPDATE_API_ENV);
+const UPDATE_API = (UPDATE_API_ENV && UPDATE_API_LOCAL ? UPDATE_API_ENV : 'https://api.github.com').replace(/\/+$/, '');
 const VERSION_RE = /^\d+\.\d+\.\d+$/;
-const UPDATE_AS = process.env.ORTOO_UPDATE_API && VERSION_RE.test(process.env.ORTOO_UPDATE_AS || '') ? process.env.ORTOO_UPDATE_AS : null;
+const UPDATE_AS = UPDATE_API_ENV && UPDATE_API_LOCAL && VERSION_RE.test(process.env.ORTOO_UPDATE_AS || '') ? process.env.ORTOO_UPDATE_AS : null;
+const UPDATE_MAX_BYTES = 1000000;
 const UPDATE_TIMEOUT_MS = envMs('ORTOO_UPDATE_TIMEOUT_MS', 10000);
 const UPDATE_START_MS = envMs('ORTOO_UPDATE_START_MS', 20000);
 const UPDATE_RELEASES = 'https://github.com/ar3077/Ortoo/releases';
 const UPDATE_LINE_RE = /^Update: (Optional|All stations together)(?: - .*)?$/;
-const UPDATE_URL_RE = /^https:\/\/github\.com\/ar3077\/Ortoo\/releases\/tag\/[A-Za-z0-9._-]+$/;
 const updateCurrent = () => UPDATE_AS || ABOUT.version;
 // Why this copy is not offered releases ('' if it is).
 function updateWhy() {
+  if (!UPDATE_API_LOCAL) return 'ORTOO_UPDATE_API is not a local test address (http://127.0.0.1 or http://localhost): no update checks.';
   if (UPDATE_AS) return '';
   if (!INSTALLED) return `This copy of ${APP_NAME} runs from a folder, not from the installer: it is not offered releases.`;
   if (!VERSION_RE.test(ABOUT.version)) return `This is a test build (${ABOUT.version}): it is not offered releases.`;
@@ -6029,10 +6038,11 @@ function versionCmp(a, b) {
 // GitHub's release JSON: { version, line, url }, or null if it is not one Ortoo understands.
 function readRelease(j) {
   if (!j || typeof j !== 'object' || Array.isArray(j)) return null;
-  const m = /^v(\d+\.\d+\.\d+)$/.exec(typeof j.tag_name === 'string' ? j.tag_name : '');
+  const m = /^v((?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*))$/.exec(typeof j.tag_name === 'string' ? j.tag_name : '');
   if (!m) return null;
   const lm = UPDATE_LINE_RE.exec(typeof j.body === 'string' ? j.body.split(/\r?\n/)[0].trim() : '');
-  return { version: m[1], line: lm ? `Update: ${lm[1]}` : null, url: typeof j.html_url === 'string' && UPDATE_URL_RE.test(j.html_url) ? j.html_url : UPDATE_RELEASES };
+  const page = `${UPDATE_RELEASES}/tag/${m[0]}`;
+  return { version: m[1], line: lm ? `Update: ${lm[1]}` : null, url: j.html_url === page ? page : UPDATE_RELEASES };
 }
 const updateFail = (text) => Object.assign(new Error(text), { userText: text });
 const secondsText = (ms) => `${Number((ms / 1000).toFixed(1))} s`;
@@ -6055,7 +6065,7 @@ async function fetchLatestRelease(current) {
   if (res.status === 403 || res.status === 429) throw updateFail('GitHub refused the check for now (too many checks from this network). Try again in an hour.');
   if (!res.ok) throw updateFail(`GitHub answered with an error (HTTP ${res.status}). Try again later.`);
   let j = null;
-  try { j = JSON.parse(text); } catch { /* not JSON */ }
+  if (text.length <= UPDATE_MAX_BYTES) try { j = JSON.parse(text); } catch { /* not JSON */ }
   const rel = readRelease(j);
   if (!rel) throw updateFail(`GitHub's answer was not understood. See the releases page: ${UPDATE_RELEASES}`);
   const newer = versionCmp(rel.version, current) > 0;
@@ -6068,17 +6078,19 @@ let updateAnnounced = false;   // the startup check's line was written (once per
 function checkForUpdate(by) {
   if (updateRun) {
     if (by === 'hand' && updateRun.by !== 'hand') { updateRun.by = 'hand'; setState({ update: { ...state.update, by: 'hand' } }); }
+    if (by === 'startup') updateRun.startup = true; // its line is still written, if it finds one
     return updateRun.promise;
   }
   const current = updateCurrent();
   const run = { by, startup: by === 'startup' };
   updateRun = run;
-  setState({ update: { phase: 'checking', by, at: state.update ? state.update.at : null, current, latest: null, error: null } });
+  const newest = state.update ? state.update.newest : null;
+  setState({ update: { phase: 'checking', by, at: state.update ? state.update.at : null, current, latest: null, error: null, newest } });
   run.promise = (async () => {
     let latest = null; let error = null;
     try { latest = await fetchLatestRelease(current); } catch (err) { error = err.userText || `The check failed (${err.message}).`; }
     updateRun = null;
-    const update = { phase: error ? 'error' : 'result', by: run.by, at: Date.now(), current, latest, error };
+    const update = { phase: error ? 'error' : 'result', by: run.by, at: Date.now(), current, latest, error, newest: error ? newest : latest.newer ? latest.version : null };
     setState({ update });
     if (error) debug(`update: ${error}${run.startup ? ' (the startup check: not shown)' : ''}`);
     if (run.startup && !updateAnnounced && latest && latest.newer) {

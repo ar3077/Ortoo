@@ -1065,13 +1065,13 @@ async function openAbout() {
 // Help > Check for updates... (the server's "Update check"). /api/update says whether this copy is
 // offered releases (allowed, why) and what the last check found; opening the dialog checks GitHub
 // (by hand) unless this copy is not offered releases. The Help item names a newer version once any
-// check (the startup one too) has found one: state.update.
+// check (the startup one too) has found one: state.update.newest.
 let updateInfo = null;
 let updateSeq = 0; // the dialog's check now shown (a reopened dialog drops an older answer)
 const UPDATE_ITEM = 'Check for updates...';
 function renderUpdateItem() {
   const u = state.update;
-  const v = u && u.latest && u.latest.newer ? u.latest.version : null;
+  const v = u ? u.newest : null; // kept through a failed or a running check
   $('mi-update').querySelector('.label').textContent = v ? `${UPDATE_ITEM} (${v})` : UPDATE_ITEM;
 }
 async function loadUpdateInfo() {
