@@ -424,7 +424,8 @@ let edge; let gh;
       await settled();
       await click('#upd-install');
       await click('#upd-yes');
-      d = await waitFor(async () => { const x = await dialog(); return x.errors.length ? x : null; }, 5000, 'the refusal');
+      // (mutation check) no line: the check below still runs and says so.
+      d = await waitFor(async () => { const x = await dialog(); return x.errors.length ? x : null; }, 5000, 'the refusal').catch(() => dialog());
       check(d.errors[0] === T_NOT_INSTALLED && d.texts[0] === T_NEWER && d.buttons.includes(T_INSTALL) && dlRequests().length === 0,
         `refused: "${T_NOT_INSTALLED}" under the button, the newer view kept, nothing sent (${J(d.texts)} ${J(d.buttons)})`);
       await closeUpdate();

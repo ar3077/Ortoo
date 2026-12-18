@@ -616,12 +616,14 @@ let gh;
       await api('POST', '/api/update/check');
       r = await install('0.1.1');
       check(r.status === 400 && r.json && r.json.error === T_NOT_FOUND, `the check found the same version: 400 (${r.status} ${r.txt})`);
+      await sleep(300); // (mutation check) a request sent without waiting for its answer is counted too
       check(dlRequests().length === 0 && !fs.existsSync(updatesOf(d)), `nothing downloaded (${dlRequests().length}), no updates folder`);
       // A checkout acting as a release, without ORTOO_UPDATE_CMD: a real Setup would run; refused.
       const d2 = await startOrtoo(REPO, { env: AS, settings: QUIET });
       await found('0.1.2');
       r = await install('0.1.2');
       check(r.status === 409 && r.json && r.json.error === T_NOT_INSTALLED, `a checkout without ORTOO_UPDATE_CMD: 409 "${T_NOT_INSTALLED}" (${r.status} ${r.txt})`);
+      await sleep(300);
       check(dlRequests().length === 0 && !fs.existsSync(updatesOf(d2)), `nothing downloaded (${dlRequests().length})`);
     });
 
@@ -650,6 +652,7 @@ let gh;
         check(u.latest && u.latest.newer && r.status === 409 && r.json && r.json.error === want && s.state.update.phase === 'result',
           `${what}: the check still finds 0.1.2; Install 409 "${want}" (${r.status} ${r.txt}; phase ${s.state.update.phase})`);
       }
+      await sleep(300);
       check(dlRequests().length === 0 && filesIn(updatesOf(d)).filter((f) => /\.exe|\.part/.test(f)).length === 0, `nothing downloaded (${dlRequests().length}; ${filesIn(updatesOf(d)).join(', ')})`);
     });
 
@@ -712,6 +715,7 @@ let gh;
         const ss = await api('POST', '/api/station-setup');
         check(ss.status === 202, `Change... started (${ss.status} ${ss.txt})`);
         await refused('Station Setup opening', T_SETUP_HOLD);
+        await sleep(300);
         check(dlRequests().length === 0, `nothing downloaded (${dlRequests().length})`);
       } finally {
         await stopOrtoo();
@@ -746,7 +750,8 @@ let gh;
       check(u && u.log === path.join(updatesOf(d), 'setup-0.1.2.log') && u.backMs === 180000, `state.update log ${J(u && u.log)}, backMs ${J(u && u.backMs)} (180000)`);
       const exe = exeOf(d);
       check(fs.existsSync(exe) && sha(exe) === SHA && !fs.existsSync(`${exe}.part`), `${exe}: the SHA-256 matches, no .part (${filesIn(updatesOf(d)).join(', ')})`);
-      const la = await waitFor(() => launcherArgs(d), 5000, 'the launcher');
+      // (mutation check) not reached: later checks still run.
+      const la = await waitFor(() => launcherArgs(d), 5000, 'the launcher').catch(() => ({ argv: [], settings: null }));
       const ps1 = path.join(updatesOf(d), 'ortoo-update.ps1');
       const want = ['-File', ps1, '-Setup', exe, '-Version', '0.1.2', '-Data', d, '-App', REPO, '-From', '0.1.1'];
       check(J(la.argv) === J(want), `the launcher's arguments: ${J(la.argv)}`);
