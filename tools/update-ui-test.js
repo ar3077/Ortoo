@@ -29,7 +29,8 @@
 //              no warnings; the Help item then "Check for updates... (0.1.2)"; no VARA
 //   warnings   "Update: All stations together": its warning; a digipeater: its warning
 //   others     the latest, an older release, an error (404)
-//   not-offered  a checkout without overrides: the why in the dialog, no request; Chat Setup's
+//   not-offered  a checkout with ORTOO_UPDATE_API alone: the why in the dialog (also once /api/update
+//              has answered), no request; Chat Setup's
 //              checkbox greyed with the why as its tooltip
 //   startup    the startup check's line in the messages; the Help item says "(0.1.2)" without the
 //              dialog being opened
@@ -262,17 +263,21 @@ let edge; let gh;
         check(d.texts[0] === want && (isError ? d.errors.includes(want) : !d.errors.length) && !d.link === isError && !d.texts.includes(T_HOW),
           `${what}: "${want}"${isError ? ' (an error)' : ''} (${J(d.texts)}, link ${J(d.link)})`);
         await closeUpdate();
+        // (mutation check) after each: no newer version, the item plain.
+        check(await itemText() === 'Check for updates...', `${what}: the item plain ("${await itemText()}")`);
       }
       check(await itemText() === 'Check for updates...', `no newer version: the item plain ("${await itemText()}")`);
     });
 
     await scenario('not-offered', 'a checkout without overrides: the why, no request; the setting greyed', async () => {
       gh.requests = [];
-      await startOrtoo({ settings: QUIET });
+      // ORTOO_UPDATE_API alone (the fake): still not offered; a mistake asks the fake, never GitHub.
+      await startOrtoo({ env: { ORTOO_UPDATE_API: API }, settings: QUIET });
       await openUpdate();
-      const d = await waitFor(async () => { const x = await dialog(); return x.texts.length && !x.texts.includes(T_CHECKING) ? x : null; }, 3000, 'the why');
-      check(d.texts[0] === WHY_CHECKOUT && !d.link, `"${WHY_CHECKOUT}" (${J(d.texts)})`);
+      await waitFor(async () => { const x = await dialog(); return x.texts.length && !x.texts.includes(T_CHECKING) ? x : null; }, 3000, 'the why');
       await sleep(500);
+      const d = await dialog(); // (mutation check) after /api/update has answered, not only the cached why
+      check(d.texts[0] === WHY_CHECKOUT && d.texts.length === 1 && !d.link, `"${WHY_CHECKOUT}" (${J(d.texts)})`);
       check(gh.requests.length === 0, `no request (${gh.requests.length})`);
       await closeUpdate();
       await click('#m-settings');

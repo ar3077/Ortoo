@@ -20,7 +20,8 @@
 //   rules-checkout  this checkout: GET /api/update { allowed: false, why, current: package.json's,
 //                   checkAtStartup: true, update: null }; POST /api/update/check 409 with why;
 //                   state.update null; no request, also with ORTOO_UPDATE_API alone or
-//                   ORTOO_UPDATE_AS alone
+//                   ORTOO_UPDATE_AS alone (the 409 asked with ORTOO_UPDATE_API alone: a run without
+//                   it asks for no check, so a mistake can never reach the real GitHub)
 //   rules-test      an installed test build (version.txt "0.1.1-dev+...") with ORTOO_UPDATE_API:
 //                   not allowed, the test-build why, 409, no request at startup
 //   rules-release   an installed release build (version.txt "0.1.1") with ORTOO_UPDATE_API only:
@@ -181,15 +182,20 @@ let gh;
     gh = await fakeGitHub(GH);
 
     await scenario('rules-checkout', 'a checkout: not offered releases; nothing is asked, also with one override alone', async () => {
+      // Without ORTOO_UPDATE_API a mistake would ask the real GitHub: those runs ask for no check (none
+      // by hand, and the startup check's default 20 s is not reached); the 409 and the startup rule are
+      // seen with ORTOO_UPDATE_API (the fake) alone.
       for (const [what, env] of [['no overrides', {}], ['ORTOO_UPDATE_API alone', { ORTOO_UPDATE_API: API, ORTOO_UPDATE_START_MS: '200' }],
-        ['ORTOO_UPDATE_AS alone', { ORTOO_UPDATE_AS: '0.1.1', ORTOO_UPDATE_START_MS: '200' }]]) {
+        ['ORTOO_UPDATE_AS alone', { ORTOO_UPDATE_AS: '0.1.1' }]]) {
         gh.requests = [];
         await startOrtoo(REPO, { env });
         const g = await api('GET', '/api/update');
         check(g.status === 200 && g.json && g.json.allowed === false && g.json.why === WHY_CHECKOUT && g.json.current === PKG.version
           && g.json.checkAtStartup === true && g.json.update === null, `${what}: GET /api/update ${g.status} ${g.txt}`);
-        const c = await api('POST', '/api/update/check');
-        check(c.status === 409 && c.json && c.json.error === WHY_CHECKOUT, `${what}: POST /api/update/check ${c.status} ${c.txt}`);
+        if (env.ORTOO_UPDATE_API) {
+          const c = await api('POST', '/api/update/check');
+          check(c.status === 409 && c.json && c.json.error === WHY_CHECKOUT, `${what}: POST /api/update/check ${c.status} ${c.txt}`);
+        }
         await sleep(1200);
         const s = await stateNow();
         check(s.state.update === null, `${what}: state.update null (${J(s.state.update)})`);
@@ -408,7 +414,9 @@ let gh;
     });
 
     await scenario('setting', 'checkUpdates: missing = on; POST /api/settings; GET /api/update follows', async () => {
-      await startOrtoo(REPO, { env: AS, settings: QUIET });
+      // (mutation check) started on, so POST false is seen to change it (the startup check's default
+      // 20 s is not reached here).
+      await startOrtoo(REPO, { env: AS, settings: { checkUpdates: true } });
       await api('POST', '/api/settings', { checkUpdates: true });
       let g = await api('GET', '/api/update');
       check(g.json && g.json.checkAtStartup === true, `checkUpdates true: checkAtStartup true (${g.txt})`);
