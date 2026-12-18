@@ -79,20 +79,24 @@
 //             fields = direct; check them at the start of a net; the old "The Broadcast dialog has
 //             Via 1 and Via 2. ... CQ (with no link) uses them too." is gone.
 // onefile    (2h) one file to download: no guide, README, release-notes template or Help tells
-//             users to download a .sha256; README and the Full Guide, 1, point to the Releases page
-//             (https://github.com/ar3077/Ortoo/releases, never /releases/latest: 0.1.0 is a
-//             pre-release) and name only Ortoo-[version]-Setup.exe; both say the green Code button
+//             users to download a .sha256; README and the Full Guide, 1, point to the latest release
+//             (https://github.com/ar3077/Ortoo/releases/latest: from 0.1.1 the releases are full
+//             releases, set as the latest) and name only Ortoo-[version]-Setup.exe; older versions
+//             (README, the Full Guide's roll back) at /releases; no README, guide or Help text says
+//             "pre-release" or the old one-release "Under the release,"; both say the green Code button
 //             (Download ZIP) and the "Source code" files are the source code, not the installer;
 //             the optional SHA-256 check (GitHub shows it next to the file; Get-FileHash) is in the
-//             Full Guide only; section 10 points to the Releases page; the template asks (in an
-//             HTML comment) to upload only the Setup.exe, has no hand-filled <SHA256>, says GitHub
+//             Full Guide only (on the release page); section 10 downloads from the latest release; the
+//             template asks (in HTML comments) to publish a full release (Set as the latest release)
+//             and to upload only the Setup.exe, has no hand-filled <SHA256>, says GitHub
 //             shows it, keeps the Get-FileHash line and links the Releases page. No bare <word>
 //             outside code spans in either guide: GitHub's Markdown drops it ("Ortoo--Setup.exe"),
 //             so placeholders are written [version], [your call], [file] ...
 // relnotes   (2h 2) docs\RELEASE-NOTES-TEMPLATE.md: one version marker, <Version> (no <OrtooVersion>:
-//             "Ortoo <Version>, the chat and file-transfer app."); the C:\OrtooBundle step carries an
-//             HTML comment (inside the step) that it is for 0.1.0 only (stick-bundle stations);
-//             (follow-up) no stale "## Not included" / "No message forms are included." (Ortoo ships
+//             "Ortoo <Version>, the chat and file-transfer app."); (full release) generic, not the
+//             0.1.0 copy: no C:\OrtooBundle step, no "first release", no "This copy is for"; both
+//             first-line choices, "Update: Optional" and "Update: All stations together", each a line;
+//             "## Start here" and "## What is new" sections; (follow-up) no stale "## Not included" / "No message forms are included." (Ortoo ships
 //             the LAXNORTHEAST forms); the top comment says GitHub keeps line breaks in a release body.
 // gh-case    (2h 2 follow-up) every github.com/ar3077/Ortoo link users see or click says "Ortoo":
 //             no lower-case github.com/ar3077/ortoo in docs\, README.md, public\, installer\ or
@@ -547,8 +551,9 @@ scenario('cq-via', '(2h 0b) the Full Guide, 9: Broadcast and CQ both show Via 1 
   check(s9.length > 0 && !old.test(s9), `section 9: the old sentence gone (${JSON.stringify((s9.match(old) || ['none'])[0])})`);
 });
 
-scenario('onefile', '(2h) one file to download: the Releases page and only the Setup.exe; no .sha256; the Code button is the source; the optional check in the Full Guide only; the template; no bare <word> in the guides', () => {
+scenario('onefile', '(2h, full release) one file to download: the latest release and only the Setup.exe; no .sha256; the Code button is the source; the optional check in the Full Guide only; the template; no bare <word> in the guides', () => {
   const REL = 'https://github.com/ar3077/Ortoo/releases';
+  const REL_LATEST = 'https://github.com/ar3077/Ortoo/releases/latest';
   const g = readText(GUIDE);
   const q = readText(QS);
   const readme = readText(path.join(REPO, 'README.md'));
@@ -558,25 +563,37 @@ scenario('onefile', '(2h) one file to download: the Releases page and only the S
   check(g.length && q.length && readme.length && tpl.length && html.length, 'README.md, both guides, the release-notes template and index.html read');
   const sha = user.filter(([, t]) => /\.sha256\b|both files/i.test(t)).map(([n]) => n);
   check(!sha.length, `no ".sha256" (nor "both files") in README.md, the guides, the template or Help (${sha.join(', ') || 'none'})`);
-  const R1 = `Download: open the Releases page, ${REL}, and download only one file from the release's Assets: Ortoo-[version]-Setup.exe (for example Ortoo-0.1.1-Setup.exe). Run it.`;
+  const R1 = `Download: open the latest release, ${REL_LATEST}, and download only one file from its Assets: Ortoo-[version]-Setup.exe (for example Ortoo-0.1.1-Setup.exe). Run it.`;
   check(flat(readme).includes(R1), `README.md: "${R1}"`);
+  const R2 = `Older versions: ${REL}`;
+  check(flat(readme).includes(R2) && !flat(readme).includes(`${R2}/latest`), `README.md: "${R2}"`);
   const s1 = flat(section(g, 1));
-  const G1 = `Open the Releases page: ${REL} Under the release, in Assets, download only one file: Ortoo-[version]-Setup.exe (for example Ortoo-0.1.1-Setup.exe).`;
+  const G1 = `Open the latest release: ${REL_LATEST} In Assets, download only one file: Ortoo-[version]-Setup.exe (for example Ortoo-0.1.1-Setup.exe).`;
   check(s1.includes(G1), `Full Guide, 1: "${G1}" (${JSON.stringify(s1.slice(0, 160))})`);
   const CODE = 'The green Code button (Download ZIP) and the "Source code" files under Assets are the source code, not the installer.';
   check(flat(readme).includes(CODE), `README.md: "${CODE}"`);
   check(s1.includes(CODE), `Full Guide, 1: "${CODE}"`);
-  const latest = user.filter(([, t]) => /\/releases\/latest/i.test(t)).map(([n]) => n);
-  check(!latest.length, `no /releases/latest link (0.1.0 is a pre-release) (${latest.join(', ') || 'none'})`);
-  const G3 = 'Optional check: on the Releases page, GitHub shows the file\'s SHA-256 next to it.';
-  check(s1.includes(G3) && s1.includes('Get-FileHash .\\Ortoo-0.1.1-Setup.exe -Algorithm SHA256') && s1.includes('Compare the Hash it prints with the SHA-256 on the Releases page.'),
-    `Full Guide, 1: "${G3}", "Get-FileHash .\\Ortoo-0.1.1-Setup.exe -Algorithm SHA256", "Compare the Hash it prints with the SHA-256 on the Releases page."`);
+  const linkLatest = [['README.md', readme], ['Full Guide, 1', section(g, 1)]].filter(([, t]) => !t.includes(REL_LATEST)).map(([n]) => n);
+  check(!linkLatest.length, `README.md and the Full Guide, 1 link ${REL_LATEST} (missing in: ${linkLatest.join(', ') || 'none'})`);
+  const preRel = [['README.md', readme], ['Quick Start', q], ['Full Guide', g], ['Help (index.html)', html]]
+    .filter(([, t]) => /pre-?release/i.test(t) || /Under the release,/.test(flat(t))).map(([n]) => n);
+  check(!preRel.length, `no "pre-release" nor the old "Under the release," in README.md, the guides or Help (${preRel.join(', ') || 'none'})`);
+  const G3 = 'Optional check: on the release page, GitHub shows the file\'s SHA-256 next to it.';
+  check(s1.includes(G3) && s1.includes('Get-FileHash .\\Ortoo-0.1.1-Setup.exe -Algorithm SHA256') && s1.includes('Compare the Hash it prints with the SHA-256 on the release page.'),
+    `Full Guide, 1: "${G3}", "Get-FileHash .\\Ortoo-0.1.1-Setup.exe -Algorithm SHA256", "Compare the Hash it prints with the SHA-256 on the release page."`);
   const elsewhere = [['README.md', readme], ['Quick Start', q]].filter(([, t]) => /Get-FileHash|SHA-?256/i.test(t)).map(([n]) => n);
   check(!elsewhere.length, `the hash check is in the Full Guide only: none in README.md or the Quick Start (${elsewhere.join(', ') || 'none'})`);
-  const G10 = '1. Download the new Setup.exe from the Releases page (section 1).';
+  const G10 = '1. Download the new Setup.exe from the latest release (section 1).';
   check(flat(section(g, 10)).includes(G10), `Full Guide, 10: "${G10}"`);
+  const G10R = `Roll back: run the OLDER Setup.exe the same way. Keep the Setup.exe of each version you install, for this. Older versions are also on ${REL}`;
+  const s10 = flat(section(g, 10));
+  check(s10.includes(G10R) && !s10.includes(`${G10R}/latest`), `Full Guide, 10: "${G10R}"`);
   const comments = (tpl.match(/<!--[\s\S]*?-->/g) || []).map(flat).join(' ');
   check(/Upload only Ortoo-<Version>-Setup\.exe/.test(comments), `template: an HTML comment "Upload only Ortoo-<Version>-Setup.exe ..." (${JSON.stringify(comments.slice(-160))})`);
+  check(/Publish as a full release \("Set as the latest release"\), not a pre-release/.test(comments),
+    `template: an HTML comment "Publish as a full release ("Set as the latest release"), not a pre-release ..." (${JSON.stringify(comments.slice(0, 200))})`);
+  const tplBody = tpl.replace(/<!--[\s\S]*?-->/g, '');
+  check(tplBody.length && !/pre-?release/i.test(tplBody), `template: no "pre-release" outside its HTML comments (${(tplBody.match(/[^\n]*pre-?release[^\n]*/i) || ['none'])[0]})`);
   const T1 = 'GitHub shows the SHA-256 of Ortoo-<Version>-Setup.exe next to it, under Assets.';
   check(flat(tpl).includes(T1) && tpl.includes('`Get-FileHash .\\Ortoo-<Version>-Setup.exe -Algorithm SHA256`') && !/<SHA256>/.test(tpl),
     `template, Check the download: "${T1}", the Get-FileHash line kept, no hand-filled <SHA256>`);
@@ -591,14 +608,18 @@ scenario('onefile', '(2h) one file to download: the Releases page and only the S
   }
 });
 
-scenario('relnotes', '(2h 2) the release-notes template: one version marker <Version>; the OrtooBundle step marked (HTML comment) as for 0.1.0 only', () => {
+scenario('relnotes', '(2h 2, full release) the release-notes template: one version marker <Version>; generic (no OrtooBundle step, no "first release"); both first lines; Start here and What is new', () => {
   const tpl = readText(path.join(REPO, 'docs', 'RELEASE-NOTES-TEMPLATE.md'));
   const vers = [...new Set((tpl.match(/<[A-Za-z]*Version[A-Za-z]*>/g) || []))];
   check(tpl.length && vers.length === 1 && vers[0] === '<Version>' && flat(tpl).includes('Ortoo <Version>, the chat and file-transfer app.'),
     `template: one version marker, <Version> (${vers.join(' ') || 'none'}), and "Ortoo <Version>, the chat and file-transfer app."`);
-  const step = (/^4\. Coming from the old C:\\OrtooBundle[^\n]*\n((?: {3}[^\n]*\n)*)/m.exec(tpl) || ['', ''])[0];
-  const note = (step.match(/<!--[\s\S]*?-->/) || [''])[0];
-  check(/0\.1\.0 only/.test(note) && /bundle/i.test(note), `template: the C:\\OrtooBundle step has an HTML comment "... 0.1.0 only ..." for stick-bundle stations (${JSON.stringify(flat(step).trim()) || 'step not found'})`);
+  const old = tpl.match(/OrtooBundle|first release|This copy is for/i);
+  check(tpl.length && !old, `template: generic, not the 0.1.0 copy: no C:\\OrtooBundle step, no "first release", no "This copy is for" (${old ? JSON.stringify(old[0]) : 'none'})`);
+  const lines = tpl.replace(/\r/g, '').split('\n');
+  check(lines.includes('Update: Optional') && lines.includes('Update: All stations together'),
+    `template: both first-line choices, each a line: "Update: Optional", "Update: All stations together" (${JSON.stringify(lines.filter((l) => /^Update:/.test(l)))})`);
+  const heads = lines.filter((l) => /^## /.test(l));
+  check(heads.includes('## Start here') && heads.includes('## What is new'), `template: "## Start here" and "## What is new" (${JSON.stringify(heads)})`);
   const stale = tpl.match(/^##\s*Not included\b.*$|No message forms/im);
   check(tpl.length && !stale, `template: no "## Not included" / "No message forms are included." (Ortoo ships the forms) (${stale ? JSON.stringify(stale[0]) : 'none'})`);
   const top = flat((tpl.match(/^<!--[\s\S]*?-->/) || [''])[0]);
