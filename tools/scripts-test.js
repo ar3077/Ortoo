@@ -237,6 +237,8 @@
 //                  Review: result.json not writable or port.txt not readable: Ortoo started all the
 //                  same; Setup in a [bracket] folder runs; <data>\updates\pending.json { version,
 //                  from } is there while Setup runs and gone after result.json.
+//                  Stage 3: Setup also gets /DATADIR="<data>" (a test build's data folder; a release
+//                  ignores it); two launchers at once: Setup and Start run once.
 
 'use strict';
 
@@ -3236,7 +3238,7 @@ $o.v = Get-OrtooSetupValues $p (ConvertFrom-OrtooDeviceList $env:OT_PC) (Join-Pa
       const log = path.join(data, 'updates', 'setup-0.1.2.log');
       const args = readText(path.join(dl, 'args.txt'));
       if (exit === 'missing') check(args === null, `${what}: no Setup run`);
-      else check(args !== null && args.trim() === `/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /LOG="${log}"`, `${what}: Setup's arguments ${JSON.stringify(args && args.trim())}`);
+      else check(args !== null && args.trim() === `/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /LOG="${log}" /DATADIR="${data}"`, `${what}: Setup's arguments ${JSON.stringify(args && args.trim())}`);
       const raw = fs.existsSync(path.join(data, 'updates', 'result.json')) ? fs.readFileSync(path.join(data, 'updates', 'result.json')) : null;
       let res = null;
       try { res = JSON.parse(raw.toString('utf8')); } catch { /* none, or not JSON */ }
@@ -3285,6 +3287,29 @@ $o.v = Get-OrtooSetupValues $p (ConvertFrom-OrtooDeviceList $env:OT_PC) (Join-Pa
         check(seen && seen.version === '0.1.2' && seen.from === '0.1.1', `${what}: Setup saw pending.json ${JSON.stringify(seen)}`);
         check(!fs.existsSync(path.join(updates, 'pending.json')), `${what}: pending.json gone afterwards (${fs.readdirSync(updates).join(', ')})`);
       }
+    }
+    // Stage 3: two launchers at once (a late start after Ortoo gave up waiting, then Install again):
+    // Setup runs once; the second leaves result.json to the first.
+    const sdl = path.join(root, 'slow down loads');
+    fs.mkdirSync(sdl, { recursive: true });
+    const ssetup = path.join(sdl, 'Ortoo-0.1.2-Setup.cmd');
+    fs.writeFileSync(ssetup, '@echo off\r\n>>"%~dp0args.txt" echo %*\r\nping -n 4 127.0.0.1 >nul\r\nexit /b 0\r\n');
+    {
+      const what = 'two launchers at once';
+      const data = path.join(root, `data ${++n}`);
+      fs.mkdirSync(path.join(data, 'updates'), { recursive: true });
+      for (const f of [path.join(sdl, 'args.txt'), path.join(app, 'bin', 'started.txt')]) fs.rmSync(f, { force: true });
+      const cmd = `$ErrorActionPreference = 'Stop'; & ${q(upd)} -Setup ${q(ssetup)} -Version '0.1.2' -Data ${q(data)} -App ${q(app)} -From '0.1.1'; exit $LASTEXITCODE`;
+      const env = { ORTOO_SETTINGS: path.join(data, 'settings.json') };
+      const rs = await Promise.all([ps(cmd, env), sleep(300).then(() => ps(cmd, env))]);
+      const args = readText(path.join(sdl, 'args.txt'));
+      const lines = args ? args.trim().split(/\r?\n/) : [];
+      check(lines.length === 1, `${what}: Setup run once (${JSON.stringify(lines)})`);
+      const started = readText(path.join(app, 'bin', 'started.txt'));
+      check(started && started.trim().split(/\r?\n/).length === 1, `${what}: Start run once (${JSON.stringify(started)})`);
+      let res = null;
+      try { res = JSON.parse(fs.readFileSync(path.join(data, 'updates', 'result.json'), 'utf8')); } catch { /* none */ }
+      check(res && res.exit === 0 && rs.every((r) => r.code === 0), `${what}: result.json exit 0 (the first's), both exit 0 (${JSON.stringify(res)}; ${rs.map((r) => r.code).join(', ')})`);
     }
   });
 

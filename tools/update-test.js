@@ -106,7 +106,18 @@
 //   starting-deadline  (3) no result.json within ORTOO_UPDATE_BACK_MS while this Ortoo still runs:
 //                   phase failed "Setup did not report back within ...", Install allowed again
 //   install-json    (5) Install / Cancel only with Content-Type application/json: 415 otherwise
-//   real-launcher-refused  (6) ORTOO_UPDATE_API set without ORTOO_UPDATE_CMD: no launcher ever runs
+//   real-launcher-refused  (6) ORTOO_UPDATE_API set without ORTOO_UPDATE_CMD: no launcher ever runs;
+//                   with ORTOO_UPDATE_REAL_SETUP=1 too, a release (not a test build) is still refused
+// Stage 3 (the real launcher path, for installer-test's end-to-end update; bin\ortoo-update.ps1
+// is a stand-in in these that records what it was given and runs nothing):
+//   as-label        ORTOO_UPDATE_AS "a=0.1.1,b=0.1.2": an installed test build acts as the version its
+//                   label names; a label not named: not offered; a checkout: never
+//   real-launcher   an installed test build with ORTOO_UPDATE_REAL_SETUP=1: powershell.exe runs the
+//                   launcher once, every argument intact (spaces, an apostrophe, a non-ASCII name),
+//                   in <data>\updates
+//   real-launcher-late  its launcher slow to start (ORTOO_UPDATE_LAUNCH_MS 1): taken as started, not
+//                   failed; Install refused meanwhile; the launcher runs once
+//   real-launcher-root  a data folder at a drive root (subst): -Data "X:\" intact
 
 'use strict';
 
@@ -114,7 +125,7 @@ const fs = require('fs');
 const http = require('http');
 const os = require('os');
 const path = require('path');
-const { spawn } = require('child_process');
+const { spawn, spawnSync } = require('child_process');
 const net = require('net');
 const crypto = require('crypto');
 const { fakeGitHub, release, LATEST, DL_RE, CDN_RE } = require('./update/fake-github');
@@ -160,6 +171,9 @@ const tNoAsset = (v) => `The release has no Ortoo-${v}-Setup.exe. Install it by 
 const tNoDigest = (v) => `GitHub gave no SHA-256 for Ortoo-${v}-Setup.exe. Install it by hand from the release page.`;
 const tAssetBad = (v) => `GitHub's details of Ortoo-${v}-Setup.exe were not understood. Install it by hand from the release page.`;
 const T_STARTING = 'An update is starting already.';
+// Stage 3: installed test builds a and b (version.txt as build-installer.ps1 -Test -TestLabel writes it).
+const TV_A = '0.1.1-dev+0123456789ab.a';
+const TV_B = '0.1.1-dev+0123456789ab.b';
 const T_CHANGE_UPDATING = 'An update is starting: Ortoo stops in a moment.';
 const T_SETUP_HOLD = 'Station Setup is opening already: Ortoo stops in a moment.';
 const tPinging = (c) => `Ortoo is pinging ${c}: wait for the ping to end.`;
@@ -217,9 +231,10 @@ function installed(name, version) {
 let ortoo = null;
 let runN = 0;
 // Starts Ortoo from serverDir with these ORTOO_UPDATE_* (and other) variables; settings extra.
-async function startOrtoo(serverDir, { env = {}, settings = {}, before = null } = {}) {
+async function startOrtoo(serverDir, { env = {}, settings = {}, before = null, dataName = null, dataDir: at = null } = {}) {
   await stopOrtoo();
-  const dataDir = path.join(workdir, `data-${++runN}`);
+  ++runN;
+  const dataDir = at || path.join(workdir, dataName ? `${dataName} ${runN}` : `data-${runN}`);
   fs.mkdirSync(path.join(dataDir, 'files'), { recursive: true });
   if (before) before(dataDir);
   const settingsPath = path.join(dataDir, 'settings.json');
@@ -269,6 +284,31 @@ const sha = (f) => crypto.createHash('sha256').update(fs.readFileSync(f)).digest
 const relInstall = (v = '0.1.2', { asset = {}, assets = null } = {}) => release(v, { base: API, asset: { size: PAYLOAD.length, digest: `sha256:${SHA}`, ...asset }, assets });
 const FAKE_LAUNCHER = path.join(__dirname, 'update', 'fake-launcher.js');
 const INST = { ...AS, ORTOO_UPDATE_CMD: FAKE_LAUNCHER };
+// Stage 3: the real launcher path (an installed test build "a"; bin\ortoo-update.ps1 a stand-in).
+const REAL = { ORTOO_UPDATE_API: API, ORTOO_UPDATE_AS: 'a=0.1.1', ORTOO_UPDATE_REAL_SETUP: '1', ORTOO_UPDATE_TIMEOUT_MS: '1500' };
+// bin\ortoo-update.ps1 of an installed() copy: a stand-in that records what it was given, one JSON
+// line per run, and runs nothing.
+function stubLauncher(app) {
+  const bin = path.join(path.dirname(app), 'bin');
+  fs.mkdirSync(bin, { recursive: true });
+  const mark = path.join(path.dirname(app), 'stub-runs.txt');
+  fs.writeFileSync(path.join(bin, 'ortoo-update.ps1'), [
+    '# update-test stand-in for ortoo-update.ps1: records its arguments and folder; runs nothing.',
+    'param([string]$Setup, [string]$Version, [string]$Data, [string]$App, [string]$From)',
+    '$o = [ordered]@{ Setup = $Setup; Version = $Version; Data = $Data; App = $App; From = $From; Cwd = (Get-Location).ProviderPath; Rest = @($args) }',
+    `[IO.File]::AppendAllText('${mark.replace(/'/g, "''")}', (($o | ConvertTo-Json -Compress) + [Environment]::NewLine), (New-Object Text.UTF8Encoding $false))`,
+    '',
+  ].join('\r\n'));
+  return mark;
+}
+const stubRuns = (mark) => { try { return fs.readFileSync(mark, 'utf8').trim().split(/\r?\n/).filter(Boolean).map((l) => JSON.parse(l)); } catch { return []; } };
+// PowerShell processes running a script from under this folder (a stand-in launcher left waiting).
+function killScriptsUnder(dir) {
+  const d = dir.replace(/'/g, "''");
+  const r = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command',
+    `@(Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" | Where-Object { $_.CommandLine -and $_.CommandLine.IndexOf('${d}', [StringComparison]::OrdinalIgnoreCase) -ge 0 } | ForEach-Object ProcessId) -join ','`], { encoding: 'utf8', windowsHide: true });
+  for (const pid of String(r.stdout || '').trim().split(',').filter(Boolean).map(Number)) { try { process.kill(pid); } catch { /* gone */ } }
+}
 const SETUP_CMD = path.join(workdir, 'setup-cmd.js'); // Change...'s stand-in: does nothing
 fs.writeFileSync(SETUP_CMD, "'use strict';\n// Station Setup's stand-in for update-test: runs nothing.\n");
 const install = (version) => api('POST', '/api/update/install', { version });
@@ -1061,12 +1101,109 @@ let gh;
       await sleep(2500);
       check(r.status === 409 && r.json && r.json.error === T_TEST_ADDRESS, `409 "${T_TEST_ADDRESS}" (${r.status} ${r.txt.slice(0, 160)})`);
       check(!fs.existsSync(mark) && dlRequests().length === 0, `no launcher ran (${fs.existsSync(mark)}), nothing downloaded (${dlRequests().length})`);
+      // (stage 3) ORTOO_UPDATE_REAL_SETUP=1 lifts this for an installed test build only, never a release.
+      await startOrtoo(app, { env: { ORTOO_UPDATE_API: API, ORTOO_UPDATE_REAL_SETUP: '1' }, settings: QUIET });
+      await found('0.1.2');
+      gh.requests = [];
+      const r2 = await install('0.1.2');
+      await sleep(2500);
+      check(r2.status === 409 && r2.json && r2.json.error === T_TEST_ADDRESS && !fs.existsSync(mark) && dlRequests().length === 0,
+        `with ORTOO_UPDATE_REAL_SETUP=1 too (a release, not a test build): 409, no launcher, nothing downloaded (${r2.status} ${r2.txt.slice(0, 120)}; ${fs.existsSync(mark)}, ${dlRequests().length})`);
+    });
+
+    // ------------------------------------------------------------------- stage 3 --
+
+    await scenario('as-label', '(stage 3) ORTOO_UPDATE_AS "label=version,...": an installed test build acts as the version its label names (tests of a real update a -> b); a label not named: a test build, not offered; a checkout: never', async () => {
+      const app = installed('inst-label', TV_B);
+      await startOrtoo(app, { env: { ORTOO_UPDATE_API: API, ORTOO_UPDATE_AS: 'a=0.1.1,b=0.1.2' }, settings: QUIET });
+      let g = await api('GET', '/api/update');
+      check(g.json && g.json.allowed === true && g.json.current === '0.1.2', `test build "b", AS "a=0.1.1,b=0.1.2": offered, current 0.1.2 (${g.txt.slice(0, 160)})`);
+      // Without ORTOO_UPDATE_REAL_SETUP=1 its real launcher is refused, as for any test address.
+      gh.download = { bytes: PAYLOAD };
+      await found('0.1.3');
+      gh.requests = [];
+      const r = await install('0.1.3');
+      await sleep(1000);
+      check(r.status === 409 && r.json && r.json.error === T_TEST_ADDRESS && dlRequests().length === 0, `without ORTOO_UPDATE_REAL_SETUP: Install 409 "${T_TEST_ADDRESS}", nothing downloaded (${r.status} ${r.txt.slice(0, 120)}; ${dlRequests().length})`);
+      await startOrtoo(app, { env: { ORTOO_UPDATE_API: API, ORTOO_UPDATE_AS: 'a=0.1.1' }, settings: QUIET });
+      g = await api('GET', '/api/update');
+      check(g.json && g.json.allowed === false && g.json.why === whyTest(TV_B), `AS "a=0.1.1" (no "b"): "${whyTest(TV_B)}" (${g.txt.slice(0, 160)})`);
+      await startOrtoo(REPO, { env: { ORTOO_UPDATE_API: API, ORTOO_UPDATE_AS: 'a=0.1.1,b=0.1.2' }, settings: QUIET });
+      g = await api('GET', '/api/update');
+      check(g.json && g.json.allowed === false && g.json.why === WHY_CHECKOUT, `a checkout with AS "a=0.1.1,b=0.1.2": "${WHY_CHECKOUT}" (${g.txt.slice(0, 160)})`);
+    });
+
+    await scenario('real-launcher', '(stage 3) an installed test build with ORTOO_UPDATE_REAL_SETUP=1: the real launcher path (powershell.exe, Start-Process, -File) runs bin\\ortoo-update.ps1 (a stand-in here) once, with each argument intact (spaces, an apostrophe, a non-ASCII name), in <data>\\updates', async () => {
+      const app = installed('inst real a', TV_A);
+      const mark = stubLauncher(app);
+      gh.download = { bytes: PAYLOAD };
+      const d = await startOrtoo(app, { env: REAL, settings: QUIET, dataName: "data o'neil Müller" });
+      await found('0.1.2');
+      const r = await install('0.1.2');
+      check(r.status === 202, `202 (${r.status} ${r.txt.slice(0, 160)})`);
+      const s = await waitPhase('starting').catch(() => null);
+      check(!!s, `phase starting (${J(s)})`);
+      const runs = await waitFor(() => { const x = stubRuns(mark); return x.length ? x : null; }, 15000, 'the launcher').catch(() => []);
+      await sleep(1500);
+      const all = stubRuns(mark);
+      const a = all[0] || {};
+      const same = (x, y) => typeof x === 'string' && path.resolve(x).toLowerCase() === path.resolve(y).toLowerCase();
+      check(runs.length && all.length === 1, `the launcher ran once (${all.length})`);
+      check(a.Setup === exeOf(d) && a.Version === '0.1.2' && a.Data === d && a.App === path.dirname(app) && a.From === '0.1.1' && J(a.Rest) === '[]',
+        `its arguments intact: -Setup -Version -Data -App -From (${J(a)})`);
+      check(same(a.Cwd, updatesOf(d)), `it runs in <data>\\updates (${a.Cwd})`);
+    });
+
+    await scenario('real-launcher-late', '(stage 3) the real launcher slow to start (ORTOO_UPDATE_LAUNCH_MS: it "did not finish" in time): taken as started, not failed: still starting, Install refused, the launcher runs once', async () => {
+      const app = installed('inst-late', TV_A);
+      const mark = stubLauncher(app);
+      gh.download = { bytes: PAYLOAD };
+      await startOrtoo(app, { env: { ...REAL, ORTOO_UPDATE_LAUNCH_MS: '1' }, settings: QUIET });
+      await found('0.1.2');
+      const r = await install('0.1.2');
+      check(r.status === 202, `202 (${r.status} ${r.txt.slice(0, 160)})`);
+      await waitPhase(['starting', 'failed']).catch(() => null);
+      await sleep(3000);
+      const u = (await stateNow()).state.update;
+      check(u && u.phase === 'starting', `still starting 3 s on, not failed (${J(u && { phase: u.phase, error: u.error })})`);
+      const again = await install('0.1.2');
+      check(again.status === 409 && again.json && again.json.error === T_STARTING, `Install again: 409 "${T_STARTING}" (${again.status} ${again.txt.slice(0, 120)})`);
+      await waitFor(() => stubRuns(mark).length > 0, 15000, 'the launcher').catch(() => null);
+      await sleep(1500);
+      check(stubRuns(mark).length === 1, `the launcher ran once (${stubRuns(mark).length})`);
+    });
+
+    await scenario('real-launcher-root', '(stage 3) a data folder at a drive root (subst X: <workdir>\\root-data, ORTOO_SETTINGS X:\\settings.json): -Data "X:\\" reaches the launcher intact (a trailing backslash before the closing quote)', async () => {
+      const letter = [...'TSRQPONMLKJ'].find((l) => !fs.existsSync(`${l}:\\`));
+      if (!letter) { check(false, 'no free drive letter for subst'); return; }
+      const target = path.join(workdir, 'root-data');
+      fs.mkdirSync(target, { recursive: true });
+      const sub = spawnSync('subst', [`${letter}:`, target], { encoding: 'utf8', windowsHide: true });
+      check(sub.status === 0 && fs.existsSync(`${letter}:\\`), `subst ${letter}: ${target} (${sub.status} ${String(sub.stdout || '').trim()} ${String(sub.stderr || '').trim()})`);
+      try {
+        const app = installed('inst-root', TV_A);
+        const mark = stubLauncher(app);
+        gh.download = { bytes: PAYLOAD };
+        const d = await startOrtoo(app, { env: REAL, settings: QUIET, dataDir: `${letter}:\\` });
+        await found('0.1.2');
+        const r = await install('0.1.2');
+        check(r.status === 202, `202 (${r.status} ${r.txt.slice(0, 160)})`);
+        await waitFor(() => stubRuns(mark).length > 0, 15000, 'the launcher').catch(() => null);
+        await sleep(1000);
+        const a = stubRuns(mark)[0] || {};
+        check(a.Data === `${letter}:\\` && a.App === path.dirname(app) && a.From === '0.1.1' && a.Setup === path.join(d, 'updates', 'Ortoo-0.1.2-Setup.exe'), `-Data "${letter}:\\" and the rest intact (${J(a)})`);
+      } finally {
+        await stopOrtoo();
+        killScriptsUnder(workdir);
+        spawnSync('subst', [`${letter}:`, '/D'], { windowsHide: true });
+      }
     });
   } catch (err) {
     out(`setup failed: ${err.stack || err.message}`);
     results.push({ name: 'setup', title: err.message, ok: false });
   } finally {
     await stopOrtoo();
+    killScriptsUnder(workdir);
     if (gh) await gh.close();
   }
   out('=== summary');

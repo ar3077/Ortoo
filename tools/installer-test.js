@@ -103,6 +103,20 @@
 //                Setup exit 7 ("Ortoo is still running"), {app} unchanged, no backup, it is left running.
 // update-forced  a "modem" in run.json in a console of its own that ignores Ctrl+C: Stop ends it by force after
 //                5 s (exit 1), Setup goes on ("Continue?" defaults to Yes when silent), the PTT warning logged.
+// update-e2e     (update stage 3) Help > Check for updates..., Install, end to end, the real launcher and
+//                Setup: build a installed again and running, acting as 0.1.1 (ORTOO_UPDATE_AS
+//                a=0.1.1,b=0.1.2; ORTOO_UPDATE_REAL_SETUP=1, test builds only); the fake GitHub
+//                (127.0.0.1:3561) serves build b's Setup.exe as release 0.1.2 with its real SHA-256;
+//                POST /api/update/check and /install as the page sends them: b installed (version.txt,
+//                the uninstall entry), b's Ortoo answering (started by the launcher), "Updated to Ortoo
+//                0.1.2." in its messages, backups\app-<a> and data-<time>-before-<b>, the Setup.exe and
+//                setup-0.1.2.log in <data>\updates (/DATADIR: this data folder), exactly one Ortoo.
+//                Start's console windows open minimized, as in run-installed.
+// update-e2e-held  the same from b to "0.1.3" (b's Setup.exe again) with {app}\bin\ortoo-start.ps1 held
+//                open (the swap fails): Setup undoes it and starts the old Ortoo again; that Ortoo
+//                waits for result.json (pending.json) and says "The update to 0.1.3 did not finish.
+//                Ortoo 0.1.2 is as it was. Setup's log: ..."; the launcher starts no second one;
+//                {app} as before.
 // desktop-tasks  build b again with /MERGETASKS="!desktopicon": both desktop shortcuts ("Start Ortoo Test",
 //                "Stop Ortoo Test") gone, the Start menu group kept; again with "desktopicon": both back, each
 //                with its script (the update keeps them in step with the box); the .iss's one checkbox
@@ -135,6 +149,7 @@ const crypto = require('crypto');
 const net = require('net');
 const http = require('http');
 const { spawn, spawnSync } = require('child_process');
+const { fakeGitHub, release } = require('./update/fake-github');
 
 const REPO = path.join(__dirname, '..');
 const ISS = path.join(REPO, 'installer', 'ortoo.iss'); // the build compiles the worktree's .iss
@@ -1138,6 +1153,156 @@ async function run() {
     check(regValues(TEST_KEY).DisplayVersion === IN.b.version && fs.existsSync(path.join(IN.app, 'bin', 'ortoo-stop.ps1')), 'build b installed');
   });
 
+
+  // Update stage 3: Help > Check for updates..., Install, end to end with the real Setup. The fake
+  // GitHub (tools\update\fake-github.js, 127.0.0.1) serves build b's Setup.exe as release 0.1.2 with its
+  // real SHA-256; the installed test build acts as 0.1.1 (ORTOO_UPDATE_AS a=0.1.1,b=0.1.2) and runs its
+  // real launcher (ORTOO_UPDATE_REAL_SETUP=1: test builds only). Nothing reaches the real GitHub.
+  const e2eEnv = () => ({ ORTOO_UPDATE_API: `http://127.0.0.1:${GH}`, ORTOO_UPDATE_AS: `${labelOf(IN.a.version)}=0.1.1,${labelOf(IN.b.version)}=0.1.2`, ORTOO_UPDATE_REAL_SETUP: '1' });
+  const postJson = (p, body) => new Promise((resolve) => {
+    const data = JSON.stringify(body || {});
+    const req = http.request({ host: '127.0.0.1', port: HTTP, path: p, method: 'POST', headers: { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(data) }, timeout: 30000 }, (res) => {
+      let t = '';
+      res.on('data', (c) => { t += c; });
+      res.on('end', () => { let j = null; try { j = JSON.parse(t); } catch { /* not JSON */ } resolve({ status: res.statusCode, json: j, text: t }); });
+    });
+    req.on('timeout', () => req.destroy());
+    req.on('error', (e) => resolve({ status: 0, json: null, text: e.message }));
+    req.end(data);
+  });
+  // node.exe and vardefm.exe processes of the test install.
+  const runningOf = () => {
+    const d = IN.app.replace(/'/g, "''");
+    const t = runPs1Text(`@(Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -and $_.ExecutablePath.StartsWith('${d}\\', [StringComparison]::OrdinalIgnoreCase) } | ForEach-Object { $_.Name }) -join ','`);
+    const names = t.trim().split(',').filter(Boolean).map((n) => n.toLowerCase());
+    return { node: names.filter((n) => n === 'node.exe').length, modem: names.filter((n) => n === 'vardefm.exe').length };
+  };
+  const launcherRuns = () => {
+    const t = runPs1Text("@(Get-CimInstance Win32_Process -Filter \"Name='powershell.exe'\" | Where-Object { $_.CommandLine -match 'ortoo-update\\.ps1' } | ForEach-Object ProcessId) -join ','");
+    return t.trim().split(',').filter(Boolean).length;
+  };
+  const logLines = (st) => ((st && st.log) || []).map((l) => l.text);
+  // Starts Install of version v on the running test station; resolves when its Ortoo (old or new) answers
+  // again with a new pid in run.json, and lineRe is in its messages.
+  const installAndWait = async (v, oldPid, lineRe) => {
+    const c = await postJson('/api/update/check', {});
+    const latest = c.json && c.json.update && c.json.update.latest;
+    check(c.status === 200 && latest && latest.version === v && latest.newer, `the check finds ${v} (${c.status} ${c.text.slice(0, 160)})`);
+    const r = await postJson('/api/update/install', { version: v });
+    check(r.status === 202, `Install ${v}: 202 (${r.status} ${r.text.slice(0, 200)})`);
+    if (r.status !== 202) return null;
+    let st = null; let pid = null;
+    for (let i = 0; i < 480; i++) { // up to 4 min
+      await sleep(500);
+      let run = null;
+      try { run = JSON.parse(readText(path.join(IN.data, 'run.json'))); } catch { /* none now */ }
+      pid = run && run.ortoo && run.ortoo.pid;
+      if (!pid || pid === oldPid) continue;
+      st = await getJson(HTTP, '/api/state');
+      if (st && logLines(st).some((l) => lineRe.test(l))) break;
+      st = null;
+    }
+    return st ? { st, pid } : null;
+  };
+
+  await scenario('update-e2e', 'update stage 3: Install in the running test build a (Help > Check for updates..., the API as the page uses it) with the real launcher and the real Setup of build b from the fake GitHub: b installed (version.txt, the uninstall entry), b\'s Ortoo answering, "Updated to Ortoo 0.1.2.", backups made, exactly one Ortoo', async () => {
+    // Builds a and b (made here when install / update did not run), build a installed again (the
+    // scenarios before leave b; a first install migrates the fake bundle's settings), the station stopped.
+    if (!buildA()) return;
+    if (!IN.b) {
+      IN.b = buildSetup('b');
+      check(IN.b && fs.existsSync(IN.b.setup), `test build b: ${IN.b ? path.basename(IN.b.setup) : 'failed'}`);
+      if (!IN.b) return;
+    }
+    makeBundle();
+    let r = await runSetup(IN.a.setup, setupArgs(path.join(IN.root, 'setup-e2e-a.log')));
+    check(r.code === 0 && (readText(path.join(IN.app, 'version.txt')) || '').startsWith(`Ortoo ${IN.a.version} `), `build a installed again (exit ${r.code})`);
+    IN.installed = fs.existsSync(path.join(IN.app, 'unins000.exe'));
+    if (!IN.installed) return;
+    const setupBytes = fs.readFileSync(IN.b.setup);
+    const sha = crypto.createHash('sha256').update(setupBytes).digest('hex');
+    const gh = await fakeGitHub(GH);
+    cleanups.push(async () => gh.close());
+    gh.reply = { status: 200, json: release('0.1.2', { base: `http://127.0.0.1:${GH}`, asset: { size: setupBytes.length, digest: `sha256:${sha}` } }) };
+    gh.download = { bytes: setupBytes };
+    try {
+      const bk = path.join(IN.data, 'backups');
+      const bksBefore = fs.existsSync(bk) ? fs.readdirSync(bk) : [];
+      fs.rmSync(path.join(bk, `app-${IN.a.version}`), { recursive: true, force: true });
+      const st = await startInstalled(e2eEnv());
+      check(st.started, `build a runs, acting as 0.1.1 (${st.why || 'ok'})`);
+      if (!st.started) return;
+      const info = await getJson(HTTP, '/api/update');
+      check(info && info.allowed && info.current === '0.1.1', `offered, current 0.1.1 (${JSON.stringify(info)})`);
+      const done = await installAndWait('0.1.2', st.ortooPid, /^Updated to Ortoo 0\.1\.2\.$/);
+      check(!!done, `b's Ortoo answers with a new pid and "Updated to Ortoo 0.1.2." in its messages (${done ? done.pid : 'not within 4 min'})`);
+      const upd = path.join(IN.data, 'updates');
+      check((readText(path.join(IN.app, 'version.txt')) || '').startsWith(`Ortoo ${IN.b.version} `), `version.txt: build b (${(readText(path.join(IN.app, 'version.txt')) || '').split(/\r?\n/)[0]})`);
+      check(regValues(TEST_KEY).DisplayVersion === IN.b.version, `the uninstall entry says build b (${regValues(TEST_KEY).DisplayVersion})`);
+      const info2 = await getJson(HTTP, '/api/update');
+      check(info2 && info2.current === '0.1.2', `the Ortoo answering is b (current ${info2 && info2.current})`);
+      const bks = fs.existsSync(bk) ? fs.readdirSync(bk) : [];
+      check(bks.includes(`app-${IN.a.version}`) && bks.some((n) => !bksBefore.includes(n) && n.startsWith('data-') && n.endsWith(`-before-${IN.b.version}`)),
+        `backups: app-${IN.a.version} and a new data-<time>-before-${IN.b.version} (${JSON.stringify(bks)})`);
+      check(fs.existsSync(path.join(upd, 'Ortoo-0.1.2-Setup.exe')) && sha256(path.join(upd, 'Ortoo-0.1.2-Setup.exe')) === sha, 'the downloaded Setup.exe kept in <data>\\updates, its SHA-256 the build\'s');
+      const slog = readText(path.join(upd, 'setup-0.1.2.log')) || '';
+      check(/Data folder: .*data/.test(slog) && slog.includes(`Data folder: ${IN.data}`), `Setup's log in <data>\\updates, on this data folder (/DATADIR) (${(/Data folder: [^\r\n]*/.exec(slog) || ['none'])[0]})`);
+      check(!fs.existsSync(path.join(upd, 'result.json')) && !fs.existsSync(path.join(upd, 'pending.json')), 'result.json and pending.json gone (read)');
+      await sleep(5000);
+      const n = runningOf();
+      check(n.node === 1 && n.modem === 1 && launcherRuns() === 0, `exactly one Ortoo: ${n.node} node.exe, ${n.modem} vardefm.exe of the test install; no launcher left (${launcherRuns()})`);
+      check(gh.requests.some((q) => q.path === '/repos/ar3077/Ortoo/releases/latest') && gh.requests.some((q) => /^\/cdn\//.test(q.path)), 'the check and the download went to the fake GitHub');
+      r = await runPs1(path.join(IN.app, 'bin', 'ortoo-stop.ps1'), ['-Quiet'], { ORTOO_SETTINGS: path.join(IN.data, 'settings.json') });
+      check(r.code === 0, `b's Stop: exit 0 (${r.code})`);
+      st.rig && st.rig.close();
+    } finally {
+      await gh.close();
+    }
+    check(sameReal(), 'nothing of a real Ortoo touched');
+  });
+
+  await scenario('update-e2e-held', 'update stage 3: the same with a file of {app} held open (the swap fails): Setup undoes the update and starts the old Ortoo again; its line "The update to 0.1.3 did not finish. ... is as it was."; exactly one Ortoo; version.txt unchanged', async () => {
+    if (!IN.installed || !IN.b) throw new Skip('nothing installed, or no build b (install / update did not run)');
+    if (!(readText(path.join(IN.app, 'version.txt')) || '').startsWith(`Ortoo ${IN.b.version} `)) throw new Skip('build b is not installed (update-e2e did not finish)');
+    const setupBytes = fs.readFileSync(IN.b.setup);
+    const sha = crypto.createHash('sha256').update(setupBytes).digest('hex');
+    const gh = await fakeGitHub(GH);
+    cleanups.push(async () => gh.close());
+    gh.reply = { status: 200, json: release('0.1.3', { base: `http://127.0.0.1:${GH}`, asset: { size: setupBytes.length, digest: `sha256:${sha}` } }) };
+    gh.download = { bytes: setupBytes };
+    let lock = null;
+    try {
+      const st = await startInstalled(e2eEnv());
+      check(st.started, `build b runs, acting as 0.1.2 (${st.why || 'ok'})`);
+      if (!st.started) return;
+      const before = treeHashes(IN.app);
+      lock = await lockNoShare(path.join(IN.app, 'bin', 'ortoo-start.ps1'));
+      const log = path.join(IN.data, 'updates', 'setup-0.1.3.log');
+      const line = `The update to 0.1.3 did not finish. Ortoo 0.1.2 is as it was. Setup's log: ${log}`;
+      const done = await installAndWait('0.1.3', st.ortooPid, /^(The update to 0\.1\.3|Setup ended with code|Setup refused the update)/);
+      await lock.release();
+      lock = null;
+      const lines = done ? logLines(done.st).filter((l) => /0\.1\.3|Setup/.test(l)) : [];
+      check(done && lines.includes(line), `the old Ortoo answers again (new pid ${done ? done.pid : '-'}) with "${line}" (${JSON.stringify(lines)})`);
+      const slog = readText(log) || '';
+      check(/Starting the old Ortoo again/.test(slog), 'Setup\'s log: it started the old Ortoo again');
+      await sleep(8000); // the launcher: Setup's exit, result.json, no second Start
+      const n = runningOf();
+      check(n.node === 1 && n.modem === 1 && launcherRuns() === 0, `exactly one Ortoo: ${n.node} node.exe, ${n.modem} vardefm.exe; no launcher left (${launcherRuns()})`);
+      const after = treeHashes(IN.app);
+      const diff = Object.keys({ ...before, ...after }).filter((k) => before[k] !== after[k]);
+      check(diff.length === 0 && (readText(path.join(IN.app, 'version.txt')) || '').startsWith(`Ortoo ${IN.b.version} `), `{app} as before, version.txt build b (${diff.length ? JSON.stringify(diff.slice(0, 6)) : 'no difference'})`);
+      check(!fs.existsSync(path.join(IN.data, 'updates', 'result.json')) && !fs.existsSync(path.join(IN.data, 'updates', 'pending.json')), 'result.json and pending.json gone (read)');
+      const r = await runPs1(path.join(IN.app, 'bin', 'ortoo-stop.ps1'), ['-Quiet'], { ORTOO_SETTINGS: path.join(IN.data, 'settings.json') });
+      check(r.code === 0, `its Stop: exit 0 (${r.code})`);
+      st.rig && st.rig.close();
+    } finally {
+      if (lock) await lock.release();
+      await gh.close();
+    }
+    check(sameReal(), 'nothing of a real Ortoo touched');
+  });
+
   await scenario('desktop-tasks', 'the desktop box unticked in an update: both desktop shortcuts (Start, Stop) removed, the Start menu group kept; ticked again: both back with their scripts; one checkbox for both', async () => {
     if (!IN.installed || !IN.b || !IN.psLink) throw new Skip('nothing installed, or no build b (install / update did not run)');
     const tasks = ((readText(ISS) || '').split(/^\[Tasks\]\s*$/m)[1] || '').split(/^\[/m)[0].split(/\r?\n/).filter((l) => /^Name:/.test(l));
@@ -1311,6 +1476,8 @@ const HTTP = 3551;
 const CMD = 8351;
 const KISS = 8153;
 const RIG = 4551;
+const GH = 3561;   // the fake GitHub (update stage 3)
+const labelOf = (v) => (/\.([a-z0-9]{1,16})$/.exec(v) || [])[1];   // a test build's -TestLabel
 const TEST_APPID = '8B79FD9B-CCD9-4BE4-9E1A-453C86CACD01';
 const REAL_APPID = 'A068DDBA-5DC6-4E60-B0E1-BF25A089BDA4';
 const UNINST = 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall';
@@ -1636,13 +1803,13 @@ function testDevices(vardefm) {
 }
 
 // The installed Start on the test data folder (station.json: VB-Cable, PTT through the fake rigctld).
-async function startInstalled() {
+async function startInstalled(extraEnv = {}) {
   for (const p of [HTTP, CMD, CMD + 1, KISS, RIG]) if (!(await portFree(p))) throw new Error(`port ${p} is in use: stop what uses it, then run this again`);
   const dev = testDevices(path.join(IN_APP(), 'modem', 'vardefm.exe'));
   fs.writeFileSync(path.join(INST_ROOT, 'data', 'station.json'), JSON.stringify({ version: 1, ...dev, ptt: `rigctld:127.0.0.1:${RIG}`, txDelay: 0.25, mode: 'narrow', cmdPort: CMD, kissPort: KISS, extraArgs: [] }, null, 2));
   const rig = fakeRigctld(RIG);
   cleanups.push(async () => killUnder(IN_APP()));
-  const r = await runPs1(path.join(IN_APP(), 'bin', 'ortoo-start.ps1'), ['-NoBrowser', '-Answer', 'no', '-Timeout', '30'], { ORTOO_SETTINGS: path.join(INST_ROOT, 'data', 'settings.json') });
+  const r = await runPs1(path.join(IN_APP(), 'bin', 'ortoo-start.ps1'), ['-NoBrowser', '-Answer', 'no', '-Timeout', '30'], { ORTOO_SETTINGS: path.join(INST_ROOT, 'data', 'settings.json'), ...extraEnv });
   say(r.text);
   let run = null;
   try { run = JSON.parse(readText(path.join(INST_ROOT, 'data', 'run.json'))); } catch { /* below */ }
@@ -1752,7 +1919,7 @@ async function main() {
   try {
     await issText();
     if (!fs.existsSync(ISCC)) {
-      for (const n of ['build', 'build-crlf', 'build-refused', 'build-tag', 'install-refused', 'install', 'run-installed', 'update', 'update-cancelled', 'update-swap-fails', 'update-swap-stuck', 'update-swap-nofile', 'update-swap-nofile-stuck', 'update-backup-refused', 'update-swap-interactive', 'update-refused', 'update-refused-restart', 'update-check-refused', 'update-killed-restart', 'update-forced', 'uninstall-refused', 'uninstall', 'uninstall-forced', 'uninstall-fresh-delete', 'uninstall-app-held']) if (!only || only.includes(n)) results.push({ name: n, title: '', skipped: `no ISCC.exe at ${ISCC} (set ORTOO_ISCC)`, ok: false });
+      for (const n of ['build', 'build-crlf', 'build-refused', 'build-tag', 'install-refused', 'install', 'run-installed', 'update', 'update-cancelled', 'update-swap-fails', 'update-swap-stuck', 'update-swap-nofile', 'update-swap-nofile-stuck', 'update-backup-refused', 'update-swap-interactive', 'update-refused', 'update-refused-restart', 'update-check-refused', 'update-killed-restart', 'update-forced', 'update-e2e', 'update-e2e-held', 'uninstall-refused', 'uninstall', 'uninstall-forced', 'uninstall-fresh-delete', 'uninstall-app-held']) if (!only || only.includes(n)) results.push({ name: n, title: '', skipped: `no ISCC.exe at ${ISCC} (set ORTOO_ISCC)`, ok: false });
     } else {
       if (!fs.existsSync(FORK_VARDEFM)) throw new Error(`vardefm.exe not found at ${FORK_VARDEFM}`);
       REAL_BEFORE = realState();

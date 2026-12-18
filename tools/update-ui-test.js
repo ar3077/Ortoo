@@ -52,6 +52,11 @@
 //              (4 s here; 3 min by default): "Ortoo has not come back. Start it from the Start menu
 //              (Start Ortoo). Setup's log: <data>\updates\setup-0.1.2.log" in both; kept in
 //              sessionStorage; an Ortoo back with no update starting: banner and texts gone
+//   stale-refusal  (stage 3) Install now refused because another tab started the install meanwhile
+//              (this page's request held 1.5 s): the install's progress shown, not the newer view
+//              with the refusal line
+//   stale-open (stage 3) the dialog opened during a download, its check's answer held until a newer
+//              progress event is in: the newer progress stays shown
 
 'use strict';
 
@@ -175,6 +180,11 @@ async function stopOrtoo() {
   p.kill();
   await gone;
 }
+// A POST as JSON (Install, Cancel need it): { status, json }.
+async function post(p, body = {}) {
+  const r = await fetch(`http://127.0.0.1:${HTTP}${p}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  return { status: r.status, json: await r.json().catch(() => null) };
+}
 async function api(method, p, body) {
   const r = await fetch(`http://127.0.0.1:${HTTP}${p}`, { method, headers: body ? { 'Content-Type': 'application/json' } : {}, body: body ? JSON.stringify(body) : undefined });
   return r.json();
@@ -218,6 +228,31 @@ const relInstall = (v = '0.1.2') => release(v, { base: API, asset: { size: PAYLO
 const INST = { ...AS, ORTOO_UPDATE_CMD: path.join(__dirname, 'update', 'fake-launcher.js') };
 const dlRequests = () => gh.requests.filter((r) => DL_RE.test(r.path) || CDN_RE.test(r.path));
 const statusText = () => evalIn("document.getElementById('status').textContent");
+// The page's next request whose URL has part: held back (mode 'before': ms before it is sent;
+// 'progress': sent at once, its answer given ms after state.update's progress next changes).
+// window.__held: 1 while held, 2 once answered.
+const holdFetch = (part, mode, ms) => evalIn(`(() => {
+  const real = window.__realFetch || (window.__realFetch = window.fetch.bind(window));
+  const wait = (t) => new Promise((r) => setTimeout(r, t));
+  const done = () => (state.update && state.update.progress ? state.update.progress.done : 0);
+  window.__held = 0;
+  window.fetch = async (u, o) => {
+    if (!String(u).includes(${J(part)})) return real(u, o);
+    window.fetch = real;
+    window.__held = 1;
+    let res;
+    if (${J(mode)} === 'before') { await wait(${ms}); res = await real(u, o); } else {
+      const at = done();
+      res = await real(u, o);
+      const t = Date.now();
+      while (done() === at && Date.now() - t < 8000) await wait(50);
+      await wait(${ms});
+    }
+    setTimeout(() => { window.__held = 2; }, 0);
+    return res;
+  };
+  return true;
+})()`);
 const banner = () => evalIn("(() => { const b = document.getElementById('updating-banner'); return b && !b.hidden && b.offsetParent !== null ? b.textContent.trim() : null; })()");
 
 let edge; let gh;
@@ -458,6 +493,52 @@ let edge; let gh;
       const clear = await becomes(async () => await evalIn('serverUp === true') && !(await banner()) && await statusText() !== T_OFFLINE, 15000);
       check(clear && await evalIn("sessionStorage.getItem('ortoo-updating')") === null, `back: no banner, the status bar "${await statusText()}", sessionStorage cleared`);
     });
+    // ------------------------------------------------------------------- stage 3 --
+    // The page's own requests held back (window.fetch wrapped): the order of answers and events that
+    // a busy PC or a second tab can give, made certain.
+
+    await scenario('stale-refusal', '(stage 3) Install now refused because another tab started the install meanwhile: the dialog shows that install\'s progress, not the old newer view with the refusal', async () => {
+      gh.reply = { status: 200, json: relInstall('0.1.2') };
+      gh.download = { bytes: PAYLOAD, chunk: 50000, chunkMs: 5000 }; // progress every 5 s
+      await startOrtoo({ env: INST, settings: QUIET });
+      await openUpdate();
+      let d = await settled();
+      check(d.texts[0] === T_NEWER, `newer (${J(d.texts)})`);
+      await click('#upd-install');
+      // This page's Install request goes 1.5 s late; another tab's goes now.
+      await holdFetch('/api/update/install', 'before', 1500);
+      await click('#upd-yes');
+      await sleep(100);
+      const other = await post('/api/update/install', { version: '0.1.2' });
+      check(other.status === 202, `the other tab's Install: 202 (${other.status})`);
+      await waitFor(() => evalIn('window.__held === 2'), 4000, 'this page\'s answer').catch(() => null);
+      await sleep(200);
+      d = await dialog();
+      check(d.texts.some((t) => PROGRESS_RE.test(t)) && d.buttons.includes('Cancel') && !d.buttons.includes(T_INSTALL) && !d.errors.length,
+        `the install's progress [Cancel], no [${T_INSTALL}], no refusal line (${J(d.texts)} ${J(d.buttons)} ${J(d.errors)})`);
+      await post('/api/update/cancel');
+    });
+
+    await scenario('stale-open', '(stage 3) the dialog opened during a download, its check answering after a newer progress event: the newer progress stays shown', async () => {
+      gh.reply = { status: 200, json: relInstall('0.1.2') };
+      gh.download = { bytes: PAYLOAD, chunk: 100000, chunkMs: 2000 }; // 0.1, 0.2, 0.3 MB 2 s apart
+      await startOrtoo({ env: INST, settings: QUIET });
+      await api('POST', '/api/update/check');
+      const r = await post('/api/update/install', { version: '0.1.2' });
+      check(r.status === 202, `Install (by the API): 202 (${r.status})`);
+      await waitFor(() => evalIn('!!(state.update && state.update.progress && state.update.progress.done >= 100000)'), 5000, 'the first progress');
+      // The check's answer (made now, 0.1 MB) held until the next progress event (0.2 MB) is in.
+      await holdFetch('/api/update/check', 'progress', 300);
+      await openUpdate();
+      await waitFor(() => evalIn('window.__held === 2'), 6000, 'the check\'s answer').catch(() => null);
+      await sleep(150);
+      const d = await dialog();
+      const shown = d.texts.find((t) => /^Downloading /.test(t)) || '';
+      const want = await evalIn('(state.update.progress.done / 1048576).toFixed(1)');
+      check(shown.endsWith(`${want} of 0.4 MB`) && want !== '0.1', `the newer progress shown: "${shown}" (the state: ${want} MB)`);
+      await post('/api/update/cancel');
+    });
+
   } catch (err) {
     out(`setup failed: ${err.stack || err.message}`);
     results.push({ name: 'setup', title: err.message, ok: false });
