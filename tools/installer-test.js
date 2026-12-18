@@ -1251,6 +1251,8 @@ async function run() {
       await sleep(5000);
       const n = runningOf();
       check(n.node === 1 && n.modem === 1 && launcherRuns() === 0, `exactly one Ortoo: ${n.node} node.exe, ${n.modem} vardefm.exe of the test install; no launcher left (${launcherRuns()})`);
+      const ul = (readText(path.join(upd, 'update.log')) || '').trim().split(/\r?\n/).slice(-2).map((l) => l.replace(/^\S+ /, ''));
+      check(ul[0] === 'update to 0.1.2: Setup exit 0' && /^update to 0\.1\.2: (no Ortoo running|pid \d+ is not an Ortoo running): Ortoo started$/.test(ul[1] || ''), `the launcher's update.log: Setup exit 0, it started Ortoo (${JSON.stringify(ul)})`);
       check(gh.requests.some((q) => q.path === '/repos/ar3077/Ortoo/releases/latest') && gh.requests.some((q) => /^\/cdn\//.test(q.path)), 'the check and the download went to the fake GitHub');
       r = await runPs1(path.join(IN.app, 'bin', 'ortoo-stop.ps1'), ['-Quiet'], { ORTOO_SETTINGS: path.join(IN.data, 'settings.json') });
       check(r.code === 0, `b's Stop: exit 0 (${r.code})`);
@@ -1289,6 +1291,9 @@ async function run() {
       await sleep(8000); // the launcher: Setup's exit, result.json, no second Start
       const n = runningOf();
       check(n.node === 1 && n.modem === 1 && launcherRuns() === 0, `exactly one Ortoo: ${n.node} node.exe, ${n.modem} vardefm.exe; no launcher left (${launcherRuns()})`);
+      const ul = (readText(path.join(IN.data, 'updates', 'update.log')) || '').trim().split(/\r?\n/).slice(-2).map((l) => l.replace(/^\S+ /, ''));
+      check(ul[0] === 'update to 0.1.3: Setup exit 5' && ul[1] === `update to 0.1.3: Ortoo runs on this data folder (pid ${done && done.pid}): not started`,
+        `the launcher's update.log: Setup exit 5; the old Ortoo (pid ${done && done.pid}) runs: not started (${JSON.stringify(ul)})`);
       const after = treeHashes(IN.app);
       const diff = Object.keys({ ...before, ...after }).filter((k) => before[k] !== after[k]);
       check(diff.length === 0 && (readText(path.join(IN.app, 'version.txt')) || '').startsWith(`Ortoo ${IN.b.version} `), `{app} as before, version.txt build b (${diff.length ? JSON.stringify(diff.slice(0, 6)) : 'no difference'})`);

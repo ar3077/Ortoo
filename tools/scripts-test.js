@@ -3250,6 +3250,12 @@ $o.v = Get-OrtooSetupValues $p (ConvertFrom-OrtooDeviceList $env:OT_PC) (Join-Pa
       const startLines = started ? started.trim().split(/\r?\n/) : [];
       if (wantStart) check(startLines.length === 1 && startLines[0] === `NoBrowser=True NoPageBox=True Answer=no Settings=${path.join(data, 'settings.json')}`, `${what}: Start run once, -NoBrowser -NoPageBox -Answer no, ORTOO_SETTINGS (${JSON.stringify(startLines)})`);
       else check(startLines.length === 0, `${what}: Start not run (${JSON.stringify(startLines)})`);
+      // Stage 3: <data>\updates\update.log says what it did (Setup's exit; started, or why not).
+      const ul = (readText(path.join(data, 'updates', 'update.log')) || '').trim().split(/\r?\n/).map((l) => l.replace(/^\S+ /, ''));
+      const setupLine = `update to 0.1.2: Setup exit ${wantExit}`;
+      const startLine = wantStart ? (running ? `update to 0.1.2: pid ${running} is not an Ortoo running: Ortoo started` : 'update to 0.1.2: no Ortoo running: Ortoo started')
+        : `update to 0.1.2: Ortoo runs on this data folder (pid ${running}): not started`;
+      check(ul.length === 2 && ul[0] === setupLine && ul[1] === startLine, `${what}: update.log "${setupLine}", "${startLine}" (${JSON.stringify(ul)})`);
       check(r.code === 0, `${what}: exit 0 (${r.code}${r.err.trim() ? `; ${r.err.trim().split(/\r?\n/)[0]}` : ''})`);
     }
     // Stage 2 review: what goes wrong around Setup never keeps Ortoo from being started.
