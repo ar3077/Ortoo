@@ -1202,10 +1202,12 @@ function renderUpdating() {
   if (!late && !serverUp) updBackTimer = setTimeout(() => { renderUpdating(); renderState(); }, Math.max(0, x.at + x.backMs - Date.now()) + 50);
 }
 // The check's answer a, unless the events (b, state.update) already showed a later step of the same
-// install: further downloaded, or Setup starting.
+// install: further downloaded, Setup starting, or (the same check: at) the install ended, failed or
+// cancelled. (b older than a puts itself right: the next event re-renders an install's phases.)
 const INSTALL_STEP = { downloading: 1, starting: 2 };
 function laterInstall(a, b) {
   const x = INSTALL_STEP[a && a.phase];
+  if (x && b && b.at === a.at && (b.phase === 'failed' || b.phase === 'result')) return b;
   const y = INSTALL_STEP[b && b.phase];
   if (!x || !y || y < x) return a;
   if (y > x) return b;

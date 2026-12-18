@@ -6229,7 +6229,11 @@ async function runInstall(job) {
   if (job.cancelled) return;
   job.launched = true;
   setState({ update: { ...base, phase: 'starting', progress: null, log: path.join(updatesDir(), `setup-${asset.version}.log`), backMs: UPDATE_BACK_MS } });
-  try { await launchUpdate(exe, asset.version); } catch (err) {
+  // Its launcher failing after it was taken as started (slow): failed now, not at the deadline.
+  const lateFail = (why) => {
+    if (updateJob === job && !fs.existsSync(path.join(updatesDir(), 'pending.json'))) installFailed(job, `Setup could not be started (${why}). Nothing was changed.`);
+  };
+  try { await launchUpdate(exe, asset.version, lateFail); } catch (err) {
     installFailed(job, err.userText || `Setup could not be started (${err.message}). Nothing was changed.`);
     return;
   }
@@ -6301,14 +6305,14 @@ function updateScript() {
     .find((f) => { try { return fs.statSync(f).isFile(); } catch { return false; } }) || null;
 }
 // Copies the launcher to updates\ and starts it outside our job; throws (userText) if it can't.
-async function launchUpdate(exe, version) {
+async function launchUpdate(exe, version, onLateFail) {
   const src = updateScript();
   const no = (why) => updateFail(`Setup could not be started (${why}). Nothing was changed.`);
   if (!src) throw no(`no bin\\ortoo-update.ps1 in this copy of ${APP_NAME}`);
   const ps1 = path.join(updatesDir(), 'ortoo-update.ps1');
   try { fs.copyFileSync(src, ps1); } catch (err) { throw no(err.code || err.message); }
   const args = ['-Setup', exe, '-Version', version, '-Data', path.dirname(updatesDir()), '-App', path.dirname(path.dirname(src)), '-From', updateCurrent()];
-  const failed = await launchOutside(ps1, args, UPDATE_CMD, 'update', { launchMs: UPDATE_LAUNCH_MS, lateOk: true });
+  const failed = await launchOutside(ps1, args, UPDATE_CMD, 'update', { launchMs: UPDATE_LAUNCH_MS, lateOk: true, onLateFail });
   if (failed) throw no(failed);
 }
 // <data>\updates\result.json (the launcher's, after Setup): one line in the messages, then deleted.
@@ -6841,8 +6845,9 @@ function startStationSetup() {
 // with -File <ps1> and the same arguments. Its environment: ours, ORTOO_SETTINGS this data folder's.
 // The update's runs in <data>\updates (where its copy is), not in the folder Setup replaces.
 // launchMs: how long its launcher may take; lateOk: one that takes longer is taken as started (the
-// update: it may still start it, so failing would let Install start a second one).
-function launchOutside(ps1, args, cmd, what, { launchMs = 20000, lateOk = false } = {}) {
+// update: it may still start it, so failing would let Install start a second one); onLateFail(why):
+// it then exited with an error after all.
+function launchOutside(ps1, args, cmd, what, { launchMs = 20000, lateOk = false, onLateFail = null } = {}) {
   const env = { ...process.env, ORTOO_SETTINGS: path.resolve(SETTINGS_PATH) };
   const psExe = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
   let exe; let argv;
@@ -6863,7 +6868,11 @@ function launchOutside(ps1, args, cmd, what, { launchMs = 20000, lateOk = false 
     const p = spawn(exe, argv, { stdio: 'ignore', windowsHide: true, env, ...(what === 'update' ? { cwd: path.dirname(ps1) } : {}), ...(cmd ? { detached: true } : {}) });
     p.once('error', (err) => end(err.message));
     if (cmd) { p.once('spawn', () => { p.unref(); end(''); }); return; }
-    p.once('exit', (code) => end(code === 0 ? '' : `its launcher exited with code ${code}`));
+    p.once('exit', (code) => {
+      const why = code === 0 ? '' : `its launcher exited with code ${code}`;
+      if (done && why) { debug(`${what}: ${why} (after it was taken as started)`); if (onLateFail) onLateFail(why); }
+      end(why);
+    });
     setTimeout(() => {
       if (!lateOk) { end(`its launcher did not finish within ${secondsText(launchMs)}`); return; }
       debug(`${what}: its launcher did not finish within ${secondsText(launchMs)}: taken as started`);

@@ -7,7 +7,8 @@
 #       -Setup "<data>\updates\Ortoo-<v>-Setup.exe" -Version "<v>" -Data "<data>" -App "<app>" -From "<old v>"
 #
 # One at a time: a second launcher (started late, after Install again) exits 0 at once and leaves
-# Setup and result.json to the first (<data>\updates\update.lock, held while it runs).
+# Setup and result.json to the first (<data>\updates\update.lock, held until step 3); one that finds
+# <app>\version.txt already naming the version runs no Setup (result.json exit 0).
 # 0. Writes <data>\updates\pending.json { version, from, at } (Setup may stop and restart the old
 #    Ortoo before step 2: that Ortoo waits for result.json).
 # 1. Runs Setup /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /LOG="<data>\updates\setup-<v>.log"
@@ -46,8 +47,20 @@ function Write-JsonFile([string]$file, $value) {
     Move-Item -LiteralPath $tmp -Destination $file -Force
 }
 
+# <data>\updates\update.log: what it did (for a report).
+function Write-UpdateLog([string]$text) {
+    try { [IO.File]::AppendAllText((Join-Path $updates 'update.log'), ((Get-Date).ToUniversalTime().ToString('o') + " update to ${Version}: $text`r`n"), $utf8) } catch { }
+}
+
 # One launcher at a time.
-try { $lock = [IO.File]::Open((Join-Path $updates 'update.lock'), 'OpenOrCreate', 'ReadWrite', 'None') } catch { exit 0 }
+try { $lock = [IO.File]::Open((Join-Path $updates 'update.lock'), 'OpenOrCreate', 'ReadWrite', 'None') } catch {
+    Write-UpdateLog 'another launcher runs (update.lock): left to it'
+    exit 0
+}
+# The version already installed (a launcher started late, after another one did the update): no Setup.
+$installed = $false
+try { $installed = ([IO.File]::ReadAllText((Join-Path $App 'version.txt'))).StartsWith("Ortoo $Version ") } catch { }
+if ($installed) { Write-UpdateLog "Ortoo $Version is installed already: Setup not run" }
 
 # 0. pending.json
 try {
@@ -58,13 +71,16 @@ try {
 # Ortoo started again would hold it).
 $exit = -1
 $err = $null
-try {
-    $p = Start-Process -FilePath $Setup -ArgumentList @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', "/LOG=`"$log`"", "/DATADIR=`"$Data`"") -WindowStyle Hidden -PassThru
-    $null = $p.Handle # keeps the exit code readable after the process ends
-    $p.WaitForExit()
-    $exit = $p.ExitCode
-} catch {
-    $err = $_.Exception.Message
+if ($installed) { $exit = 0 } else {
+    try {
+        $p = Start-Process -FilePath $Setup -ArgumentList @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', "/LOG=`"$log`"", "/DATADIR=`"$Data`"") -WindowStyle Hidden -PassThru
+        $null = $p.Handle # keeps the exit code readable after the process ends
+        $p.WaitForExit()
+        $exit = $p.ExitCode
+    } catch {
+        $err = $_.Exception.Message
+    }
+    Write-UpdateLog ("Setup exit $exit" + $(if ($err) { " ($err)" } else { '' }))
 }
 
 # 2. result.json
@@ -74,10 +90,6 @@ try { Write-JsonFile (Join-Path $updates 'result.json') $result } catch { }
 try { [IO.File]::Delete($pending) } catch { }
 
 # 3. Ortoo, unless one runs on this data folder (not known: started).
-# <data>\updates\update.log: Setup's exit, then whether Ortoo was started or why not (for a report).
-function Write-UpdateLog([string]$text) {
-    try { [IO.File]::AppendAllText((Join-Path $updates 'update.log'), ((Get-Date).ToUniversalTime().ToString('o') + " update to ${Version}: $text`r`n"), $utf8) } catch { }
-}
 # port.txt's pid (0: none).
 function Get-PortPid {
     $f = Join-Path $Data 'port.txt'
@@ -92,7 +104,9 @@ function Test-OrtooRunning([int]$id) {
     $proc = Get-Process -Id $id -ErrorAction SilentlyContinue
     return [bool]($proc -and $proc.ProcessName -eq 'node')
 }
-Write-UpdateLog "Setup exit $exit"
+# The lock is not needed for Start (it refuses a second Ortoo itself): a launcher started late finds
+# the update done (version.txt) and runs no Setup.
+$lock.Close()
 $running = $false
 $id = 0
 $why = 'no Ortoo running'
@@ -109,5 +123,4 @@ if (-not $running) {
 } else {
     Write-UpdateLog "Ortoo runs on this data folder (pid $id): not started"
 }
-$lock.Close()
 exit 0
