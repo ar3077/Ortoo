@@ -21,11 +21,12 @@ Ortoo and VardeFM.
 
 ## Install and use
 
-Download: open the Releases page, https://github.com/ar3077/Ortoo/releases,
-and download only one file from the release's Assets:
-Ortoo-[version]-Setup.exe (for example Ortoo-0.1.1-Setup.exe). Run it. The
-green Code button (Download ZIP) and the "Source code" files under Assets are
-the source code, not the installer.
+Download: open the latest release,
+https://github.com/ar3077/Ortoo/releases/latest, and download only one file
+from its Assets: Ortoo-[version]-Setup.exe (for example
+Ortoo-0.1.1-Setup.exe). Run it. The green Code button (Download ZIP) and the
+"Source code" files under Assets are the source code, not the installer.
+Older versions: https://github.com/ar3077/Ortoo/releases
 
 Everything else: [How to install and start up](docs/HOW-TO-START-UP.md) (the
 Full Guide). It covers the download, the install, Station Setup, audio levels,

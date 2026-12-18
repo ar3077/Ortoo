@@ -30,6 +30,8 @@ A release, from its tag (`package.json`'s version must equal the tag without the
 
     powershell -NoProfile -ExecutionPolicy Bypass -File installer\build-installer.ps1 -Tag v0.1.1
 
+Publish on GitHub as a full release (Set as the latest release); upload only the Setup.exe.
+
 A test build of a commit (default `HEAD`), version `<version>-dev+<12-hex commit>[.<label>]`, passed to the
 Inno script with `/DOrtooTest=1` (an `Ortoo Test` install, below; `-TestLabel <a-z0-9>` tells two test
 builds of one commit apart):

@@ -41,9 +41,9 @@ press Enter. Or use the "Ortoo data folder" shortcut.
 
 1. DOWNLOAD THE FILE
 --------------------
-1. Open the Releases page:
-     https://github.com/ar3077/Ortoo/releases
-   Under the release, in Assets, download only one file:
+1. Open the latest release:
+     https://github.com/ar3077/Ortoo/releases/latest
+   In Assets, download only one file:
    Ortoo-[version]-Setup.exe (for example Ortoo-0.1.1-Setup.exe).
    The green Code button (Download ZIP) and the "Source code" files under
    Assets are the source code, not the installer.
@@ -54,14 +54,14 @@ press Enter. Or use the "Ortoo data folder" shortcut.
    "..." next to the file, then Keep. Then click Show more, then Keep
    anyway. Other browsers may not ask; Windows may still show "Windows
    protected your PC".
-2. Optional check: on the Releases page, GitHub shows the file's SHA-256
+2. Optional check: on the release page, GitHub shows the file's SHA-256
    next to it. Open the folder with the file. Click the address bar, type
    powershell, press Enter. Type this line (use your version number), then
    press Enter:
 
      Get-FileHash .\Ortoo-0.1.1-Setup.exe -Algorithm SHA256
 
-   Compare the Hash it prints with the SHA-256 on the Releases page. If they
+   Compare the Hash it prints with the SHA-256 on the release page. If they
    differ, do not run the file. Download it again.
 
 
@@ -457,7 +457,7 @@ CQ and Broadcast through a digipeater
 10. UPDATE AND ROLL BACK
 ------------------------
 Update:
-1. Download the new Setup.exe from the Releases page (section 1).
+1. Download the new Setup.exe from the latest release (section 1).
 2. Run it. You do not have to uninstall first.
 3. If Ortoo runs, Setup stops it first, with Stop Ortoo. If Stop had to end
    something by force, Setup says what and asks "Continue with the update?".
@@ -468,7 +468,8 @@ Update:
 5. Your settings, station, history and forms are kept.
 
 Roll back: run the OLDER Setup.exe the same way. Keep the Setup.exe of each
-version you install, for this.
+version you install, for this. Older versions are also on
+     https://github.com/ar3077/Ortoo/releases
 
 If an update stops half-way (you cancel it, or a file is held by another
 program), Setup puts the old program back, and if Setup had stopped Ortoo, it
