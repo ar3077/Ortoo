@@ -36,6 +36,12 @@
 //              checkbox greyed with the why as its tooltip
 //   startup    the startup check's line in the messages; the Help item says "(0.1.2)" without the
 //              dialog being opened
+//   line       the startup line is a link to the dialog (log entry action 'update', not its text): the
+//              whole sentence one focusable span (role link, a title), upright and underlined, in the
+//              file-name colour (--scr-link: not the text, warn or OK colour) in every scheme and
+//              Custom (dark and light); a click, or Enter on it, opens Check for updates (Escape
+//              closes it); not while text in it is selected; still a link after a reload; a line with
+//              the same text but no action (sys or received): plain
 //   reopen     (review 4) closed and reopened while the answer is slow: one request, the result
 //   (startup)  also (review 1) a failed check after it keeps "(0.1.2)"; (review 6) a failed startup
 //              check: no line, the item plain, no dialog
@@ -388,6 +394,82 @@ let edge; let gh;
       await sleep(500);
       const noisy = await evalIn("[...document.getElementById('screen').children].map((l) => l.textContent).filter((t) => /GitHub|update|release/i.test(t))");
       check(!noisy.length && await itemText() === 'Check for updates...' && !(await dialog()).open, `a failed startup check: no line, the item plain, no dialog (${J(noisy)})`);
+    });
+
+    await scenario('line', 'the startup line: a link to Check for updates (its action, not its text), in the file-name colour in every scheme; click, Enter, selection, reload, look-alikes', async () => {
+      gh.reply = { status: 200, json: release('0.1.2') };
+      await startOrtoo({ env: { ...AS, ORTOO_UPDATE_START_MS: '300' } });
+      const lineOf = `(() => [...document.getElementById('screen').children].find((l) => l.textContent.includes(${J(STARTUP)}) && !l.dataset.lookAlike))()`;
+      await waitFor(() => evalIn(`!!${lineOf}`), 5000, 'the startup line');
+      const span = await evalIn(`(() => { const l = ${lineOf}; const s = l.querySelectorAll('.line-action'); const a = s[0]; const cs = a ? getComputedStyle(a) : null;
+        return { n: s.length, text: a ? a.textContent : null, line: l.textContent.replace(/^\\[[^\\]]*\\] /, ''), tab: a ? a.tabIndex : null, role: a ? a.getAttribute('role') : null, title: a ? a.title : null,
+          style: cs ? cs.fontStyle : null, deco: cs ? cs.textDecorationLine : null, cursor: cs ? cs.cursor : null }; })()`);
+      check(span.n === 1 && span.text === STARTUP && span.line === `*** ${STARTUP}`, `the whole sentence is one span.line-action after "*** " (${J(span)})`);
+      check(span.tab === 0 && span.role === 'link', `focusable, role link (tabIndex ${span.tab}, role ${span.role})`);
+      check(span.title === 'Open Check for updates', `its tooltip: "Open Check for updates" ("${span.title}")`);
+      check(span.style === 'normal' && /underline/.test(span.deco) && span.cursor === 'pointer', `upright, underlined, a pointer (${span.style}, ${span.deco}, ${span.cursor})`);
+      // The colour: --scr-link of the scheme, not the text / warn / OK colour, in every scheme and Custom.
+      const colours = await evalIn(`(() => {
+        const hex = (c) => { const m = c.match(/\\d+/g); return m ? '#' + m.slice(0, 3).map((x) => Number(x).toString(16).padStart(2, '0')).join('') : c; };
+        const scr = document.getElementById('screen');
+        const a = ${lineOf}.querySelector('.line-action');
+        const saved = { ...settings };
+        const out = [];
+        const looks = [...THEMES.map((t) => ({ colorTheme: t.id })), { colorTheme: 'custom', customBg: '#101820', customText: '#e0e0e0' }, { colorTheme: 'custom', customBg: '#f4f1e8', customText: '#202020' }];
+        for (const look of looks) {
+          Object.assign(settings, look);
+          applyDisplay();
+          const v = (n) => getComputedStyle(scr).getPropertyValue(n).trim().toLowerCase();
+          out.push({ look: look.colorTheme + (look.customBg ? ' ' + look.customBg : ''), colour: a ? hex(getComputedStyle(a).color) : null, link: v('--scr-link'), text: v('--scr-text'), warn: v('--scr-warn'), ok: v('--scr-ok') });
+        }
+        Object.keys(settings).forEach((k) => delete settings[k]);
+        Object.assign(settings, saved);
+        applyDisplay();
+        return out;
+      })()`);
+      const bad = colours.filter((c) => !(c.colour === c.link && c.colour !== c.text && c.colour !== c.warn && c.colour !== c.ok));
+      check(colours.length === 11 && !bad.length, `the colour is --scr-link (not text, warn or OK) in the 9 schemes and Custom dark / light (${J(bad.length ? bad : colours.map((c) => `${c.look} ${c.colour}`))})`);
+      // A click opens the dialog (a check by hand); Escape closes it.
+      gh.requests = [];
+      await evalIn(`${lineOf}.querySelector('.line-action').click()`);
+      const opened = await becomes(async () => (await dialog()).open, 3000);
+      const d = opened ? await settled() : null;
+      check(opened && d && d.texts.includes(T_NEWER), `a click opens Check for updates: "${T_NEWER}" (${J(d && d.texts)})`);
+      await send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
+      await send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
+      check(await becomes(async () => !(await dialog()).open, 2000), 'Escape closes it');
+      // Enter on it (focused) opens it.
+      const focused = await evalIn(`(() => { const a = ${lineOf}.querySelector('.line-action'); a.focus(); return document.activeElement === a; })()`);
+      await send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, text: '\r' });
+      await send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
+      const byKey = await becomes(async () => (await dialog()).open, 3000);
+      if (byKey) await settled().catch(() => null);
+      await closeUpdate();
+      check(focused && byKey, `focused, Enter opens it (focused ${focused}, opened ${byKey})`);
+      // Text selected in it (copying the line): a click does not open the dialog.
+      await evalIn(`(() => { const a = ${lineOf}.querySelector('.line-action'); const r = document.createRange(); r.selectNodeContents(a); const s = getSelection(); s.removeAllRanges(); s.addRange(r); a.click(); return true; })()`);
+      await sleep(600);
+      const selOpen = (await dialog()).open;
+      await closeUpdate();
+      await evalIn('getSelection().removeAllRanges()');
+      check(!selOpen, 'text selected in it: a click does not open the dialog');
+      // A reload: the line comes back from the server's log, still a link.
+      await send('Page.reload', {});
+      await sleep(300);
+      await waitFor(() => evalIn(`typeof renderState === 'function' && serverUp === true && !!${lineOf}`), 20000, 'the page again');
+      await evalIn(`${lineOf}.querySelector('.line-action').click()`);
+      const again = await becomes(async () => (await dialog()).open, 3000);
+      if (again) await settled().catch(() => null);
+      await closeUpdate();
+      check(again, 'after a reload: the line is still a link (a click opens the dialog)');
+      // The same text without the action (a system line, a received message): plain, not a link.
+      const looks = await evalIn(`(() => {
+        const mk = (e) => { const el = renderLine(e); el.dataset.lookAlike = '1'; document.getElementById('screen').appendChild(el); return el; };
+        const sys = mk({ id: 990001, ts: Date.now(), kind: 'sys', text: ${J(STARTUP)} });
+        const rx = mk({ id: 990002, ts: Date.now(), kind: 'rx', peer: 'K1ABC', text: ${J(STARTUP)} });
+        return [sys, rx].map((el) => ({ links: el.querySelectorAll('.line-action, [tabindex], [role=link]').length, text: el.textContent }));
+      })()`);
+      check(looks.every((x) => x.links === 0), `the same text without action (sys, received): no link (${J(looks)})`);
     });
 
     await scenario('reopen', '(review 4) closed and reopened during a slow answer: one request, the answer shown once', async () => {

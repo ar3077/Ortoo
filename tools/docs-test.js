@@ -116,7 +116,8 @@
 //             kept; nothing without your click), the startup option (Chat Setup, on by default),
 //             nothing sent but the request and the download, only an installed release; the Full
 //             Guide, 10: the same before "Update:", with the 20 s, the updates folder (the last
-//             two Setup.exe, Setup's log) and "GitHub sees your internet address".
+//             two Setup.exe, Setup's log) and "GitHub sees your internet address". (update line)
+//             Both: the startup line is a link ("Click that line (or Tab to it and press Enter)").
 // width      no line of either guide is over 80 columns, but a command line (indented 5 or more).
 
 'use strict';
@@ -704,7 +705,7 @@ scenario('width','no line of either guide over 80 columns (command lines, indent
   }
 });
 
-scenario('update-docs', '(update stages 1 and 2) Help: Check for updates (what it shows, Install, the startup option, what is sent, installed releases only); the Full Guide, 10: the same', () => {
+scenario('update-docs', '(update stages 1 and 2, the update line) Help: Check for updates (what it shows, Install, the startup option and its line as a link, what is sent, installed releases only); the Full Guide, 10: the same', () => {
   const html = flat(readText(path.join(REPO, 'public', 'index.html')));
   const dd = (html.match(/<dt>Check for updates<\/dt><dd>(.*?)<\/dd>/) || [])[1] || '';
   check(dd.length > 0, `Help has a "Check for updates" entry (${dd.length} chars)`);
@@ -718,6 +719,9 @@ scenario('update-docs', '(update stages 1 and 2) Help: Check for updates (what i
     check(dd.includes(w), `Help, Check for updates: "${w}"`);
   }
   check(!dd.includes('Install it with its Setup.exe'), 'Help: the stage 1 hand-install sentence is gone');
+  // (update line) that line is a link to this window.
+  const hLink = 'writes one line in the messages only when a newer version is out. Click that line (or Tab to it and press Enter) to open this window.';
+  check(dd.includes(hLink), `Help, Check for updates: "${hLink}"`);
   const s10 = flat(section(readText(GUIDE), 10));
   for (const w of ['Check for updates: in Ortoo, Help > Check for updates... asks GitHub whether a newer Ortoo is out.',
     'It shows the new version, the first line of its release notes (Update: Optional, or Update: All stations together) and a link to the release page.',
@@ -729,6 +733,9 @@ scenario('update-docs', '(update stages 1 and 2) Help: Check for updates (what i
     'To install by hand instead, follow the steps below.']) {
     check(s10.includes(w), `Full Guide, 10: "${w}"`);
   }
+  // (update line) that line is a link to Check for updates.
+  const gLink = 'writes one line in the messages only when a newer version is out. Click that line (or Tab to it and press Enter) to open Check for updates.';
+  check(s10.includes(gLink), `Full Guide, 10: "${gLink}"`);
   check(!s10.includes('Install it as below.'), 'Full Guide, 10: the stage 1 "Install it as below." is gone');
   check(s10.indexOf('Check for updates: in Ortoo') >= 0 && s10.indexOf('Check for updates: in Ortoo') < s10.indexOf('Update: 1. Download'), 'Full Guide, 10: before "Update: 1. Download ..."');
 });

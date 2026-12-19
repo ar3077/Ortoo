@@ -502,10 +502,23 @@ let gh;
       let s = await stateNow();
       const lines = s.log.filter((l) => /0\.1\.2|Check for updates/.test(l.text));
       check(one && lines.length === 1 && lines[0].kind === 'sys' && !lines[0].tone, `one line: "${startupLine('0.1.2', 'Update: Optional')}" (${J(lines)})`);
+      // The page makes it a link to Help > Check for updates... by this field, not by its text.
+      check(lines.length === 1 && lines[0].action === 'update', `the line carries action 'update' (${J(lines[0] || null)})`);
       check(s.state.update && s.state.update.by === 'startup' && s.state.update.phase === 'result', `state.update by 'startup' (${J(s.state.update)})`);
       const c = await api('POST', '/api/update/check');
       s = await stateNow();
       check(c.status === 200 && s.log.filter((l) => /0\.1\.2|Check for updates/.test(l.text)).length === 1 && s.state.update.by === 'hand', `a check by hand after it: no second line, by 'hand' (${J(s.state.update)})`);
+
+      // Save Log File on: the day's log has the line as plain text ("*** <text>"), no action in it.
+      gh.reply = { status: 200, json: release('0.1.2') };
+      const dLog = await startOrtoo(REPO, { env: { ...AS, ORTOO_UPDATE_START_MS: '200' }, settings: { saveLog: true } });
+      await becomes(async () => (await stateNow()).log.some((l) => l.text === startupLine('0.1.2', 'Update: Optional')), 4000);
+      await stopOrtoo();
+      const logDir = path.join(dLog, 'files', 'Logs');
+      const logText = filesIn(logDir).filter((f) => /\.log$/.test(f)).map((f) => fs.readFileSync(path.join(logDir, f), 'utf8')).join('');
+      const saved = logText.split(/\r?\n/).filter((l) => /available/.test(l));
+      check(saved.length === 1 && saved[0].endsWith(`] *** ${startupLine('0.1.2', 'Update: Optional')}`) && !/action/.test(logText),
+        `Save Log File: the line as plain text, once, no action (${J(saved)})`);
 
       // No Update line in the body: the line without the parenthesis.
       gh.reply = { status: 200, json: release('0.1.3', { body: 'Notes.' }) };
@@ -947,6 +960,7 @@ let gh;
         const lines = s.log.filter((l) => /update|Setup/i.test(l.text));
         check(ok && lines.length === 1 && lines[0].kind === 'sys' && lines[0].tone === tone, `running ${as}, exit ${exit}: "${text}"${tone ? ` (${tone})` : ''} (${J(lines)})`);
         check(!fs.existsSync(path.join(updatesOf(d), 'result.json')), `running ${as}, exit ${exit}: result.json deleted`);
+        check(lines.length === 1 && !('action' in lines[0]), `running ${as}, exit ${exit}: the line is not a link (no action) (${J(lines[0] || null)})`);
       }
       const d = await startOrtoo(REPO, { env: AS, settings: QUIET, before: (dd) => { fs.mkdirSync(updatesOf(dd), { recursive: true }); fs.writeFileSync(path.join(updatesOf(dd), 'result.json'), 'not json'); } });
       await sleep(800);
