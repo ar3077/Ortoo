@@ -1,7 +1,7 @@
 {
   "name": "ortoo",
   "productName": "Ortoo",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "VardeFM peer-to-peer chat and file transfer",
   "author": "John N3LO",
   "license": "GPL-3.0-or-later",
