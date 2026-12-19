@@ -1362,6 +1362,13 @@ async function run() {
       let info = null;
       for (let i = 0; i < 40 && !(info && info.current); i++) { info = await getJson(HTTP, '/api/update'); await sleep(250); }
       check(info && info.allowed && info.current === '0.1.1', `build a acts as 0.1.1, offered (${JSON.stringify(info)})`);
+      // No Setup.exe left in updates\ by an earlier scenario (update-e2e serves the same build b as
+      // 0.1.2: Ortoo would use that verified file as is): the download must come from serve-fake.
+      const upd = path.join(IN.data, 'updates');
+      const stale = (fs.existsSync(upd) ? fs.readdirSync(upd) : []).filter((f) => /^Ortoo-.*-Setup\.exe$|\.part$/i.test(f));
+      for (const f of stale) fs.rmSync(path.join(upd, f), { force: true });
+      const leftOver = (fs.existsSync(upd) ? fs.readdirSync(upd) : []).filter((f) => /^Ortoo-.*-Setup\.exe$|\.part$/i.test(f));
+      check(leftOver.length === 0, `updates\\ holds no Ortoo-*-Setup.exe or *.part before Install (deleted: ${JSON.stringify(stale)}; left: ${JSON.stringify(leftOver)})`);
       const done = await installAndWait('0.1.2', pid, /^Updated to Ortoo 0\.1\.2\.$/);
       check(!!done, `b's Ortoo answers with "Updated to Ortoo 0.1.2." (${done ? done.pid : 'not within 4 min'})`);
       check((readText(path.join(IN.app, 'version.txt')) || '').startsWith(`Ortoo ${IN.b.version} `), 'version.txt: build b');
