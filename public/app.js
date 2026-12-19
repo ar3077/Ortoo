@@ -592,7 +592,7 @@ function renderLine(entry) {
     // finishRxFile, sentRef): the name becomes a link to the quick view.
     const at = entry.delivery && entry.fileName ? entry.text.indexOf(entry.fileName) : -1;
     const up = at === -1 ? linkUpParts(entry.text) : null;
-    if (LINE_ACTIONS[entry.action]) {
+    if (Object.hasOwn(LINE_ACTIONS, String(entry.action))) {
       // A line that opens something (server.js addLog's action; never by its text): the whole sentence.
       p.append('*** ', actionLink(entry.text, LINE_ACTIONS[entry.action]));
     } else if (up) {
@@ -2125,6 +2125,7 @@ function fileLink(name, id) {
 
 // A log entry's action (server.js): what a click on its line opens, with the link's tooltip.
 // The startup check's "Ortoo X is available ...: Help > Check for updates...": that dialog.
+// Looked up as its own keys only (Object.hasOwn): "constructor" and the like are no action.
 const LINE_ACTIONS = {
   update: { title: 'Open Check for updates', open: () => openUpdate() },
 };
