@@ -592,7 +592,10 @@ function renderLine(entry) {
     // finishRxFile, sentRef): the name becomes a link to the quick view.
     const at = entry.delivery && entry.fileName ? entry.text.indexOf(entry.fileName) : -1;
     const up = at === -1 ? linkUpParts(entry.text) : null;
-    if (up) {
+    if (LINE_ACTIONS[entry.action]) {
+      // A line that opens something (server.js addLog's action; never by its text): the whole sentence.
+      p.append('*** ', actionLink(entry.text, LINE_ACTIONS[entry.action]));
+    } else if (up) {
       p.append(`*** ${up[0]}`, Object.assign(document.createElement('span'), { className: 'link-up', textContent: up[1] }), up[2]);
     } else if (at === -1 && entry.text.startsWith('Ping ')) {
       // The Ping result line (server.js pingResult): each reading as snrView, the text the same.
@@ -2117,6 +2120,29 @@ function fileLink(name, id) {
   a.setAttribute('role', 'link');
   a.addEventListener('click', () => openView(id));
   a.addEventListener('keydown', (e) => { if (e.key === 'Enter') openView(id); });
+  return a;
+}
+
+// A log entry's action (server.js): what a click on its line opens, with the link's tooltip.
+// The startup check's "Ortoo X is available ...: Help > Check for updates...": that dialog.
+const LINE_ACTIONS = {
+  update: { title: 'Open Check for updates', open: () => openUpdate() },
+};
+// The sentence of such a line as a link: upright, underlined, the file-name colour (.line-action),
+// focusable; click or Enter opens it, but not a click that ends selecting text in it (copying).
+function actionLink(text, { title, open }) {
+  const a = document.createElement('span');
+  a.className = 'line-action';
+  a.textContent = text;
+  a.title = title;
+  a.tabIndex = 0;
+  a.setAttribute('role', 'link');
+  a.addEventListener('click', () => {
+    const sel = window.getSelection();
+    if (sel && !sel.isCollapsed && sel.rangeCount && sel.getRangeAt(0).intersectsNode(a)) return;
+    open();
+  });
+  a.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); open(); } });
   return a;
 }
 

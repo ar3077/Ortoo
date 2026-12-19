@@ -466,9 +466,10 @@ settings and messages are kept. The downloaded Setup.exe files are kept in
 %LOCALAPPDATA%\Ortoo\updates (the last two, for a roll back), with Setup's
 log. "Check for updates when Ortoo starts" (Chat Setup, on by default) asks
 once, 20 seconds after each start, and writes one line in the messages only
-when a newer version is out. Ortoo sends GitHub nothing but the request
-itself and, for Install, the download: no call sign, no settings, nothing
-about your station. GitHub sees your internet address, as with any web page.
+when a newer version is out. Click that line (or Tab to it and press Enter)
+to open Check for updates. Ortoo sends GitHub nothing but the request itself
+and, for Install, the download: no call sign, no settings, nothing about your
+station. GitHub sees your internet address, as with any web page.
 Only an installed release checks; a test build does not. To install by hand
 instead, follow the steps below.
 

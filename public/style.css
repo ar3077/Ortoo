@@ -115,6 +115,10 @@ button, input { font: inherit; color: inherit; }
    even inside italic system lines. */
 .file-link { color: var(--scr-link); font-style: normal; text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
 .file-link:hover, .file-link:focus-visible { color: var(--scr-link-hover); }
+/* A line that opens something (app.js actionLink: the update-available line opens Check for
+   updates): the whole sentence, as a file name looks. */
+.line-action { color: var(--scr-link); font-style: normal; text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
+.line-action:hover, .line-action:focus-visible { color: var(--scr-link-hover); }
 
 /* ----------------------------------------------------- Deliveries panel -- */
 

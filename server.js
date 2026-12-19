@@ -6108,7 +6108,8 @@ function checkForUpdate(by) {
     if (error) debug(`update: ${error}${run.startup ? ' (the startup check: not shown)' : ''}`);
     if (run.startup && !updateAnnounced && latest && latest.newer) {
       updateAnnounced = true;
-      addLog('sys', `${APP_NAME} ${latest.version} is available${latest.line ? ` (${latest.line})` : ''}: Help > Check for updates...`);
+      // action 'update': the page makes the line a link to Help > Check for updates... (app.js renderLine).
+      addLog('sys', `${APP_NAME} ${latest.version} is available${latest.line ? ` (${latest.line})` : ''}: Help > Check for updates...`, { action: 'update' });
     }
     return update;
   })();
