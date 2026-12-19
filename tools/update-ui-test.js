@@ -41,7 +41,8 @@
 //              file-name colour (--scr-link: not the text, warn or OK colour) in every scheme and
 //              Custom (dark and light); a click, or Enter on it, opens Check for updates (Escape
 //              closes it); not while text in it is selected; still a link after a reload; a line with
-//              the same text but no action (sys or received): plain
+//              the same text but no action (sys or received): plain; (review 1) an action named like
+//              an inherited property (constructor, toString, __proto__): plain, no error
 //   reopen     (review 4) closed and reopened while the answer is slow: one request, the result
 //   (startup)  also (review 1) a failed check after it keeps "(0.1.2)"; (review 6) a failed startup
 //              check: no line, the item plain, no dialog
@@ -470,6 +471,12 @@ let edge; let gh;
         return [sys, rx].map((el) => ({ links: el.querySelectorAll('.line-action, [tabindex], [role=link]').length, text: el.textContent }));
       })()`);
       check(looks.every((x) => x.links === 0), `the same text without action (sys, received): no link (${J(looks)})`);
+      // (review 1) an action named like an inherited property (constructor, toString, __proto__): plain, no error.
+      const inherited = await evalIn(`(() => ['constructor', 'toString', '__proto__', 'hasOwnProperty'].map((action, i) => {
+        try { const el = renderLine({ id: 990010 + i, ts: Date.now(), kind: 'sys', text: 'x', action }); return { action, links: el.querySelectorAll('.line-action, [tabindex], [role=link]').length, text: el.textContent.replace(/^\\[[^\\]]*\\] /, '') }; }
+        catch (e) { return { action, error: String(e) }; }
+      }))()`);
+      check(inherited.every((x) => !x.error && x.links === 0 && x.text === '*** x'), `an action named like an inherited property: plain, no error (${J(inherited)})`);
     });
 
     await scenario('reopen', '(review 4) closed and reopened during a slow answer: one request, the answer shown once', async () => {
