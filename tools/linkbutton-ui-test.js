@@ -479,7 +479,8 @@ let edge; let fv;
         // No text sends the operator to a Stop button that is gone (stage 4): the page
         // with its dialogs and Help (hidden too), every tooltip and label, and the
         // strings the page and the server can show (toasts, 409s, message lines).
-        const OLD_STOP = /\b(press(ing)?|click(ing)?|use) (the )?Stop\b|\bStop again\b|\bStop button on the (main|menu) bar\b/i;
+        // "Stop Ortoo" is the Start menu's shortcut (and Settings > Stop Ortoo...), not that button.
+        const OLD_STOP = /\b(press(ing)?|click(ing)?|use) (the )?Stop\b(?! (Ortoo|\$\{appName\}|\$\{APP_NAME\}))|\bStop again\b|\bStop button on the (main|menu) bar\b/i;
         const p = await evalIn(`(() => {
           const attrs = [...document.querySelectorAll('[title], [aria-label], [placeholder]')]
             .flatMap((x) => ['title', 'aria-label', 'placeholder'].map((a) => x.getAttribute(a)).filter(Boolean));
