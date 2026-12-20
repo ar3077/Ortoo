@@ -34,6 +34,9 @@
 //   not-offered  a checkout with ORTOO_UPDATE_API alone: the why in the dialog (also once /api/update
 //              has answered), no request; Chat Setup's
 //              checkbox greyed with the why as its tooltip
+//   chat-setup-early (0.1.3 item 5) Chat Setup opened while GET /api/update is held (1.5 s,
+//              across a reload): the checkbox disabled, "Checking whether this copy is offered
+//              releases..."; then (still open) not offered: the why; offered: enabled
 //   startup    the startup check's line in the messages; the Help item says "(0.1.2)" without the
 //              dialog being opened
 //   line       the startup line is a link to the dialog (log entry action 'update', not its text): the
@@ -94,6 +97,7 @@ const t0 = Date.now();
 const out = (...p) => console.log(`[${String(((Date.now() - t0) / 1000).toFixed(1)).padStart(5)} s]`, ...p);
 const J = (v) => JSON.stringify(v);
 
+const T_CHECKING_OFFER = 'Checking whether this copy is offered releases...';
 const WHY_CHECKOUT = 'This copy of Ortoo runs from a folder, not from the installer: it is not offered releases.';
 const T_CHECKING = 'Checking GitHub for a newer Ortoo...';
 const T_NEWER = 'Ortoo 0.1.2 is available. You have 0.1.1.';
@@ -373,6 +377,34 @@ let edge; let gh;
       const cb = await waitFor(() => evalIn("(() => { const f = document.getElementById('form-settings'); const i = f && f.elements.checkUpdates; return document.getElementById('dlg-settings').open && i ? { disabled: i.disabled, title: (i.closest('label') || {}).title } : null; })()"), 3000, 'Chat Setup');
       check(cb.disabled && cb.title === WHY_CHECKOUT, `Chat Setup: the checkbox greyed, tooltip the why (${J(cb)})`);
       await evalIn("document.getElementById('dlg-settings').close(), true");
+    });
+
+    await scenario('chat-setup-early', '(0.1.3 item 5) Chat Setup opened before GET /api/update answers (held 1.5 s across a reload): the box disabled, "Checking whether this copy is offered releases..."; then not offered: disabled with the why; offered: enabled', async () => {
+      // Every GET /api/update of the next page load: 1.5 s late (window.__updHeld 1 while held, 2 once answered).
+      const { identifier } = await send('Page.addScriptToEvaluateOnNewDocument', { source: `(() => {
+        const real = window.fetch.bind(window); window.__updHeld = 0;
+        window.fetch = async (u, o) => { if (!String(u).endsWith('/api/update')) return real(u, o);
+          window.__updHeld = 1; await new Promise((r) => setTimeout(r, 1500)); const res = await real(u, o); window.__updHeld = 2; return res; };
+      })()` });
+      const box = "(() => { const i = document.getElementById('form-settings').elements.checkUpdates; return { open: document.getElementById('dlg-settings').open, disabled: i.disabled, title: document.getElementById('lbl-check-updates').title, held: window.__updHeld }; })()";
+      try {
+        for (const [what, env, wantDisabled, wantTitle] of [['not offered', { ORTOO_UPDATE_API: API }, true, WHY_CHECKOUT], ['offered', AS, false, '']]) {
+          await startOrtoo({ env, settings: QUIET });
+          await send('Page.reload', {});
+          await waitFor(() => evalIn("typeof openChatSetup === 'function' && serverUp === true && window.__updHeld === 1"), 10000, 'the page, /api/update held');
+          await click('#m-settings');
+          await click('#mi-chat-setup');
+          const early = await evalIn(box);
+          check(early.open && early.held === 1 && early.disabled && early.title === T_CHECKING_OFFER, `${what}: while /api/update is held, the box disabled, "${T_CHECKING_OFFER}" (${J(early)})`);
+          await waitFor(() => evalIn('window.__updHeld === 2'), 5000, '/api/update answered');
+          const late = await becomes(async () => { const x = await evalIn(box); return x.disabled === wantDisabled && x.title === wantTitle; }, 2000);
+          const x = await evalIn(box);
+          check(late && x.open, `${what}: then, the dialog still open, ${wantDisabled ? 'disabled with the why' : 'enabled, no tooltip'} (${J(x)})`);
+          await evalIn("document.getElementById('dlg-settings').close(), true");
+        }
+      } finally {
+        await send('Page.removeScriptToEvaluateOnNewDocument', { identifier });
+      }
     });
 
     await scenario('startup', 'the startup line in the messages; the Help item names the version without the dialog', async () => {
