@@ -2584,9 +2584,9 @@ $o.missing2 = @(Compare-OrtooPorts $p ([pscustomobject]@{ cmdPort = 8302 }))
   // tab reconnects. Nothing stopped: nothing started. ORTOO_SETUP_TEST_CLOSE closes the dialog
   // (cancel: its Cancel button; x: the form's Close, as the X) once it is shown.
   const setupPs1 = path.join(REPO, 'bin', 'ortoo-setup.ps1');
-  const runSetup = (dir, close, stopFirst) => new Promise((resolve) => {
+  const runSetup = (dir, close, stopFirst, more = {}) => new Promise((resolve) => {
     const p = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', setupPs1, ...(stopFirst ? ['-StopFirst'] : [])], {
-      env: { ...process.env, ORTOO_SETTINGS: path.join(dir, 'settings.json'), ORTOO_VARDEFM: VARDEFM, ORTOO_NODE: process.execPath, ORTOO_SETUP_TEST_CLOSE: close },
+      env: { ...process.env, ORTOO_SETTINGS: path.join(dir, 'settings.json'), ORTOO_VARDEFM: VARDEFM, ORTOO_NODE: process.execPath, ORTOO_SETUP_TEST_CLOSE: close, ...more },
       stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true,
     });
     let text = '';
@@ -2620,15 +2620,20 @@ $o.missing2 = @(Compare-OrtooPorts $p ([pscustomobject]@{ cmdPort = 8302 }))
     for (const role of ['ortoo', 'modem']) for (const p of [s[role].con, s[role].wrap, s[role].prog]) { if (p) { try { process.kill(p.ProcessId); } catch { /* gone */ } } }
   });
   const pagesNow = async () => { try { return JSON.parse(await httpGet(`http://127.0.0.1:${HTTP}/api/pages`)).pages; } catch { return null; } };
-  for (const close of ['cancel', 'x']) {
-    await scenario(`setup-cancel-restart-${close}`, `Change... (ortoo-setup.ps1 -StopFirst) stops this station, then ${close === 'x' ? 'the window\'s X' : 'Cancel'}: Ortoo and the modem run again at once (one of each, linked), no question; the open page reconnects (item 9)`, async () => {
-      const { dir, st } = scratchStation(`setup-cancel-${close}`);
+  // 9b: the same from the Start menu shortcut (no -StopFirst), "Stop Ortoo now?" answered Yes
+  // (ORTOO_SETUP_TEST_STOP answers it, the question still printed).
+  for (const [name, close, stopFirst] of [['setup-cancel-restart-cancel', 'cancel', true], ['setup-cancel-restart-x', 'x', true],
+    ['setup-shortcut-restart-cancel', 'cancel', false], ['setup-shortcut-restart-x', 'x', false]]) {
+    const how = stopFirst ? 'Change... (ortoo-setup.ps1 -StopFirst) stops this station' : 'the Start menu\'s Station Setup (no -StopFirst), "Stop Ortoo now?" Yes, stops this station';
+    await scenario(name, `${how}, then ${close === 'x' ? 'the window\'s X' : 'Cancel'}: Ortoo and the modem run again at once (one of each, linked), no question; the open page reconnects (item 9${stopFirst ? '' : 'b'})`, async () => {
+      const { dir, st } = scratchStation(name.replace('-restart', ''));
       const s0 = await checkStarted(dir, st, await runStart(dir));
       endRestarted(dir);
       const pg = reconnectingPage(HTTP);
       check(await waitFor(async () => pg.connects === 1 && await pagesNow() === 1, 5000), `a page is connected before Setup (${pg.connects}, ${await pagesNow()})`);
-      const r = await runSetup(dir, close, true);
+      const r = await runSetup(dir, close, stopFirst, { ORTOO_SETUP_TEST_STOP: 'yes' });
       check(r.code === 1, `Setup ended without Save: exit 1 (${r.code})`);
+      check(/Stop Ortoo now\?/.test(r.text) === !stopFirst, `"Stop Ortoo now?" ${stopFirst ? 'not asked' : 'asked (answered Yes)'}`);
       check(!alive(s0.run.ortoo.pid) && !alive(s0.run.modem.pid), `the first Ortoo (pid ${s0.run.ortoo.pid}) and modem (pid ${s0.run.modem.pid}) were stopped`);
       check(!/Start Ortoo now\?/.test(r.text), 'no "Start Ortoo now?" question');
       const up = await waitFor(async () => { const run = readRun(dir); return run && run.ortoo && run.modem && run.ortoo.pid !== s0.run.ortoo.pid && alive(run.ortoo.pid) && alive(run.modem.pid); }, 45000);
@@ -2650,6 +2655,19 @@ $o.missing2 = @(Compare-OrtooPorts $p ([pscustomobject]@{ cmdPort = 8302 }))
       pg.close();
     });
   }
+
+  await scenario('setup-shortcut-no', 'the Start menu\'s Station Setup with Ortoo running, "Stop Ortoo now?" No: exit 2, nothing stopped, nothing more started (item 9b)', async () => {
+    const { dir, st } = scratchStation('setup-shortcut-no');
+    const s0 = await checkStarted(dir, st, await runStart(dir));
+    endRestarted(dir);
+    const r = await runSetup(dir, 'cancel', false, { ORTOO_SETUP_TEST_STOP: 'no' });
+    check(r.code === 2 && /Stop Ortoo now\?/.test(r.text) && !/started again|starts again/.test(r.text), `asked, No: exit 2, no restart line (${r.code})`);
+    await sleep(8000);
+    const run = readRun(dir) || {};
+    const ours = ourPrograms(await procList());
+    check(alive(s0.run.ortoo.pid) && alive(s0.run.modem.pid) && run.ortoo && run.ortoo.pid === s0.run.ortoo.pid && run.modem.pid === s0.run.modem.pid
+      && JSON.stringify(ours) === JSON.stringify([s0.run.ortoo.pid, s0.run.modem.pid].sort()), `the first Ortoo and modem still run, nothing else (${ours.join(',')})`);
+  });
 
   for (const [name, stopFirst] of [['setup-cancel-nothing', false], ['setup-cancel-nothing-stopfirst', true]]) {
     await scenario(name, `Setup${stopFirst ? ' -StopFirst' : ''} with nothing running, then Cancel: nothing started (exit 1, no run.json, no Ortoo or modem) (item 9)`, async () => {

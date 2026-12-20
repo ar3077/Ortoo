@@ -46,6 +46,8 @@ $Title = 'Ortoo Station Setup'
 # Default: the button Enter presses (Button2 = No in a Yes/No box).
 function Show-Box([string]$Text, [string]$Buttons = 'OK', [string]$Icon = 'Warning', [string]$Default = 'Button1') {
     Say $Text
+    # For tests (tools\scripts-test.js): ORTOO_SETUP_TEST_STOP=yes or no answers "Stop Ortoo now?".
+    if ($env:ORTOO_SETUP_TEST_STOP -in 'yes', 'no' -and $Text -like '*Stop Ortoo now?') { return $(if ($env:ORTOO_SETUP_TEST_STOP -eq 'yes') { 'Yes' } else { 'No' }) }
     if ($script:form -and $script:form.Visible) { return [string][Windows.Forms.MessageBox]::Show($script:form, $Text, $Title, $Buttons, $Icon, $Default) }
     $owner = New-Object Windows.Forms.Form -Property @{ TopMost = $true; ShowInTaskbar = $false; Opacity = 0 }
     $owner.Show()
