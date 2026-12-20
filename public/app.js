@@ -70,6 +70,8 @@ const ui = {
 let state = {};
 let settings = {};
 let serverUp = false;
+let stopPhase = null; // Settings > Stop Ortoo... (see there): null | 'stopping' | 'stopped'
+let stopTimer = null;
 
 // ------------------------------------------------------------------ api --
 
@@ -92,10 +94,12 @@ function apiError(data, status) {
 
 // Our modem (Digipeater) is repeating for other stations: the server refuses Connect, Send File,
 // CQ, Broadcast and level test bursts with its text (server.js repeatingRefusal). The box asks:
-// Wait (the default, and Esc) sends nothing; Send anyway sends again with force.
-function repeatingBox(text) {
+// Wait (the default, and Esc) sends nothing; Send anyway sends again with force. sendLabel: that
+// button's text ("Stop anyway" for Stop Ortoo).
+function repeatingBox(text, sendLabel = 'Send anyway') {
   const d = $('dlg-repeating');
   $('rp-text').textContent = text;
+  $('rp-send').textContent = sendLabel;
   d.returnValue = '';
   return new Promise((resolve) => {
     d.addEventListener('close', () => resolve(d.returnValue === 'send' ? 'send' : 'wait'), { once: true });
@@ -103,12 +107,12 @@ function repeatingBox(text) {
   });
 }
 // send(force): the request. Its answer, or null when the operator chose Wait.
-async function askIfRepeating(send) {
+async function askIfRepeating(send, sendLabel) {
   try {
     return await send(false);
   } catch (err) {
     if (!err.repeating) throw err;
-    if (await repeatingBox(err.message) !== 'send') return null;
+    if (await repeatingBox(err.message, sendLabel) !== 'send') return null;
     return send(true);
   }
 }
@@ -251,6 +255,7 @@ function closingText(c, s) {
 
 function statusText() {
   if (!serverUp) {
+    if (stopPhase === 'stopped') return stoppedText();
     const x = readUpdating(); // an update started from this page's Ortoo: it stops and starts again
     if (x) return updatingLate(x) ? notBackText(x) : `Updating to ${appName} ${x.version}...`;
     return `Lost connection to ${appName} server. Reconnecting…`;
@@ -789,6 +794,7 @@ function openMenu() {
   closeMenus(); // one menu open at a time (Help)
   settingsMenu.hidden = false;
   $('m-settings').setAttribute('aria-expanded', 'true');
+  refreshStopItem();
 }
 function closeMenus() {
   closeSubmenus();
@@ -808,6 +814,8 @@ $('mi-levels').addEventListener('click', () => { closeMenus(); openLevels(); });
 $('mi-levels').addEventListener('mouseenter', () => closeSubmenus());
 $('mi-station-setup').addEventListener('click', () => { closeMenus(); openStation(); });
 $('mi-station-setup').addEventListener('mouseenter', () => closeSubmenus());
+$('mi-stop').addEventListener('click', () => { closeMenus(); openStop(); });
+$('mi-stop').addEventListener('mouseenter', () => closeSubmenus());
 settingsMenu.querySelectorAll('.submenu-host').forEach((host) => {
   host.addEventListener('mouseenter', () => openSubmenu(host, false));
   host.firstElementChild.addEventListener('click', () => openSubmenu(host, false));
@@ -1378,7 +1386,10 @@ function connectEvents() {
   es.addEventListener('heard', (e) => { heard = JSON.parse(e.data); if (dlgHeard.open) renderHeard(); });
   es.addEventListener('level', (e) => onLevel(JSON.parse(e.data)));
   es.addEventListener('rxpeak', (e) => onRxPeak(JSON.parse(e.data)));
-  es.onerror = () => { serverUp = false; renderState(); renderUpdating(); };
+  es.onerror = () => {
+    if (stopPhase === 'stopping') { stopGone(); return; } // Stop Ortoo: gone for good, no reconnect
+    serverUp = false; renderState(); renderUpdating();
+  };
 }
 // Leaving the page closes the EventSource, so the server drops this page at once
 // (/api/pages): Edge may keep the page in its back/forward cache with the
@@ -1388,8 +1399,74 @@ window.addEventListener('pagehide', () => {
   if (events) { events.close(); events = null; }
 });
 window.addEventListener('pageshow', (e) => {
-  if (e.persisted && !events) connectEvents();
+  if (e.persisted && !events && stopPhase !== 'stopped') connectEvents();
 });
+
+// ---- Settings > Stop Ortoo... (0.1.3 item 8) -------------------------------------
+// POST /api/stop runs Stop (bin\ortoo-stop.ps1) outside the server: Ortoo goes within seconds,
+// then the modem. stopPhase: null; 'stopping' (asked; the banner and a watchdog: still connected
+// waitMs later = "did not stop"); 'stopped' (Ortoo gone: the EventSource closed for good, no
+// reconnect, also not back from the back/forward cache).
+const STOP_TIP = 'Stops Ortoo and the modem, as Stop Ortoo in the Start menu';
+const stoppingText = () => `${appName} is stopping... You can close this tab.`;
+const stoppedText = () => `${appName} stopped. You can close this tab. To start it again: Start ${appName} (Start menu or desktop).`;
+function stopBanner(text) {
+  const b = $('stop-banner');
+  b.textContent = text || '';
+  b.hidden = !text;
+}
+// The menu item: enabled unless the server says why not (its title then).
+async function refreshStopItem() {
+  const item = $('mi-stop');
+  if (stopPhase) { item.disabled = true; item.title = stoppingText(); return; }
+  try {
+    const d = await api('/api/stop');
+    item.disabled = !d.ok;
+    item.title = d.ok ? STOP_TIP : d.why;
+  } catch (err) {
+    item.disabled = true;
+    item.title = err instanceof TypeError ? `${appName} is not running.` : err.message;
+  }
+}
+function openStop() {
+  $('stop-message').hidden = true;
+  $('dlg-stop').showModal();
+}
+$('stop-yes').addEventListener('click', async () => {
+  const msg = $('stop-message');
+  msg.hidden = true;
+  let r;
+  try {
+    r = await askIfRepeating((force) => api('/api/stop', force ? { force: true } : {}), 'Stop anyway');
+  } catch (err) {
+    // No answer at all (not a refusal): Ortoo already gone, as Change...'s.
+    if (err instanceof TypeError) { $('dlg-stop').close(); stopStarted(0, ''); return; }
+    msg.textContent = err.message;
+    msg.hidden = false;
+    return;
+  }
+  if (r === null) return; // Wait: the box stays, nothing sent
+  $('dlg-stop').close();
+  stopStarted(r.waitMs, r.log);
+});
+function stopStarted(waitMs, log) {
+  stopPhase = 'stopping';
+  stopBanner(stoppingText());
+  clearTimeout(stopTimer);
+  stopTimer = setTimeout(() => {
+    if (stopPhase !== 'stopping') return;
+    stopPhase = null;
+    stopBanner(`${appName} did not stop. Use Stop ${appName} in the Start menu.${log ? ` Details: ${log}` : ''}`);
+  }, waitMs || 20000);
+}
+function stopGone() {
+  stopPhase = 'stopped';
+  clearTimeout(stopTimer);
+  if (events) { events.close(); events = null; }
+  serverUp = false;
+  stopBanner(stoppedText());
+  renderState();
+}
 
 // ------------------------------------------------------------ dialogs --
 

@@ -419,7 +419,8 @@ scenario('desktop-stop', 'the desktop "Stop Ortoo": the install step\'s one box 
   check(s6.includes(w2), `Full Guide, 6: "${w2}"`);
   const q = flat(readText(QS));
   const q6 = q.slice(q.indexOf('6. STOP'), q.indexOf('GOOD TO KNOW'));
-  const w3 = '- Stop Ortoo: double-click it on the desktop, or click it in the Start menu.';
+  // (0.1.3 item 8) the page's Settings > Stop Ortoo... first; the desktop and the Start menu kept.
+  const w3 = "- Stop Ortoo: in Ortoo's page, Settings > Stop Ortoo...; or double-click Stop Ortoo on the desktop, or click it in the Start menu.";
   check(q6.includes(w3) && !q6.includes('Start menu > Stop Ortoo.'), `Quick Start, 6. STOP: "${w3}"`);
 });
 
