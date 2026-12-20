@@ -70,7 +70,7 @@ const ui = {
 let state = {};
 let settings = {};
 let serverUp = false;
-let stopPhase = null; // Settings > Stop Ortoo... (see there): null | 'stopping' | 'stopped'
+let stopPhase = null; // Settings > Stop Ortoo... (see there): null | 'stopping' | 'late' | 'stopped'
 let stopTimer = null;
 
 // ------------------------------------------------------------------ api --
@@ -1387,7 +1387,7 @@ function connectEvents() {
   es.addEventListener('level', (e) => onLevel(JSON.parse(e.data)));
   es.addEventListener('rxpeak', (e) => onRxPeak(JSON.parse(e.data)));
   es.onerror = () => {
-    if (stopPhase === 'stopping') { stopGone(); return; } // Stop Ortoo: gone for good, no reconnect
+    if (stopPhase === 'stopping' || stopPhase === 'late') { stopGone(); return; } // Stop Ortoo: gone for good, no reconnect
     serverUp = false; renderState(); renderUpdating();
   };
 }
@@ -1405,8 +1405,9 @@ window.addEventListener('pageshow', (e) => {
 // ---- Settings > Stop Ortoo... (0.1.3 item 8) -------------------------------------
 // POST /api/stop runs Stop (bin\ortoo-stop.ps1) outside the server: Ortoo goes within seconds,
 // then the modem. stopPhase: null; 'stopping' (asked; the banner and a watchdog: still connected
-// waitMs later = "did not stop"); 'stopped' (Ortoo gone: the EventSource closed for good, no
-// reconnect, also not back from the back/forward cache).
+// waitMs later = "did not stop": 'late', and Ortoo going after all still counts as stopped);
+// 'stopped' (Ortoo gone: the EventSource closed for good, no reconnect, also not back from the
+// back/forward cache).
 const STOP_TIP = 'Stops Ortoo and the modem, as Stop Ortoo in the Start menu';
 const stoppingText = () => `${appName} is stopping... You can close this tab.`;
 const stoppedText = () => `${appName} stopped. You can close this tab. To start it again: Start ${appName} (Start menu or desktop).`;
@@ -1418,7 +1419,7 @@ function stopBanner(text) {
 // The menu item: enabled unless the server says why not (its title then).
 async function refreshStopItem() {
   const item = $('mi-stop');
-  if (stopPhase) { item.disabled = true; item.title = stoppingText(); return; }
+  if (stopPhase === 'stopping' || stopPhase === 'stopped') { item.disabled = true; item.title = stoppingText(); return; }
   try {
     const d = await api('/api/stop');
     item.disabled = !d.ok;
@@ -1455,7 +1456,7 @@ function stopStarted(waitMs, log) {
   clearTimeout(stopTimer);
   stopTimer = setTimeout(() => {
     if (stopPhase !== 'stopping') return;
-    stopPhase = null;
+    stopPhase = 'late';
     stopBanner(`${appName} did not stop. Use Stop ${appName} in the Start menu.${log ? ` Details: ${log}` : ''}`);
   }, waitMs || 20000);
 }

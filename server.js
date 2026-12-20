@@ -4454,6 +4454,7 @@ function checkReceipts() {
 function pumpRelay() {
   checkReceipts();
   if (relayJob || state.vara !== 'online' || drain) return;
+  if (stopHeldText()) return; // Stop Ortoo from the page: nothing new is called while Ortoo stops
   const now = Date.now();
   // Overall cap: anything queued QUEUE_MAX_AGE_MS ago gives up, called or not (e.g. a channel that never cleared).
   for (const i of relay.items()) {
@@ -7102,8 +7103,8 @@ const routes = {
   },
 
   'POST /api/connect': async (req, res) => {
-    const held = stopHeldText(); if (held) return sendJson(res, 409, { error: held }); // Stop Ortoo from the page
     const { callsign, via1, via2, force } = await readBody(req);
+    const held = stopHeldText(); if (held) return sendJson(res, 409, { error: held }); // Stop Ortoo from the page (after the body: as Install)
     const target = String(callsign || '').trim().toUpperCase();
     if (!CALLSIGN_RE.test(target)) return sendJson(res, 400, { error: 'Invalid callsign' });
     // Our own call, SSID included (N3LO may call N3LO-5): nothing goes to the modem.
@@ -7146,8 +7147,8 @@ const routes = {
   // Ping (see "Ping"): Connect's refusals in its order, in a ping's words, then the level
   // test and the repeating 409; each a "ping: refused" debug line, no CONNECT sent.
   'POST /api/ping': async (req, res) => {
-    const held = stopHeldText(); if (held) return sendJson(res, 409, { error: held }); // Stop Ortoo from the page
     const { target: rawTarget, via1, via2, force } = await readBody(req);
+    const held = stopHeldText(); if (held) return sendJson(res, 409, { error: held }); // Stop Ortoo from the page (after the body: as Install)
     const target = String(rawTarget || '').trim().toUpperCase();
     const refuse = (code, error, why = error) => {
       debug(`ping: refused, ${why}; no CONNECT sent`);
@@ -7259,8 +7260,8 @@ const routes = {
   // (even ""): they are the path, checked as Broadcast's, and once it has gone
   // they are the Broadcast Vias. With neither key, the saved Broadcast Vias.
   'POST /api/cq': async (req, res) => {
-    const held = stopHeldText(); if (held) return sendJson(res, 409, { error: held }); // Stop Ortoo from the page
     const read = await readBody(req).catch(() => ({}));
+    const held = stopHeldText(); if (held) return sendJson(res, 409, { error: held }); // Stop Ortoo from the page (after the body: as Install)
     const body = read && typeof read === 'object' ? read : {};
     const given = Object.hasOwn(body, 'via1') || Object.hasOwn(body, 'via2');
     if (linkReady()) {
@@ -7333,8 +7334,8 @@ const routes = {
   // packet/message, nothing in between. A line too long for one packet/message
   // is split between words into several.
   'POST /api/broadcast': async (req, res) => {
-    const held = stopHeldText(); if (held) return sendJson(res, 409, { error: held }); // Stop Ortoo from the page
     const { text, via1, via2, force } = await readBody(req);
+    const held = stopHeldText(); if (held) return sendJson(res, 409, { error: held }); // Stop Ortoo from the page (after the body: as Install)
     // Refuse a bad Via instead of quietly sending the frame without it.
     const fields = viasFromFields(via1, via2);
     if (fields.error) return sendJson(res, 400, { error: fields.error });
@@ -7447,6 +7448,7 @@ const routes = {
     uploads++;
     try { data = await readRaw(req, MAX_SEND_FILE); } finally { uploads--; }
     if (!data.length) return sendJson(res, 400, { error: 'File is empty' });
+    { const held2 = stopHeldText(); if (held2) return sendJson(res, 409, { error: held2 }); } // Stop answered during the upload
 
     if (queued) {
       const safeName = name.replace(/#/g, '_'); // as encodeFileFrame() names it on the air
@@ -7622,6 +7624,7 @@ const routes = {
   },
   'POST /api/relay/retry': async (req, res) => {
     const { id } = await readBody(req);
+    const held = stopHeldText(); if (held) return sendJson(res, 409, { error: held }); // Stop Ortoo from the page (after the body: as Install)
     const err = retryQueued(String(id || ''));
     if (err) return sendJson(res, 409, { error: err });
     return sendJson(res, 200, { ok: true });
