@@ -7,6 +7,10 @@
 // ascii       every tracked file in bin\, installer\ and docs\ is ASCII (the build refuses a non-ASCII
 //             guide; Windows PowerShell 5.1 reads bin\ without a BOM as ANSI). docs\vardefm-analysis.md
 //             is exempt (not shipped).
+// bytes       (p013 item 2) no raw control or invisible character in any tracked text file: C0/C1
+//             controls but TAB/CR/LF, DEL, NBSP, soft hyphen, zero-width and bidi marks, U+FEFF;
+//             written as escapes instead. Allowed: bundle\README.txt's leading BOM, U+200D between
+//             two emoji (test data).
 // uninstall   the Full Guide's Uninstall section: received files and chat logs are kept either way.
 // test-yes    Station Setup's Test PTT and Test tone ask a Yes/No question: both guides say "then Yes",
 //             never "then OK".
@@ -168,6 +172,50 @@ scenario('ascii', 'every tracked file in bin\\, installer\\ and docs\\ is ASCII 
     try { return fs.readFileSync(path.join(REPO, f)).some((b) => b >= 0x80); } catch { return true; }
   });
   check(!bad.length, `all ASCII (${bad.join(', ') || 'none other'})`);
+});
+
+// Raw control and invisible characters (p013 item 2): written as escapes (\x01, \uFEFF) instead, so a
+// reader sees them. Allowed: bundle/README.txt's leading BOM (exact bytes, for Notepad); U+200D (ZWJ)
+// between two emoji (the multibyte test data, e.g. woman + ZWJ + laptop).
+const BYTES_BAD = /[\x00-\x08\x0B\x0C\x0E-\x1F\x7F-\x9F\u00A0\u00AD\u200B-\u200F\u2028\u2029\u202A-\u202E\u2060\u2066-\u2069\uFEFF]/u;
+const BYTES_BOM_OK = new Set(['bundle/README.txt']);
+const BYTES_BINARY = /\.(png|jpe?g|gif|ico|exe|dll|zip|7z|pdf|wav|mp3|bin|woff2?)$/i;
+const EMOJI = /\p{Extended_Pictographic}/u;
+function bytesFindings(f, buf) {
+  let s;
+  try { s = new TextDecoder('utf-8', { fatal: true }).decode(buf); } catch { return [`${f}: not UTF-8`]; }
+  const found = [];
+  const cps = [...s];
+  let line = 1;
+  for (let i = 0; i < cps.length; i++) {
+    const c = cps[i];
+    if (c === '\n') { line++; continue; }
+    if (c === '\t' || c === '\r') continue;
+    if (c === '\u200D') {
+      let p = i - 1;
+      while (p >= 0 && /[\uFE0F\u{1F3FB}-\u{1F3FF}]/u.test(cps[p])) p--;
+      if (p >= 0 && EMOJI.test(cps[p]) && i + 1 < cps.length && EMOJI.test(cps[i + 1])) continue;
+    } else if (c === '\uFEFF' && i === 0 && BYTES_BOM_OK.has(f)) continue;
+    else if (!BYTES_BAD.test(c)) continue;
+    found.push(`${f}:${line}: U+${c.codePointAt(0).toString(16).toUpperCase().padStart(4, '0')}`);
+  }
+  return found;
+}
+scenario('bytes', 'no raw control or invisible character in any tracked text file (bundle\\README.txt\'s BOM and a ZWJ between two emoji allowed)', () => {
+  const ls = spawnSync('git', ['--no-optional-locks', '-C', REPO, 'ls-files', '-z'], { encoding: 'utf8' });
+  const files = ls.stdout.split('\0').filter(Boolean);
+  check(ls.status === 0 && files.length > 100, `git ls-files: ${files.length} files`);
+  const found = [];
+  let text = 0;
+  for (const f of files) {
+    if (BYTES_BINARY.test(f)) continue;
+    let buf;
+    try { buf = fs.readFileSync(path.join(REPO, f)); } catch { continue; } // listed, not in the worktree
+    if (buf.subarray(0, 8000).includes(0)) continue; // binary
+    text++;
+    found.push(...bytesFindings(f, buf));
+  }
+  check(!found.length, `${text} text files: none (${found.join(', ') || 'none'})`);
 });
 
 scenario('uninstall', 'the Full Guide, 11. Uninstall: received files and chat logs are kept either way', () => {
