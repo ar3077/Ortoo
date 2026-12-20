@@ -19,7 +19,8 @@
 //               the page does not reconnect (no /api/events request, pages 0), also not after a
 //               trip through the back/forward cache
 //   watchdog    the stub does nothing: still connected waitMs after the 202 -> "Ortoo did not stop.
-//               Use Stop Ortoo in the Start menu. Details: <data>\stop.log"
+//               Use Stop Ortoo in the Start menu. Details: <data>\stop.log"; Ortoo going after all:
+//               "Ortoo stopped. ...", no reconnect (review 4)
 //   no-answer   the POST gets no answer (a network error): the page takes it as stopping
 //   refuse      GET /api/stop says why, the menu item is disabled with that reason as its title, and
 //               POST 409 with the same text: calling, linked, a file going, a relay delivery in
@@ -30,6 +31,10 @@
 //   hold        after a 202: a second POST "Ortoo is stopping already."; Change..., Connect, Ping,
 //               CQ, Broadcast, Send File and a level test 409 "Ortoo is stopping."; nothing sent to
 //               the modem (Install: update-test install-refuse)
+//   hold-queue  (review 1) a queued delivery that falls due during the hold is not called; Retry now
+//               is refused ("Ortoo is stopping.")
+//   hold-race   (review 2) Connect, Ping, CQ, Broadcast, Send File and a level test whose body was
+//               still arriving when Stop answered 202: 409 "Ortoo is stopping.", nothing sent
 //   origin      POST /api/stop from a foreign Origin (and Origin null): 403; text/plain: 415; the
 //               stub not run
 //   launch-fail the launcher cannot start (a command line too long for Windows): 500 "Stop Ortoo
@@ -39,8 +44,9 @@
 //   repeating   (Q7) the station's digipeater repeating: POST 409 "Your station is repeating for
 //               other stations right now (last repeat N s ago). Stopping Ortoo now would interrupt
 //               them." with { repeating }, nothing run; { force: true }: 202. The page: Stop Ortoo
-//               asks "Wait" (default, focused) / "Stop anyway"; Wait and Esc send nothing; Stop
-//               anyway stops
+//               asks "Wait" (default, focused) / "Stop anyway"; Wait and Esc send nothing; then
+//               CQ's question on the same page says "Send anyway" again (review 3); Stop anyway
+//               stops
 
 'use strict';
 
@@ -350,6 +356,14 @@ const kissSocks = new Set();
       const late = await becomes(async () => (await evalIn(BANNER)) === T_DID_NOT, 4000);
       check(late, `after waitMs: "${T_DID_NOT}" (${J(await evalIn(BANNER))})`);
       check(await evalIn('serverUp === true') && await pagesNow() === 1, 'the page still connected');
+      // (review 4) Ortoo goes after all (a slow Stop): stopped, no reconnect.
+      await stopOrtoo();
+      const gone = await becomes(async () => (await evalIn(BANNER)) === T_STOPPED && (await evalIn(STATUS)) === T_STOPPED, 5000);
+      check(gone, `then Ortoo gone: "${T_STOPPED}" (${J(await evalIn(BANNER))} / ${J(await evalIn(STATUS))})`);
+      const e0 = eventsSeen.length;
+      await startOrtoo({ navigate: false });
+      await sleep(5000);
+      check(eventsSeen.length === e0 && await pagesNow() === 0, `Ortoo back: no reconnect (${eventsSeen.length - e0} requests, pages ${await pagesNow()})`);
       await startOrtoo();
     });
 
@@ -465,6 +479,83 @@ const kissSocks = new Set();
       await startOrtoo();
     });
 
+    await scenario('hold-queue', '(review 1) a queued delivery due during the hold is not called; Retry now refused', async () => {
+      const r0 = await request('POST', '/api/sendfile', Buffer.alloc(150, 68), { 'X-Filename': 'due.bin', 'X-To': 'W3DUE', 'Content-Type': 'application/octet-stream' });
+      check(r0.status < 300, `Send File to W3DUE queued (${r0.status})`);
+      await waitFor(async () => !!(await request('GET', '/api/relay')).json.job, 5000, 'the queue calling W3DUE');
+      await request('POST', '/api/call/cancel', {});
+      await waitFor(async () => { const q = (await request('GET', '/api/relay')).json; return !q.job && (await stateOf()).session === 'idle'; }, 10000, 'its call cancelled');
+      await stopOrtoo();
+      // Due a few seconds after the next start: inside the hold of the Stop below.
+      const qf = path.join(dataDir, 'relay-queue.json');
+      const db = JSON.parse(fs.readFileSync(qf, 'utf8'));
+      const item = db.items.find((i) => i.name === 'due.bin');
+      check(!!item, `due.bin in relay-queue.json (${J(db.items.map((i) => [i.name, i.status]))})`);
+      const dueAt = Date.now() + 9000;
+      Object.assign(item, { status: 'queued', nextAt: dueAt });
+      fs.writeFileSync(qf, JSON.stringify(db, null, 1));
+      const l0 = fv.lines.length;
+      await startOrtoo({ navigate: false });
+      const at = Date.now();
+      const r = await postStop();
+      check(r.status === 202 && at < dueAt - 1000, `Stop: 202, ${dueAt - at} ms before it falls due (${r.status})`);
+      const early = fv.lines.slice(l0).filter((x) => /CONNECT .*W3DUE/.test(x.l));
+      check(!early.length, `not called before the Stop (${J(early.map((x) => x.l))})`);
+      const rt = await request('POST', '/api/relay/retry', { id: item.deliveryId });
+      check(rt.status === 409 && (rt.json || {}).error === T_HOLD, `Retry now: 409 "${T_HOLD}" (${rt.status} ${rt.body})`);
+      await sleep(Math.max(0, dueAt - Date.now()) + 4000);
+      const calls = fv.lines.slice(l0).filter((x) => /CONNECT .*W3DUE/.test(x.l));
+      check(!calls.length && (await stateOf()).session === 'idle', `fallen due during the hold: not called (${J(calls.map((x) => x.l))}, ${(await stateOf()).session})`);
+      // Out of the queue while Ortoo is down (started again, a due item would be called at once).
+      await stopOrtoo();
+      const db2 = JSON.parse(fs.readFileSync(qf, 'utf8'));
+      db2.items = db2.items.filter((i) => i.name !== 'due.bin');
+      fs.writeFileSync(qf, JSON.stringify(db2, null, 1));
+      await startOrtoo();
+    });
+
+    await scenario('hold-race', '(review 2) a start whose body was still arriving when Stop answered 202: 409 "Ortoo is stopping.", nothing sent', async () => {
+      // Each request: headers and the first byte now, the rest after the Stop's 202.
+      const slow = (p, body, headers) => {
+        const data = Buffer.isBuffer(body) ? body : Buffer.from(JSON.stringify(body));
+        let finish;
+        const done = new Promise((resolve, reject) => {
+          const req = http.request({ host: '127.0.0.1', port: HTTP, path: p, method: 'POST', headers: { 'Content-Length': data.length, 'Content-Type': 'application/json', ...headers } }, (res) => {
+            let b = '';
+            res.on('data', (d) => { b += d; });
+            res.on('end', () => { let json = null; try { json = JSON.parse(b); } catch { /* not JSON */ } resolve({ status: res.statusCode, body: b, json }); });
+          });
+          req.on('error', reject);
+          req.write(data.subarray(0, 1));
+          finish = () => req.end(data.subarray(1));
+        });
+        return { done, finish: () => finish() };
+      };
+      const tries = [
+        ['Connect', slow('/api/connect', { callsign: 'W1AW' })],
+        ['Ping', slow('/api/ping', { target: 'W1AW' })],
+        ['CQ', slow('/api/cq', {})],
+        ['Broadcast', slow('/api/broadcast', { text: 'hello all' })],
+        ['a level test', slow('/api/leveltest', { id: 'stop-test', action: 'start', seconds: 15 })],
+        ['Send File', slow('/api/sendfile', Buffer.alloc(2000, 69), { 'X-Filename': 'race.bin', 'X-To': 'W2XYZ', 'Content-Type': 'application/octet-stream' })],
+      ];
+      await sleep(300);
+      const l0 = fv.lines.length;
+      const r = await postStop();
+      check(r.status === 202, `Stop: 202 while their bodies are still coming (${r.status} ${r.body})`);
+      for (const [, t] of tries) t.finish();
+      for (const [what, t] of tries) {
+        const x = await t.done;
+        check(x.status === 409 && (x.json || {}).error === T_HOLD, `${what}: 409 "${T_HOLD}" (${x.status} ${x.body})`);
+      }
+      await sleep(500);
+      const s = await stateOf();
+      const q = (await request('GET', '/api/relay')).json || {};
+      check(!fv.lines.slice(l0).some((x) => /CONNECT/.test(x.l)) && s.session === 'idle' && !s.ping && !s.levelTest && !(q.items || []).some((i) => i.name === 'race.bin'),
+        `nothing sent or queued (${J(fv.lines.slice(l0).map((x) => x.l))}, ${s.session}, ${J((q.items || []).map((i) => i.name))})`);
+      await startOrtoo();
+    });
+
     await scenario('origin', 'POST /api/stop from a foreign Origin or Origin null: 403; text/plain: 415; the stub not run', async () => {
       const before = stubCalls().length;
       const a = await request('POST', '/api/stop', {}, { Origin: 'http://evil.example' });
@@ -526,6 +617,13 @@ const kissSocks = new Set();
         await evalIn("document.getElementById('rp-wait').click(), true");
         await sleep(500);
         check(!(await evalIn(REPEAT_BOX)).open && stubCalls().length === before && (await evalIn(BANNER)) === null, `Wait: nothing sent, no banner (${stubCalls().length - before})`);
+        // (review 3) CQ's question on the same page (askIfRepeating as CQ calls it): "Send anyway".
+        await evalIn("(() => { document.querySelectorAll('dialog[open]').forEach((d) => d.close()); window.__cq = askIfRepeating((force) => api('/api/cq', force ? { force: true } : {})).catch(() => null); return true; })()");
+        await waitFor(async () => (await evalIn(REPEAT_BOX)).open, 5000, 'CQ\'s repeating box');
+        const cq = await evalIn(REPEAT_BOX);
+        check(cq.send === 'Send anyway', `then CQ asks: its button "${cq.send}" (Send anyway)`);
+        await evalIn("document.getElementById('rp-wait').click(), true");
+        await sleep(300);
         await openBox();
         await evalIn("document.getElementById('stop-yes').click(), true");
         await waitFor(async () => (await evalIn(REPEAT_BOX)).open, 5000, 'the repeating box');

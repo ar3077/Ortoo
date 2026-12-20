@@ -808,7 +808,9 @@ scenario('stop-docs', '(0.1.3 item 8) Settings > Stop Ortoo...: Help (Settings),
   const dd = (html.match(/<dt>Settings<\/dt><dd>(.*?)<\/dd>/) || [])[1] || '';
   for (const w of ['<em>Stop Ortoo...</em>: stops <span data-app-name>Ortoo</span> and the modem, as <em>Stop Ortoo</em> in the Start menu does.',
     'Not while a call, a link, a file, a queued delivery, a ping, a level test or an update is going.',
-    'While your station is repeating for other stations, it asks first: <em>Wait</em> or <em>Stop anyway</em>.']) {
+    'While your station is repeating for other stations, it asks first: <em>Wait</em> or <em>Stop anyway</em>.',
+    // (review 5) the refusal for an Ortoo run by hand.
+    'Only for an <span data-app-name>Ortoo</span> started with <em>Start Ortoo</em>; one run by hand stops with Ctrl+C in its window.']) {
     check(dd.includes(w), `Help, Settings: "${w}"`);
   }
   const qs6 = (flat(readText(QS)).match(/6\. STOP(.*?)GOOD TO KNOW/) || ['', ''])[1];
@@ -820,7 +822,8 @@ scenario('stop-docs', '(0.1.3 item 8) Settings > Stop Ortoo...: Help (Settings),
     'If all went well there is no box. If something did not stop, a box says so, as in step 3, and stop.log has it.',
     'Not while a call, a link, a file, a queued delivery, a ping, a level test or an update is going.',
     'While your station is repeating for other stations (digipeater), it asks first: Wait or Stop anyway.',
-    'If the page does not answer, use Stop Ortoo in the Start menu.']) {
+    'If the page does not answer, use Stop Ortoo in the Start menu.',
+    'Only for an Ortoo started with Start Ortoo; one run by hand stops with Ctrl+C in its window.']) {
     check(s6.includes(w), `Full Guide, 6: "${w}"`);
   }
   check(s6.indexOf("From Ortoo's page: Settings > Stop Ortoo") > s6.indexOf('4. The browser tab stays open.'), 'Full Guide, 6: after the Start menu steps');
