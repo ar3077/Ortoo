@@ -6132,11 +6132,11 @@ function checkForUpdate(by) {
   if (updateJob) return Promise.resolve(state.update);
   if (updateRun) {
     if (by === 'hand' && updateRun.by !== 'hand') { updateRun.by = 'hand'; setState({ update: { ...state.update, by: 'hand' } }); }
-    if (by !== 'hand') updateRun.announce = true; // its line is still written, if it finds one
+    if (by !== 'hand') { updateRun.announce = true; updateRun.kind = updateRun.kind || by; } // its line is still written, if it finds one
     return updateRun.promise;
   }
   const current = updateCurrent();
-  const run = { by, announce: by !== 'hand' };
+  const run = { by, announce: by !== 'hand', kind: by !== 'hand' ? by : null }; // kind: the startup or daily check in it
   updateRun = run;
   const newest = state.update ? state.update.newest : null;
   setState({ update: { phase: 'checking', by, at: state.update ? state.update.at : null, current, latest: null, error: null, newest } });
@@ -6146,8 +6146,10 @@ function checkForUpdate(by) {
     updateRun = null;
     const update = { phase: error ? 'error' : 'result', by: run.by, at: Date.now(), current, latest, error, newest: error ? newest : latest.newer ? latest.version : null };
     setState({ update });
-    if (error) debug(`update: ${error}${run.announce ? ` (the ${run.by === 'daily' ? 'daily' : 'startup'} check: not shown)` : ''}`);
+    if (error) debug(`update: ${error}${run.announce ? ` (the ${run.kind} check: not shown)` : ''}`);
     if (run.announce && latest && latest.newer) announceUpdate(latest);
+    // No newer version now (the release pulled): a line still held for one is dropped.
+    if (latest && !latest.newer && updateLinePending) { debug(`update: the held line for ${updateLinePending.version} dropped (none newer now)`); updateLinePending = null; }
     armDailyUpdateCheck(); // the next one counted from this one
     return update;
   })();
