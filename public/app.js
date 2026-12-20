@@ -1315,8 +1315,11 @@ function pageUpdated() {
 }
 $('update-reload').addEventListener('click', () => location.reload());
 
+let events = null; // the page's one EventSource; null while the page is hidden
 function connectEvents() {
+  if (events) events.close(); // never two
   const es = new EventSource('/api/events');
+  events = es;
 
   es.addEventListener('init', (e) => {
     const data = JSON.parse(e.data);
@@ -1377,6 +1380,16 @@ function connectEvents() {
   es.addEventListener('rxpeak', (e) => onRxPeak(JSON.parse(e.data)));
   es.onerror = () => { serverUp = false; renderState(); renderUpdating(); };
 }
+// Leaving the page closes the EventSource, so the server drops this page at once
+// (/api/pages): Edge may keep the page in its back/forward cache with the
+// connection open for seconds. Back from that cache: connect again; its init
+// event re-syncs the page as after a reconnect.
+window.addEventListener('pagehide', () => {
+  if (events) { events.close(); events = null; }
+});
+window.addEventListener('pageshow', (e) => {
+  if (e.persisted && !events) connectEvents();
+});
 
 // ------------------------------------------------------------ dialogs --
 
