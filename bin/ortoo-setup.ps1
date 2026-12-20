@@ -24,10 +24,11 @@
 #   -Check      no dialog: exit 2 with the reason if something running keeps Setup closed, else 0.
 #   -StopFirst  Stop what Stop stops without asking "Stop Ortoo now?" (Ortoo's Settings > Station
 #               Setup... > Change... runs it so, having asked already). With -Check: Stop runs, its
-#               report is printed ("Stop Ortoo: ..."), then the check. Without -Check: if it stopped
-#               something and Setup then ends without Save (Cancel, the window's X, refused or failed
-#               after the stop), Start runs again at once, no question (ortoo-start.ps1 -NoBrowser
-#               -NoPageBox, hidden): Ortoo's open tab reconnects. Nothing stopped: nothing started.
+#               report is printed ("Stop Ortoo: ..."), then the check.
+# Setup stopped something (-StopFirst, or "Stop Ortoo now?" Yes) and then ends without Save
+# (Cancel, the window's X, refused or failed after the stop): Start runs again at once, no question
+# (ortoo-start.ps1 -NoBrowser -NoPageBox, hidden): Ortoo's open tab reconnects. Nothing stopped
+# ("Stop Ortoo now?" No, or nothing ran): nothing started.
 # After Save the last box asks "Start Ortoo now?": Yes runs ortoo-start.ps1 (hidden, as its shortcut;
 # -NoPageBox: no "already open" box).
 # Exit code: 0 saved (or -Check: nothing running), 1 cancelled, 2 refused or failed.
@@ -73,9 +74,9 @@ function Invoke-SetupStop {
     [pscustomobject]@{ Code = $sp.ExitCode; Report = $report }
 }
 
-# Change... (-StopFirst) stopped this station and Setup ends without Save: Start runs again at once,
-# hidden as "Start Ortoo now?" runs it, -NoBrowser (Ortoo's open tab reconnects by itself) and
-# -NoPageBox, no question (0.1.3 item 9). Then the exit code.
+# Setup stopped this station (Change...'s -StopFirst, or "Stop Ortoo now?" Yes) and ends without
+# Save: Start runs again at once, hidden as "Start Ortoo now?" runs it, -NoBrowser (Ortoo's open
+# tab reconnects by itself) and -NoPageBox, no question (0.1.3 items 9, 9b). Then the exit code.
 $script:stoppedForSetup = $false
 function Exit-Setup([int]$Code) {
     if ($Code -ne 0 -and $script:stoppedForSetup) {
@@ -129,8 +130,8 @@ try {
             $stopCode = $st.Code
             $report = $st.Report
             $running = @(Get-OrtooRunning $paths)
-            # Change...: what Stop stopped starts again if Setup ends without Save (Exit-Setup).
-            $script:stoppedForSetup = $StopFirst -and @($running | Where-Object { $_.Stop }).Count -lt $stoppable
+            # What Stop stopped starts again if Setup ends without Save (Exit-Setup; items 9, 9b).
+            $script:stoppedForSetup = @($running | Where-Object { $_.Stop }).Count -lt $stoppable
             if ($stopCode -eq 2) { $null = Show-Box "Stop Ortoo could not stop everything:`r`n$report`r`n`r`nStation Setup stays closed."; Exit-Setup 2 }
             if ($running.Count) {
                 $null = Show-Box "Stop Ortoo:`r`n$report`r`n`r`nStill running:`r`n$(& $lines $running)`r`n`r`nStop it with Ctrl+C in its window, then open Station Setup again."

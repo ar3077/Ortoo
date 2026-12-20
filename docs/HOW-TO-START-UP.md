@@ -149,7 +149,8 @@ C:\OrtooBundle. Copy by hand BEFORE you install:
 ----------------
 Station Setup saves your call sign, sound devices, PTT, TX delay and whether
 the modem is a digipeater. Open it from the Start menu: Ortoo Station Setup.
-It does not open while Ortoo runs. It offers to stop Ortoo first.
+It does not open while Ortoo runs. It offers to stop Ortoo first; Cancel
+then starts Ortoo again.
 
 Ortoo running? In Ortoo, Settings > Station Setup... shows what is saved,
 and what the modem was started with. A row that differs says "changed":
