@@ -32,6 +32,9 @@
 //                  credit taken back; also with two digipeaters
 //   own-call       N3LO-5 calling N3LO-5 (with or without Via) / Send File To N3LO-5:
 //                  refused in the page and the API, nothing on the air
+//   connect-via-checks (0.1.3 item 3) Connect refuses a Via that is our own call or no
+//                  call sign (400, Ping's texts, a "connect: refused, Via ..." debug line),
+//                  in the API and the page; nothing on the air
 //   relay-032      Send File via an Ortoo relay with every station on 0.3.2:
 //                  delivered with its receipt, no CONNECT … VIA on the air
 //
@@ -317,7 +320,7 @@ async function run() {
   // Fakes and servers needed by the selected scenarios.
   const need = new Set();
   const use = (names, sts) => { if (names.some(want)) sts.forEach((s) => need.add(s)); };
-  use(['routed', 'no-answer-via', 'older', 'relay-032', 'heard-recent', 'snr-labels', 'own-call'], [N3LO, N5]);
+  use(['routed', 'no-answer-via', 'older', 'relay-032', 'heard-recent', 'snr-labels', 'own-call', 'connect-via-checks'], [N3LO, N5]);
   use(['older'], [OLD, MOK]);
   use(['relay-032'], [REL]);
   use(['command-text', 'timeout-hops'], [FV0, FV1, FV2]);
@@ -328,7 +331,7 @@ async function run() {
   if (need.has(FC)) fakes[FC.call] = fakeModem(FC.port, { version: 'VardeFM 0.3.1', via: 'silent' });
   for (const st of need) startOrtoo(st);
   await waitFor(() => [...need].every(online), 30000, 'Ortoo servers online');
-  if (['older', 'heard-recent', 'snr-labels', 'own-call'].some(want)) await startEdge();
+  if (['older', 'heard-recent', 'snr-labels', 'own-call', 'connect-via-checks'].some(want)) await startEdge();
 
   await scenario('caps-version', 'nativeVia from the VERSION reply (x.y.z >= 0.3.2, as numbers); no reply: refused; no Modem choice', async () => {
     const f = fakes[FC.call];
@@ -634,6 +637,47 @@ async function run() {
     await sleep(500);
     check(!airCalls.some((c) => c.at >= s0 && c.from === 'N3LO-5') && idle(N5), 'nothing on the air from N3LO-5, still idle');
     check(![...N5.rows.values()].some((e) => e.name === 'own.txt'), 'nothing queued or listed in Deliveries');
+  });
+
+  await scenario('connect-via-checks', '(0.1.3 item 3) Connect takes Ping\'s Via checks: own call as Via 1 or Via 2 -> 400 "That\'s your own call sign", a Via that is no call sign (N0/BAD) -> 400 "Invalid callsign" (not dropped), each with its "connect: refused, Via ..." debug line; nothing on the air; the page shows it', async () => {
+    const own = "That's your own call sign (N3LO-5).";
+    const dbg = path.join(N5.dir, 'ortoo-debug.log');
+    const dbgFrom = () => { try { return fs.statSync(dbg).size; } catch { return 0; } };
+    const dbgSince = (n) => { try { return fs.readFileSync(dbg).subarray(n).toString('utf8'); } catch { return ''; } };
+    // A check missing would call (direct, or via the rest): back to idle for the next case.
+    const settle = async () => { if (!idle(N5)) { await api(N5, 'POST', '/api/call/cancel', {}); await waitFor(() => idle(N5), 30000, 'N3LO-5 idle again'); } };
+    const s0 = Date.now();
+    for (const [body, error, line] of [
+      [{ callsign: 'W6DIG', via1: 'N3LO-5' }, own, 'connect: refused, Via N3LO-5 is our own call sign; no CONNECT sent'],
+      [{ callsign: 'W6DIG', via1: 'N3LO-7', via2: 'n3lo-5' }, own, 'connect: refused, Via N3LO-5 is our own call sign; no CONNECT sent'],
+      [{ callsign: 'W6DIG', via1: 'N0/BAD' }, 'Invalid callsign', 'connect: refused, Via "N0/BAD"; no CONNECT sent'],
+      [{ callsign: 'W6DIG', via1: 'N3LO-7', via2: 'N0/BAD' }, 'Invalid callsign', 'connect: refused, Via "N0/BAD"; no CONNECT sent'],
+    ]) {
+      const d0 = dbgFrom();
+      const r = await api(N5, 'POST', '/api/connect', body);
+      await sleep(200);
+      const got = dbgSince(d0);
+      check(r.status === 400 && r.json && r.json.error === error && got.includes(line),
+        `API Connect ${JSON.stringify(body)} -> ${r.status} "${r.json && r.json.error}"; debug "${line}" (${JSON.stringify(got.trim().split(/\r?\n/).filter((l) => /connect: /.test(l)).map((l) => l.replace(/^\[[^\]]*\] /, '')))})`);
+      await settle();
+    }
+    await openPage(N5);
+    const page = async (via1, via2) => {
+      const x = await evalIn(`(async () => { document.querySelectorAll('dialog').forEach((d) => { if (d.open) d.close(); }); openConnect();
+        document.getElementById('target').value = 'W6DIG'; document.getElementById('via1').value = ${JSON.stringify(via1)}; document.getElementById('via2').value = ${JSON.stringify(via2)};
+        document.getElementById('form-connect').requestSubmit(); await new Promise((r) => setTimeout(r, 400));
+        const e = document.getElementById('connect-error'); const c = { open: document.getElementById('dlg-connect').open, error: e.hidden ? '' : e.textContent };
+        document.getElementById('dlg-connect').close(); return c; })()`);
+      await settle();
+      return x;
+    };
+    const p1 = await page('N0/BAD', '');
+    check(p1.open && p1.error === 'Invalid callsign', `page Connect W6DIG via "N0/BAD": #connect-error ${JSON.stringify(p1)}`);
+    const p2 = await page('N3LO-7', 'n3lo-5');
+    check(p2.open && p2.error === own, `page Connect W6DIG via N3LO-7, n3lo-5: #connect-error ${JSON.stringify(p2)}`);
+    await sleep(500);
+    const calls = airCalls.filter((c) => c.at >= s0 && c.from === 'N3LO-5');
+    check(!calls.length && idle(N5), `nothing on the air from N3LO-5, still idle (${JSON.stringify(calls)})`);
   });
 
   await scenario('relay-032', 'Send File via an Ortoo relay, every station on 0.3.2: delivered with its receipt, no CONNECT … VIA', async () => {
