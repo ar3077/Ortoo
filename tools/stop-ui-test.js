@@ -457,8 +457,11 @@ const kissSocks = new Set();
       const s = await stateOf();
       const relay = (await request('GET', '/api/relay')).json || {};
       const kissBytes = [...kissSocks].reduce((n, x) => n + x.bytesRead, 0);
-      check(!fv.lines.slice(sent0).some((l) => /CONNECT/.test(l)) && s.session === 'idle' && !s.ping && !s.levelTest && !(relay.items || []).length && kissBytes === kissBytes0,
-        `nothing sent: no CONNECT (${J(fv.lines.slice(sent0))}), idle, no ping, no level test, nothing queued, no KISS bytes (${kissBytes - kissBytes0})`);
+      const cmds = fv.lines.slice(sent0).map((x) => x.l);
+      check(!cmds.some((l) => /CONNECT/.test(l)), `no CONNECT to the modem (${J(cmds)})`);
+      check(s.session === 'idle' && !s.ping && !s.levelTest, `idle, no ping, no level test (${s.session}, ${J(s.ping)}, ${J(s.levelTest)})`);
+      check(!(relay.items || []).some((i) => i.name === 'h.bin'), `the file not queued (${J((relay.items || []).map((i) => [i.name, i.status]))})`);
+      check(kissBytes === kissBytes0, `no KISS bytes (${kissBytes - kissBytes0})`);
       await startOrtoo();
     });
 

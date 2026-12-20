@@ -3,6 +3,7 @@
 # debug log), then the modem (it releases PTT itself and exits).
 #
 #   powershell -NoProfile -ExecutionPolicy Bypass -File ortoo-stop.ps1 [-Quiet] [-ShowText]
+#       [-BoxUnlessClean]
 #
 # Each one gets a real console Ctrl+C and 5 seconds to end. Only a process still running after that
 # is ended by force; for the modem that comes with a warning, because a modem ended by force can't
@@ -18,10 +19,13 @@
 # (Get-OrtooStopSummary), and both to <data>\stop.log (its last 200 lines kept). Without -Quiet a
 # message box shows the summary; after a stop that did not go cleanly (exit 1 / 2) also the report
 # and "Details: <data>\stop.log". -ShowText prints the box's text, each line as "BOX: <line>".
+# -BoxUnlessClean (Ortoo's Settings > Stop Ortoo...: nobody may be looking): no box, and no BOX:
+# lines, after a clean stop (exit 0); the box as usual after exit 1 / 2. The box is top-most (an
+# owner form that is TopMost, as Setup's and Start's), so it does not open behind the browser.
 # Exit code: 0 stopped by Ctrl+C (or nothing was running), 1 something had to be ended by force,
 # 2 something could not be stopped (or Stop itself failed).
 
-param([switch]$Quiet, [switch]$ShowText)
+param([switch]$Quiet, [switch]$ShowText, [switch]$BoxUnlessClean)
 
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'ortoo-common.ps1')
@@ -41,13 +45,16 @@ function Show-Report([int]$Code, [string]$LogFile) {
     $summary = Get-OrtooStopSummary -Ortoo $outcome.ortoo -Modem $outcome.modem -Leftover:$leftover -Bundle:$bundle -Failed $failed
     [Console]::Out.WriteLine("SUMMARY: $summary")
     if ($LogFile) { Add-OrtooStopLog $LogFile $Code $summary $details }
+    if ($BoxUnlessClean -and $Code -eq 0) { return }
     $text = Get-OrtooStopBoxText -Summary $summary -Code $Code -Details $details -LogPath $LogFile
     if ($ShowText) { foreach ($l in ($text -split "`r`n")) { [Console]::Out.WriteLine("BOX: $l") } }
     if ($Quiet) { return }
     try {
         Add-Type -AssemblyName System.Windows.Forms
         $icon = if ($Code -eq 0) { 'Information' } else { 'Warning' }
-        [void][Windows.Forms.MessageBox]::Show($text, 'Stop Ortoo', 'OK', $icon)
+        $owner = New-Object Windows.Forms.Form -Property @{ TopMost = $true; ShowInTaskbar = $false; Opacity = 0 }
+        $owner.Show()
+        try { [void][Windows.Forms.MessageBox]::Show($owner, $text, 'Stop Ortoo', 'OK', $icon) } finally { $owner.Dispose() }
     } catch { }
 }
 

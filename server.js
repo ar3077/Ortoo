@@ -6523,9 +6523,17 @@ function readDataJson(name) {
 // second one (another tab, a second click) is refused meanwhile.
 let stationSetupAt = 0;
 const STATION_SETUP_HOLD_MS = 60000;
+// Settings > Stop Ortoo... (0.1.3 item 8): when it last started Stop (0: never). Stop ends this
+// Ortoo within seconds; meanwhile a second Stop, Change..., Install and anything new on the air are
+// refused ("Ortoo is stopping.").
+let stopAt = 0;
+const STOP_HOLD_MS = 60000;
+const stopHeldText = () => (stopAt && Date.now() - stopAt < STOP_HOLD_MS ? `${APP_NAME} is stopping.` : '');
 // What going on now blocks Change... and Install ('' if nothing): Station Setup already starting, a
 // relay delivery in progress (not one only queued), a file going, a call, a link.
 function linkWorkBlock() {
+  const held = stopHeldText();
+  if (held) return held;
   if (stationSetupAt && Date.now() - stationSetupAt < STATION_SETUP_HOLD_MS) return 'Station Setup is opening already: Ortoo stops in a moment.';
   if (relayJob) return `A queued delivery is in progress (${relayLabel(relayJob.item)} to ${relayJob.item.nextHop}): wait for it, or cancel it in Deliveries.`;
   if (state.transfers.length) return `A file is going (${state.transfers.map((t) => t.name).join(', ')}): wait for it, or Stop it.`;
@@ -6539,6 +6547,38 @@ function stationChangeBlock() {
   if (busy) return busy;
   if (updateJob) return `An update is starting: ${APP_NAME} stops in a moment.`;
   if (!setupScript()) return 'Station Setup is not part of this copy of Ortoo (no bin\\ortoo-setup.ps1).';
+  return '';
+}
+
+// ------------------------------------------------------ Stop Ortoo from the page --
+// Settings > Stop Ortoo... (0.1.3 item 8): ortoo-stop.ps1 -BoxUnlessClean, started as Change...
+// starts Station Setup (launchOutside): Ortoo first, then the modem, each by a real Ctrl+C; a box
+// (top-most) only when something did not stop cleanly; stop.log always. The script: ORTOO_STOP_PS1
+// (tests), else bin\ortoo-stop.ps1 of this copy. ORTOO_STOP_CMD (tests only): a node script run in
+// PowerShell's place. Only for an Ortoo that Start started (run.json names this process): Stop's
+// Ctrl+C reaches every process on Ortoo's console, which for an Ortoo run by hand in a terminal
+// would be that terminal's shell and whatever else runs there.
+const STOP_WAIT_MS = Number(process.env.ORTOO_STOP_WAIT_MS) || 20000; // the page's watchdog
+function stopScript() {
+  const own = process.env.ORTOO_STOP_PS1;
+  const list = own ? [own] : [path.join(__dirname, 'bin', 'ortoo-stop.ps1'), path.join(__dirname, '..', 'bin', 'ortoo-stop.ps1')];
+  return list.find((f) => { try { return fs.statSync(f).isFile(); } catch { return false; } }) || null;
+}
+function startedByStart() {
+  const run = readDataJson('run.json');
+  return !!(run && run.ortoo && Number(run.ortoo.pid) === process.pid);
+}
+// Why Stop can't run now ('' if it can), in updateBlock's order (a ping's call is a ping, not a
+// call). The digipeater question comes after (POST only).
+function stopBlock() {
+  if (stopHeldText()) return `${APP_NAME} is stopping already.`;
+  if (updateJob) return `An update is starting: ${APP_NAME} stops in a moment.`;
+  if (state.ping) return `${APP_NAME} is pinging ${state.ping.target}: wait for the ping to end.`;
+  if (levelTest || state.levelTest) return 'A level test is running: wait for it to end.';
+  const busy = linkWorkBlock();
+  if (busy) return busy;
+  if (!startedByStart()) return `This ${APP_NAME} was not started with Start ${APP_NAME}: stop it with Ctrl+C in its window.`;
+  if (!stopScript()) return `Stop ${APP_NAME} is not part of this copy of ${APP_NAME} (no bin\\ortoo-stop.ps1).`;
   return '';
 }
 // The --digi call signs in a vardefm argument list (--digi X, --digi=X), upper case, joined with ','
@@ -6788,12 +6828,13 @@ function digiPttOn() {
 // Connect, Send File (a call), CQ, Broadcast and level test bursts while repeating
 // (state.digiActive: within DIGI_QUIET_MS of the last repeat): 409 with this, unless the
 // operator chose Send anyway (force). The page shows the text in a box: Wait or Send anyway.
-function repeatingRefusal(force, what) {
+// doing: what would interrupt them ("Stopping Ortoo" for Stop Ortoo).
+function repeatingRefusal(force, what, doing = 'Sending') {
   if (force || !state.digiActive) return null;
   const last = digiRun ? digiRun.lastEnd : state.digiActive.lastAt; // the end of the last repeat
   const ago = Math.max(0, Math.round((Date.now() - last) / 1000));
   debug(`digi: ${what}: not sent, repeating for other stations (last repeat ${ago} s ago)`);
-  return { error: `Your station is repeating for other stations right now (last repeat ${ago} s ago). Sending now would interrupt them.`, repeating: { lastAgoS: ago } };
+  return { error: `Your station is repeating for other stations right now (last repeat ${ago} s ago). ${doing} now would interrupt them.`, repeating: { lastAgoS: ago } };
 }
 
 // PTT ONs that got no tx/rpt line in the modem log.
@@ -6948,6 +6989,31 @@ const routes = {
     sendJson(res, 202, { ok: true });
   },
 
+  // Settings > Stop Ortoo... (0.1.3 item 8, see "Stop Ortoo from the page"): GET says whether it
+  // can run now; POST runs ortoo-stop.ps1 -BoxUnlessClean outside this process, as Change... runs
+  // Station Setup: 202 { waitMs, log } (the page's watchdog; Stop's log), 409 with the reason (while
+  // our digipeater repeats: { repeating } unless { force: true }), 500 when it did not start.
+  'GET /api/stop': (req, res) => { const why = stopBlock(); sendJson(res, 200, { ok: !why, why }); },
+  'POST /api/stop': async (req, res) => {
+    if (!isJsonPost(req)) return sendJson(res, 415, { error: UPDATE_JSON });
+    const { force } = await readBody(req).catch(() => ({}));
+    const why = stopBlock();
+    if (why) return sendJson(res, 409, { error: why });
+    const repeating = repeatingRefusal(force === true, `Stop ${APP_NAME}`, `Stopping ${APP_NAME}`);
+    if (repeating) return sendJson(res, 409, repeating);
+    stopAt = Date.now();
+    let failed;
+    try { failed = await launchOutside(stopScript(), ['-BoxUnlessClean'], process.env.ORTOO_STOP_CMD, 'stop'); } catch (err) { failed = err.message; }
+    if (failed) {
+      stopAt = 0;
+      const text = `Stop ${APP_NAME} did not start: ${failed}`;
+      addLog('sys', text);
+      return sendJson(res, 500, { error: text });
+    }
+    addLog('sys', `Stop ${APP_NAME}: ${APP_NAME} and the modem stop now.`);
+    sendJson(res, 202, { ok: true, waitMs: STOP_WAIT_MS, log: path.join(path.dirname(path.resolve(SETTINGS_PATH)), 'stop.log') });
+  },
+
   // Help > About Ortoo..., and the guides (see "about, the guides").
   'GET /api/about': (req, res) => sendJson(res, 200, aboutInfo()),
   // Help > Check for updates... (see "Update check").
@@ -7036,6 +7102,7 @@ const routes = {
   },
 
   'POST /api/connect': async (req, res) => {
+    const held = stopHeldText(); if (held) return sendJson(res, 409, { error: held }); // Stop Ortoo from the page
     const { callsign, via1, via2, force } = await readBody(req);
     const target = String(callsign || '').trim().toUpperCase();
     if (!CALLSIGN_RE.test(target)) return sendJson(res, 400, { error: 'Invalid callsign' });
@@ -7079,6 +7146,7 @@ const routes = {
   // Ping (see "Ping"): Connect's refusals in its order, in a ping's words, then the level
   // test and the repeating 409; each a "ping: refused" debug line, no CONNECT sent.
   'POST /api/ping': async (req, res) => {
+    const held = stopHeldText(); if (held) return sendJson(res, 409, { error: held }); // Stop Ortoo from the page
     const { target: rawTarget, via1, via2, force } = await readBody(req);
     const target = String(rawTarget || '').trim().toUpperCase();
     const refuse = (code, error, why = error) => {
@@ -7191,6 +7259,7 @@ const routes = {
   // (even ""): they are the path, checked as Broadcast's, and once it has gone
   // they are the Broadcast Vias. With neither key, the saved Broadcast Vias.
   'POST /api/cq': async (req, res) => {
+    const held = stopHeldText(); if (held) return sendJson(res, 409, { error: held }); // Stop Ortoo from the page
     const read = await readBody(req).catch(() => ({}));
     const body = read && typeof read === 'object' ? read : {};
     const given = Object.hasOwn(body, 'via1') || Object.hasOwn(body, 'via2');
@@ -7246,6 +7315,7 @@ const routes = {
       return sendJson(res, 200, { ok: true, running });
     }
     if (action !== 'start') return sendJson(res, 400, { error: 'Invalid action' });
+    const held = stopHeldText(); if (held) return sendJson(res, 409, { error: held }); // Stop Ortoo from the page
     if (!LEVELTEST_SECONDS.includes(seconds)) return sendJson(res, 400, { error: 'Invalid seconds: 15, 30 or 60' });
     if (levelTest) return sendJson(res, 409, { error: 'A level test is running already.' });
     const no = levelTestRefusal();
@@ -7263,6 +7333,7 @@ const routes = {
   // packet/message, nothing in between. A line too long for one packet/message
   // is split between words into several.
   'POST /api/broadcast': async (req, res) => {
+    const held = stopHeldText(); if (held) return sendJson(res, 409, { error: held }); // Stop Ortoo from the page
     const { text, via1, via2, force } = await readBody(req);
     // Refuse a bad Via instead of quietly sending the frame without it.
     const fields = viasFromFields(via1, via2);
@@ -7334,6 +7405,7 @@ const routes = {
   // sent at once on that link, as always. Otherwise the file is queued: Ortoo
   // calls the first hop itself (or uses the link if it is with that station).
   'POST /api/sendfile': async (req, res) => {
+    const held = stopHeldText(); if (held) return sendJson(res, 409, { error: held }); // Stop Ortoo from the page
     // Not during a ping (R1): its link closes at once on Disconnect and would cut the file.
     if (pingJob) return sendJson(res, 409, { error: `Not while pinging ${pingJob.target}.` });
     const header = (k) => { try { return decodeURIComponent(req.headers[k] || '').trim().toUpperCase(); } catch { return ''; } };

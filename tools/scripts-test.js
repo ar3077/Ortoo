@@ -1220,7 +1220,8 @@ async function run() {
       const r = await fetch(`http://127.0.0.1:${HTTP}/api/stop`, { method: 'POST', headers: { 'Content-Type': 'application/json', Origin: `http://127.0.0.1:${HTTP}` }, body: '{}' });
       const txt = await r.text();
       check(r.status === 202, `POST /api/stop: 202 (${r.status} ${txt})`);
-      const both = await waitFor(() => !alive(ortoo.pid) && !alive(modem.pid), 25000);
+      // The exit times as watchExits notes them (every 50 ms), not only "not alive" now.
+      const both = await waitFor(() => gone[ortoo.pid] && gone[modem.pid], 25000);
       check(both, `Ortoo and the modem gone (Ortoo ${gone[ortoo.pid] ? `${gone[ortoo.pid] - at} ms` : 'running'}, modem ${gone[modem.pid] ? `${gone[modem.pid] - at} ms` : 'running'})`);
       check(gone[ortoo.pid] && gone[modem.pid] && gone[ortoo.pid] <= gone[modem.pid], 'Ortoo first');
       const log = readText(path.join(dir, 'ortoo-debug.log')) || '';
