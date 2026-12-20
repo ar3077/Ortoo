@@ -7117,7 +7117,18 @@ const routes = {
       debug(`connect: refused, ${target} is our own call sign; no CONNECT sent`);
       return sendJson(res, 400, { error: ownCallText() });
     }
-    const vias = [via1, via2].map((v) => String(v || '').trim().toUpperCase()).filter((v) => CALLSIGN_RE.test(v));
+    // Each Via as Ping checks it (0.1.3 item 3): not a call sign, or our own call: refused, not dropped.
+    const vias = [via1, via2].map((v) => String(v || '').trim().toUpperCase()).filter(Boolean);
+    for (const v of vias) {
+      if (!CALLSIGN_RE.test(v)) {
+        debug(`connect: refused, Via ${JSON.stringify(v.slice(0, 20))}; no CONNECT sent`);
+        return sendJson(res, 400, { error: 'Invalid callsign' });
+      }
+      if (sameCall(v, myCall())) {
+        debug(`connect: refused, Via ${v} is our own call sign; no CONNECT sent`);
+        return sendJson(res, 400, { error: ownCallText() });
+      }
+    }
     const pathErr = viaPathError(target, vias);
     if (pathErr) {
       debug(`connect: refused, ${target} via ${vias.join(' ')}: ${pathErr}; no CONNECT sent`);
