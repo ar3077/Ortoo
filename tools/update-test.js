@@ -46,9 +46,11 @@
 //                   after the start but before the check's time
 //   daily           (0.1.3 item 1) ORTOO_UPDATE_EVERY_MS: a second check after it, none before; the
 //                   same version: no new line; a newer one: its line; checkUpdates off: no request;
-//                   a check by hand pushes the next one back
+//                   turned on again: checks again; a check by hand pushes the next one back
 //   daily-linked    (0.1.3 item 1) a newer version found while linked: state.update.newest at once,
-//                   the line only after the link, exactly one
+//                   the line only after the link (at once, not by the next check), exactly one
+//   daily-leveltest (review) the same during a level test
+//   daily-pulled    (review) a held line, then a check finds no newer version: no line after the link
 //   newest          (review 1) state.update.newest: the last newer version found, kept through a
 //                   failed or a running check, null once a check finds none
 //   join-startup    (review 2, 3) a check by hand joining the startup check, and the startup check's
@@ -595,6 +597,9 @@ let gh;
       const nOff = gh.requests.length;
       await sleep(EVERY * 2.5);
       check(gh.requests.length === nOff, `checkUpdates off: no request in ${EVERY * 2.5} ms (${gh.requests.length - nOff})`);
+      // (review 3) turned on again: the checks go on within one interval.
+      await api('POST', '/api/settings', { checkUpdates: true });
+      check(await checked(nOff + 1, EVERY + 2500), `checkUpdates on again: a check within ${EVERY} ms + a bit (${gh.requests.length - nOff})`);
 
       // A check by hand pushes the next one back.
       gh.requests = [];
@@ -612,42 +617,91 @@ let gh;
       check(hand.status === 200 && n1 === 2 && later && after >= 1900, `by hand 1.2 s after: none at the old time (${n1} requests 2.6 s after the startup check), the next ${after} ms after the check by hand`);
     });
 
-    await scenario('daily-linked', '(0.1.3 item 1) a newer version found by the daily check while linked: the Help item at once, the line only once the link has ended, exactly one', async () => {
+    // A station on the fake VardeFM (and a KISS listener), the startup check done (0.1.1: the same
+    // version, no line); fn(f) does the rest. Every ORTOO_UPDATE_EVERY_MS 1500.
+    const onFakeModem = async (fn) => {
       const FXP = 7960;
       const f = fakeVarde(FXP, { goBox: false });
       const kissSocks = new Set();
       const kiss = net.createServer((sock) => { kissSocks.add(sock); sock.on('error', () => {}); sock.on('close', () => kissSocks.delete(sock)); }).listen(FXP + 2, '127.0.0.1');
       try {
         gh.requests = [];
-        gh.reply = { status: 200, json: release('0.1.1') }; // the same version: no line yet
+        gh.reply = { status: 200, json: release('0.1.1') };
         await startOrtoo(REPO, { env: { ...AS, ORTOO_UPDATE_START_MS: '200', ORTOO_UPDATE_EVERY_MS: '1500' }, settings: { varaCmdPort: FXP, varaDataPort: FXP + 1, kissPort: FXP + 2 } });
         await waitFor(async () => { const x = (await stateNow()).state; return x.vara === 'online' && x.kiss === 'online'; }, 15000, 'modem and KISS online');
         check(await checked(1, 4000), 'the startup check first (the same version)');
-        await api('POST', '/api/connect', { callsign: 'K1ABC' });
-        await waitFor(() => f.calling, 3000, 'CONNECT');
-        f.connected(CALL, 'K1ABC');
-        await waitFor(async () => (await stateNow()).state.session === 'connected', 3000, 'connected');
-        gh.reply = { status: 200, json: release('0.1.2') };
-        const n0 = gh.requests.length;
-        const shown = await becomes(async () => { const u = (await stateNow()).state.update; return gh.requests.length > n0 && u && u.newest === '0.1.2'; }, 4000);
-        check(shown, `linked: the daily check found 0.1.2, state.update.newest (the Help item) at once (${J((await stateNow()).state.update)})`);
-        check(await checked(gh.requests.length + 1, 4000), 'another daily check while linked');
-        let ls = await availLines();
-        check(ls.length === 0 && (await stateNow()).state.session === 'connected', `still linked: no line (${J(ls.map((l) => l.text))})`);
-        await f.peerDisc();
-        await waitFor(async () => (await stateNow()).state.session === 'idle', 10000, 'idle');
-        const tIdle = Date.now();
-        const one = await becomes(async () => (await availLines()).length === 1, 3000);
-        await sleep(2000); // another daily check after the link: still one
-        ls = await availLines();
-        check(one && ls.length === 1 && ls[0].text === startupLine('0.1.2', 'Update: Optional') && ls[0].action === 'update' && ls[0].ts >= tIdle - 500,
-          `the link ended: exactly one line, after it (${J(ls.map((l) => [l.text, l.ts - tIdle]))})`);
+        await fn(f);
       } finally {
         await stopOrtoo();
         f.stop();
         for (const sock of kissSocks) sock.destroy();
         await new Promise((r) => kiss.close(r));
       }
+    };
+    const linkUp = async (f) => {
+      await api('POST', '/api/connect', { callsign: 'K1ABC' });
+      await waitFor(() => f.calling, 3000, 'CONNECT');
+      f.connected(CALL, 'K1ABC');
+      await waitFor(async () => (await stateNow()).state.session === 'connected', 3000, 'connected');
+    };
+    // 0.1.2 out now: the next daily check finds it (state.update.newest at once), and one more after it.
+    const findWhileBusy = async (what) => {
+      gh.reply = { status: 200, json: release('0.1.2') };
+      const n0 = gh.requests.length;
+      const shown = await becomes(async () => { const u = (await stateNow()).state.update; return gh.requests.length > n0 && u && u.newest === '0.1.2'; }, 4000);
+      check(shown, `${what}: the daily check found 0.1.2, state.update.newest (the Help item) at once (${J((await stateNow()).state.update)})`);
+      check(await checked(gh.requests.length + 1, 4000), `another daily check, ${what}`);
+      const ls = await availLines();
+      check(ls.length === 0, `${what}: no line (${J(ls.map((l) => l.text))})`);
+    };
+    // Idle again: the line at once (no new check needed for it), exactly one, also after the next check.
+    const oneLineAfter = async (what) => {
+      const tIdle = Date.now();
+      const nIdle = gh.requests.length;
+      const prompt = await becomes(async () => (await availLines()).length === 1, 400);
+      const byFlush = gh.requests.length === nIdle;
+      await sleep(2000);
+      const ls = await availLines();
+      check(prompt && byFlush && ls.length === 1 && ls[0].text === startupLine('0.1.2', 'Update: Optional') && ls[0].action === 'update' && ls[0].ts >= tIdle - 500,
+        `${what}: the line within 0.4 s, without a new check (${byFlush}), exactly one (${J(ls.map((l) => [l.text, l.ts - tIdle]))})`);
+    };
+
+    await scenario('daily-linked', '(0.1.3 item 1) a newer version found by the daily check while linked: the Help item at once, the line only once the link has ended (at once, not by the next check), exactly one', async () => {
+      await onFakeModem(async (f) => {
+        await linkUp(f);
+        await findWhileBusy('linked');
+        check((await stateNow()).state.session === 'connected', 'still linked');
+        await f.peerDisc();
+        await waitFor(async () => (await stateNow()).state.session === 'idle', 10000, 'idle');
+        await oneLineAfter('the link ended');
+      });
+    });
+
+    await scenario('daily-leveltest', '(0.1.3 item 1 review) the same during a level test (bursts with no link): no line until it stops, then exactly one', async () => {
+      await onFakeModem(async () => {
+        const lt = await api('POST', '/api/leveltest', { id: 'upd-daily', action: 'start', seconds: 15 });
+        check(lt.status === 200, `a level test started (${lt.status} ${lt.txt})`);
+        await findWhileBusy('during the level test');
+        check(!!(await stateNow()).state.levelTest, 'the level test still runs');
+        await api('POST', '/api/leveltest', { id: 'upd-daily', action: 'stop' });
+        await waitFor(async () => !(await stateNow()).state.levelTest, 5000, 'the level test stopped');
+        await oneLineAfter('the level test stopped');
+      });
+    });
+
+    await scenario('daily-pulled', '(0.1.3 item 1 review) a line held during a link, then a check finds no newer version (the release pulled): no line after the link', async () => {
+      await onFakeModem(async (f) => {
+        await linkUp(f);
+        await findWhileBusy('linked');
+        gh.reply = { status: 200, json: release('0.1.1') };
+        const n = gh.requests.length;
+        await waitFor(async () => { const u = (await stateNow()).state.update; return gh.requests.length > n && u && u.phase === 'result' && u.newest === null; }, 4000, 'a check finding 0.1.1');
+        await f.peerDisc();
+        await waitFor(async () => (await stateNow()).state.session === 'idle', 10000, 'idle');
+        await sleep(1000);
+        const ls = await availLines();
+        check(ls.length === 0, `the link ended: no line for the pulled 0.1.2 (${J(ls.map((l) => l.text))})`);
+      });
     });
 
     await scenario('newest', '(review 1) state.update.newest: the last newer version found, kept through a failed or a running check', async () => {

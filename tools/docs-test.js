@@ -778,7 +778,7 @@ scenario('update-docs', '(update stages 1 and 2, the update line) Help: Check fo
     'Nothing is installed without your click.',
     // (0.1.3 item 1) and once a day while it runs; a line found during a call or a link waits.
     '<em>Check for updates when Ortoo starts</em> (Chat Setup, on by default) asks once at each start and once a day while it runs, and writes one line in the messages only when a newer version is out.',
-    'to open this window. During a call or a link, that line waits until it ends.',
+    'to open this window. During a call, a link or a level test, that line waits until it ends.',
     'It sends GitHub nothing but the request and, for Install, the download: no call sign, no settings.', 'Only an installed release checks.']) {
     check(dd.includes(w), `Help, Check for updates: "${w}"`);
   }
@@ -793,7 +793,7 @@ scenario('update-docs', '(update stages 1 and 2, the update line) Help: Check fo
     'Install (in that window, then Install now) downloads its Setup.exe, checks it against the SHA-256 GitHub gives for it, and runs it: Ortoo stops for about a minute, updates and starts again. Your settings and messages are kept.',
     'The downloaded Setup.exe files are kept in %LOCALAPPDATA%\\Ortoo\\updates (the last two, for a roll back), with Setup\'s log.',
     '"Check for updates when Ortoo starts" (Chat Setup, on by default) asks 20 seconds after each start and once a day while it runs, and writes one line in the messages only when a newer version is out.',
-    'to open Check for updates. During a call or a link, that line waits until it ends.',
+    'to open Check for updates. During a call, a link or a level test, that line waits until it ends.',
     'Ortoo sends GitHub nothing but the request itself and, for Install, the download: no call sign, no settings, nothing about your station. GitHub sees your internet address, as with any web page.',
     'Only an installed release checks; a test build does not.',
     'To install by hand instead, follow the steps below.']) {
