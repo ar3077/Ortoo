@@ -2613,11 +2613,18 @@ $o.missing2 = @(Compare-OrtooPorts $p ([pscustomobject]@{ cmdPort = 8302 }))
     cleanups.push(() => pg.close());
     return pg;
   };
+  // What Setup's restart started (run.json then names it) ends with its consoles: they are not
+  // Start's of this test (startedConsoles). Pushed after runStart: it runs first (LIFO).
+  const endRestarted = (dir) => cleanups.push(async () => {
+    const s = await started(dir);
+    for (const role of ['ortoo', 'modem']) for (const p of [s[role].con, s[role].wrap, s[role].prog]) { if (p) { try { process.kill(p.ProcessId); } catch { /* gone */ } } }
+  });
   const pagesNow = async () => { try { return JSON.parse(await httpGet(`http://127.0.0.1:${HTTP}/api/pages`)).pages; } catch { return null; } };
   for (const close of ['cancel', 'x']) {
     await scenario(`setup-cancel-restart-${close}`, `Change... (ortoo-setup.ps1 -StopFirst) stops this station, then ${close === 'x' ? 'the window\'s X' : 'Cancel'}: Ortoo and the modem run again at once (one of each, linked), no question; the open page reconnects (item 9)`, async () => {
       const { dir, st } = scratchStation(`setup-cancel-${close}`);
       const s0 = await checkStarted(dir, st, await runStart(dir));
+      endRestarted(dir);
       const pg = reconnectingPage(HTTP);
       check(await waitFor(async () => pg.connects === 1 && await pagesNow() === 1, 5000), `a page is connected before Setup (${pg.connects}, ${await pagesNow()})`);
       const r = await runSetup(dir, close, true);
@@ -2647,6 +2654,7 @@ $o.missing2 = @(Compare-OrtooPorts $p ([pscustomobject]@{ cmdPort = 8302 }))
   for (const [name, stopFirst] of [['setup-cancel-nothing', false], ['setup-cancel-nothing-stopfirst', true]]) {
     await scenario(name, `Setup${stopFirst ? ' -StopFirst' : ''} with nothing running, then Cancel: nothing started (exit 1, no run.json, no Ortoo or modem) (item 9)`, async () => {
       const { dir } = scratchStation(name);
+      endRestarted(dir);
       const before = ourPrograms(await procList());
       check(!before.length, `nothing of this test runs before (${before.join(',')})`);
       const r = await runSetup(dir, 'cancel', stopFirst);
