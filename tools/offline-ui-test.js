@@ -18,7 +18,10 @@
 //   sendfile    the Send File dialog shows To / Via
 //   settings    Chat Setup has no Modem choice, and saving it works
 //   texts       index.html never names VARA FM
-//   pages       (orange 2) GET /api/pages: 1 with the page open, 0 when it navigates away, 1 again
+//   pages       (orange 2) GET /api/pages: 1 with the page open, 0 when it navigates away
+//               (within 1 s: pagehide closes the EventSource), 1 again
+//   bfcache     away and back through the history (the back/forward cache): one
+//               /api/events connection again (pageshow), and a new log line arrives
 //   reload      (orange2 10) after an update (Ortoo back with another page id: ORTOO_TEST_PAGE_ID)
 //               the page reloads by itself; the same id: it does not; with a dialog open or text
 //               typed: no reload, the banner "Ortoo was updated. Reload the page (Ctrl+R) to use the
@@ -191,14 +194,42 @@ let ortoo; let edge; let startOrtoo;
     await scenario('pages', 'GET /api/pages counts the open pages (Start opens no tab when one is open): the page, then none when it navigates away, then it again', async () => {
       const pages = async () => { try { return (await (await fetch(`http://127.0.0.1:${HTTP}/api/pages`)).json()).pages; } catch (e) { return `error: ${e.message}`; } };
       check(await pages() === 1, `this page open: 1 (${await pages()})`);
+      const t0 = Date.now();
       await send('Page.navigate', { url: 'about:blank' });
       let ok = false;
       for (let i = 0; i < 30 && !ok; i++) { ok = (await pages()) === 0; if (!ok) await sleep(100); }
+      const took = Date.now() - t0;
       check(ok, `navigated away: 0 (${await pages()})`);
+      // pagehide closes the EventSource: the server hears it at once, not when
+      // Edge flushes the page from its back/forward cache (2.5-3.6 s).
+      check(ok && took <= 1000, `the SSE close reached the server within 1 s (${ok ? `${took} ms` : 'not in 3 s'})`);
       await send('Page.navigate', { url: `http://127.0.0.1:${HTTP}/` });
       ok = false;
       for (let i = 0; i < 50 && !ok; i++) { ok = (await pages()) === 1; if (!ok) await sleep(100); }
       check(ok, `back: 1 (${await pages()})`);
+    });
+
+    // After 'pages': away and back through the history, the page comes out of
+    // the back/forward cache: pageshow (persisted) connects again, once.
+    await scenario('bfcache', 'back from the back/forward cache: one /api/events connection again, and the page is live', async () => {
+      const pages = async () => { try { return (await (await fetch(`http://127.0.0.1:${HTTP}/api/pages`)).json()).pages; } catch (e) { return `error: ${e.message}`; } };
+      await evalIn('window.__bfMark = 1');
+      await send('Page.navigate', { url: 'about:blank' });
+      await waitFor(async () => (await evalIn('location.href')) === 'about:blank', 5000, 'about:blank');
+      const h = await send('Page.getNavigationHistory');
+      await send('Page.navigateToHistoryEntry', { entryId: h.entries[h.currentIndex - 1].id });
+      await waitFor(async () => (await evalIn('location.href')) === `http://127.0.0.1:${HTTP}/`, 5000, 'the page again');
+      check(await evalIn('window.__bfMark') === 1, `restored from the back/forward cache (mark ${await evalIn('String(window.__bfMark)')})`);
+      let ok = false;
+      for (let i = 0; i < 50 && !ok; i++) { ok = (await pages()) === 1; if (!ok) await sleep(100); }
+      await sleep(1500);
+      check(ok && await pages() === 1, `one connection: pages 1 (${await pages()})`);
+      const saved = `[...document.querySelectorAll('#screen > *')].filter((e) => e.textContent.includes('Settings saved')).length`;
+      const before = await evalIn(saved);
+      await fetch(`http://127.0.0.1:${HTTP}/api/settings`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+      ok = false;
+      for (let i = 0; i < 30 && !ok; i++) { ok = (await evalIn(saved)) === before + 1; if (!ok) await sleep(100); }
+      check(ok, `live: a new line ("Settings saved") arrives (${before} -> ${await evalIn(saved)})`);
     });
 
     // After 'pages' (it restarts Ortoo under the page).
