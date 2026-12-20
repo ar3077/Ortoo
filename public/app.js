@@ -1811,6 +1811,16 @@ function updateLogPath() {
 }
 $('form-settings').elements.downloadDir.addEventListener('input', updateLogPath);
 
+// Chat Setup's "Check for updates" box: greyed with the why on a copy that is not offered
+// releases; greyed while that is not known yet (GET /api/update not answered, 0.1.3 item 5).
+// failed: that GET failed: the box as before it was known (enabled, no tooltip).
+const CHECKING_OFFER = 'Checking whether this copy is offered releases...';
+function setCheckUpdatesBox(failed = false) {
+  const why = failed ? '' : !updateInfo ? CHECKING_OFFER : !updateInfo.allowed ? updateInfo.why : '';
+  $('form-settings').elements.checkUpdates.disabled = !!why;
+  $('lbl-check-updates').title = why;
+}
+
 // Settings → Chat Setup...
 function openChatSetup() {
   const f = $('form-settings').elements;
@@ -1827,9 +1837,12 @@ function openChatSetup() {
   f.relayFiles.checked = settings.relayFiles !== false;
   f.relayBroadcasts.checked = settings.relayBroadcasts !== false;
   f.checkUpdates.checked = settings.checkUpdates !== false; // missing = on
-  const updWhy = updateInfo && !updateInfo.allowed ? updateInfo.why : '';
-  f.checkUpdates.disabled = !!updWhy;
-  $('lbl-check-updates').title = updWhy;
+  setCheckUpdatesBox();
+  // GET /api/update not answered yet: ask it; its answer sets the box if the dialog is still open.
+  if (!updateInfo) {
+    loadUpdateInfo().then(() => { if (ui.dlgSettings.open) setCheckUpdatesBox(); })
+      .catch(() => { if (ui.dlgSettings.open && !updateInfo) setCheckUpdatesBox(true); });
+  }
   updateLogPath();
   $('settings-error').hidden = true;
   ui.dlgSettings.showModal();
