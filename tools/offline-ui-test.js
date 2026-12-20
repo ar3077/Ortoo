@@ -226,7 +226,9 @@ let ortoo; let edge; let startOrtoo;
       check(ok && await pages() === 1, `one connection: pages 1 (${await pages()})`);
       const saved = `[...document.querySelectorAll('#screen > *')].filter((e) => e.textContent.includes('Settings saved')).length`;
       const before = await evalIn(saved);
-      await fetch(`http://127.0.0.1:${HTTP}/api/settings`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+      // listen, unchanged: not one of server.js QUIET_KEYS, so the save logs "Settings saved".
+      const { listen } = await (await fetch(`http://127.0.0.1:${HTTP}/api/settings`)).json();
+      await fetch(`http://127.0.0.1:${HTTP}/api/settings`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ listen }) });
       ok = false;
       for (let i = 0; i < 30 && !ok; i++) { ok = (await evalIn(saved)) === before + 1; if (!ok) await sleep(100); }
       check(ok, `live: a new line ("Settings saved") arrives (${before} -> ${await evalIn(saved)})`);
