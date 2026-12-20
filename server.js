@@ -352,6 +352,7 @@ function setState(patch) {
   state.transfers = transfersNow();
   state.closing = closingNow();
   broadcast('state', state);
+  flushUpdateLine(); // an update line held while something went on (0.1.3 item 1)
 }
 
 function addLog(kind, text, extra = {}, { file = true } = {}) {
@@ -6002,14 +6003,18 @@ function aboutInfo() {
 // tag>, else the releases page. A reply over UPDATE_MAX_BYTES, or a version with a leading zero, is
 // not understood.
 // The startup check (settings.checkUpdates; missing = on) runs once, UPDATE_START_MS after the server
-// listens, and is quiet unless it finds a newer version: then one line in the messages. A check by
-// hand shows its result (or its one line) in the dialog only. A check asked while one runs joins it.
+// listens, then the daily one UPDATE_EVERY_MS after the last check of any kind (0.1.3 item 1: a check
+// by hand pushes it back), each only if offered and checkUpdates is on at that time, none while a
+// check or an install runs. They are quiet unless they find a version newer than the one the last
+// line named: then one line in the messages, held while a call, a link, a file, a ping or a level
+// test goes (state.update.newest, the Help item, at once). A check by hand shows its result in the
+// dialog only. A check asked while one runs joins it.
 // Tests only: ORTOO_UPDATE_API (the fake GitHub's base URL: only http://127.0.0.1 or http://localhost,
 // anything else turns the checks off, so it can never point an installed Ortoo at another server),
 // ORTOO_UPDATE_AS (the version to act as; with a local ORTOO_UPDATE_API it lifts the rule above;
 // or "label=X.Y.Z,label=X.Y.Z": an installed test build acts as the version its -TestLabel names, so
 // that a real update from test build a to test build b can be tried), ORTOO_UPDATE_TIMEOUT_MS,
-// ORTOO_UPDATE_START_MS; for Install ORTOO_UPDATE_CMD (with ORTOO_UPDATE_API only),
+// ORTOO_UPDATE_START_MS, ORTOO_UPDATE_EVERY_MS; for Install ORTOO_UPDATE_CMD (with ORTOO_UPDATE_API only),
 // ORTOO_UPDATE_REAL_SETUP and ORTOO_UPDATE_LAUNCH_MS (see "update install").
 const UPDATE_API_ENV = process.env.ORTOO_UPDATE_API || '';
 const UPDATE_API_LOCAL = !UPDATE_API_ENV || /^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?\/?$/.test(UPDATE_API_ENV);
@@ -6026,6 +6031,7 @@ const UPDATE_AS = (() => { // a foreign ORTOO_UPDATE_API: updateWhy refuses firs
 const UPDATE_MAX_BYTES = 1000000;
 const UPDATE_TIMEOUT_MS = envMs('ORTOO_UPDATE_TIMEOUT_MS', 10000);
 const UPDATE_START_MS = envMs('ORTOO_UPDATE_START_MS', 20000);
+const UPDATE_EVERY_MS = envMs('ORTOO_UPDATE_EVERY_MS', 24 * 60 * 60 * 1000);
 const UPDATE_RELEASES = 'https://github.com/ar3077/Ortoo/releases';
 const UPDATE_LINE_RE = /^Update: (Optional|All stations together)(?: - .*)?$/;
 const updateCurrent = () => UPDATE_AS || ABOUT.version;
@@ -6086,18 +6092,51 @@ async function fetchLatestRelease(current) {
   return { latest: { ...rel, newer }, asset: readAsset(j, rel.version) };
 }
 let updateRun = null;          // the check now running: { by, startup, promise }
-let updateAnnounced = false;   // the startup check's line was written (once per run of Ortoo)
-// Runs a check (by 'startup' or 'hand'), or joins the one running; resolves to state.update.
+let updateAnnounced = '';      // the version the last line named ('' none yet): one line per newer version
+let updateLinePending = null;  // that line, found while not idle: { version, text }, written once idle
+let updateDailyTimer = null;
+// Nothing going on the air or on a link: the update line may be written.
+const updateLineIdle = () => state.session === 'idle' && !state.transfers.length && !pingJob && !levelTest && !state.levelTest;
+// A startup or daily check found latest (newer than this copy): its line, unless the last one named
+// it or a newer one; held until idle (flushUpdateLine, from setState).
+function announceUpdate(latest) {
+  if (updateAnnounced && versionCmp(latest.version, updateAnnounced) <= 0) return;
+  if (updateLinePending && versionCmp(latest.version, updateLinePending.version) <= 0) return;
+  // action 'update': the page makes the line a link to Help > Check for updates... (app.js renderLine).
+  updateLinePending = { version: latest.version, text: `${APP_NAME} ${latest.version} is available${latest.line ? ` (${latest.line})` : ''}: Help > Check for updates...` };
+  if (!updateLineIdle()) debug(`update: the line for ${latest.version} waits until nothing is going on`);
+  flushUpdateLine();
+}
+function flushUpdateLine() {
+  if (!updateLinePending || !updateLineIdle()) return;
+  const p = updateLinePending;
+  updateLinePending = null;
+  updateAnnounced = p.version;
+  addLog('sys', p.text, { action: 'update' });
+}
+// The daily check, UPDATE_EVERY_MS after the last check (armed again by each one's end).
+function armDailyUpdateCheck() {
+  if (updateWhy()) return;
+  clearTimeout(updateDailyTimer);
+  updateDailyTimer = setTimeout(dailyUpdateCheck, UPDATE_EVERY_MS);
+  updateDailyTimer.unref();
+}
+function dailyUpdateCheck() {
+  if (settings.checkUpdates === false) { debug('update: no daily check (Check for updates when Ortoo starts is off)'); armDailyUpdateCheck(); return; }
+  if (updateJob || updateRun) { debug('update: no daily check now (a check or an install is running)'); armDailyUpdateCheck(); return; }
+  checkForUpdate('daily');
+}
+// Runs a check (by 'startup', 'daily' or 'hand'), or joins the one running; resolves to state.update.
 // While an install goes (downloading, Setup starting) no check runs: its state is the answer.
 function checkForUpdate(by) {
   if (updateJob) return Promise.resolve(state.update);
   if (updateRun) {
     if (by === 'hand' && updateRun.by !== 'hand') { updateRun.by = 'hand'; setState({ update: { ...state.update, by: 'hand' } }); }
-    if (by === 'startup') updateRun.startup = true; // its line is still written, if it finds one
+    if (by !== 'hand') updateRun.announce = true; // its line is still written, if it finds one
     return updateRun.promise;
   }
   const current = updateCurrent();
-  const run = { by, startup: by === 'startup' };
+  const run = { by, announce: by !== 'hand' };
   updateRun = run;
   const newest = state.update ? state.update.newest : null;
   setState({ update: { phase: 'checking', by, at: state.update ? state.update.at : null, current, latest: null, error: null, newest } });
@@ -6107,12 +6146,9 @@ function checkForUpdate(by) {
     updateRun = null;
     const update = { phase: error ? 'error' : 'result', by: run.by, at: Date.now(), current, latest, error, newest: error ? newest : latest.newer ? latest.version : null };
     setState({ update });
-    if (error) debug(`update: ${error}${run.startup ? ' (the startup check: not shown)' : ''}`);
-    if (run.startup && !updateAnnounced && latest && latest.newer) {
-      updateAnnounced = true;
-      // action 'update': the page makes the line a link to Help > Check for updates... (app.js renderLine).
-      addLog('sys', `${APP_NAME} ${latest.version} is available${latest.line ? ` (${latest.line})` : ''}: Help > Check for updates...`, { action: 'update' });
-    }
+    if (error) debug(`update: ${error}${run.announce ? ` (the ${run.by === 'daily' ? 'daily' : 'startup'} check: not shown)` : ''}`);
+    if (run.announce && latest && latest.newer) announceUpdate(latest);
+    armDailyUpdateCheck(); // the next one counted from this one
     return update;
   })();
   return run.promise;
@@ -6124,7 +6160,7 @@ function scheduleStartupUpdateCheck() {
   const why = updateWhy();
   if (why) { debug(`update: no startup check: ${why}`); return; }
   setTimeout(() => {
-    if (settings.checkUpdates === false) { debug('update: no startup check (Check for updates when Ortoo starts is off)'); return; }
+    if (settings.checkUpdates === false) { debug('update: no startup check (Check for updates when Ortoo starts is off)'); armDailyUpdateCheck(); return; }
     checkForUpdate('startup');
   }, UPDATE_START_MS).unref();
 }
