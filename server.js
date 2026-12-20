@@ -4455,6 +4455,7 @@ function pumpRelay() {
   checkReceipts();
   if (relayJob || state.vara !== 'online' || drain) return;
   if (stopHeldText()) return; // Stop Ortoo from the page: nothing new is called while Ortoo stops
+  if (stationSetupHeldText()) return; // nor while Change... starts Station Setup (item 9)
   const now = Date.now();
   // Overall cap: anything queued QUEUE_MAX_AGE_MS ago gives up, called or not (e.g. a channel that never cleared).
   for (const i of relay.items()) {
@@ -6524,6 +6525,9 @@ function readDataJson(name) {
 // second one (another tab, a second click) is refused meanwhile.
 let stationSetupAt = 0;
 const STATION_SETUP_HOLD_MS = 60000;
+// While Station Setup starts (it stops this Ortoo): the reason, else ''. As stopHeldText, the queue
+// calls no one meanwhile and Retry now is refused (0.1.3 item 9).
+const stationSetupHeldText = () => (stationSetupAt && Date.now() - stationSetupAt < STATION_SETUP_HOLD_MS ? 'Station Setup is opening already: Ortoo stops in a moment.' : '');
 // Settings > Stop Ortoo... (0.1.3 item 8): when it last started Stop (0: never). Stop ends this
 // Ortoo within seconds; meanwhile a second Stop, Change..., Install and anything new on the air are
 // refused ("Ortoo is stopping.").
@@ -6535,7 +6539,8 @@ const stopHeldText = () => (stopAt && Date.now() - stopAt < STOP_HOLD_MS ? `${AP
 function linkWorkBlock() {
   const held = stopHeldText();
   if (held) return held;
-  if (stationSetupAt && Date.now() - stationSetupAt < STATION_SETUP_HOLD_MS) return 'Station Setup is opening already: Ortoo stops in a moment.';
+  const setup = stationSetupHeldText();
+  if (setup) return setup;
   if (relayJob) return `A queued delivery is in progress (${relayLabel(relayJob.item)} to ${relayJob.item.nextHop}): wait for it, or cancel it in Deliveries.`;
   if (state.transfers.length) return `A file is going (${state.transfers.map((t) => t.name).join(', ')}): wait for it, or Stop it.`;
   if (state.session === 'connecting') return `Ortoo is calling ${state.peer}: Cancel call first.`;
@@ -7624,7 +7629,7 @@ const routes = {
   },
   'POST /api/relay/retry': async (req, res) => {
     const { id } = await readBody(req);
-    const held = stopHeldText(); if (held) return sendJson(res, 409, { error: held }); // Stop Ortoo from the page (after the body: as Install)
+    const held = stopHeldText() || stationSetupHeldText(); if (held) return sendJson(res, 409, { error: held }); // Stop Ortoo from the page, Change... (after the body: as Install)
     const err = retryQueued(String(id || ''));
     if (err) return sendJson(res, 409, { error: err });
     return sendJson(res, 200, { ok: true });

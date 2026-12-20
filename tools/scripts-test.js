@@ -129,7 +129,8 @@
 // device-renumbered never picks a possible radio interface (USB Audio, CODEC, AIOC, ...).
 //
 // Station Setup (ortoo-setup.ps1; its dialog is checked by hand): ortoo-common.ps1's functions
-// called directly, and Setup's -Check.
+// called directly, and Setup's -Check. setup-cancel-*: the dialog ended once shown, as Cancel or
+// the window's X (ORTOO_SETUP_TEST_CLOSE), after Change...'s -StopFirst or with nothing running.
 // setup-devices    "vardefm devices" outputs as recorded (this PC's triple "VX2257 ..." duplicate,
 //                  "none found", CM108 lines with paths, "cannot list HID devices"): the lists
 //                  (each name once, order kept) and the PTT choices (rts / dtr per serial port,
@@ -2633,8 +2634,11 @@ $o.missing2 = @(Compare-OrtooPorts $p ([pscustomobject]@{ cmdPort = 8302 }))
       const nodes = list.filter((p) => p.Name === 'node.exe' && (p.CommandLine || '').toLowerCase().includes(SERVER_JS.toLowerCase()));
       const modems = list.filter((p) => p.ExecutablePath && p.ExecutablePath.toLowerCase() === VARDEFM.toLowerCase());
       check(nodes.length === 1 && modems.length === 1, `one Ortoo and one modem (${nodes.map((p) => p.ProcessId).join(',')} / ${modems.map((p) => p.ProcessId).join(',')}; ours ${ours.join(',')})`);
-      const sl = list.find((p) => /ortoo-start\.ps1/i.test(p.CommandLine || ''));
-      if (sl) check(/-NoBrowser/.test(sl.CommandLine) && /-NoPageBox/.test(sl.CommandLine), `the restart is Start -NoBrowser -NoPageBox (${sl.CommandLine})`);
+      // Start has ended by now: its command line from the source (Exit-Setup).
+      const fn = ((readText(setupPs1) || '').replace(/\r/g, '').match(/function Exit-Setup[\s\S]*?\n\}/) || [''])[0];
+      const sl = fn.split('\n').find((l) => /'ortoo-start\.ps1'/.test(l)) || '';
+      check(/Start-Process .*-WindowStyle Hidden .*-WindowStyle Hidden .*'ortoo-start\.ps1'\)\) \+ ' -NoBrowser -NoPageBox'\)/.test(sl) && /\$env:ORTOO_SETTINGS = \$paths\.Settings/.test(fn),
+        `the restart: ortoo-start.ps1 -NoBrowser -NoPageBox, hidden, this ORTOO_SETTINGS (${sl.trim() || 'not found'})`);
       check(await waitFor(async () => pg.connects >= 2 && await pagesNow() === 1, 15000), `the open page reconnected (connects ${pg.connects}, /api/pages ${await pagesNow()})`);
       pg.close();
     });

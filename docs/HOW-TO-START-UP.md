@@ -154,7 +154,8 @@ It does not open while Ortoo runs. It offers to stop Ortoo first.
 Ortoo running? In Ortoo, Settings > Station Setup... shows what is saved,
 and what the modem was started with. A row that differs says "changed":
 Stop and Start Ortoo to use it. Change... stops Ortoo and the modem, and
-opens Station Setup. It is greyed out while Ortoo calls, is linked, sends or
+opens Station Setup. Cancel there starts them again; Save asks "Start Ortoo
+now?". Change... is greyed out while Ortoo calls, is linked, sends or
 receives a file, or delivers a queued file; it says why.
 
 Before you start:

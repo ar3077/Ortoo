@@ -933,7 +933,7 @@ let stationGone = false;     // a load failed (Ortoo stopped or restarting): the
 let stationTimer = null;
 let stationKey = '';
 // Plain texts (not errors): after Yes, and while Ortoo does not answer (stopped, or restarting).
-const ST_OPEN = 'Station Setup is open in its own window (look in the taskbar). Ortoo and the modem stop now; Setup\'s "Start Ortoo now?" starts them again.';
+const ST_OPEN = 'Station Setup is open in its own window (look in the taskbar). Ortoo and the modem stop now. Setup\'s Cancel starts them again; after Save, "Start Ortoo now?" does.';
 const ST_DOWN = 'Ortoo is not running (stopped, or starting again). This updates when it is back.';
 // Change...'s tooltip: what it does, or (disabled) why not.
 const ST_TIP = 'Stops Ortoo and the modem, and opens Station Setup';

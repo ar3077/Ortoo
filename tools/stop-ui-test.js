@@ -33,6 +33,8 @@
 //               the modem (Install: update-test install-refuse)
 //   hold-queue  (review 1) a queued delivery that falls due during the hold is not called; Retry now
 //               is refused ("Ortoo is stopping.")
+//   setup-hold-queue (item 9 B) the same during Change...'s Station Setup hold: not called, Retry
+//               now refused ("Station Setup is opening already: ...")
 //   hold-race   (review 2) Connect, Ping, CQ, Broadcast, Send File and a level test whose body was
 //               still arriving when Stop answered 202: 409 "Ortoo is stopping.", nothing sent
 //   origin      POST /api/stop from a foreign Origin (and Origin null): 403; text/plain: 415; the
