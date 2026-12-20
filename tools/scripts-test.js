@@ -2578,6 +2578,82 @@ $o.missing2 = @(Compare-OrtooPorts $p ([pscustomobject]@{ cmdPort = 8302 }))
     check(alive(s0.run.ortoo.pid) && alive(s0.run.modem.pid) && fs.existsSync(path.join(dir, 'run.json')) && !fs.existsSync(mark), 'this station\'s Ortoo and modem still run; nothing got a Ctrl+C');
   });
 
+  // Item 9: Change... (-StopFirst) stopped this station, then Setup ended without Save (Cancel, the
+  // window's X): Start runs again at once, no question (-NoBrowser -NoPageBox, hidden), so the open
+  // tab reconnects. Nothing stopped: nothing started. ORTOO_SETUP_TEST_CLOSE closes the dialog
+  // (cancel: its Cancel button; x: the form's Close, as the X) once it is shown.
+  const setupPs1 = path.join(REPO, 'bin', 'ortoo-setup.ps1');
+  const runSetup = (dir, close, stopFirst) => new Promise((resolve) => {
+    const p = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', setupPs1, ...(stopFirst ? ['-StopFirst'] : [])], {
+      env: { ...process.env, ORTOO_SETTINGS: path.join(dir, 'settings.json'), ORTOO_VARDEFM: VARDEFM, ORTOO_NODE: process.execPath, ORTOO_SETUP_TEST_CLOSE: close },
+      stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true,
+    });
+    let text = '';
+    p.stdout.on('data', (d) => { text += d; });
+    p.stderr.on('data', (d) => { text += d; });
+    const killer = setTimeout(() => { try { p.kill(); } catch { /* gone */ } }, 90000);
+    p.on('exit', (code) => { clearTimeout(killer); out(`   Setup${stopFirst ? ' -StopFirst' : ''} (${close}): exit ${code}`); text.trim().split(/\r?\n/).filter(Boolean).forEach((l) => out(`     | ${l}`)); resolve({ code, text }); });
+  });
+  // A page's EventSource: it connects again after the server went away (every 500 ms).
+  const reconnectingPage = (port) => {
+    const pg = { connects: 0, closed: false, req: null };
+    const go = () => {
+      if (pg.closed) return;
+      pg.req = http.get({ host: '127.0.0.1', port, path: '/api/events' }, (res) => {
+        if (res.statusCode === 200) pg.connects += 1;
+        res.on('data', () => { /* events */ });
+        res.on('end', () => setTimeout(go, 500));
+        res.on('close', () => { /* end or error */ });
+      });
+      pg.req.on('error', () => setTimeout(go, 500));
+    };
+    go();
+    pg.close = () => { pg.closed = true; try { pg.req.destroy(); } catch { /* gone */ } };
+    cleanups.push(() => pg.close());
+    return pg;
+  };
+  const pagesNow = async () => { try { return JSON.parse(await httpGet(`http://127.0.0.1:${HTTP}/api/pages`)).pages; } catch { return null; } };
+  for (const close of ['cancel', 'x']) {
+    await scenario(`setup-cancel-restart-${close}`, `Change... (ortoo-setup.ps1 -StopFirst) stops this station, then ${close === 'x' ? 'the window\'s X' : 'Cancel'}: Ortoo and the modem run again at once (one of each, linked), no question; the open page reconnects (item 9)`, async () => {
+      const { dir, st } = scratchStation(`setup-cancel-${close}`);
+      const s0 = await checkStarted(dir, st, await runStart(dir));
+      const pg = reconnectingPage(HTTP);
+      check(await waitFor(async () => pg.connects === 1 && await pagesNow() === 1, 5000), `a page is connected before Setup (${pg.connects}, ${await pagesNow()})`);
+      const r = await runSetup(dir, close, true);
+      check(r.code === 1, `Setup ended without Save: exit 1 (${r.code})`);
+      check(!alive(s0.run.ortoo.pid) && !alive(s0.run.modem.pid), `the first Ortoo (pid ${s0.run.ortoo.pid}) and modem (pid ${s0.run.modem.pid}) were stopped`);
+      check(!/Start Ortoo now\?/.test(r.text), 'no "Start Ortoo now?" question');
+      const up = await waitFor(async () => { const run = readRun(dir); return run && run.ortoo && run.modem && run.ortoo.pid !== s0.run.ortoo.pid && alive(run.ortoo.pid) && alive(run.modem.pid); }, 45000);
+      const run = readRun(dir) || {};
+      check(up, `Ortoo and the modem run again (run.json: ortoo ${run.ortoo && run.ortoo.pid}, modem ${run.modem && run.modem.pid})`);
+      const linked = up && await waitFor(async () => { const x = await getJson(HTTP, '/api/state'); return x && x.state && x.state.modem && x.state.modem.name === 'VardeFM'; }, 20000);
+      check(linked, 'the new Ortoo answers /api/state, linked to the modem');
+      const list = await procList();
+      const ours = ourPrograms(list);
+      const nodes = list.filter((p) => p.Name === 'node.exe' && (p.CommandLine || '').toLowerCase().includes(SERVER_JS.toLowerCase()));
+      const modems = list.filter((p) => p.ExecutablePath && p.ExecutablePath.toLowerCase() === VARDEFM.toLowerCase());
+      check(nodes.length === 1 && modems.length === 1, `one Ortoo and one modem (${nodes.map((p) => p.ProcessId).join(',')} / ${modems.map((p) => p.ProcessId).join(',')}; ours ${ours.join(',')})`);
+      const sl = list.find((p) => /ortoo-start\.ps1/i.test(p.CommandLine || ''));
+      if (sl) check(/-NoBrowser/.test(sl.CommandLine) && /-NoPageBox/.test(sl.CommandLine), `the restart is Start -NoBrowser -NoPageBox (${sl.CommandLine})`);
+      check(await waitFor(async () => pg.connects >= 2 && await pagesNow() === 1, 15000), `the open page reconnected (connects ${pg.connects}, /api/pages ${await pagesNow()})`);
+      pg.close();
+    });
+  }
+
+  for (const [name, stopFirst] of [['setup-cancel-nothing', false], ['setup-cancel-nothing-stopfirst', true]]) {
+    await scenario(name, `Setup${stopFirst ? ' -StopFirst' : ''} with nothing running, then Cancel: nothing started (exit 1, no run.json, no Ortoo or modem) (item 9)`, async () => {
+      const { dir } = scratchStation(name);
+      const before = ourPrograms(await procList());
+      check(!before.length, `nothing of this test runs before (${before.join(',')})`);
+      const r = await runSetup(dir, 'cancel', stopFirst);
+      check(r.code === 1 && !/^Stop Ortoo: /m.test(r.text), `exit 1, no Stop (${r.code})`);
+      await sleep(8000);
+      const after = ourPrograms(await procList());
+      check(!after.length && !fs.existsSync(path.join(dir, 'run.json')), `nothing started 8 s later (${after.join(',') || 'none'}; run.json ${fs.existsSync(path.join(dir, 'run.json'))})`);
+      check(!(await procList()).some((p) => /ortoo-start\.ps1/i.test(p.CommandLine || '')), 'no ortoo-start.ps1 running');
+    });
+  }
+
   await scenario('setup-start-now', 'Station Setup\'s last box after Save asks "Start Ortoo now?" (Yes/No); Yes runs ortoo-start.ps1, hidden, with this ORTOO_SETTINGS', async () => {
     const src = (readText(path.join(REPO, 'bin', 'ortoo-setup.ps1')) || '').replace(/\r/g, '');
     check(/'Start Ortoo now\?'/.test(src) && !/'Start Ortoo to go on air\.'/.test(src), 'the last line is "Start Ortoo now?" (no "Start Ortoo to go on air.")');
@@ -2589,7 +2665,7 @@ $o.missing2 = @(Compare-OrtooPorts $p ([pscustomobject]@{ cmdPort = 8302 }))
     // review 2: started by Ortoo's server (a background process), Setup's window and boxes must come to the front.
     check(/TopMost = \$true/.test((src.match(/function Show-Box[\s\S]*?\n\}/) || [''])[0]), 'Show-Box: a TopMost owner, so a box is not behind the browser (review 2)');
     check(/Add_Shown\(\{[^\n]*TopMost = \$true[^\n]*Activate\(\)[^\n]*TopMost = \$false/.test(src), 'the form comes to the front when shown (TopMost on, Activate, off) (review 2)');
-    const sl = src.split('\n').find((l) => /Join-Path \$OrtooBin 'ortoo-start\.ps1'/.test(l)) || '';
+    const sl = fn.split('\n').find((l) => /Join-Path \$OrtooBin 'ortoo-start\.ps1'/.test(l)) || '';
     check(/Start-Process/.test(sl) && /-WindowStyle Hidden.*-WindowStyle Hidden/.test(sl), `Yes runs bin\\ortoo-start.ps1, hidden (${sl.trim() || 'not found'})`);
     check(/'ortoo-start\.ps1'\)\) \+ ' -NoPageBox'/.test(sl), `... with -NoPageBox: no "already open" box behind other windows (orange2 7+12) (${sl.trim() || 'not found'})`);
   });

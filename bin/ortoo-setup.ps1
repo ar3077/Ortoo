@@ -412,6 +412,14 @@ try {
     Update-Buttons
     # To the front (started by Ortoo's Change..., a background process, it would open behind the browser).
     $form.Add_Shown({ $form.TopMost = $true; $form.Activate(); $form.TopMost = $false; $call.Focus() })
+    # For tests (tools\scripts-test.js): ORTOO_SETUP_TEST_CLOSE=cancel or x ends the dialog 1 s after it
+    # is shown, as its Cancel button or as the window's X (the form's Close).
+    if ($env:ORTOO_SETUP_TEST_CLOSE -in 'cancel', 'x') {
+        $closer = New-Object Windows.Forms.Timer
+        $closer.Interval = 1000
+        $closer.Add_Tick({ $closer.Stop(); if ($env:ORTOO_SETUP_TEST_CLOSE -eq 'cancel') { $cancel.PerformClick() } else { $form.Close() } })
+        $form.Add_Shown({ $closer.Start() })
+    }
     [void]$form.ShowDialog()
     $timer.Dispose()
     exit $script:result

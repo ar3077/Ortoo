@@ -128,6 +128,7 @@ const MODEM_LOG = path.join(dataDir, 'logs', 'modem-20261220-080000.txt');
 // The texts (proposal section 2 and 3).
 const T_STOPPING_ALREADY = 'Ortoo is stopping already.';
 const T_HOLD = 'Ortoo is stopping.';
+const T_SETUP_HOLD = 'Station Setup is opening already: Ortoo stops in a moment.';
 const T_NOT_START = 'This Ortoo was not started with Start Ortoo: stop it with Ctrl+C in its window.';
 const T_NO_SCRIPT = 'Stop Ortoo is not part of this copy of Ortoo (no bin\\ortoo-stop.ps1).';
 const T_LINE = 'Stop Ortoo: Ortoo and the modem stop now.';
@@ -503,6 +504,41 @@ const kissSocks = new Set();
       check(!early.length, `not called before the Stop (${J(early.map((x) => x.l))})`);
       const rt = await request('POST', '/api/relay/retry', { id: item.deliveryId });
       check(rt.status === 409 && (rt.json || {}).error === T_HOLD, `Retry now: 409 "${T_HOLD}" (${rt.status} ${rt.body})`);
+      await sleep(Math.max(0, dueAt - Date.now()) + 4000);
+      const calls = fv.lines.slice(l0).filter((x) => /CONNECT .*W3DUE/.test(x.l));
+      check(!calls.length && (await stateOf()).session === 'idle', `fallen due during the hold: not called (${J(calls.map((x) => x.l))}, ${(await stateOf()).session})`);
+      // Out of the queue while Ortoo is down (started again, a due item would be called at once).
+      await stopOrtoo();
+      const db2 = JSON.parse(fs.readFileSync(qf, 'utf8'));
+      db2.items = db2.items.filter((i) => i.name !== 'due.bin');
+      fs.writeFileSync(qf, JSON.stringify(db2, null, 1));
+      await startOrtoo();
+    });
+
+    await scenario('setup-hold-queue', '(item 9 B) a queued delivery due during the Station Setup hold (Change...) is not called; Retry now refused', async () => {
+      const r0 = await request('POST', '/api/sendfile', Buffer.alloc(150, 68), { 'X-Filename': 'due.bin', 'X-To': 'W3DUE', 'Content-Type': 'application/octet-stream' });
+      check(r0.status < 300, `Send File to W3DUE queued (${r0.status})`);
+      await waitFor(async () => !!(await request('GET', '/api/relay')).json.job, 5000, 'the queue calling W3DUE');
+      await request('POST', '/api/call/cancel', {});
+      await waitFor(async () => { const q = (await request('GET', '/api/relay')).json; return !q.job && (await stateOf()).session === 'idle'; }, 10000, 'its call cancelled');
+      await stopOrtoo();
+      // Due a few seconds after the next start: inside the hold of the Change... below.
+      const qf = path.join(dataDir, 'relay-queue.json');
+      const db = JSON.parse(fs.readFileSync(qf, 'utf8'));
+      const item = db.items.find((i) => i.name === 'due.bin');
+      check(!!item, `due.bin in relay-queue.json (${J(db.items.map((i) => [i.name, i.status]))})`);
+      const dueAt = Date.now() + 9000;
+      Object.assign(item, { status: 'queued', nextAt: dueAt });
+      fs.writeFileSync(qf, JSON.stringify(db, null, 1));
+      const l0 = fv.lines.length;
+      await startOrtoo({ navigate: false });
+      const at = Date.now();
+      const r = await request('POST', '/api/station-setup', {});
+      check(r.status === 202 && at < dueAt - 1000, `Change... (Station Setup): 202, ${dueAt - at} ms before it falls due (${r.status})`);
+      const early = fv.lines.slice(l0).filter((x) => /CONNECT .*W3DUE/.test(x.l));
+      check(!early.length, `not called before Change... (${J(early.map((x) => x.l))})`);
+      const rt = await request('POST', '/api/relay/retry', { id: item.deliveryId });
+      check(rt.status === 409 && (rt.json || {}).error === T_SETUP_HOLD, `Retry now: 409 "${T_SETUP_HOLD}" (${rt.status} ${rt.body})`);
       await sleep(Math.max(0, dueAt - Date.now()) + 4000);
       const calls = fv.lines.slice(l0).filter((x) => /CONNECT .*W3DUE/.test(x.l));
       check(!calls.length && (await stateOf()).session === 'idle', `fallen due during the hold: not called (${J(calls.map((x) => x.l))}, ${(await stateOf()).session})`);
