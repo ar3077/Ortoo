@@ -197,7 +197,7 @@ const FILE_PREFIX_RE = /^(\d{1,9})#/;
 function loadSettings() {
   try {
     // A BOM (Windows PowerShell 5.1's "Set-Content -Encoding utf8") would break JSON.parse.
-    const raw = JSON.parse(fs.readFileSync(SETTINGS_PATH, 'utf8').replace(/^﻿/, ''));
+    const raw = JSON.parse(fs.readFileSync(SETTINGS_PATH, 'utf8').replace(/^\uFEFF/, ''));
     const s = { ...DEFAULT_SETTINGS, ...raw };
     // Call signs in CAPS, whatever an older file (or a hand edit) has; lists
     // that then hold the same entry twice (k1abc / K1ABC) keep the first.
@@ -2315,7 +2315,7 @@ function onControlMessage(text) {
   setImmediate(() => { if (s && snrSess === s) snrFlush({ rel: { by: 'chunk', at } }); });
 }
 
-// An incoming link's caller sends its VIA with its hello when the link is routed
+// An incoming link's caller sends its \x01VIA with its hello when the link is routed
 // (onConnected's caller side), so a hello with no VIA in the rest of its chunk means a
 // direct link, for the Stop waits (stopHops). A VIA that still comes later wins.
 function helloRoute() {
@@ -6442,7 +6442,7 @@ function formsRegistry() {
     const regFile = path.join(dir, 'forms.json');
     let reg;
     try {
-      reg = JSON.parse(fs.readFileSync(regFile, 'utf8').replace(/^﻿/, ''));
+      reg = JSON.parse(fs.readFileSync(regFile, 'utf8').replace(/^\uFEFF/, ''));
     } catch (err) {
       if (err.code !== 'ENOENT') debug(`forms: could not read ${regFile}: ${err.message}`);
       continue;

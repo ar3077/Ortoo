@@ -593,7 +593,7 @@ scenario('noack', 'files with KISS connected: only in-session ACK/NACK, zero UI 
   check(!!logHas(R1, /^Received file noack-2\.json .*confirmation sent/), 'noack-2.json delivered and confirmed in session on the retry');
   // From the two file stations, or any ACK/NACK text from anyone (other stations
   // may still digipeat frames held while these links were on the air).
-  const frames = kissIn.slice(k0).filter((k) => ['N3LO', 'W6ABC'].includes(k.from) || /(N?ACK)/.test(k.text));
+  const frames = kissIn.slice(k0).filter((k) => ['N3LO', 'W6ABC'].includes(k.from) || /\x08(N?ACK)\x08/.test(k.text));
   const others = kissIn.slice(k0).length - frames.length;
   if (others) out(`   (${others} digipeated frame(s) from other stations meanwhile, not counted)`);
   check(frames.length === 0, `UI frames written to any KISS port during the transfers: ${frames.length}${frames.length ? ` (${frames.map((f) => f.text).join(' | ')})` : ''}`);

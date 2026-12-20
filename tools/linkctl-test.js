@@ -59,7 +59,7 @@
 //   queue-after-abort the queue's call 2 s after the ABORT: the same longer timeout
 //   via-after-abort   a 1-Via link aborted, a 1-Via call: 47 s + the rest of its wait
 //   via2-after-abort  a 2-Via link aborted, a 2-Via call: 71 s + the rest of its wait
-//   incoming-abort    an incoming link aborted, its route not known (a VIA may not
+//   incoming-abort    an incoming link aborted, its route not known (a \x01VIA may not
 //                     have come yet): the 2-Via wait, the worst case
 //   drain-abort       the queue's call ends (DISCONNECTED), Cancel in the drain: its
 //                     ABORT has no Disc exchange; the next call 24 s, as before

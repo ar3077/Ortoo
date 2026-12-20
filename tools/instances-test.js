@@ -53,7 +53,7 @@ function start(st) {
   fs.mkdirSync(st.home, { recursive: true });
   st.settingsPath = path.join(st.home, 'settings.json');
   // OrtooB's file starts with a BOM, as Windows PowerShell 5.1 writes it.
-  fs.writeFileSync(st.settingsPath, (st === TWO ? '﻿' : '') + JSON.stringify({
+  fs.writeFileSync(st.settingsPath, (st === TWO ? '\uFEFF' : '') + JSON.stringify({
     callsign: st.call, varaHost: '127.0.0.1', varaCmdPort: st.port, varaDataPort: st.port + 1,
     kissHost: '127.0.0.1', kissPort: st.port + 2, httpPort: st.http, modem: 'auto',
     saveLog: true, relayFiles: true, downloadDir: st.files,
