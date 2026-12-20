@@ -1,0 +1,568 @@
+// stop-ui-test.js - Settings > "Stop Ortoo..." in Ortoo's own page (headless Edge), and the
+// server's GET / POST /api/stop (0.1.3 item 8, C:\temp\p013-stop-proposal.txt).
+//
+//   node tools/stop-ui-test.js [workdir] [--only name,name]
+//
+// One Ortoo on a scripted fake VardeFM (7910/7911, a KISS listener on 7919, HTTP 3451, CDP 9311),
+// its data folder under the workdir with a station.json and a run.json naming this Ortoo (as Start
+// writes it). ORTOO_STOP_CMD points at a stub (node) that only records its arguments and
+// ORTOO_SETTINGS: no real Stop runs (scripts-test's stop-page runs the real one). ORTOO_STOP_PS1
+// points at a file in the workdir. ORTOO_STOP_WAIT_MS=4000 (the page's watchdog; 20 s by default).
+//
+//   menu        Settings has "Stop Ortoo...", right after "Station Setup...", enabled; GET /api/stop
+//               { ok: true, why: '' }
+//   stop        the box ("Stop Ortoo and the modem now? ..."), Cancel focused; Cancel and Esc send
+//               nothing; Stop Ortoo: 202 { waitMs, log }, the stub run once with -File <ps1>
+//               -BoxUnlessClean and ORTOO_SETTINGS = this settings.json, the line "Stop Ortoo:
+//               Ortoo and the modem stop now.", the banner "Ortoo is stopping... You can close this
+//               tab."; Ortoo then gone: "Ortoo stopped. ..." (banner and status line); Ortoo back:
+//               the page does not reconnect (no /api/events request, pages 0), also not after a
+//               trip through the back/forward cache
+//   watchdog    the stub does nothing: still connected waitMs after the 202 -> "Ortoo did not stop.
+//               Use Stop Ortoo in the Start menu. Details: <data>\stop.log"
+//   no-answer   the POST gets no answer (a network error): the page takes it as stopping
+//   refuse      GET /api/stop says why, the menu item is disabled with that reason as its title, and
+//               POST 409 with the same text: calling, linked, a file going, a relay delivery in
+//               progress, a ping, a level test, Station Setup opening, not started by Start (no
+//               run.json; run.json naming another pid), no ortoo-stop.ps1; the stub never ran
+//   stale       a page whose menu item is enabled while the server refuses: the 409's reason in the
+//               box, nothing run
+//   hold        after a 202: a second POST "Ortoo is stopping already."; Change..., Connect, Ping,
+//               CQ, Broadcast, Send File and a level test 409 "Ortoo is stopping."; nothing sent to
+//               the modem (Install: update-test install-refuse)
+//   origin      POST /api/stop from a foreign Origin (and Origin null): 403; text/plain: 415; the
+//               stub not run
+//   launch-fail the launcher cannot start (a command line too long for Windows): 500 "Stop Ortoo
+//               did not start: ...", the same line in the messages, and no hold (a second POST
+//               gets the same 500, not "stopping already")
+//   default     without ORTOO_STOP_PS1 the server finds <repo>\bin\ortoo-stop.ps1 (the dev layout)
+//   repeating   (Q7) the station's digipeater repeating: POST 409 "Your station is repeating for
+//               other stations right now (last repeat N s ago). Stopping Ortoo now would interrupt
+//               them." with { repeating }, nothing run; { force: true }: 202. The page: Stop Ortoo
+//               asks "Wait" (default, focused) / "Stop anyway"; Wait and Esc send nothing; Stop
+//               anyway stops
+
+'use strict';
+
+const fs = require('fs');
+const os = require('os');
+const net = require('net');
+const path = require('path');
+const http = require('http');
+const { spawn } = require('child_process');
+const { launchEdge } = require('./edge');
+const { fakeVarde } = require('./fake-modems');
+
+const REPO = path.join(__dirname, '..');
+const CDP = 9311;
+const HTTP = 3451;
+const MODEM = 7910;
+const KISS = 7919;
+const CALL = 'N3LO';
+const WAIT_MS = 4000;
+const args = process.argv.slice(2);
+const onlyAt = args.indexOf('--only');
+const only = onlyAt >= 0 ? String(args[onlyAt + 1] || '').split(',').filter(Boolean) : null;
+const positional = args.filter((a, i) => !(onlyAt >= 0 && (i === onlyAt || i === onlyAt + 1)));
+const workdir = path.resolve(positional[0] || fs.mkdtempSync(path.join(os.tmpdir(), 'ortoo-stop-ui-test-')));
+fs.mkdirSync(workdir, { recursive: true });
+const sleep = (ms) => new Promise((r) => { setTimeout(r, ms); });
+const t0 = Date.now();
+const out = (...p) => console.log(`[${String(((Date.now() - t0) / 1000).toFixed(1)).padStart(5)} s]`, ...p);
+const J = JSON.stringify;
+
+const results = [];
+let checks;
+const check = (ok, what) => { checks.push({ ok: !!ok, what }); out(`   ${ok ? 'ok  ' : 'FAIL'} ${what}`); return !!ok; };
+async function scenario(name, title, fn) {
+  if (only && !only.includes(name)) return;
+  out(`--- ${name}: ${title}`);
+  checks = [];
+  try { await fn(); } catch (err) { check(false, `error: ${err.message}`); }
+  results.push({ name, title, ok: checks.length > 0 && checks.every((c) => c.ok) });
+}
+async function waitFor(fn, ms, what) {
+  const end = Date.now() + ms;
+  for (;;) {
+    try { const v = await fn(); if (v) return v; } catch { /* not yet */ }
+    if (Date.now() > end) throw new Error(`timed out waiting for ${what}`);
+    await sleep(100);
+  }
+}
+const becomes = (fn, ms) => waitFor(fn, ms, '').then(() => true, () => false);
+
+// ------------------------------------------------------------------ Edge --
+let ws; let id = 0;
+const pend = new Map();
+const eventsSeen = []; // /api/events requests the page made: { at }
+function send(method, params = {}) {
+  return new Promise((res) => {
+    const i = ++id;
+    pend.set(i, res);
+    ws.send(JSON.stringify({ id: i, method, params }));
+  });
+}
+async function evalIn(expr) {
+  const r = await send('Runtime.evaluate', { expression: expr, returnByValue: true, awaitPromise: true });
+  if (r.exceptionDetails) throw new Error(`eval: ${JSON.stringify(r.exceptionDetails).slice(0, 300)}`);
+  return r.result.value;
+}
+
+// ------------------------------------------------------------ the station --
+const dataDir = path.join(workdir, 'data');
+const settingsPath = path.join(dataDir, 'settings.json');
+const fakeBin = path.join(workdir, 'fake-bin');
+const STOP_PS1 = path.join(fakeBin, 'ortoo-stop.ps1');
+const SETUP_PS1 = path.join(fakeBin, 'ortoo-setup.ps1');
+const STUB = path.join(workdir, 'stop-stub.js');
+const STUB_LOG = path.join(workdir, 'stop-stub-calls.jsonl');
+const SETUP_STUB = path.join(workdir, 'setup-stub.js');
+const MODEM_LOG = path.join(dataDir, 'logs', 'modem-20261220-080000.txt');
+
+// The texts (proposal section 2 and 3).
+const T_STOPPING_ALREADY = 'Ortoo is stopping already.';
+const T_HOLD = 'Ortoo is stopping.';
+const T_NOT_START = 'This Ortoo was not started with Start Ortoo: stop it with Ctrl+C in its window.';
+const T_NO_SCRIPT = 'Stop Ortoo is not part of this copy of Ortoo (no bin\\ortoo-stop.ps1).';
+const T_LINE = 'Stop Ortoo: Ortoo and the modem stop now.';
+const T_BOX = 'Stop Ortoo and the modem now? The modem releases PTT itself. To use Ortoo again: Start Ortoo (Start menu or desktop).';
+const T_STOPPING = 'Ortoo is stopping... You can close this tab.';
+const T_STOPPED = 'Ortoo stopped. You can close this tab. To start it again: Start Ortoo (Start menu or desktop).';
+const T_DID_NOT = `Ortoo did not stop. Use Stop Ortoo in the Start menu. Details: ${path.join(dataDir, 'stop.log')}`;
+const T_REPEATING_RE = /^Your station is repeating for other stations right now \(last repeat \d+ s ago\)\. Stopping Ortoo now would interrupt them\.$/;
+
+function writeStation(extra = {}) {
+  fs.writeFileSync(path.join(dataDir, 'station.json'), JSON.stringify({ version: 1, audioIn: 'CABLE Output (VB-Audio Virtual Cable)', audioOut: 'CABLE Input (VB-Audio Virtual Cable)', ptt: 'rts:COM5', txDelay: 0.25, mode: 'narrow', cmdPort: MODEM, kissPort: KISS, extraArgs: [], ...extra }, null, 2));
+}
+// run.json as Start writes it: this Ortoo's pid (ortooPid), the modem: this test's (alive).
+function writeRun(ortooPid, station = { mode: 'narrow', txDelay: 0.25 }) {
+  fs.writeFileSync(path.join(dataDir, 'run.json'), JSON.stringify({
+    ortoo: { pid: ortooPid, started: new Date().toISOString(), exe: process.execPath },
+    modem: { pid: process.pid, started: new Date().toISOString(), exe: 'vardefm.exe' },
+    station,
+  }, null, 2));
+}
+const removeRun = () => { try { fs.rmSync(path.join(dataDir, 'run.json')); } catch { /* none */ } };
+const stubCalls = () => { try { return fs.readFileSync(STUB_LOG, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)); } catch { return []; } };
+
+let ortoo = null;
+// env: extra variables; null drops one. run: write run.json naming this Ortoo (default).
+async function startOrtoo({ env: extra = {}, run = true, navigate = true } = {}) {
+  await stopOrtoo();
+  const env = { ...process.env, ORTOO_SETTINGS: settingsPath, PORT: String(HTTP), ORTOO_STOP_CMD: STUB, ORTOO_STOP_PS1: STOP_PS1,
+    ORTOO_STOP_WAIT_MS: String(WAIT_MS), ORTOO_SETUP_CMD: SETUP_STUB, ORTOO_SETUP_PS1: SETUP_PS1, ORTOO_MODEM_LOG_MS: '300', ORTOO_DIGI_QUIET_MS: '3000' };
+  for (const [k, v] of Object.entries(extra)) { if (v === null) delete env[k]; else env[k] = v; }
+  const o = fs.openSync(path.join(dataDir, 'server.out'), 'a');
+  ortoo = spawn(process.execPath, [path.join(REPO, 'server.js')], { env, stdio: ['ignore', o, o], windowsHide: true });
+  fs.closeSync(o);
+  if (run) writeRun(ortoo.pid); else removeRun();
+  await waitFor(async () => { const s = (await (await fetch(`http://127.0.0.1:${HTTP}/api/state`)).json()).state; return s.vara === 'online' && s.modem && s.kiss === 'online'; }, 30000, 'Ortoo online on the fake modem and KISS');
+  if (!navigate) return;
+  await send('Page.navigate', { url: `http://127.0.0.1:${HTTP}/` });
+  await waitFor(() => evalIn("typeof renderState === 'function' && serverUp === true && !!settings.callsign && !!state.modem"), 20000, 'page');
+  await sleep(500);
+}
+async function stopOrtoo() {
+  if (!ortoo) return;
+  const p = ortoo;
+  ortoo = null;
+  if (p.exitCode !== null || p.signalCode !== null) return;
+  const gone = new Promise((r) => p.once('exit', r));
+  p.kill();
+  await gone;
+}
+
+function request(method, p, body, headers = {}) {
+  return new Promise((resolve, reject) => {
+    const data = body === undefined ? null : Buffer.isBuffer(body) ? body : Buffer.from(typeof body === 'string' ? body : JSON.stringify(body));
+    const h = { ...(data ? { 'Content-Length': data.length } : {}), ...(data && !Buffer.isBuffer(body) && typeof body !== 'string' ? { 'Content-Type': 'application/json' } : {}), ...headers };
+    const req = http.request({ host: '127.0.0.1', port: HTTP, path: p, method, headers: h }, (res) => {
+      let b = '';
+      res.on('data', (d) => { b += d; });
+      res.on('end', () => { let json = null; try { json = JSON.parse(b); } catch { /* not JSON */ } resolve({ status: res.statusCode, body: b, json }); });
+    });
+    req.on('error', reject);
+    if (data) req.write(data);
+    req.end();
+  });
+}
+const stateOf = async () => (await request('GET', '/api/state')).json.state;
+const logOf = async () => (await request('GET', '/api/state')).json.log || [];
+const stopApi = async () => (await request('GET', '/api/stop')).json || {};
+const postStop = (body = {}) => request('POST', '/api/stop', body);
+const pagesNow = async () => { try { return (await request('GET', '/api/pages')).json.pages; } catch (e) { return `error: ${e.message}`; } };
+
+// The page's parts.
+const ITEM = "(() => { const b = document.getElementById('mi-stop'); return b ? { text: b.textContent.trim(), disabled: b.disabled, title: b.title, inSettings: !!b.closest('#settings-menu'), afterSetup: !!b.previousElementSibling && b.previousElementSibling.id === 'mi-station-setup' } : null; })()";
+const BOX = `(() => { const d = document.getElementById('dlg-stop'); if (!d) return null;
+  const m = document.getElementById('stop-message');
+  const body = [...d.querySelectorAll('p:not(#stop-message)')].map((p) => p.textContent.trim()).join(' ').replace(/\\s+/g, ' ');
+  return { open: d.open, title: (d.querySelector('h2') || {}).textContent, text: body,
+    buttons: [...d.querySelectorAll('button')].filter((b) => b.getClientRects().length > 0).map((b) => b.textContent.trim()),
+    focused: document.activeElement ? document.activeElement.textContent.trim() : null,
+    message: m && !m.hidden ? m.textContent.trim() : null }; })()`;
+const BANNER = "(() => { const b = document.getElementById('stop-banner'); return b && !b.hidden ? b.textContent.trim() : null; })()";
+const STATUS = "document.getElementById('status').textContent.trim()";
+const REPEAT_BOX = "(() => { const d = document.getElementById('dlg-repeating'); return { open: d.open, text: document.getElementById('rp-text').textContent, send: document.getElementById('rp-send').textContent.trim(), focused: document.activeElement ? document.activeElement.textContent.trim() : null }; })()";
+async function openMenu() {
+  await evalIn("(() => { document.querySelectorAll('dialog[open]').forEach((d) => d.close()); return true; })()");
+  await evalIn("(() => { const m = document.getElementById('settings-menu'); if (!m.hidden) document.getElementById('m-settings').click(); document.getElementById('m-settings').click(); return true; })()");
+}
+async function openBox() {
+  await openMenu();
+  await waitFor(async () => { const i = await evalIn(ITEM); return i && !i.disabled; }, 5000, 'Stop Ortoo... enabled');
+  await evalIn("document.getElementById('mi-stop').click(), true");
+  await waitFor(async () => { const b = await evalIn(BOX); return b && b.open; }, 5000, 'the Stop Ortoo box');
+  return evalIn(BOX);
+}
+async function esc() {
+  await send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
+  await send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
+}
+
+// Back to idle with nothing queued.
+async function idleAgain(fv) {
+  const s = await stateOf();
+  if (s.ping || s.session === 'connecting') await request('POST', '/api/call/cancel', {});
+  if (s.session === 'connected' || s.session === 'disconnecting') fv.down();
+  await request('POST', '/api/leveltest', { id: 'stop-test', action: 'stop' });
+  const relay = (await request('GET', '/api/relay')).json || { items: [] };
+  for (const it of relay.items || []) await request('POST', '/api/relay/cancel', { id: it.id });
+  await waitFor(async () => { const x = await stateOf(); return x.session === 'idle' && !x.ping && !x.levelTest && !(await request('GET', '/api/relay')).json.job; }, 15000, 'idle');
+  fv.holdBuffer = false;
+}
+
+// A digipeater's repeats, as digiact-test makes them: an "rpt" line in the modem log and a PTT pair.
+const utcStamp = (ms) => new Date(ms).toISOString().slice(11, 23) + 'Z';
+function newModemLog() {
+  fs.mkdirSync(path.dirname(MODEM_LOG), { recursive: true });
+  fs.writeFileSync(MODEM_LOG, [`--- Ortoo modem log, 2026-12-20 08:00:00 -08:00 (times below in UTC): vardefm.exe modem --digi ${CALL}`,
+    `${utcStamp(Date.now() - 60000)} VardeFM narrow mode`, `${utcStamp(Date.now() - 60000)}   digi     : repeating for ${CALL}`, ''].join('\r\n'));
+}
+async function burst(fv) {
+  fv.pttOn();
+  fs.appendFileSync(MODEM_LOG, `${utcStamp(Date.now())}  1554.17s rpt ConnectReq BPSK 1/2  cw  1     0 B (resent    0) retry 0 air 1.99 s\r\n`);
+  await sleep(250);
+  fv.pttOff();
+}
+
+let edge; let fv; let kiss;
+const kissSocks = new Set();
+(async () => {
+  out(`workdir ${workdir}`);
+  try {
+    fs.mkdirSync(path.join(dataDir, 'files'), { recursive: true });
+    fs.mkdirSync(fakeBin, { recursive: true });
+    fs.writeFileSync(STOP_PS1, '# stands in for bin\\ortoo-stop.ps1: never run (ORTOO_STOP_CMD is a stub)\r\n');
+    fs.writeFileSync(SETUP_PS1, '# stands in for bin\\ortoo-setup.ps1: never run (ORTOO_SETUP_CMD is a stub)\r\n');
+    fs.writeFileSync(STUB, `require('fs').appendFileSync(${J(STUB_LOG)}, JSON.stringify({ argv: process.argv.slice(2), settings: process.env.ORTOO_SETTINGS || null, at: Date.now() }) + '\\n');\n`);
+    fs.writeFileSync(SETUP_STUB, "'use strict';\n// Station Setup's stand-in for stop-ui-test: runs nothing.\n");
+    fs.writeFileSync(settingsPath, JSON.stringify({
+      callsign: CALL, varaHost: '127.0.0.1', varaCmdPort: MODEM, varaDataPort: MODEM + 1,
+      httpPort: HTTP, listen: true, modem: 'auto', saveLog: false, downloadDir: path.join(dataDir, 'files'),
+      kissHost: '127.0.0.1', kissPort: KISS, checkUpdates: false,
+    }, null, 2));
+    writeStation();
+    fv = fakeVarde(MODEM, { goBox: false });
+    kiss = net.createServer((sock) => { kissSocks.add(sock); sock.on('error', () => {}); sock.on('close', () => kissSocks.delete(sock)); }).listen(KISS, '127.0.0.1');
+    edge = launchEdge({ cdp: CDP, profile: path.join(workdir, 'edge') });
+    await waitFor(async () => {
+      const p = (await (await fetch(`http://127.0.0.1:${CDP}/json/list`)).json()).find((t) => t.type === 'page');
+      if (!p) return false;
+      ws = new WebSocket(p.webSocketDebuggerUrl);
+      await new Promise((r, j) => { ws.onopen = r; ws.onerror = j; });
+      return true;
+    }, 20000, 'Edge');
+    ws.onmessage = (e) => {
+      const m = JSON.parse(e.data);
+      if (m.method === 'Network.requestWillBeSent' && /\/api\/events$/.test(m.params.request.url)) eventsSeen.push({ at: Date.now() });
+      if (m.id && pend.has(m.id)) { pend.get(m.id)(m.result || { exceptionDetails: m.error }); pend.delete(m.id); }
+    };
+    await send('Page.enable');
+    await send('Runtime.enable');
+    await send('Network.enable');
+    await send('Emulation.setDeviceMetricsOverride', { width: 1100, height: 760, deviceScaleFactor: 1, mobile: false });
+    await startOrtoo();
+
+    await scenario('menu', 'Settings has "Stop Ortoo...", right after "Station Setup...", enabled; GET /api/stop ok', async () => {
+      await openMenu();
+      const item = await waitFor(async () => { const i = await evalIn(ITEM); return i && !i.disabled ? i : null; }, 5000, 'the item').catch(() => null) || await evalIn(ITEM);
+      check(item && item.text === 'Stop Ortoo...' && item.inSettings && item.afterSetup, `the menu item, after Station Setup... (${J(item)})`);
+      check(item && !item.disabled, `enabled (${J(item)})`);
+      const g = await stopApi();
+      check(g.ok === true && g.why === '', `GET /api/stop { ok: true, why: '' } (${J(g)})`);
+      await openMenu(); await evalIn("document.getElementById('m-settings').click(), true");
+    });
+
+    await scenario('stop', 'the box; Cancel and Esc send nothing; Stop Ortoo: the stub, the line, the banner; Ortoo gone: stopped, no reconnect', async () => {
+      const before = stubCalls().length;
+      let b = await openBox();
+      check(b.title === 'Stop Ortoo' && b.text === T_BOX, `the box: "${b.title}" / "${b.text}"`);
+      check(J(b.buttons) === J(['Stop Ortoo', 'Cancel']) && b.focused === 'Cancel', `its buttons ${J(b.buttons)}, Cancel focused (${b.focused})`);
+      await evalIn("document.getElementById('stop-no').click(), true");
+      await sleep(400);
+      b = await evalIn(BOX);
+      check(!b.open && stubCalls().length === before, `Cancel: closed, nothing sent (${stubCalls().length - before} stub runs)`);
+      await openBox();
+      await esc();
+      await sleep(400);
+      b = await evalIn(BOX);
+      check(!b.open && stubCalls().length === before, `Esc: closed, nothing sent (${stubCalls().length - before} stub runs)`);
+      const n0 = (await logOf()).length;
+      await openBox();
+      await evalIn("document.getElementById('stop-yes').click(), true");
+      const ran = await becomes(() => stubCalls().length === before + 1, 5000);
+      const c = stubCalls().slice(-1)[0] || {};
+      check(ran && J(c.argv) === J(['-File', STOP_PS1, '-BoxUnlessClean']) && c.settings === settingsPath, `the stub ran once: ${J(c.argv)}, ORTOO_SETTINGS ${c.settings}`);
+      const lines = (await logOf()).slice(n0).map((l) => l.text);
+      check(J(lines) === J([T_LINE]), `the line "${T_LINE}" (${J(lines)})`);
+      const banner = await becomes(async () => (await evalIn(BANNER)) === T_STOPPING, 3000);
+      check(banner, `the banner "${T_STOPPING}" (${J(await evalIn(BANNER))})`);
+      check(!(await evalIn(BOX)).open, 'the box closed');
+      // Ortoo goes (the stub stands in for Stop: the test ends it).
+      await stopOrtoo();
+      const stopped = await becomes(async () => (await evalIn(BANNER)) === T_STOPPED && (await evalIn(STATUS)) === T_STOPPED, 5000);
+      check(stopped, `Ortoo gone: banner and status "${T_STOPPED}" (${J(await evalIn(BANNER))} / ${J(await evalIn(STATUS))})`);
+      // Ortoo back (another start): the stopped page stays as it is.
+      const e0 = eventsSeen.length;
+      await startOrtoo({ navigate: false });
+      await sleep(6000);
+      check(eventsSeen.length === e0 && await pagesNow() === 0, `Ortoo back: no /api/events request (${eventsSeen.length - e0}), pages 0 (${await pagesNow()})`);
+      check((await evalIn(BANNER)) === T_STOPPED, `still "${T_STOPPED}"`);
+      // Away and back through the back/forward cache: still stopped, no connection.
+      await send('Page.navigate', { url: 'about:blank' });
+      await waitFor(async () => (await evalIn('location.href')) === 'about:blank', 5000, 'about:blank');
+      const h = await send('Page.getNavigationHistory');
+      await send('Page.navigateToHistoryEntry', { entryId: h.entries[h.currentIndex - 1].id });
+      await waitFor(async () => (await evalIn('location.href')) === `http://127.0.0.1:${HTTP}/`, 5000, 'the page again');
+      const cached = await evalIn("typeof renderState === 'function' && document.getElementById('stop-banner') && !document.getElementById('stop-banner').hidden");
+      await sleep(2000);
+      check(cached && await pagesNow() === 0 && (await evalIn(BANNER)) === T_STOPPED, `back from the cache: still stopped, pages 0 (cached ${cached}, pages ${await pagesNow()}, ${J(await evalIn(BANNER))})`);
+      await startOrtoo();
+    });
+
+    await scenario('watchdog', 'the stub does nothing: still connected waitMs after the 202 -> "Ortoo did not stop. ..."', async () => {
+      await openBox();
+      await evalIn("document.getElementById('stop-yes').click(), true");
+      check(await becomes(async () => (await evalIn(BANNER)) === T_STOPPING, 3000), `first "${T_STOPPING}"`);
+      await sleep(WAIT_MS - 1500);
+      check((await evalIn(BANNER)) === T_STOPPING, `still stopping ${WAIT_MS - 1500} ms in (${J(await evalIn(BANNER))})`);
+      const late = await becomes(async () => (await evalIn(BANNER)) === T_DID_NOT, 4000);
+      check(late, `after waitMs: "${T_DID_NOT}" (${J(await evalIn(BANNER))})`);
+      check(await evalIn('serverUp === true') && await pagesNow() === 1, 'the page still connected');
+      await startOrtoo();
+    });
+
+    await scenario('no-answer', 'the POST gets no answer (a network error): stopping', async () => {
+      const before = stubCalls().length;
+      await openBox();
+      await evalIn("(() => { const f = window.fetch; window.__realFetch = f; window.fetch = (u, o) => (String(u).includes('/api/stop') && o && o.method === 'POST' ? Promise.reject(new TypeError('Failed to fetch')) : f(u, o)); return true; })()");
+      await evalIn("document.getElementById('stop-yes').click(), true");
+      const ok = await becomes(async () => (await evalIn(BANNER)) === T_STOPPING, 3000);
+      check(ok && stubCalls().length === before, `"${T_STOPPING}" (${J(await evalIn(BANNER))}), no error shown (${J((await evalIn(BOX)).message)})`);
+      await startOrtoo();
+    });
+
+    await scenario('refuse', 'GET says why, the item disabled with it, POST 409 the same: calling / linked / a file / a relay delivery / a ping / a level test / Station Setup opening / not started by Start / no ortoo-stop.ps1', async () => {
+      const before = stubCalls().length;
+      const connect = async () => { await request('POST', '/api/connect', { callsign: 'W1AW' }); await waitFor(async () => (await stateOf()).session === 'connecting', 5000, 'calling'); };
+      const link = async () => { await connect(); fv.connected(CALL, 'W1AW'); await waitFor(async () => (await stateOf()).session === 'connected', 5000, 'linked'); };
+      const cases = [
+        { name: 'calling', go: connect, why: 'Ortoo is calling W1AW: Cancel call first.' },
+        { name: 'linked', go: link, why: 'Ortoo is linked with W1AW: Disconnect first.' },
+        { name: 'a file', go: async () => {
+          await link();
+          fv.holdBuffer = true;
+          request('POST', '/api/sendfile', Buffer.alloc(3000, 65), { 'X-Filename': 'big.bin', 'Content-Type': 'application/octet-stream' }).catch(() => {});
+          await waitFor(async () => (await stateOf()).transfers.length > 0, 5000, 'a file going');
+        }, why: 'A file is going (big.bin): wait for it, or Stop it.' },
+        { name: 'a relay delivery', go: async () => {
+          const r = await request('POST', '/api/sendfile', Buffer.alloc(200, 66), { 'X-Filename': 'relay.bin', 'X-To': 'W2XYZ', 'Content-Type': 'application/octet-stream' });
+          if (r.status >= 300) throw new Error(`sendfile: ${r.status} ${r.body}`);
+          await waitFor(async () => !!(await request('GET', '/api/relay')).json.job, 5000, 'the relay job');
+        }, why: /^A queued delivery is in progress \(.*relay\.bin.* to W2XYZ\): wait for it, or cancel it in Deliveries\.$/ },
+        { name: 'a ping', go: async () => {
+          // Right after a link, its drain ("the last link is closing") refuses a ping for a moment.
+          const r = await waitFor(async () => { const x = await request('POST', '/api/ping', { target: 'W1AW' }); return x.status === 200 ? x : null; }, 10000, 'a ping accepted');
+          if (r.status !== 200) throw new Error(`ping: ${r.status} ${r.body}`);
+          await waitFor(async () => !!(await stateOf()).ping, 5000, 'state.ping');
+        }, why: 'Ortoo is pinging W1AW: wait for the ping to end.' },
+        { name: 'a level test', go: async () => {
+          const r = await request('POST', '/api/leveltest', { id: 'stop-test', action: 'start', seconds: 15 });
+          if (r.status !== 200) throw new Error(`leveltest: ${r.status} ${r.body}`);
+        }, why: 'A level test is running: wait for it to end.' },
+        { name: 'not started by Start (no run.json)', go: async () => removeRun(), undo: () => writeRun(ortoo.pid), why: T_NOT_START },
+        { name: 'not started by Start (run.json: another pid)', go: async () => writeRun(process.pid), undo: () => writeRun(ortoo.pid), why: T_NOT_START },
+        { name: 'no ortoo-stop.ps1', go: async () => fs.renameSync(STOP_PS1, `${STOP_PS1}.away`), undo: () => fs.renameSync(`${STOP_PS1}.away`, STOP_PS1), why: T_NO_SCRIPT },
+      ];
+      const is = (want, got) => (want instanceof RegExp ? want.test(got || '') : got === want);
+      for (const c of cases) {
+        await c.go();
+        const g = await stopApi();
+        check(g.ok === false && is(c.why, g.why), `${c.name}: GET /api/stop says why (${J(g)})`);
+        await openMenu();
+        const dis = await becomes(async () => { const i = await evalIn(ITEM); return i.disabled && is(c.why, i.title); }, 5000);
+        check(dis, `${c.name}: the item disabled, its title the reason (${J(await evalIn(ITEM))})`);
+        await evalIn("document.getElementById('m-settings').click(), true");
+        const r = await postStop();
+        check(r.status === 409 && is(c.why, (r.json || {}).error), `${c.name}: POST 409, the same reason (${r.status} ${r.body})`);
+        if (c.undo) c.undo();
+        await idleAgain(fv);
+      }
+      // Station Setup opening (Change..., its stand-in runs nothing): its hold refuses Stop.
+      const ss = await request('POST', '/api/station-setup', {});
+      check(ss.status === 202, `Change... started (${ss.status} ${ss.body})`);
+      const r = await postStop();
+      check(r.status === 409 && (r.json || {}).error === 'Station Setup is opening already: Ortoo stops in a moment.', `Station Setup opening: POST 409 (${r.status} ${r.body})`);
+      check(stubCalls().length === before, `the stub never ran (${stubCalls().length - before})`);
+      await startOrtoo();
+    });
+
+    await scenario('stale', 'the item enabled while the server refuses: the 409 in the box, nothing run', async () => {
+      const before = stubCalls().length;
+      await openBox();
+      removeRun();
+      await evalIn("document.getElementById('stop-yes').click(), true");
+      const m = await becomes(async () => (await evalIn(BOX)).message === T_NOT_START, 3000);
+      const b = await evalIn(BOX);
+      check(m && b.open, `the box stays open with "${T_NOT_START}" (${J(b)})`);
+      check(stubCalls().length === before && (await evalIn(BANNER)) === null, `nothing run, no banner (${stubCalls().length - before}, ${J(await evalIn(BANNER))})`);
+      writeRun(ortoo.pid);
+      await evalIn("document.getElementById('stop-no').click(), true");
+    });
+
+    await scenario('hold', 'after a 202: Stop again "already"; Change..., Connect, Ping, CQ, Broadcast, Send File, a level test: 409 "Ortoo is stopping."; nothing sent', async () => {
+      const r = await postStop();
+      check(r.status === 202 && r.json && r.json.waitMs === WAIT_MS && r.json.log === path.join(dataDir, 'stop.log'), `202 { waitMs: ${WAIT_MS}, log } (${r.status} ${r.body})`);
+      const again = await postStop();
+      check(again.status === 409 && (again.json || {}).error === T_STOPPING_ALREADY, `Stop again: 409 "${T_STOPPING_ALREADY}" (${again.status} ${again.body})`);
+      const g = await stopApi();
+      check(g.ok === false && g.why === T_STOPPING_ALREADY, `GET /api/stop says so (${J(g)})`);
+      const sent0 = fv.lines.length;
+      const kissBytes0 = [...kissSocks].reduce((n, s) => n + s.bytesRead, 0);
+      const tries = [
+        ['Change...', () => request('POST', '/api/station-setup', {})],
+        ['Connect', () => request('POST', '/api/connect', { callsign: 'W1AW' })],
+        ['Ping', () => request('POST', '/api/ping', { target: 'W1AW' })],
+        ['CQ', () => request('POST', '/api/cq', {})],
+        ['Broadcast', () => request('POST', '/api/broadcast', { text: 'hello all' })],
+        ['Send File', () => request('POST', '/api/sendfile', Buffer.alloc(100, 67), { 'X-Filename': 'h.bin', 'X-To': 'W2XYZ', 'Content-Type': 'application/octet-stream' })],
+        ['a level test', () => request('POST', '/api/leveltest', { id: 'stop-test', action: 'start', seconds: 15 })],
+      ];
+      for (const [what, go] of tries) {
+        const x = await go();
+        check(x.status === 409 && (x.json || {}).error === T_HOLD, `${what}: 409 "${T_HOLD}" (${x.status} ${x.body})`);
+      }
+      await sleep(500);
+      const s = await stateOf();
+      const relay = (await request('GET', '/api/relay')).json || {};
+      const kissBytes = [...kissSocks].reduce((n, x) => n + x.bytesRead, 0);
+      check(!fv.lines.slice(sent0).some((l) => /CONNECT/.test(l)) && s.session === 'idle' && !s.ping && !s.levelTest && !(relay.items || []).length && kissBytes === kissBytes0,
+        `nothing sent: no CONNECT (${J(fv.lines.slice(sent0))}), idle, no ping, no level test, nothing queued, no KISS bytes (${kissBytes - kissBytes0})`);
+      await startOrtoo();
+    });
+
+    await scenario('origin', 'POST /api/stop from a foreign Origin or Origin null: 403; text/plain: 415; the stub not run', async () => {
+      const before = stubCalls().length;
+      const a = await request('POST', '/api/stop', {}, { Origin: 'http://evil.example' });
+      check(a.status === 403, `Origin http://evil.example: 403 (${a.status} ${a.body})`);
+      const b = await request('POST', '/api/stop', {}, { Origin: 'null' });
+      check(b.status === 403, `Origin null: 403 (${b.status} ${b.body})`);
+      const c = await request('POST', '/api/stop', '{}', { 'Content-Type': 'text/plain' });
+      check(c.status === 415 && /JSON/.test((c.json || {}).error || ''), `text/plain: 415 (${c.status} ${c.body})`);
+      check(stubCalls().length === before, `the stub not run (${stubCalls().length - before})`);
+      const g = await stopApi();
+      check(g.ok === true, `not stopping afterwards (${J(g)})`);
+    });
+
+    await scenario('launch-fail', 'the launcher cannot start: 500 "Stop Ortoo did not start: ...", the line, no hold', async () => {
+      // A command line over Windows' 32767 characters: the launch fails at once.
+      await startOrtoo({ env: { ORTOO_STOP_CMD: path.join(workdir, 'x'.repeat(32700)) } });
+      const n0 = (await logOf()).length;
+      const r = await postStop();
+      const e = (r.json || {}).error || '';
+      check(r.status === 500 && /^Stop Ortoo did not start: \S/.test(e), `500 "Stop Ortoo did not start: ..." (${r.status} ${r.body.slice(0, 200)})`);
+      const lines = (await logOf()).slice(n0).map((l) => l.text);
+      check(lines.length === 1 && lines[0] === e, `the same line in the messages (${J(lines.map((l) => l.slice(0, 120)))})`);
+      const again = await postStop();
+      check(again.status === 500, `no hold: a second POST tries again, 500 (${again.status} ${again.body.slice(0, 120)})`);
+      await startOrtoo();
+    });
+
+    await scenario('default', 'without ORTOO_STOP_PS1: <repo>\\bin\\ortoo-stop.ps1', async () => {
+      await startOrtoo({ env: { ORTOO_STOP_PS1: null }, navigate: false });
+      const before = stubCalls().length;
+      const r = await postStop();
+      const c = stubCalls().slice(before)[0] || await waitFor(() => stubCalls().slice(before)[0], 3000, 'the stub').catch(() => ({}));
+      check(r.status === 202 && c.argv && c.argv[1] === path.join(REPO, 'bin', 'ortoo-stop.ps1'), `202, the stub got ${J(c.argv)}`);
+      await startOrtoo();
+    });
+
+    await scenario('repeating', '(Q7) repeating for other stations: 409 naming Stop, nothing run; force: 202; the page asks Wait / Stop anyway', async () => {
+      writeStation({ digi: true });
+      newModemLog();
+      await startOrtoo({ navigate: true });
+      writeRun(ortoo.pid, { mode: 'narrow', txDelay: 0.25, digi: true, digiCall: CALL });
+      let repeating = true;
+      const pump = (async () => { while (repeating) { await burst(fv); await sleep(550); } })();
+      try {
+        await waitFor(async () => !!(await stateOf()).digiActive, 10000, 'state.digiActive');
+        const before = stubCalls().length;
+        const g = await stopApi();
+        check(g.ok === true, `GET /api/stop: ok (the question comes with the POST) (${J(g)})`);
+        const r = await postStop();
+        check(r.status === 409 && T_REPEATING_RE.test((r.json || {}).error || '') && r.json.repeating && Number.isInteger(r.json.repeating.lastAgoS),
+          `POST: 409 "${(r.json || {}).error}" with ${J((r.json || {}).repeating)}`);
+        check(stubCalls().length === before, 'nothing run');
+        // The page: Wait (focused) and Esc send nothing.
+        await openBox();
+        await evalIn("document.getElementById('stop-yes').click(), true");
+        await waitFor(async () => (await evalIn(REPEAT_BOX)).open, 5000, 'the repeating box');
+        let rb = await evalIn(REPEAT_BOX);
+        check(T_REPEATING_RE.test(rb.text) && rb.send === 'Stop anyway' && rb.focused === 'Wait', `the box: "${rb.text}", "${rb.send}" / Wait, Wait focused (${rb.focused})`);
+        await evalIn("document.getElementById('rp-wait').click(), true");
+        await sleep(500);
+        check(!(await evalIn(REPEAT_BOX)).open && stubCalls().length === before && (await evalIn(BANNER)) === null, `Wait: nothing sent, no banner (${stubCalls().length - before})`);
+        await openBox();
+        await evalIn("document.getElementById('stop-yes').click(), true");
+        await waitFor(async () => (await evalIn(REPEAT_BOX)).open, 5000, 'the repeating box');
+        await esc();
+        await sleep(500);
+        check(!(await evalIn(REPEAT_BOX)).open && stubCalls().length === before, `Esc: Wait, nothing sent (${stubCalls().length - before})`);
+        // Stop anyway: { force: true }, it stops.
+        await openBox();
+        await evalIn("document.getElementById('stop-yes').click(), true");
+        await waitFor(async () => (await evalIn(REPEAT_BOX)).open, 5000, 'the repeating box');
+        await evalIn("document.getElementById('rp-send').click(), true");
+        const ran = await becomes(() => stubCalls().length === before + 1, 5000);
+        check(ran && (await becomes(async () => (await evalIn(BANNER)) === T_STOPPING, 3000)), `Stop anyway: the stub ran, "${T_STOPPING}" (${stubCalls().length - before}, ${J(await evalIn(BANNER))})`);
+        rb = await evalIn(REPEAT_BOX);
+        check(!rb.open && !(await evalIn(BOX)).open, 'both boxes closed');
+        // The API: force goes.
+        await startOrtoo({ navigate: false });
+        writeRun(ortoo.pid, { mode: 'narrow', txDelay: 0.25, digi: true, digiCall: CALL });
+        await waitFor(async () => !!(await stateOf()).digiActive, 10000, 'state.digiActive');
+        const f = await postStop({ force: true });
+        check(f.status === 202, `{ force: true }: 202 (${f.status} ${f.body})`);
+      } finally {
+        repeating = false;
+        await pump;
+        writeStation();
+      }
+    });
+  } catch (err) {
+    out(`setup failed: ${err.stack || err.message}`);
+    results.push({ name: 'setup', title: err.message, ok: false });
+  } finally {
+    await stopOrtoo();
+    if (fv) for (const s of fv.servers) s.close();
+    for (const s of kissSocks) s.destroy();
+    if (kiss) kiss.close();
+    if (edge) { const { left } = await edge.close(); if (left.length) out(`Edge processes still running: ${left.join(', ')}`); }
+    out('=== summary');
+    for (const r of results) out(`${r.ok ? 'PASS' : 'FAIL'}  ${r.name}: ${r.title}`);
+    const failed = results.filter((r) => !r.ok).length;
+    out(failed ? `${failed} of ${results.length} FAILED` : `all ${results.length} passed`);
+    process.exit(failed ? 1 : 0);
+  }
+})();

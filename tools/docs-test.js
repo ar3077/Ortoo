@@ -123,6 +123,12 @@
 //             two Setup.exe, Setup's log) and "GitHub sees your internet address". (update line)
 //             Both: the startup line is a link ("Click that line (or Tab to it and press Enter)").
 // width      no line of either guide is over 80 columns, but a command line (indented 5 or more).
+// stop-docs  (0.1.3 item 8) Settings > Stop Ortoo...: Help's Settings entry (as Stop Ortoo in the
+//             Start menu; not while a call, a link, a file, a queued delivery, a ping, a level
+//             test or an update is going; Wait / Stop anyway while repeating), the Quick Start's
+//             6. STOP, the Full Guide, 6 after the Start menu steps (asks first, "Ortoo is
+//             stopping... You can close this tab.", a box only when something did not stop,
+//             stop.log, the Start menu if the page does not answer).
 
 'use strict';
 
@@ -793,6 +799,30 @@ scenario('update-docs', '(update stages 1 and 2, the update line) Help: Check fo
   check(s10.includes(gLink), `Full Guide, 10: "${gLink}"`);
   check(!s10.includes('Install it as below.'), 'Full Guide, 10: the stage 1 "Install it as below." is gone');
   check(s10.indexOf('Check for updates: in Ortoo') >= 0 && s10.indexOf('Check for updates: in Ortoo') < s10.indexOf('Update: 1. Download'), 'Full Guide, 10: before "Update: 1. Download ..."');
+});
+
+// (0.1.3 item 8) Stop Ortoo from the page: Help, Quick Start 6, the Full Guide 6.
+scenario('stop-docs', '(0.1.3 item 8) Settings > Stop Ortoo...: Help (Settings), Quick Start 6, the Full Guide 6 (asks first, the page\'s texts, a box only when something did not stop, what it waits for, the digipeater question, the Start menu as the fallback)', () => {
+  const html = flat(readText(path.join(REPO, 'public', 'index.html')));
+  const dd = (html.match(/<dt>Settings<\/dt><dd>(.*?)<\/dd>/) || [])[1] || '';
+  for (const w of ['<em>Stop Ortoo...</em>: stops <span data-app-name>Ortoo</span> and the modem, as <em>Stop Ortoo</em> in the Start menu does.',
+    'Not while a call, a link, a file, a queued delivery, a ping, a level test or an update is going.',
+    'While your station is repeating for other stations, it asks first: <em>Wait</em> or <em>Stop anyway</em>.']) {
+    check(dd.includes(w), `Help, Settings: "${w}"`);
+  }
+  const qs6 = (flat(readText(QS)).match(/6\. STOP(.*?)GOOD TO KNOW/) || ['', ''])[1];
+  const q = "Stop Ortoo: in Ortoo's page, Settings > Stop Ortoo...; or double-click Stop Ortoo on the desktop, or click it in the Start menu.";
+  check(qs6.includes(q), `Quick Start, 6: "${q}" (${JSON.stringify(qs6.trim())})`);
+  const s6 = flat(section(readText(GUIDE), 6));
+  for (const w of ["From Ortoo's page: Settings > Stop Ortoo... Ortoo asks first.",
+    'The page then says "Ortoo is stopping... You can close this tab."',
+    'If all went well there is no box. If something did not stop, a box says so, as in step 3, and stop.log has it.',
+    'Not while a call, a link, a file, a queued delivery, a ping, a level test or an update is going.',
+    'While your station is repeating for other stations (digipeater), it asks first: Wait or Stop anyway.',
+    'If the page does not answer, use Stop Ortoo in the Start menu.']) {
+    check(s6.includes(w), `Full Guide, 6: "${w}"`);
+  }
+  check(s6.indexOf("From Ortoo's page: Settings > Stop Ortoo") > s6.indexOf('4. The browser tab stays open.'), 'Full Guide, 6: after the Start menu steps');
 });
 
 console.log('');

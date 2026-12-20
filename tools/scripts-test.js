@@ -52,6 +52,14 @@
 //               vardefm.exe listening there); both stopped by Ctrl+C, exit 0.
 // (stop-fallback-strict, stop-32bit, stop-hung-ortoo, stop-noconsole,
 // stop-installed, stop-bundle: see each scenario's title.)
+// stop-page     (0.1.3 item 8) Settings > Stop Ortoo... in Ortoo's page: POST /api/stop (the page's
+//               Origin, JSON) to the real station (run.json as Start writes it): 202; the server's
+//               real launcher runs the real ortoo-stop.ps1 -BoxUnlessClean outside it: Ortoo
+//               ("shutdown (SIGINT)") then the modem by Ctrl+C, PTT released ("T 0" last), stop.log
+//               "exit 0", both gone. (A Stop that did not go cleanly would show its box: any such
+//               PowerShell left is ended at the end of the scenario.)
+// stop-boxunlessclean  -BoxUnlessClean (with -Quiet -ShowText): exit 0 prints no "BOX:" line; a
+//               modem that ignores Ctrl+C (exit 1) prints the box as without it.
 //
 // Start (ortoo-start.ps1 -NoBrowser -Answer yes|no: no dialogs, questions
 // answered by -Answer): the real modem on VB-Cable (the scenarios are SKIPPED
@@ -383,10 +391,11 @@ function checkStopBox(dir, r, detail) {
 const PS32 = path.join(process.env.SystemRoot || 'C:\\Windows', 'SysWOW64', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
 // showText: -ShowText, the box's text printed as "BOX: " lines (r.box: those lines, prefix removed).
 // r.summary: the text of the "SUMMARY: " line ('' without one).
-function runStop(dataDir, { ps32 = false, ps1 = STOP_PS1, showText = false } = {}) {
+// extra: more of Stop's switches (-BoxUnlessClean).
+function runStop(dataDir, { ps32 = false, ps1 = STOP_PS1, showText = false, extra = [] } = {}) {
   return new Promise((resolve) => {
     const at = Date.now();
-    const p = spawn(ps32 ? PS32 : 'powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', ps1, '-Quiet', ...(showText ? ['-ShowText'] : [])], {
+    const p = spawn(ps32 ? PS32 : 'powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', ps1, '-Quiet', ...(showText ? ['-ShowText'] : []), ...extra], {
       env: { ...process.env, ORTOO_SETTINGS: path.join(dataDir, 'settings.json') }, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true,
     });
     let text = '';
@@ -1199,6 +1208,49 @@ async function run() {
     const last = rig.cmds().slice(-1)[0];
     check(last && last.line === 'T 0' && last.at >= r.at, `the modem released PTT after Stop began (${last ? last.line : 'none'})`);
     check(await waitFor(() => !alive(ortoo.pid) && !alive(modem.pid), 3000), 'both gone');
+  });
+
+  await scenario('stop-page', '(0.1.3 item 8) Stop Ortoo from the page: POST /api/stop runs the real ortoo-stop.ps1 -BoxUnlessClean through the server\'s launcher: Ortoo, then the modem, by Ctrl+C; PTT released; stop.log exit 0', async () => {
+    const dir = freshDataDir('stop-page');
+    const { rig, modem, ortoo } = await startStation(dir);
+    fs.writeFileSync(path.join(dir, 'run.json'), runJson(ortoo, modem));
+    const gone = watchExits([ortoo.pid, modem.pid]);
+    try {
+      const at = Date.now();
+      const r = await fetch(`http://127.0.0.1:${HTTP}/api/stop`, { method: 'POST', headers: { 'Content-Type': 'application/json', Origin: `http://127.0.0.1:${HTTP}` }, body: '{}' });
+      const txt = await r.text();
+      check(r.status === 202, `POST /api/stop: 202 (${r.status} ${txt})`);
+      const both = await waitFor(() => !alive(ortoo.pid) && !alive(modem.pid), 25000);
+      check(both, `Ortoo and the modem gone (Ortoo ${gone[ortoo.pid] ? `${gone[ortoo.pid] - at} ms` : 'running'}, modem ${gone[modem.pid] ? `${gone[modem.pid] - at} ms` : 'running'})`);
+      check(gone[ortoo.pid] && gone[modem.pid] && gone[ortoo.pid] <= gone[modem.pid], 'Ortoo first');
+      const log = readText(path.join(dir, 'ortoo-debug.log')) || '';
+      check(/shutdown \(SIGINT\)/.test(log), 'Ortoo\'s debug log: "shutdown (SIGINT)" (a real Ctrl+C)');
+      const last = rig.cmds().slice(-1)[0];
+      check(last && last.line === 'T 0' && last.at >= at, `rigctld's last line is a "T 0" after the POST (${last ? `${last.line}, ${last.at - at} ms after` : 'none'})`);
+      const logged = await waitFor(() => /exit 0 ===/.test(readText(path.join(dir, 'stop.log')) || ''), 10000);
+      const t = readText(path.join(dir, 'stop.log')) || '';
+      check(logged && /SUMMARY: Ortoo stopped\. The modem stopped and released PTT\./.test(t) && /ortoo pid \d+ .*Ctrl\+C sent; exited/i.test(t) && /modem pid \d+ .*Ctrl\+C sent; exited \(code 0\)/i.test(t),
+        `stop.log: exit 0, both by Ctrl+C (${JSON.stringify(t.slice(-400))})`);
+    } finally {
+      // A Stop that did not go cleanly waits on its box: end it (only ours passes -BoxUnlessClean).
+      const left = await ps("@(Get-CimInstance Win32_Process -Filter \"Name='powershell.exe'\" | Where-Object { $_.CommandLine -match 'ortoo-stop\\.ps1' -and $_.CommandLine -match '-BoxUnlessClean' } | ForEach-Object ProcessId) -join ','");
+      const pids = left.out.trim().split(',').filter(Boolean).map(Number);
+      check(!pids.length, `no Stop left waiting on a box (${pids.join(', ') || 'none'})`);
+      for (const p of pids) { try { process.kill(p); } catch { /* gone */ } }
+    }
+  });
+
+  await scenario('stop-boxunlessclean', '-BoxUnlessClean: no box on exit 0; the box as before on exit 1', async () => {
+    const dir0 = freshDataDir('stop-boxunlessclean-0');
+    const r0 = await runStop(dir0, { showText: true, extra: ['-BoxUnlessClean'] });
+    check(r0.code === 0 && r0.summary && r0.box.length === 0, `exit 0: no BOX line (exit ${r0.code}, ${JSON.stringify(r0.box)}, SUMMARY ${JSON.stringify(r0.summary)})`);
+    const dir = freshDataDir('stop-boxunlessclean-1');
+    const mark = path.join(dir, 'got-ctrlc.txt');
+    const standIn = await launchConsole([process.execPath, standInJs(dir, mark)], 'node.exe', {});
+    fs.writeFileSync(path.join(dir, 'run.json'), runJson(null, standIn));
+    const r = await runStop(dir, { showText: true, extra: ['-BoxUnlessClean'] });
+    check(r.code === 1, `the modem ignoring Ctrl+C: exit 1 (${r.code})`);
+    checkStopBox(dir, r, /modem pid \d+ .*killed/i);
   });
 
   await scenario('stop-hung-ortoo', 'an Ortoo that ignores Ctrl+C is ended after 5 s; exit 1, no PTT warning (that is for the modem)', async () => {

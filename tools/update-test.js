@@ -72,16 +72,18 @@
 //                   GitHub's included, while ORTOO_UPDATE_API is set): 409, one line each; nothing
 //                   downloaded
 //   install-refuse  (a fake VardeFM on 7960 / 7961, KISS 7962) calling, linked, a file going, a ping,
-//                   a level test, a queued delivery in progress, Station Setup opening: 409 with
-//                   Change...'s texts and "Ortoo is pinging X: wait for the ping to end." / "A level
-//                   test is running: wait for it to end."; nothing downloaded
+//                   a level test, a queued delivery in progress, Station Setup opening, Stop Ortoo
+//                   stopping (0.1.3 item 8: "Ortoo is stopping."): 409 with Change...'s texts and
+//                   "Ortoo is pinging X: wait for the ping to end." / "A level test is running: wait
+//                   for it to end."; nothing downloaded
 //   download        202, phase downloading with progress { done, total }, then starting: the file in
 //                   <data>\updates (no .part), the launcher with -File <data>\updates\ortoo-update.ps1
 //                   (a copy of bin\ortoo-update.ps1) -Setup -Version -Data -App -From and
 //                   ORTOO_SETTINGS; state.update log and backMs (180000); the line "Updating to Ortoo
 //                   0.1.2: ..."; sent: one GET of the asset's link (User-Agent "Ortoo", no Cookie or
 //                   Authorization, nothing about the station), the redirect followed; then Install
-//                   "An update is starting already.", Change... refused, Cancel refused, a check joins
+//                   "An update is starting already.", Change... and Stop Ortoo refused, Cancel
+//                   refused, a check joins
 //   download-bad    wrong bytes, too few, too many: "does not match GitHub's SHA-256"; the connection
 //                   reset, refused, HTTP 404, no data for ORTOO_UPDATE_STALL_MS: "The download stopped
 //                   (<reason>)"; updates\ not writable: "could not be saved"; no bin\ortoo-update.ps1:
@@ -176,6 +178,7 @@ const TV_A = '0.1.1-dev+0123456789ab.a';
 const TV_B = '0.1.1-dev+0123456789ab.b';
 const T_CHANGE_UPDATING = 'An update is starting: Ortoo stops in a moment.';
 const T_SETUP_HOLD = 'Station Setup is opening already: Ortoo stops in a moment.';
+const T_STOP_HOLD = 'Ortoo is stopping.'; // (0.1.3 item 8) after Stop Ortoo from the page
 const tPinging = (c) => `Ortoo is pinging ${c}: wait for the ping to end.`;
 const T_LEVEL = 'A level test is running: wait for it to end.';
 const T_SHA = 'The download does not match GitHub\'s SHA-256; it was deleted. Nothing was changed. Try again later.';
@@ -721,7 +724,7 @@ let gh;
       check(dlRequests().length === 0 && filesIn(updatesOf(d)).filter((f) => /\.exe|\.part/.test(f)).length === 0, `nothing downloaded (${dlRequests().length}; ${filesIn(updatesOf(d)).join(', ')})`);
     });
 
-    await scenario('install-refuse', 'calling, linked, a file going, a ping, a level test, a queued delivery, Station Setup opening: 409 with the texts; nothing downloaded', async () => {
+    await scenario('install-refuse', 'calling, linked, a file going, a ping, a level test, a queued delivery, Station Setup opening, Stop Ortoo stopping: 409 with the texts; nothing downloaded', async () => {
       const FXP = 7960;
       const f = fakeVarde(FXP, { goBox: false });
       const kissSocks = new Set();
@@ -736,7 +739,7 @@ let gh;
       };
       const fresh = async () => {
         f.reset(); f.calling = false; f.linked = false;
-        const d = await startOrtoo(REPO, { env: { ...INST, ORTOO_SETUP_CMD: SETUP_CMD }, settings: { ...QUIET, ...ports } });
+        const d = await startOrtoo(REPO, { env: { ...INST, ORTOO_SETUP_CMD: SETUP_CMD, ORTOO_STOP_CMD: SETUP_CMD }, settings: { ...QUIET, ...ports } });
         await online();
         await found('0.1.2');
         return d;
@@ -780,6 +783,13 @@ let gh;
         const ss = await api('POST', '/api/station-setup');
         check(ss.status === 202, `Change... started (${ss.status} ${ss.txt})`);
         await refused('Station Setup opening', T_SETUP_HOLD);
+        // (0.1.3 item 8) Stop Ortoo from the page, stopping (its stand-in runs nothing; run.json
+        // names this Ortoo, as Start writes it).
+        const ds = await fresh();
+        fs.writeFileSync(path.join(ds, 'run.json'), JSON.stringify({ ortoo: { pid: ortoo.pid }, modem: { pid: process.pid } }));
+        const so = await api('POST', '/api/stop');
+        check(so.status === 202, `Stop Ortoo started (${so.status} ${so.txt})`);
+        await refused('Stop Ortoo stopping', T_STOP_HOLD);
         await sleep(300);
         check(dlRequests().length === 0, `nothing downloaded (${dlRequests().length})`);
       } finally {
@@ -837,6 +847,8 @@ let gh;
       check(x.status === 409 && x.json.error === T_STARTING, `Install again: 409 "${T_STARTING}" (${x.status} ${x.txt})`);
       x = await api('POST', '/api/station-setup');
       check(x.status === 409 && x.json.error === T_CHANGE_UPDATING, `Change...: 409 "${T_CHANGE_UPDATING}" (${x.status} ${x.txt})`);
+      x = await api('POST', '/api/stop'); // (0.1.3 item 8)
+      check(x.status === 409 && x.json && x.json.error === T_CHANGE_UPDATING, `Stop Ortoo: 409 "${T_CHANGE_UPDATING}" (${x.status} ${x.txt})`);
       const st = await api('GET', '/api/station');
       check(st.json && st.json.change && st.json.change.ok === false && st.json.change.why === T_CHANGE_UPDATING, `GET /api/station: change.why "${T_CHANGE_UPDATING}" (${J(st.json && st.json.change)})`);
       x = await api('POST', '/api/update/cancel');
