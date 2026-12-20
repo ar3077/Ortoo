@@ -183,7 +183,8 @@ const BYTES_BINARY = /\.(png|jpe?g|gif|ico|exe|dll|zip|7z|pdf|wav|mp3|bin|woff2?
 const EMOJI = /\p{Extended_Pictographic}/u;
 function bytesFindings(f, buf) {
   let s;
-  try { s = new TextDecoder('utf-8', { fatal: true }).decode(buf); } catch { return [`${f}: not UTF-8`]; }
+  // ignoreBOM: a leading BOM stays in the text (the default would drop it unseen).
+  try { s = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(buf); } catch { return [`${f}: not UTF-8`]; }
   const found = [];
   const cps = [...s];
   let line = 1;
@@ -216,6 +217,12 @@ scenario('bytes', 'no raw control or invisible character in any tracked text fil
     found.push(...bytesFindings(f, buf));
   }
   check(!found.length, `${text} text files: none (${found.join(', ') || 'none'})`);
+  // The allow-list is used: bundle\README.txt does start with a BOM, and it is accepted there only.
+  const bundleReadme = (() => { try { return fs.readFileSync(path.join(REPO, 'bundle', 'README.txt')); } catch { return Buffer.alloc(0); } })();
+  const bom = bundleReadme.subarray(0, 3).equals(Buffer.from([0xEF, 0xBB, 0xBF]));
+  const there = bytesFindings('bundle/README.txt', bundleReadme);
+  const elsewhere = bytesFindings('docs/QUICK-START.md', Buffer.concat([Buffer.from([0xEF, 0xBB, 0xBF]), Buffer.from('x\n')]));
+  check(bom && !there.length && elsewhere.length === 1, `bundle\\README.txt starts with a BOM (${bom}) and is accepted (${JSON.stringify(there)}); a leading BOM elsewhere is not (${JSON.stringify(elsewhere)})`);
 });
 
 scenario('uninstall', 'the Full Guide, 11. Uninstall: received files and chat logs are kept either way', () => {
