@@ -776,11 +776,14 @@ scenario('update-docs', '(update stages 1 and 2, the update line) Help: Check fo
     'its version, the first line of its release notes (<em>Update: Optional</em> or <em>Update: All stations together</em>) and a link to the release page.',
     '<em>Install</em> downloads its Setup.exe, checks it against the SHA-256 GitHub gives for it, and runs it: <span data-app-name>Ortoo</span> stops for about a minute, updates and starts again; your settings and messages are kept.',
     'Nothing is installed without your click.',
-    '<em>Check for updates when Ortoo starts</em> (Chat Setup, on by default) asks once at each start and writes one line in the messages only when a newer version is out.',
+    // (0.1.3 item 1) and once a day while it runs; a line found during a call or a link waits.
+    '<em>Check for updates when Ortoo starts</em> (Chat Setup, on by default) asks once at each start and once a day while it runs, and writes one line in the messages only when a newer version is out.',
+    'to open this window. During a call or a link, that line waits until it ends.',
     'It sends GitHub nothing but the request and, for Install, the download: no call sign, no settings.', 'Only an installed release checks.']) {
     check(dd.includes(w), `Help, Check for updates: "${w}"`);
   }
   check(!dd.includes('Install it with its Setup.exe'), 'Help: the stage 1 hand-install sentence is gone');
+  check(!dd.includes('asks once at each start and writes'), 'Help: the once-per-start-only wording is gone (0.1.3 item 1)');
   // (update line) that line is a link to this window.
   const hLink = 'writes one line in the messages only when a newer version is out. Click that line (or Tab to it and press Enter) to open this window.';
   check(dd.includes(hLink), `Help, Check for updates: "${hLink}"`);
@@ -789,7 +792,8 @@ scenario('update-docs', '(update stages 1 and 2, the update line) Help: Check fo
     'It shows the new version, the first line of its release notes (Update: Optional, or Update: All stations together) and a link to the release page.',
     'Install (in that window, then Install now) downloads its Setup.exe, checks it against the SHA-256 GitHub gives for it, and runs it: Ortoo stops for about a minute, updates and starts again. Your settings and messages are kept.',
     'The downloaded Setup.exe files are kept in %LOCALAPPDATA%\\Ortoo\\updates (the last two, for a roll back), with Setup\'s log.',
-    '"Check for updates when Ortoo starts" (Chat Setup, on by default) asks once, 20 seconds after each start, and writes one line in the messages only when a newer version is out.',
+    '"Check for updates when Ortoo starts" (Chat Setup, on by default) asks 20 seconds after each start and once a day while it runs, and writes one line in the messages only when a newer version is out.',
+    'to open Check for updates. During a call or a link, that line waits until it ends.',
     'Ortoo sends GitHub nothing but the request itself and, for Install, the download: no call sign, no settings, nothing about your station. GitHub sees your internet address, as with any web page.',
     'Only an installed release checks; a test build does not.',
     'To install by hand instead, follow the steps below.']) {
@@ -799,6 +803,7 @@ scenario('update-docs', '(update stages 1 and 2, the update line) Help: Check fo
   const gLink = 'writes one line in the messages only when a newer version is out. Click that line (or Tab to it and press Enter) to open Check for updates.';
   check(s10.includes(gLink), `Full Guide, 10: "${gLink}"`);
   check(!s10.includes('Install it as below.'), 'Full Guide, 10: the stage 1 "Install it as below." is gone');
+  check(!s10.includes('asks once, 20 seconds after each start, and writes'), 'Full Guide, 10: the once-per-start-only wording is gone (0.1.3 item 1)');
   check(s10.indexOf('Check for updates: in Ortoo') >= 0 && s10.indexOf('Check for updates: in Ortoo') < s10.indexOf('Update: 1. Download'), 'Full Guide, 10: before "Update: 1. Download ..."');
 });
 

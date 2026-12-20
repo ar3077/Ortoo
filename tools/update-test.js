@@ -44,6 +44,11 @@
 //                   second line; the same version or an error: no line (quiet), state.update
 //                   says by 'startup'; checkUpdates false: no request at all, also when turned off
 //                   after the start but before the check's time
+//   daily           (0.1.3 item 1) ORTOO_UPDATE_EVERY_MS: a second check after it, none before; the
+//                   same version: no new line; a newer one: its line; checkUpdates off: no request;
+//                   a check by hand pushes the next one back
+//   daily-linked    (0.1.3 item 1) a newer version found while linked: state.update.newest at once,
+//                   the line only after the link, exactly one
 //   newest          (review 1) state.update.newest: the last newer version found, kept through a
 //                   failed or a running check, null once a check finds none
 //   join-startup    (review 2, 3) a check by hand joining the startup check, and the startup check's
@@ -555,6 +560,94 @@ let gh;
       await sleep(2500);
       s = await stateNow();
       check(gh.requests.length === 0 && s.state.update === null, `turned off before the startup check's time: no request (${gh.requests.length}), state.update null`);
+    });
+
+    // 0.1.3 item 1: again every ORTOO_UPDATE_EVERY_MS (24 h) after the last check of any kind.
+    const availLines = async () => (await stateNow()).log.filter((l) => /is available/.test(l.text));
+    const checked = (n, ms) => becomes(async () => { const u = (await stateNow()).state.update; return gh.requests.length >= n && u && u.phase !== 'checking'; }, ms);
+    await scenario('daily', '(0.1.3 item 1) the daily re-check (ORTOO_UPDATE_EVERY_MS 1500): none before it, one after; the same version: no new line; a newer one: its line; checkUpdates off: no request; a check by hand pushes the next one back', async () => {
+      const EVERY = 1500;
+      gh.requests = [];
+      gh.reply = { status: 200, json: release('0.1.2') };
+      await startOrtoo(REPO, { env: { ...AS, ORTOO_UPDATE_START_MS: '200', ORTOO_UPDATE_EVERY_MS: String(EVERY) } });
+      check(await checked(1, 4000), `the startup check (${gh.requests.length})`);
+      await sleep(1000);
+      const by1 = gh.requests.length;
+      const second = await checked(2, 3000);
+      const gap = gh.requests[1] ? gh.requests[1].at - gh.requests[0].at : null;
+      check(by1 === 1 && second && gap >= EVERY, `none 1 s after the startup check (${by1}), a second one ${gap} ms after it (>= ${EVERY})`);
+      let s = await stateNow();
+      check(s.state.update.by === 'daily', `state.update by 'daily' (${s.state.update.by})`);
+      await sleep(200);
+      let ls = await availLines();
+      check(ls.length === 1 && ls[0].text === startupLine('0.1.2', 'Update: Optional'), `the same version again: no new line (${J(ls.map((l) => l.text))})`);
+      gh.reply = { status: 200, json: release('0.1.3') };
+      check(await checked(3, 3000), `a third check (${gh.requests.length})`);
+      await sleep(200);
+      ls = await availLines();
+      check(ls.length === 2 && ls[1].text === startupLine('0.1.3', 'Update: Optional') && ls[1].action === 'update', `a newer version: its line, action 'update' (${J(ls.map((l) => [l.text, l.action]))})`);
+      check(await checked(4, 3000), `a fourth check (${gh.requests.length})`);
+      await sleep(200);
+      ls = await availLines();
+      check(ls.length === 2, `0.1.3 again: no new line (${ls.length})`);
+      // Check for updates when Ortoo starts turned off: no more requests.
+      await api('POST', '/api/settings', { checkUpdates: false });
+      const nOff = gh.requests.length;
+      await sleep(EVERY * 2.5);
+      check(gh.requests.length === nOff, `checkUpdates off: no request in ${EVERY * 2.5} ms (${gh.requests.length - nOff})`);
+
+      // A check by hand pushes the next one back.
+      gh.requests = [];
+      gh.reply = { status: 200, json: release('0.1.2') };
+      await startOrtoo(REPO, { env: { ...AS, ORTOO_UPDATE_START_MS: '200', ORTOO_UPDATE_EVERY_MS: '2000' } });
+      check(await checked(1, 4000), 'the startup check');
+      const tA = Date.now();
+      await sleep(1200);
+      const hand = await api('POST', '/api/update/check');
+      const tB = Date.now();
+      await sleep(Math.max(0, tA + 2600 - Date.now()));
+      const n1 = gh.requests.length;
+      const later = await checked(3, 4000);
+      const after = gh.requests[2] ? gh.requests[2].at - tB : null;
+      check(hand.status === 200 && n1 === 2 && later && after >= 1900, `by hand 1.2 s after: none at the old time (${n1} requests 2.6 s after the startup check), the next ${after} ms after the check by hand`);
+    });
+
+    await scenario('daily-linked', '(0.1.3 item 1) a newer version found by the daily check while linked: the Help item at once, the line only once the link has ended, exactly one', async () => {
+      const FXP = 7960;
+      const f = fakeVarde(FXP, { goBox: false });
+      const kissSocks = new Set();
+      const kiss = net.createServer((sock) => { kissSocks.add(sock); sock.on('error', () => {}); sock.on('close', () => kissSocks.delete(sock)); }).listen(FXP + 2, '127.0.0.1');
+      try {
+        gh.requests = [];
+        gh.reply = { status: 200, json: release('0.1.1') }; // the same version: no line yet
+        await startOrtoo(REPO, { env: { ...AS, ORTOO_UPDATE_START_MS: '200', ORTOO_UPDATE_EVERY_MS: '1500' }, settings: { varaCmdPort: FXP, varaDataPort: FXP + 1, kissPort: FXP + 2 } });
+        await waitFor(async () => { const x = (await stateNow()).state; return x.vara === 'online' && x.kiss === 'online'; }, 15000, 'modem and KISS online');
+        check(await checked(1, 4000), 'the startup check first (the same version)');
+        await api('POST', '/api/connect', { callsign: 'K1ABC' });
+        await waitFor(() => f.calling, 3000, 'CONNECT');
+        f.connected(CALL, 'K1ABC');
+        await waitFor(async () => (await stateNow()).state.session === 'connected', 3000, 'connected');
+        gh.reply = { status: 200, json: release('0.1.2') };
+        const n0 = gh.requests.length;
+        const shown = await becomes(async () => { const u = (await stateNow()).state.update; return gh.requests.length > n0 && u && u.newest === '0.1.2'; }, 4000);
+        check(shown, `linked: the daily check found 0.1.2, state.update.newest (the Help item) at once (${J((await stateNow()).state.update)})`);
+        check(await checked(gh.requests.length + 1, 4000), 'another daily check while linked');
+        let ls = await availLines();
+        check(ls.length === 0 && (await stateNow()).state.session === 'connected', `still linked: no line (${J(ls.map((l) => l.text))})`);
+        await f.peerDisc();
+        await waitFor(async () => (await stateNow()).state.session === 'idle', 10000, 'idle');
+        const tIdle = Date.now();
+        const one = await becomes(async () => (await availLines()).length === 1, 3000);
+        await sleep(2000); // another daily check after the link: still one
+        ls = await availLines();
+        check(one && ls.length === 1 && ls[0].text === startupLine('0.1.2', 'Update: Optional') && ls[0].action === 'update' && ls[0].ts >= tIdle - 500,
+          `the link ended: exactly one line, after it (${J(ls.map((l) => [l.text, l.ts - tIdle]))})`);
+      } finally {
+        await stopOrtoo();
+        f.stop();
+        for (const sock of kissSocks) sock.destroy();
+        await new Promise((r) => kiss.close(r));
+      }
     });
 
     await scenario('newest', '(review 1) state.update.newest: the last newer version found, kept through a failed or a running check', async () => {
