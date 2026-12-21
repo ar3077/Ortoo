@@ -196,7 +196,7 @@ const tSave = (r) => `The download could not be saved (${r}). Nothing was change
 const tLaunch = (r) => `Setup could not be started (${r}). Nothing was changed.`;
 const T_NO_JOB = 'No update is being downloaded.';
 const T_LAUNCHED = 'Setup has been started: it can no longer be cancelled here.';
-const tUpdating = (v) => `Updating to Ortoo ${v}: Setup runs now; Ortoo stops and starts again in about a minute.`;
+const tUpdating = (v) => `Updating to Ortoo ${v}: Setup runs now; Ortoo stops and starts again in less than a minute.`;
 const T_UPDATED = (v) => `Updated to Ortoo ${v}.`;
 const t5 = (v, cur, log) => `The update to ${v} did not finish. Ortoo ${cur} is as it was. Setup's log: ${log}`;
 const t7 = (v, log) => `Setup refused the update to ${v} (something was still running). Nothing was changed. Setup's log: ${log}`;

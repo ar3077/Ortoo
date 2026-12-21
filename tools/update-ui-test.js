@@ -15,7 +15,7 @@
 //   checking   "Checking GitHub for a newer Ortoo..."
 //   newer      "Ortoo 0.1.2 is available. You have 0.1.1." / the release's Update line ("Update:
 //              Optional") / "Release notes on GitHub" (the release page, a new tab) / "Ortoo stops
-//              for about a minute, updates and starts again. Your settings and messages are kept."
+//              for less than a minute, updates and starts again. Your settings and messages are kept."
 //              and [Install 0.1.2]; with "Update: All stations together" also "This version changes
 //              what goes over the air: agree on a time and update every station before the next
 //              net."; when this station is a digipeater (state.digi) also "Stations that use you
@@ -57,7 +57,7 @@
 //              offered again; refused (a checkout without ORTOO_UPDATE_CMD): the 409's line under
 //              the button, the newer view kept
 //   starting   Setup started: the dialog closes; the banner "Updating to Ortoo 0.1.2: Ortoo stops
-//              and starts again in about a minute. Keep this page open."; Ortoo gone: the status bar
+//              and starts again in less than a minute. Keep this page open."; Ortoo gone: the status bar
 //              "Updating to Ortoo 0.1.2..." (not "Lost connection"); after ORTOO_UPDATE_BACK_MS
 //              (4 s here; 3 min by default): "Ortoo has not come back. Start it from the Start menu
 //              (Start Ortoo). Setup's log: <data>\updates\setup-0.1.2.log" in both; kept in
@@ -101,13 +101,13 @@ const T_CHECKING_OFFER = 'Checking whether this copy is offered releases...';
 const WHY_CHECKOUT = 'This copy of Ortoo runs from a folder, not from the installer: it is not offered releases.';
 const T_CHECKING = 'Checking GitHub for a newer Ortoo...';
 const T_NEWER = 'Ortoo 0.1.2 is available. You have 0.1.1.';
-const T_STOPS = 'Ortoo stops for about a minute, updates and starts again. Your settings and messages are kept.';
+const T_STOPS = 'Ortoo stops for less than a minute, updates and starts again. Your settings and messages are kept.';
 const T_INSTALL = 'Install 0.1.2';
-const T_CONFIRM = 'Ortoo stops for about a minute, updates and starts again. Your settings and messages are kept. Install now?';
+const T_CONFIRM = 'Ortoo stops for less than a minute, updates and starts again. Your settings and messages are kept. Install now?';
 const PROGRESS_RE = /^Downloading Ortoo 0\.1\.2\.\.\. \d+\.\d of 0\.4 MB$/;
 const T_SHA = 'The download does not match GitHub\'s SHA-256; it was deleted. Nothing was changed. Try again later.';
 const T_NOT_INSTALLED = 'This copy of Ortoo runs from a folder: it can\'t install an update.';
-const T_BANNER = 'Updating to Ortoo 0.1.2: Ortoo stops and starts again in about a minute. Keep this page open.';
+const T_BANNER = 'Updating to Ortoo 0.1.2: Ortoo stops and starts again in less than a minute. Keep this page open.';
 const T_OFFLINE = 'Updating to Ortoo 0.1.2...';
 const tNotBack = (log) => `Ortoo has not come back. Start it from the Start menu (Start Ortoo). Setup's log: ${log}`;
 const T_ALL = 'This version changes what goes over the air: agree on a time and update every station before the next net.';

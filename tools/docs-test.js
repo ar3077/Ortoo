@@ -116,7 +116,7 @@
 // cancel-docs (pending cancel) Help's Connect entry and the Full Guide, 9: what Cancel call does
 //             once the call is on the air (waits, closes at once if it answers; press again).
 // update-docs (update stages 1 and 2) Help's "Check for updates" entry (after Settings): what it
-//             shows, Install (download, SHA-256, Ortoo stops about a minute; settings and messages
+//             shows, Install (download, SHA-256, Ortoo stops less than a minute; settings and messages
 //             kept; nothing without your click), the startup option (Chat Setup, on by default),
 //             nothing sent but the request and the download, only an installed release; the Full
 //             Guide, 10: the same before "Update:", with the 20 s, the updates folder (the last
@@ -774,7 +774,7 @@ scenario('update-docs', '(update stages 1 and 2, the update line) Help: Check fo
   check(/<dt>Settings<\/dt><dd>(?:(?!<dt>).)*<\/dd>\s*<dt>Check for updates<\/dt>/.test(html), 'Help: Check for updates right after Settings');
   for (const w of ['Help &rarr; <em>Check for updates...</em> asks GitHub whether a newer <span data-app-name>Ortoo</span> is out:',
     'its version, the first line of its release notes (<em>Update: Optional</em> or <em>Update: All stations together</em>) and a link to the release page.',
-    '<em>Install</em> downloads its Setup.exe, checks it against the SHA-256 GitHub gives for it, and runs it: <span data-app-name>Ortoo</span> stops for about a minute, updates and starts again; your settings and messages are kept.',
+    '<em>Install</em> downloads its Setup.exe, checks it against the SHA-256 GitHub gives for it, and runs it: <span data-app-name>Ortoo</span> stops for less than a minute, updates and starts again; your settings and messages are kept.',
     'Nothing is installed without your click.',
     // (0.1.3 item 1) and once a day while it runs; a line found during a call or a link waits.
     '<em>Check for updates when Ortoo starts</em> (Chat Setup, on by default) asks once at each start and once a day while it runs, and writes one line in the messages only when a newer version is out.',
@@ -790,7 +790,7 @@ scenario('update-docs', '(update stages 1 and 2, the update line) Help: Check fo
   const s10 = flat(section(readText(GUIDE), 10));
   for (const w of ['Check for updates: in Ortoo, Help > Check for updates... asks GitHub whether a newer Ortoo is out.',
     'It shows the new version, the first line of its release notes (Update: Optional, or Update: All stations together) and a link to the release page.',
-    'Install (in that window, then Install now) downloads its Setup.exe, checks it against the SHA-256 GitHub gives for it, and runs it: Ortoo stops for about a minute, updates and starts again. Your settings and messages are kept.',
+    'Install (in that window, then Install now) downloads its Setup.exe, checks it against the SHA-256 GitHub gives for it, and runs it: Ortoo stops for less than a minute, updates and starts again. Your settings and messages are kept.',
     'The downloaded Setup.exe files are kept in %LOCALAPPDATA%\\Ortoo\\updates (the last two, for a roll back), with Setup\'s log.',
     '"Check for updates when Ortoo starts" (Chat Setup, on by default) asks 20 seconds after each start and once a day while it runs, and writes one line in the messages only when a newer version is out.',
     'to open Check for updates. During a call, a link or a level test, that line waits until it ends.',
