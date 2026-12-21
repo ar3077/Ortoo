@@ -51,6 +51,8 @@
 //                   the line only after the link (at once, not by the next check), exactly one
 //   daily-leveltest (review) the same during a level test
 //   daily-pulled    (review) a held line, then a check finds no newer version: no line after the link
+//   startup-queue   (r0113) started with an in-flight item and one queued yesterday with no row:
+//                   stays up, both rows, no CRASH line
 //   newest          (review 1) state.update.newest: the last newer version found, kept through a
 //                   failed or a running check, null once a check finds none
 //   join-startup    (review 2, 3) a check by hand joining the startup check, and the startup check's
@@ -702,6 +704,46 @@ let gh;
         const ls = await availLines();
         check(ls.length === 0, `the link ended: no line for the pulled 0.1.2 (${J(ls.map((l) => l.text))})`);
       });
+    });
+
+    // r0113: setState runs while server.js still loads (the startup queue loop); everything it reads
+    // must exist by then (the update line's state, 0.1.3 item 1).
+    await scenario('startup-queue', '(r0113) Ortoo started with relay-queue.json holding an item in flight when it closed and a queued item from yesterday with no row today: it stays up, both rows shown, no CRASH line', async () => {
+      const d = await startOrtoo(REPO, { env: AS, settings: QUIET });
+      for (const name of ['inflight.txt', 'yesterday.txt']) {
+        const r = await fetch(`http://127.0.0.1:${HTTP}/api/sendfile`, { method: 'POST', headers: { 'Content-Type': 'application/octet-stream', 'X-Filename': name, 'X-To': 'K1QUE' }, body: Buffer.from(`${name}\n`) });
+        check(r.ok, `${name} queued for K1QUE (${r.status})`);
+      }
+      await stopOrtoo();
+      const qf = path.join(d, 'relay-queue.json');
+      const db = JSON.parse(fs.readFileSync(qf, 'utf8'));
+      const a = db.items.find((i) => i.name === 'inflight.txt');
+      const b = db.items.find((i) => i.name === 'yesterday.txt');
+      check(!!a && !!b, `both in relay-queue.json (${J(db.items.map((i) => [i.name, i.status]))})`);
+      const yesterday = Date.now() - 26 * 3600e3;
+      Object.assign(a, { status: 'calling' });                                                     // in flight when Ortoo closed
+      Object.assign(b, { status: 'queued', createdAt: yesterday, nextAt: Date.now() + 3600e3 });   // from yesterday
+      fs.writeFileSync(qf, JSON.stringify(db, null, 1));
+      for (const x of filesIn(d)) if (/^deliveries-.*\.json$/.test(x)) fs.unlinkSync(path.join(d, x)); // no rows today
+      const dbg = path.join(d, 'ortoo-debug.log');
+      const from = fs.statSync(dbg).size;
+      ++runN;
+      const clean = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^ORTOO_(UPDATE_|FAKE_SETUP_|SETUP_)/.test(k)));
+      const o = fs.openSync(path.join(d, 'server.out'), 'a');
+      ortoo = spawn(process.execPath, [path.join(REPO, 'server.js')], { env: { ...clean, ORTOO_SETTINGS: path.join(d, 'settings.json'), PORT: String(HTTP), ...AS }, stdio: ['ignore', o, o], windowsHide: true });
+      fs.closeSync(o);
+      const up = await becomes(async () => { try { return (await fetch(`http://127.0.0.1:${HTTP}/api/state`)).ok; } catch { return false; } }, 15000);
+      await sleep(500);
+      const alive = up && ortoo && ortoo.exitCode === null;
+      const log = fs.readFileSync(dbg).subarray(from).toString('utf8');
+      const crash = log.split(/\r?\n/).filter((l) => /CRASH|ReferenceError/.test(l));
+      check(alive && !crash.length, `Ortoo up and still running (up ${up}, exit ${ortoo ? ortoo.exitCode : '?'}); no CRASH line (${J(crash.slice(0, 2))})`);
+      const rows = alive ? (await api('GET', '/api/deliveries')).json : null;
+      const names = Array.isArray(rows) ? rows.map((r) => r.name) : [];
+      check(names.includes('inflight.txt') && names.includes('yesterday.txt'), `both rows in Deliveries (${J(names)})`);
+      const yr = Array.isArray(rows) ? rows.find((r) => r.name === 'yesterday.txt') : null;
+      check(yr && Math.abs(yr.ts - yesterday) < 1000, `yesterday's row keeps its time (${yr ? new Date(yr.ts).toISOString() : 'none'})`);
+      await stopOrtoo();
     });
 
     await scenario('newest', '(review 1) state.update.newest: the last newer version found, kept through a failed or a running check', async () => {
