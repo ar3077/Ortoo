@@ -472,9 +472,9 @@ a newer Ortoo is out. It shows the new version, the first line of its
 release notes (Update: Optional, or Update: All stations together) and a
 link to the release page. Install (in that window, then Install now)
 downloads its Setup.exe, checks it against the SHA-256 GitHub gives for it,
-and runs it: Ortoo stops for about a minute, updates and starts again. Your
-settings and messages are kept. The downloaded Setup.exe files are kept in
-%LOCALAPPDATA%\Ortoo\updates (the last two, for a roll back), with Setup's
+and runs it: Ortoo stops for less than a minute, updates and starts again.
+Your settings and messages are kept. The downloaded Setup.exe files are kept
+in %LOCALAPPDATA%\Ortoo\updates (the last two, for a roll back), with Setup's
 log. "Check for updates when Ortoo starts" (Chat Setup, on by default) asks
 20 seconds after each start and once a day while it runs, and writes one
 line in the messages only when a newer version is out. Click that line (or

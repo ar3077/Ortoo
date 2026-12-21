@@ -1124,7 +1124,7 @@ function renderUpdateDialog({ status = '', error = '', u = null } = {}) {
     status = newer ? `${appName} ${l.version} is available. You have ${u.current}.`
       : l.version === u.current ? `${appName} ${u.current} is the latest version.` : `You have ${u.current}; the latest release is ${l.version}.`;
   }
-  const stops = `${appName} stops for about a minute, updates and starts again. Your settings and messages are kept.`;
+  const stops = `${appName} stops for less than a minute, updates and starts again. Your settings and messages are kept.`;
   if (!newer) updConfirm = false;
   show('upd-status', error ? '' : status);
   show('upd-error', error);
@@ -1208,7 +1208,7 @@ function renderUpdating() {
   clearTimeout(updBackTimer);
   if (!x) { b.hidden = true; return; }
   const late = updatingLate(x);
-  b.textContent = late ? notBackText(x) : `Updating to ${appName} ${x.version}: ${appName} stops and starts again in about a minute. Keep this page open.`;
+  b.textContent = late ? notBackText(x) : `Updating to ${appName} ${x.version}: ${appName} stops and starts again in less than a minute. Keep this page open.`;
   b.hidden = false;
   if (!late && !serverUp) updBackTimer = setTimeout(() => { renderUpdating(); renderState(); }, Math.max(0, x.at + x.backMs - Date.now()) + 50);
 }

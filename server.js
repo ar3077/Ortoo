@@ -6283,7 +6283,7 @@ async function runInstall(job) {
     installFailed(job, err.userText || `Setup could not be started (${err.message}). Nothing was changed.`);
     return;
   }
-  addLog('sys', `Updating to ${APP_NAME} ${asset.version}: Setup runs now; ${APP_NAME} stops and starts again in about a minute.`);
+  addLog('sys', `Updating to ${APP_NAME} ${asset.version}: Setup runs now; ${APP_NAME} stops and starts again in less than a minute.`);
   watchUpdateResult(job);
 }
 // The Setup.exe: the one there if its SHA-256 matches, else downloaded. Resolves to its path.
