@@ -332,6 +332,14 @@ function broadcast(event, data) {
   for (const res of clients) res.write(payload);
 }
 
+// The update line (0.1.3 item 1, see "Update check"). Here, above setState: setState writes a held
+// line (flushUpdateLine), and runs while this file still loads (the startup relay queue loop), so
+// all it reads must exist by then (r0113: a ReferenceError at startup otherwise).
+let updateAnnounced = '';      // the version the last line named ('' none yet): one line per newer version
+let updateLinePending = null;  // that line, found while not idle: { version, text }, written once idle
+// Nothing going on the air or on a link: the update line may be written (called only with a line held).
+const updateLineIdle = () => state.session === 'idle' && !state.transfers.length && !pingJob && !levelTest && !state.levelTest;
+
 function setState(patch) {
   // The row of the file shown in the progress line (a file's own Stop names it).
   if (patch.transfer && patch.transfer.deliveryId === undefined) {
@@ -6092,11 +6100,8 @@ async function fetchLatestRelease(current) {
   return { latest: { ...rel, newer }, asset: readAsset(j, rel.version) };
 }
 let updateRun = null;          // the check now running: { by, startup, promise }
-let updateAnnounced = '';      // the version the last line named ('' none yet): one line per newer version
-let updateLinePending = null;  // that line, found while not idle: { version, text }, written once idle
+// (updateAnnounced, updateLinePending, updateLineIdle: above setState, which writes a held line.)
 let updateDailyTimer = null;
-// Nothing going on the air or on a link: the update line may be written.
-const updateLineIdle = () => state.session === 'idle' && !state.transfers.length && !pingJob && !levelTest && !state.levelTest;
 // A startup or daily check found latest (newer than this copy): its line, unless the last one named
 // it or a newer one; held until idle (flushUpdateLine, from setState).
 function announceUpdate(latest) {
