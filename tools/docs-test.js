@@ -390,10 +390,12 @@ scenario('digi', 'digi: the Full Guide has no "Not in this version" (its one ite
   check(!/--digi/.test(g) && !/NOT IN THIS VERSION/.test(g) && !/Not in this version/.test(g) && !/^\d+\. NOT IN THIS VERSION\n-+\n/m.test(g), 'Full Guide: no "--digi", no section "Not in this version", nor its line in the contents');
   const s4 = flat(section(g, 4));
   for (const want of ['Station Setup saves your call sign, sound devices, PTT, TX delay and whether the modem is a digipeater.',
-    'Digipeater: leave "Digipeater: repeat for other stations" off, unless other stations use this station as a Via (Connect ... Via [your call]).',
-    'Ticked, the modem repeats their sessions for your call sign. Use a PTT line (rts:, dtr:, cm108), not vox. The call sign must have no SSID, or -1 to -15.']) {
+    // (p014 a) on for a new station
+    'Digipeater: "Digipeater: repeat for other stations" is ticked for a new station, so other stations can use this station as a Via (Connect ... Via [your call]).',
+    'Ticked, the modem repeats their sessions for your call sign by itself. Untick it if this station must not transmit for others. Use a PTT line (rts:, dtr:, cm108), not vox. The call sign must have no SSID, or -1 to -15.']) {
     check(s4.includes(want), `Full Guide, 4: "${want}"`);
   }
+  check(!s4.includes('leave "Digipeater: repeat for other stations" off'), 'Full Guide, 4: the old "leave ... off" is gone (p014 a)');
   check(/\b7\. Click Test PTT\b/.test(s4) && /\b9\. Click Save\b/.test(s4), 'Full Guide, 4: the steps after it renumbered (7. Click Test PTT ... 9. Click Save)');
   const s3 = flat(section(g, 3));
   const w3 = 'Did the bundle run the modem as a digipeater (typed by hand)? Its start-modem.ps1 does not say so: tick "Digipeater: repeat for other stations" in Station Setup (section 4).';
@@ -405,7 +407,7 @@ scenario('digi', 'digi: the Full Guide has no "Not in this version" (its one ite
   const w11 = 'Start says "the digipeater needs this station\'s call sign", or "the modem takes a digipeater\'s call sign with no SSID or with -1 to -15". Open Station Setup. Enter the call sign, or one with no SSID or -1 to -15. Or untick Digipeater. Then Start Ortoo again.';
   check(s12.includes(w11), `Full Guide, 12: "${w11}"`);
   const q = flat(readText(QS));
-  const wq = '- Digipeater: leave it off, unless other stations use you as a Via (Full Guide, section 9).';
+  const wq = '- Digipeater: ticked for a new station, so other stations can use you as a Via (Full Guide, section 9). Untick it if this station must not transmit for others.'; // (p014 a)
   const q2 = q.slice(q.indexOf('2. STATION SETUP'), q.indexOf('3. START'));
   check(q2.includes(wq) && q2.indexOf(wq) > q2.indexOf('Click Test PTT') && q2.indexOf(wq) < q2.indexOf('Click Save'), `Quick Start, 2: "${wq}", after Test PTT, before Save`);
 });

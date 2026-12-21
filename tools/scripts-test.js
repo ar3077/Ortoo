@@ -161,12 +161,14 @@
 //                  before; ortoo-start.ps1 uses it.
 // setup-import-usb (Go Box new7 B) the Go Box's start-modem.ps1 with COM3 a USB port: PTT rts:COM3, no
 //                  "not listed now" note; Setup's PTT box finds the one choice.
-// setup-import-digi (Go Box new7 C) Setup opened from that file: Values.digi there and false.
+// setup-import-digi (Go Box new7 C) Setup opened from that file: Values.digi there and false; blanks (a
+//                  new station, p014 a): true.
 // setup-save-bt    (orange2 2) Get-OrtooPttBluetoothQuestion: "PTT: <label>. This port is not a radio
 //                  interface. Save anyway?" for rts / dtr / inverted on a Bluetooth port, '' else; Save
 //                  asks it (Yes/No, default No) after checking the PTT; Show-Box's default button.
 // setup-digi       (digi) the "Digipeater: repeat for other stations" checkbox: Setup opens with station.json's
-//                  digi (off without one); Get-OrtooSetupDigiProblem: a call sign the modem does not take for
+//                  digi (true / false kept; a station.json without "digi" off: an existing station never
+//                  becomes a digipeater by itself); no station.json (a new station): on (p014 a); Get-OrtooSetupDigiProblem: a call sign the modem does not take for
 //                  a digipeater refused at Save ("Change the call sign, or untick Digipeater."); with vox
 //                  Get-OrtooDigiVoxQuestion asks (Yes/No, default No), none for a PTT line; Save writes
 //                  "digi" (true / false); its info line names the call.
@@ -2210,11 +2212,11 @@ $o.first = @($v.Notes)[0]
 $o.hasDigi = $v.Values.Contains('digi')
 $o.digi = $v.Values['digi']
 $b = Get-OrtooSetupValues $p $d (Join-Path $env:OT_DIR 'none.ps1')
-$o.blankDigi = $b.Values.Contains('digi') -and $b.Values['digi'] -eq $false
+$o.blankDigi = $b.Values.Contains('digi') -and $b.Values['digi'] -eq $true
 `, { OT_GOBOX: DEV_GOBOX, OT_NAMES: GOBOX_NAMES, OT_BUNDLE: goboxBundle(dir), OT_DIR: dir, ORTOO_SETTINGS: path.join(dir, 'settings.json'), ORTOO_NODE: process.execPath });
     check(r.source === 'bundle' && /^Read from .*start-modem\.ps1/.test(r.first || ''), `opened from the import, as on the Go Box ("Read from ..."; ${JSON.stringify([r.source, r.first])})`);
     check(r.hasDigi === true && r.digi === false, `Values.digi is there and false (${JSON.stringify([r.hasDigi, r.digi])})`);
-    check(r.blankDigi === true, 'blanks (no bundle either): digi false, as before');
+    check(r.blankDigi === true, 'blanks (no bundle either: a new station): digi true (p014 a)');
   });
 
   await scenario('setup-save-bt', 'Save with the PTT on a Bluetooth port asks "PTT: <label>. This port is not a radio interface. Save anyway?", default No (orange2 2)', async () => {
@@ -2256,6 +2258,8 @@ $d = ConvertFrom-OrtooDeviceList $env:OT_PC
 $base = '"version": 1, "audioIn": "CABLE Output (VB-Audio Virtual Cable)", "audioOut": "CABLE Input (VB-Audio Virtual Cable)", "ptt": "vox"'
 [IO.File]::WriteAllText((Join-Path $p.DataDir 'station.json'), "{$base, \`"digi\`": true}")
 $o.on = (Get-OrtooSetupValues $p $d (Join-Path $env:OT_DIR 'none.ps1')).Values.digi
+[IO.File]::WriteAllText((Join-Path $p.DataDir 'station.json'), "{$base, \`"digi\`": false}")
+$o.off = (Get-OrtooSetupValues $p $d (Join-Path $env:OT_DIR 'none.ps1')).Values.digi
 [IO.File]::WriteAllText((Join-Path $p.DataDir 'station.json'), "{$base}")
 $o.absent = (Get-OrtooSetupValues $p $d (Join-Path $env:OT_DIR 'none.ps1')).Values.digi
 Remove-Item (Join-Path $p.DataDir 'station.json')
@@ -2267,7 +2271,9 @@ $o.blank = (Get-OrtooSetupValues $p $d (Join-Path $env:OT_DIR 'none.ps1')).Value
     check(r.bad === "Digipeater: the modem takes a digipeater's call sign with no SSID or with -1 to -15, not N3LO-20. Change the call sign, or untick Digipeater.", `-20: refused (${JSON.stringify(r.bad)})`);
     check(arr(r.good).length === 3 && arr(r.good).every((x) => x === ''), `N3LO-7, N3LO, N3LO-15: taken (${JSON.stringify(r.good)})`);
     check(r.info === 'Digipeater: the modem repeats the sessions other stations route through N3LO-7 (Connect ... Via N3LO-7). Ortoo works as before. Use a PTT line, not VOX.', `the info line (${JSON.stringify(r.info)})`);
-    check(r.on === true && r.absent === false && r.blank === false, `Setup opens with station.json's digi; off without it, and with no station.json (${JSON.stringify([r.on, r.absent, r.blank])})`);
+    check(r.on === true && r.off === false, `Setup opens with station.json's digi, true or false (${JSON.stringify([r.on, r.off])})`);
+    check(r.absent === false, `a station.json without "digi" (an existing station): off, not turned into a digipeater (${JSON.stringify(r.absent)})`);
+    check(r.blank === true, `no station.json (a new station): on (p014 a) (${JSON.stringify(r.blank)})`);
     const src = (readText(path.join(REPO, 'bin', 'ortoo-setup.ps1')) || '').replace(/\r/g, '');
     check(/\$digiBox = New-Object Windows\.Forms\.CheckBox\n/.test(src) && /\$digiBox\.Text = 'Digipeater: repeat for other stations'\n/.test(src) && /\$digiBox\.Checked = \[bool\]\$init\.Values\.digi\n/.test(src),
       'the checkbox: "Digipeater: repeat for other stations", checked from what Setup opens with');
