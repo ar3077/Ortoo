@@ -271,15 +271,21 @@ try {
     }
     $url = "http://localhost:$port/"
     Say "Ortoo is running: $url"
-    # Everything is started: the next Start need not wait for this one's page wait or box.
+    # Everything is started: the next Start need not wait for this one's page wait or box (a Start
+    # that finds another one deciding about the tab skips that step: below).
     try { $mutex.ReleaseMutex() } catch { }
     # One Start at a time decides about the tab (p014 f): a double click's two Starts would each wait
     # 6 s for a page side by side, see none, and open two tabs. One that finds another Start in this
     # step leaves the tab to it (no box either). Released before the box (the box has its own
     # one-at-a-time lock); a Start that died holding it leaves it abandoned, which counts as free.
+    # Only a Start that can open the browser takes it: a hidden -NoBrowser one (Station Setup without
+    # Save, the updater, the installer) must not make the operator's Start skip (p014 f review).
+    # ORTOO_START_PAGE_LOCK_TEST=1 (tests only): a -NoBrowser Start takes it too.
+    $opensTab = (-not $NoBrowser) -or ($env:ORTOO_START_PAGE_LOCK_TEST -eq '1')
     $pageLock = New-Object Threading.Mutex($false, "Local\OrtooStartPage-$key")
-    try { $pageMine = $pageLock.WaitOne(0) } catch [Threading.AbandonedMutexException] { $pageMine = $true }
-    if (-not $pageMine) {
+    $pageMine = $false
+    if ($opensTab) { try { $pageMine = $pageLock.WaitOne(0) } catch [Threading.AbandonedMutexException] { $pageMine = $true } }
+    if ($opensTab -and -not $pageMine) {
         Say 'Another Start is opening the page: no new tab.'
         $pageLock.Dispose()
     } else {
@@ -294,7 +300,7 @@ try {
                 if ($NoBrowser) { Say '(-NoBrowser: the browser was not opened)' } else { Start-Process $url }
             }
         } finally {
-            try { $pageLock.ReleaseMutex() } catch { }
+            if ($pageMine) { try { $pageLock.ReleaseMutex() } catch { } }
             $pageLock.Dispose()
         }
         if ($page -eq 'open') {
