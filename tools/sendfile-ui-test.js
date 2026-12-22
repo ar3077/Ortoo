@@ -30,6 +30,11 @@
 //        make N3LO-5 Via 1, or disconnect first.", note and Send's 409 alike;
 //      - the link coming up or ending updates the open dialog at once;
 //      - a file to the peer goes on the link, with no new call.
+//    Then, on K7LNK idle (p015): Connect opens with both Vias empty every time
+//    (after a Connect via, a Ping via, a cancelled call, Cancel); Connect and
+//    Send File -> Recent go blank when the fields stop matching the pick (the
+//    call uses the fields); a pick's Vias / relays go when another call / To is
+//    typed, hand-edited ones stay; Connect's route line under the Vias.
 // 2. "Disconnect after my file is delivered" (Chat Setup; the checkbox's
 //    tooltip and Help → Send File): an Ortoo with no modem (8795, HTTP 3207)
 //    that then gets a fake VardeFM and none again, the page left open: the
@@ -604,6 +609,127 @@ let mock; let edge; let switched;
         check(r.status === 409 && r.error === 'Linked with K0NON. Disconnect first, or send through K0NON (Via 1).', `while still calling: ${r.status} "${r.error}"`);
         await api(LNK, 'POST', '/api/abort');
       } finally { await closeDialogs(); await linkDown(PEER); }
+    });
+
+    // ---- p015 A / B: Recent and the Vias in Connect and Send File (K7LNK, VardeFM 0.3.2: Via) ----
+    const cState = () => evalIn("({ target: document.getElementById('target').value, via1: document.getElementById('via1').value, via2: document.getElementById('via2').value, recent: document.getElementById('recent-path').value, label: (document.getElementById('recent-path').selectedOptions[0] || {}).textContent || '', route: document.getElementById('connect-route') ? { hidden: document.getElementById('connect-route').hidden, text: document.getElementById('connect-route').textContent } : null, open: document.getElementById('dlg-connect').open })");
+    const cSet = (fid, v) => evalIn(`(() => { const e = document.getElementById(${JSON.stringify(fid)}); e.value = ${JSON.stringify(v)}; e.dispatchEvent(new Event('input', { bubbles: true })); })()`);
+    const cPick = (label) => evalIn(`(() => { const s = document.getElementById('recent-path'); const o = [...s.options].find((x) => x.textContent === ${JSON.stringify(label)}); if (!o) throw new Error('no Recent entry ' + ${JSON.stringify(label)}); s.value = o.value; s.dispatchEvent(new Event('change')); })()`);
+    const cOpen = async () => { await closeDialogs(); await evalIn("document.getElementById('m-connect').click()"); await waitFor(() => evalIn("document.getElementById('dlg-connect').open"), 3000, 'Connect open'); };
+    const C_PATHS = "[{ target: 'N3LO-7', vias: [], modem: 'VardeFM' }, { target: 'N3LO-5', vias: ['N3LO-7'], modem: 'VardeFM' }, { target: 'K6ABC', vias: ['N3LO-7', 'W7DIG'], modem: 'VardeFM' }]";
+    const C_DIRECT = 'N3LO-7 (direct)';
+    const C_ONE = 'N3LO-5 via N3LO-7 (digipeated)';
+    const C_TWO = 'K6ABC via N3LO-7, W7DIG (digipeated)';
+    // Requests to these paths answered here ({ ok: true }) and recorded; everything else as usual.
+    const stubApi = (paths) => evalIn(`(() => { window.__sent = []; if (!window.__origFetch) window.__origFetch = window.fetch;
+      window.fetch = (u, o) => { const p = String(u); if (${JSON.stringify(paths)}.some((x) => p.endsWith(x))) { window.__sent.push({ url: p, body: JSON.parse((o && o.body) || '{}') }); return Promise.resolve(new Response('{"ok":true}', { status: 200, headers: { 'Content-Type': 'application/json' } })); } return window.__origFetch(u, o); }; })()`);
+    const unstubApi = () => evalIn('(() => { if (window.__origFetch) { window.fetch = window.__origFetch; delete window.__origFetch; } })()');
+
+    await scenario('connect-open-empty', '(p015, 12-16) Connect opens with Call station and both Vias empty every time: after a Connect via, a Ping via, a call cancelled, and the dialog\'s Cancel', async () => {
+      try {
+        await linkDown(PEER);
+        await openPage(LNK.http, 'VardeFM');
+        await cOpen();
+        let s = await cState();
+        check(!s.target && !s.via1 && !s.via2, `first open: empty (${JSON.stringify(s)})`);
+        // A real Connect via N3LO-7 to N3LO-5, from the dialog; the link up, then down.
+        await cSet('target', 'N3LO-5'); await cSet('via1', 'N3LO-7');
+        await evalIn("document.getElementById('btn-connect').click()");
+        await pageLinked(PEER.call);
+        await linkDown(PEER);
+        await waitFor(() => evalIn("state.session === 'idle'"), 5000, 'the page idle');
+        await cOpen();
+        s = await cState();
+        check(!s.target && !s.via1 && !s.via2, `after a Connect via N3LO-7: empty (${JSON.stringify(s)})`);
+        // A Ping via (answered here): the dialog closes; opened again.
+        await stubApi(['/api/ping']);
+        await cSet('target', 'K6ABC'); await cSet('via1', 'N3LO-7'); await cSet('via2', 'W7DIG');
+        await evalIn("document.getElementById('btn-ping').click()");
+        await waitFor(() => evalIn("!document.getElementById('dlg-connect').open"), 3000, 'the dialog closed by Ping');
+        const sent = await evalIn('window.__sent');
+        await unstubApi();
+        check(sent.length === 1 && sent[0].body.via1 === 'N3LO-7' && sent[0].body.via2 === 'W7DIG', `the Ping went via N3LO-7, W7DIG (${JSON.stringify(sent)})`);
+        await cOpen();
+        s = await cState();
+        check(!s.target && !s.via1 && !s.via2, `after a Ping via: empty (${JSON.stringify(s)})`);
+        // A call via N3LO-7 to a station that does not answer, cancelled with the link button.
+        await cSet('target', 'K9ZZZ'); await cSet('via1', 'N3LO-7');
+        await evalIn("document.getElementById('btn-connect').click()");
+        await waitFor(() => evalIn("state.session !== 'idle'"), 5000, 'the call going');
+        await evalIn("document.getElementById('m-connect').click()"); // Cancel call
+        const idle = await settles(() => evalIn("state.session === 'idle'"), 8000);
+        if (!idle) { await sleep(1600); await evalIn("document.getElementById('m-connect').click()"); } // pressed again: at once
+        await waitFor(() => evalIn("state.session === 'idle'"), 15000, 'the call cancelled');
+        await cOpen();
+        s = await cState();
+        check(!s.target && !s.via1 && !s.via2, `after a call cancelled: empty (${JSON.stringify(s)})`);
+        // Typed, then the dialog's Cancel.
+        await cSet('target', 'K6ABC'); await cSet('via1', 'N3LO-7');
+        await evalIn("document.querySelector('#dlg-connect [data-close]').click()");
+        await cOpen();
+        s = await cState();
+        check(!s.target && !s.via1 && !s.via2, `after the dialog's Cancel: empty (${JSON.stringify(s)})`);
+      } finally { await unstubApi(); await closeDialogs(); if ((await stateOf(LNK)).session !== 'idle') await api(LNK, 'POST', '/api/abort'); }
+    });
+
+    await scenario('connect-recent-blank', '(p015 A) Connect -> Recent goes blank once Call station, Via 1 or Via 2 no longer match the picked path; the call uses the typed fields', async () => {
+      try {
+        await openPage(LNK.http, 'VardeFM');
+        await evalIn(`settings.recentPaths = ${C_PATHS}`);
+        await cOpen();
+        await cPick(C_DIRECT); await cSet('target', 'N3LO-9');
+        let s = await cState();
+        check(s.recent === '' && s.target === 'N3LO-9', `picked "${C_DIRECT}", Call station N3LO-9: Recent blank (${JSON.stringify(s.label)})`);
+        await cPick(C_ONE); await cSet('via1', 'W7DIG');
+        s = await cState();
+        check(s.recent === '', `picked "${C_ONE}", Via 1 changed: Recent blank (${JSON.stringify(s.label)})`);
+        await cPick(C_TWO); await cSet('via2', '');
+        s = await cState();
+        check(s.recent === '', `picked "${C_TWO}", Via 2 emptied: Recent blank (${JSON.stringify(s.label)})`);
+        await cPick(C_DIRECT); await cSet('target', 'n3lo-7 ');
+        s = await cState();
+        check(s.label === C_DIRECT, `picked "${C_DIRECT}", typed "n3lo-7 " (the same call): Recent stays (${JSON.stringify(s.label)})`);
+        // The list rebuilt while open (a settings event) with a new path in front: the pick still shown.
+        await cPick(C_ONE);
+        await evalIn("settings.recentPaths = [{ target: 'W1NEW', vias: [], modem: 'VardeFM' }, ...settings.recentPaths]; buildRecentPaths()");
+        s = await cState();
+        check(s.label === C_ONE, `the list rebuilt with W1NEW in front: still "${C_ONE}" (${JSON.stringify(s.label)})`);
+        // Connect after a pick and a new call: the request carries what is typed.
+        await cPick(C_DIRECT); await cSet('target', 'N3LO-9');
+        await stubApi(['/api/connect']);
+        await evalIn("document.getElementById('btn-connect').click()");
+        await waitFor(() => evalIn('window.__sent.length === 1'), 3000, 'the Connect request');
+        const sent = await evalIn('window.__sent');
+        check(JSON.stringify(sent[0].body) === '{"callsign":"N3LO-9","via1":"","via2":""}', `Connect sends the typed fields, not Recent (${JSON.stringify(sent[0].body)})`);
+      } finally { await unstubApi(); await closeDialogs(); }
+    });
+
+    // Send File (K7LNK, not linked): two delivered entries with relays, one called station (To only).
+    const sState = () => evalIn("({ to: document.getElementById('sf-to').value, via1: document.getElementById('sf-via1').value, via2: document.getElementById('sf-via2').value, recent: document.getElementById('sf-recent').value, label: (document.getElementById('sf-recent').selectedOptions[0] || {}).textContent || '' })");
+    const sOpen = async () => {
+      await closeDialogs();
+      await evalIn("settings.recentSendTo = [{ to: 'W6DEF', vias: ['W6ABC'] }, { to: 'K6ABC', vias: ['N3LO-5', 'N3LO-7'] }]; settings.recentPaths = [{ target: 'K1XYZ', vias: [] }]");
+      await openSf();
+    };
+    const S_ONE = 'W6DEF via W6ABC (relay)';
+    const S_TWO = 'K6ABC via N3LO-5, N3LO-7 (relay)';
+
+    await scenario('sendfile-recent-blank', '(p015 A) Send File -> Recent goes blank once To (or a delivered entry\'s relays) no longer match; a To-only entry ignores the Vias', async () => {
+      try {
+        await sOpen();
+        await pickSfRecent(S_ONE); await setField('to', 'W6DEG');
+        let s = await sState();
+        check(s.recent === '', `picked "${S_ONE}", To W6DEG: Recent blank (${JSON.stringify(s.label)})`);
+        await pickSfRecent(S_ONE); await setField('via1', 'N3LO-7');
+        s = await sState();
+        check(s.recent === '', `picked "${S_ONE}", Via 1 changed: Recent blank (${JSON.stringify(s.label)})`);
+        await pickSfRecent('K1XYZ'); await setField('via1', 'N3LO-7');
+        s = await sState();
+        check(s.label === 'K1XYZ', `picked "K1XYZ" (To only), Via 1 typed: Recent stays (${JSON.stringify(s.label)})`);
+        await setField('to', 'K1XYA');
+        s = await sState();
+        check(s.recent === '', `then To K1XYA: Recent blank (${JSON.stringify(s.label)})`);
+      } finally { await closeDialogs(); }
     });
 
     await send('Page.navigate', { url: `http://127.0.0.1:${SWITCH.http}/` });
