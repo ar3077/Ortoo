@@ -62,6 +62,12 @@
 //               the stop banner and the status bar say "Ortoo stopped (Station Setup). ..." instead of
 //               "Reconnecting..."; Ortoo back (Cancel, or Yes): banner gone, the page live, the normal
 //               status; a page that did not press Change... still says "Reconnecting..."
+//   setup-review (p014 c+d review) every request of the page goes through netFetch() (app.js has no
+//               other fetch( call), so Send File, Install, the update check and About get the same
+//               text; Stop from this page wins over the Station Setup text; Setup that never stops
+//               Ortoo (its stand-in here): after 60 s (setupAt moved back), or the dialog opened again
+//               while Ortoo answers, a later outage is plain "Reconnecting..." / "not answering";
+//               the dialog's poll finding Ortoo back before the event stream does clears the banner
 //   default     without ORTOO_SETUP_PS1 the server finds <repo>\bin\ortoo-setup.ps1 (the dev layout)
 //               and hands it to the stub
 //   digi        (digi) the "Digipeater" row: station.json's digi with the call sign ("on (N3LO)" / "off"),
@@ -735,6 +741,49 @@ let edge; let fv;
       await sleep(1000);
       const again = await evalIn(STATUS);
       check(/Reconnecting/.test(again) && (await evalIn(BANNER)) === null, `after that, Ortoo gone again without Change...: "Reconnecting...", no banner (${JSON.stringify(again)})`);
+      await startOrtoo();
+    });
+
+    await scenario('setup-review', '(p014 c+d review) one fetch wrapper; Stop wins; the Station Setup text expires (60 s, the dialog again); the poll clears the banner', async () => {
+      const src = (fs.readFileSync(path.join(REPO, 'public', 'app.js'), 'utf8')).split(/\r?\n/).filter((l) => !/^\s*\/\//.test(l)).join('\n');
+      const raw = (src.match(/(^|[^\w.])fetch\(/g) || []).length;
+      const wrap = /async function netFetch\(url, opts\) \{\n  try \{\n    return await fetch\(url, opts\);/.test(src);
+      check(raw === 1 && wrap, `app.js: one fetch( call, inside netFetch() (${raw}, wrapper ${wrap})`);
+      await startOrtoo();
+      const order = await evalIn("(() => { setupStopped = true; setupAt = Date.now(); stopPhase = 'stopping'; const t = noAnswerText(); stopPhase = null; setupStopped = false; return t; })()");
+      check(order === 'Ortoo is stopping... You can close this tab.', `Stop from this page wins over Station Setup (${JSON.stringify(order)})`);
+      const yes = async () => {
+        await openDialog();
+        await evalIn("document.getElementById('st-change').click(), true");
+        await evalIn("document.getElementById('st-yes').click(), true");
+        await becomes(async () => OPEN_RE.test((await dialog()).message || ''), 5000);
+        await closeDialog();
+      };
+      const plainOutage = async (what) => {
+        await stopOrtoo();
+        await becomes(() => evalIn('serverUp === false'), 8000);
+        await sleep(1000);
+        const st = await evalIn(STATUS); const bn = await evalIn(BANNER); const e = await evalIn(API_ERR);
+        check(/Reconnecting/.test(st) && bn === null && Array.isArray(e) && e[1] === T_NO_ANSWER, `${what}: a later outage is plain (${JSON.stringify([st, bn, e])})`);
+        await startOrtoo();
+      };
+      await yes();
+      await evalIn('(setupAt = Date.now() - 61000, true)');
+      await plainOutage('Setup never stopped Ortoo, 60 s on');
+      await yes();
+      await openDialog();
+      await closeDialog();
+      await plainOutage('Setup never stopped Ortoo, the dialog opened again meanwhile');
+      // The dialog's poll finds Ortoo back before the event stream does: the banner goes too.
+      await yes();
+      await openDialog();
+      await stopOrtoo();
+      await becomes(async () => (await evalIn(BANNER)) === T_SETUP_STOPPED, 3000);
+      await evalIn('(events.close(), events = null, true)');
+      await startOrtoo({ navigate: false });
+      const cleared = await becomes(async () => (await evalIn(BANNER)) === null, 6000);
+      check(cleared, `the poll finds Ortoo back first: the banner gone (${JSON.stringify(await evalIn(BANNER))})`);
+      await closeDialog();
       await startOrtoo();
     });
 
