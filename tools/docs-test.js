@@ -793,9 +793,11 @@ scenario('cancel-docs', '(pending cancel) Help, Connect, and the Full Guide, 9: 
 scenario('via-follow-docs', '(p015 B) Help: Connect, a Recent path\'s Vias follow the call, the route line; Send File, a Recent entry\'s relays follow To', () => {
   const html = flat(readText(path.join(REPO, 'public', 'index.html')));
   const conn = (html.match(/<dt>Connect<\/dt><dd>(.*?)<\/dd>/) || [])[1] || '';
-  const cw = 'Picking a <em>Recent</em> path fills them; typing another call clears them again (Vias you typed yourself stay). The line under them shows the path the call takes.';
+  const cw = 'Picking a <em>Recent</em> path fills the Vias; typing another call clears them again (Vias you typed yourself stay). The line under them shows the path the call takes.';
   check(conn.includes(cw), `Help, Connect: "${cw}"`);
-  check(conn.indexOf(cw) > conn.indexOf('<em>Via 1</em> / <em>Via 2</em>: a live link') && conn.indexOf(cw) < conn.indexOf('To relay a file through Ortoo stations'), 'Help, Connect: right after the Via 1 / Via 2 sentence');
+  // After the Via sentences, not between them (help-ui pins those two together).
+  const relay = 'To relay a file through Ortoo stations, use Send File \u2192 <em>Via</em>. ';
+  check(conn.indexOf(relay) > 0 && conn.indexOf(cw) === conn.indexOf(relay) + relay.length, 'Help, Connect: right after the Via 1 / Via 2 and "To relay a file" sentences');
   const sf = (html.match(/<dt>Send File<\/dt><dd>(.*?)<\/dd>/) || [])[1] || '';
   const sw = 'A <em>Recent</em> entry\'s relays go again when you type another <em>To</em> (relays you typed yourself stay).';
   check(sf.includes(sw) && sf.indexOf(sw) === sf.indexOf('and a receipt comes back the same way.') + 'and a receipt comes back the same way. '.length, `Help, Send File: "${sw}", after the relay sentence`);
