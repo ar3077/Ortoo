@@ -102,6 +102,8 @@
 //             first-line choices, "Update: Optional" and "Update: All stations together", each a line;
 //             "## Start here" and "## What is new" sections; (follow-up) no stale "## Not included" / "No message forms are included." (Ortoo ships
 //             the LAXNORTHEAST forms); the top comment says GitHub keeps line breaks in a release body.
+//             (p015 D) the Digipeater line: ticked for a new station, untick it if this station must
+//             not transmit for others; no "off by default" in README.md, the guides, the template or Help.
 // gh-case    (2h 2 follow-up) every github.com/ar3077/Ortoo link users see or click says "Ortoo":
 //             no lower-case github.com/ar3077/ortoo in docs\, README.md, public\, installer\ or
 //             package.json (its bugs.url is Help's Report a problem).
@@ -713,6 +715,12 @@ scenario('relnotes', '(2h 2, full release) the release-notes template: one versi
   const top = flat((tpl.match(/^<!--[\s\S]*?-->/) || [''])[0]);
   const LB = 'GitHub keeps line breaks in a release body: join each paragraph and list item into one line when pasting.';
   check(top.includes(LB), `template, top comment: "${LB}"`);
+  // (p015 D) Digipeater is ticked for a new station since 0.1.4 (p014 a).
+  const DG = '- Digipeater option: in Ortoo Station Setup, "Digipeater: repeat for other stations" lets other stations use you as a Via. It is ticked for a new station; untick it if this station must not transmit for others.';
+  check(flat(tpl).includes(DG), `template: "${DG}"`);
+  const docs = [['README.md', readText(path.join(REPO, 'README.md'))], ['Quick Start', readText(QS)], ['Full Guide', readText(GUIDE)], ['release-notes template', tpl], ['Help (index.html)', readText(path.join(REPO, 'public', 'index.html'))]];
+  const off = docs.filter(([, t]) => /off by default/i.test(flat(t))).map(([n]) => n);
+  check(docs.every(([, t]) => t.length) && !off.length, `no "off by default" in README.md, the guides, the template or Help (${off.join(', ') || 'none'})`);
 });
 
 scenario('gh-case', '(2h 2 follow-up) github.com/ar3077/Ortoo with a capital O everywhere users see or click it (docs\\, README.md, public\\, installer\\, package.json)', () => {
