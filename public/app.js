@@ -376,6 +376,7 @@ function applyViaCaps() {
     // Title on the label too: a disabled input may not show its own tooltip.
     input.title = input.closest('label').title = ok ? '' : why;
   }
+  updateConnectRoute(); // Via on or off (and a disabled Via emptied): the route line follows
   // VardeFM's Connect Via (live link through --digi modems) is not Send File's
   // Via (store-and-forward through Ortoo stations): say so under the fields.
   const note = $('connect-via-note');
@@ -1594,7 +1595,7 @@ function recentLabel(p) {
 }
 
 // A call sign field as the request takes it (trimmed, upper case).
-const callField = (id) => $(id).value.trim().toUpperCase();
+function callField(id) { return $(id).value.trim().toUpperCase(); }
 
 // What the last Recent pick filled in (p015 A): { target, via1, via2 }, or null. Recent shows the
 // pick only while the three fields still say that; typing anything else blanks it. The call itself
@@ -1625,13 +1626,28 @@ $('recent-path').addEventListener('change', () => {
 });
 
 // Typing in Call station, Via 1 or Via 2: Recent goes blank once the fields stop matching the pick.
-function connectFieldInput() {
+// Another call typed (p015 B1): the Vias the pick filled go too, unless edited by hand since (an
+// edit of a Via already blanked Recent and forgot the pick, so those Vias are the operator's).
+function connectFieldInput(e) {
   if (!connectPick) return;
-  if (sameFill({ target: callField('target'), via1: callField('via1'), via2: callField('via2') }, connectPick)) return;
+  const now = { target: callField('target'), via1: callField('via1'), via2: callField('via2') };
+  if (sameFill(now, connectPick)) return;
+  if (e && e.target.id === 'target' && (connectPick.via1 || connectPick.via2) && now.via1 === connectPick.via1 && now.via2 === connectPick.via2) setConnectVias('', '');
   $('recent-path').value = '';
   connectPick = null;
 }
 for (const id of ['target', 'via1', 'via2']) $(id).addEventListener('input', connectFieldInput);
+
+// The line under the Vias (p015 B2): the path this call takes, as typed. None without a call sign,
+// or where this modem has no Via (the fields are disabled; applyViaCaps' note says why).
+function updateConnectRoute() {
+  const el = $('connect-route');
+  const target = callField('target');
+  const vias = [callField('via1'), callField('via2')].filter(Boolean);
+  el.textContent = !target || $('via1').disabled ? '' : vias.length ? `Calls ${target} via ${vias.join(', ')} (digipeated).` : `Calls ${target} direct.`;
+  el.hidden = !el.textContent;
+}
+for (const id of ['target', 'via1', 'via2']) $(id).addEventListener('input', updateConnectRoute);
 
 // A Recent path or Heard entry with a Via fills the fields only where Via
 // exists (applyViaCaps() has disabled them otherwise).
@@ -1639,6 +1655,7 @@ function setConnectVias(via1, via2) {
   const ok = !!caps().nativeVia;
   $('via1').value = ok ? via1 : '';
   $('via2').value = ok ? via2 : '';
+  updateConnectRoute();
 }
 
 function openConnect({ callsign = '', via1 = '', via2 = '' } = {}) {
@@ -1715,11 +1732,17 @@ $('sf-recent').addEventListener('change', () => {
 });
 
 // Typing in To, Via 1 or Via 2: Recent goes blank once the fields stop matching the pick.
-function sfFieldInput() {
+// Another To typed (p015 B1): a delivered entry's relays go too, unless edited by hand since.
+function sfFieldInput(e) {
   if (!sfPick) return;
   // While To is the linked peer the Vias are held aside (setViasForLink): those count.
   const vias = sfSavedVias ? sfSavedVias.map((v) => v.trim().toUpperCase()) : [callField('sf-via1'), callField('sf-via2')];
-  if (callField('sf-to') === sfPick.to && (!sfPick.vias || (vias[0] === sfPick.vias[0] && vias[1] === sfPick.vias[1]))) return;
+  const viasAsPicked = !!sfPick.vias && vias[0] === sfPick.vias[0] && vias[1] === sfPick.vias[1];
+  if (callField('sf-to') === sfPick.to && (!sfPick.vias || viasAsPicked)) return;
+  if (e && e.target.id === 'sf-to' && viasAsPicked && (vias[0] || vias[1])) {
+    if (sfSavedVias) sfSavedVias = ['', ''];
+    else { $('sf-via1').value = ''; $('sf-via2').value = ''; }
+  }
   $('sf-recent').value = '';
   sfPick = null;
 }
