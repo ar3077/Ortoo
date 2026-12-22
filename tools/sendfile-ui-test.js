@@ -806,6 +806,52 @@ let mock; let edge; let switched;
       } finally { await closeDialogs(); }
     });
 
+    // (p015 review) The list rebuilt by a real settings event: Connect open with the path via N3LO-7
+    // picked (from connect-open-empty, not first); a connect on that path from K7LNK's server moves it
+    // to the front: the pick found by what it filled, not left at its old index.
+    await scenario('connect-recent-event', '(p015 A, review) Connect open, a path picked, a settings event puts a new path in front: the pick still shown', async () => {
+      try {
+        await linkDown(PEER);
+        await openPage(LNK.http, 'VardeFM');
+        await cOpen();
+        const before = await evalIn("[...document.querySelectorAll('#recent-path option')].map((o) => o.textContent)");
+        check(before.indexOf(C_ONE) > 1, `the page's own list: "${C_ONE}" there, not first (${JSON.stringify(before)})`);
+        await cPick(C_ONE);
+        const r = await api(LNK, 'POST', '/api/connect', { callsign: 'N3LO-5', via1: 'N3LO-7' });
+        check(r.status === 200, `a connect via N3LO-7 from K7LNK's server (${r.status})`);
+        await waitFor(() => evalIn("settings.recentPaths[0] && settings.recentPaths[0].target === 'N3LO-5' && settings.recentPaths[0].vias.join() === 'N3LO-7'"), 15000, 'the settings event with that path first');
+        const s = await cState();
+        const after = await evalIn("[...document.querySelectorAll('#recent-path option')].map((o) => o.textContent)");
+        check(s.label === C_ONE && after[1] === C_ONE && before.indexOf(C_ONE) !== 1, `rebuilt (${JSON.stringify(after)}): still "${C_ONE}" (${JSON.stringify(s.label)})`);
+      } finally { await closeDialogs(); await linkDown(PEER); }
+    });
+
+    // (p015 review) Linked to N3LO-5: a picked relay entry to the peer has its relay held aside
+    // (setViasForLink); another To typed: it comes back empty. A hand-edited relay comes back.
+    await scenario('linked-pick-follow', '(p015 B1, review) linked: a picked entry to the peer, then another To: its relay back empty; a hand-edited relay back as typed', async () => {
+      try {
+        await linkUp(PEER);
+        await pageLinked(PEER.call);
+        await closeDialogs();
+        await evalIn("settings.recentSendTo = [{ to: 'N3LO-5', vias: ['W6ABC'] }, { to: 'W6DEF', vias: ['W6ABC'] }]; settings.recentPaths = []");
+        await openSf();
+        await pickSfRecent('N3LO-5 via W6ABC (relay)');
+        let f = await sfState();
+        check(greyed(f), `picked "N3LO-5 via W6ABC (relay)" (the peer): Vias greyed and empty (${JSON.stringify(f)})`);
+        await setField('to', 'W6DEF');
+        f = await sfState();
+        check(holds(f, ''), `then To W6DEF: Via 1 back empty, not W6ABC (${JSON.stringify(f)})`);
+        await pickSfRecent('W6DEF via W6ABC (relay)');
+        await setField('via1', 'K6ABC');
+        await setField('to', 'N3LO-5');
+        f = await sfState();
+        check(greyed(f), `relay edited to K6ABC, To N3LO-5: greyed (${JSON.stringify(f)})`);
+        await setField('to', 'W6DEF');
+        f = await sfState();
+        check(holds(f, 'K6ABC'), `then To W6DEF: K6ABC back (${JSON.stringify(f)})`);
+      } finally { await closeDialogs(); await linkDown(PEER); }
+    });
+
     await send('Page.navigate', { url: `http://127.0.0.1:${SWITCH.http}/` });
     await waitFor(() => evalIn(`location.port === '${SWITCH.http}' && typeof openChatSetup === 'function' && !!settings && settings.callsign === '${SWITCH.call}'`), 20000, 'the page with no modem');
     await evalIn('openChatSetup()'); // open throughout: the text follows the modem

@@ -793,7 +793,7 @@ scenario('cancel-docs', '(pending cancel) Help, Connect, and the Full Guide, 9: 
 scenario('via-follow-docs', '(p015 B) Help: Connect, a Recent path\'s Vias follow the call, the route line; Send File, a Recent entry\'s relays follow To', () => {
   const html = flat(readText(path.join(REPO, 'public', 'index.html')));
   const conn = (html.match(/<dt>Connect<\/dt><dd>(.*?)<\/dd>/) || [])[1] || '';
-  const cw = 'Picking a <em>Recent</em> path fills the Vias; typing another call clears them again (Vias you typed yourself stay). The line under them shows the path the call takes.';
+  const cw = 'Picking a <em>Recent</em> path fills the Vias (where the modem has Via); typing another call clears them again (Vias you typed yourself stay). The line under them shows the path the call takes.';
   check(conn.includes(cw), `Help, Connect: "${cw}"`);
   // After the Via sentences, not between them (help-ui pins those two together).
   const relay = 'To relay a file through Ortoo stations, use Send File \u2192 <em>Via</em>. ';
