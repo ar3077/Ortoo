@@ -19,6 +19,11 @@
 //               the server's reason as its title, and it comes back when they end; greyed, Tab skips
 //               it; 10 state updates that only move PTT ask GET /api/stop not once (a counter on the
 //               page), a change in what blocks Stop asks it
+//   topbar-down (p014 g review) Ortoo gone without Stop (a crash, an update, Station Setup): the button
+//               greyed with the no-answer text, so it cannot mark the page stopped; Ortoo back: enabled,
+//               the page live (no "Ortoo stopped" banner)
+//   menu-race   (p014 g review) opening Settings while a live GET /api/stop is out sends no second one
+//               at the same time (GET answers slowed on the page; at most one out at once)
 //   stop        the box ("Stop Ortoo and the modem now? ..."), Cancel focused; Cancel and Esc send
 //               nothing; Stop Ortoo: 202 { waitMs, log }, the stub run once with -File <ps1>
 //               -BoxUnlessClean and ORTOO_SETTINGS = this settings.json, the line "Stop Ortoo:
@@ -145,6 +150,7 @@ const T_LINE = 'Stop Ortoo: Ortoo and the modem stop now.';
 const T_BOX = 'Stop Ortoo and the modem now? The modem releases PTT itself. To use Ortoo again: Start Ortoo (Start menu or desktop).';
 const T_STOPPING = 'Ortoo is stopping... You can close this tab.';
 const T_TIP = 'Stops Ortoo and the modem, as Stop Ortoo in the Start menu';
+const T_NO_ANSWER = "Ortoo is not answering (stopped, or starting again). Try again when it's back.";
 const T_STOPPED = 'Ortoo stopped. You can close this tab. To start it again: Start Ortoo (Start menu or desktop).';
 const T_DID_NOT = `Ortoo did not stop. Use Stop Ortoo in the Start menu. Details: ${path.join(dataDir, 'stop.log')}`;
 const T_REPEATING_RE = /^Your station is repeating for other stations right now \(last repeat \d+ s ago\)\. Stopping Ortoo now would interrupt them\.$/;
@@ -414,7 +420,7 @@ const kissSocks = new Set();
     });
 
     await scenario('topbar-live', '(p014 g) the top bar\'s Stop Ortoo follows the state without Settings: greyed with the reason during a ping / call / link, back after; Tab skips it greyed; GET /api/stop once per change, none for PTT-only updates', async () => {
-      await evalIn(`(() => { window.__stopGets = 0; const f = window.fetch; window.fetch = (u, o) => { if (String(u).endsWith('/api/stop') && !(o && o.method === 'POST')) window.__stopGets++; return f(u, o); }; return true; })()`);
+      await evalIn(`(() => { window.__stopGets = 0; const f = window.fetch; window.__origFetch = f; window.fetch = (u, o) => { if (String(u).endsWith('/api/stop') && !(o && o.method === 'POST')) window.__stopGets++; return f(u, o); }; return true; })()`);
       const greyed = async (why) => becomes(async () => { const x = await evalIn(TOP); return x.disabled && x.title === why; }, 2000);
       const back = async () => becomes(async () => { const x = await evalIn(TOP); return !x.disabled && x.title === T_TIP; }, 3000);
       const p = await waitFor(async () => { const x = await request('POST', '/api/ping', { target: 'W1AW' }); return x.status === 200 ? x : null; }, 10000, 'a ping accepted');
@@ -441,7 +447,35 @@ const kissSocks = new Set();
       const n2 = await evalIn('window.__stopGets');
       check(s1.status === 200 && n2 > n1, `a change in what blocks Stop (a ping): asked (${n2 - n1})`);
       await idleAgain(fv);
-      await evalIn('(window.fetch = window.fetch, true)');
+      await evalIn('(window.fetch = window.__origFetch, true)');
+    });
+
+    await scenario('topbar-down', '(p014 g review) Ortoo gone without Stop: the top bar\'s Stop Ortoo greyed (it must not mark the page stopped); back: enabled, the page live', async () => {
+      await waitFor(async () => { const x = await evalIn(TOP); return x && !x.disabled; }, 5000, 'enabled');
+      await stopOrtoo();
+      const grey = await becomes(async () => { const x = await evalIn(TOP); return x.disabled && x.title === T_NO_ANSWER; }, 3000);
+      check(grey, `Ortoo gone: greyed, its title "${T_NO_ANSWER}" (${J(await evalIn(TOP))})`);
+      await startOrtoo({ navigate: false });
+      const back = await becomes(async () => { const x = await evalIn(TOP); return !x.disabled && x.title === T_TIP && await evalIn('serverUp === true'); }, 15000);
+      check(back && (await evalIn(BANNER)) === null, `Ortoo back: enabled, the page live, no banner (${J(await evalIn(TOP))}, ${J(await evalIn(BANNER))})`);
+    });
+
+    await scenario('menu-race', '(p014 g review) opening Settings while a live GET /api/stop is out: no second one at the same time', async () => {
+      await evalIn(`(() => { window.__out = 0; window.__maxOut = 0; const f = window.fetch; window.__origFetch = f;
+        window.fetch = (u, o) => {
+          if (!(String(u).endsWith('/api/stop') && !(o && o.method === 'POST'))) return f(u, o);
+          window.__out++; window.__maxOut = Math.max(window.__maxOut, window.__out);
+          return f(u, o).then((r) => new Promise((res) => setTimeout(() => { window.__out--; res(r); }, 800)), (e) => { window.__out--; throw e; });
+        }; return true; })()`);
+      const p = await waitFor(async () => { const x = await request('POST', '/api/ping', { target: 'W1AW' }); return x.status === 200 ? x : null; }, 10000, 'a ping accepted');
+      await becomes(() => evalIn('window.__out > 0'), 2000);
+      await openMenu();
+      await sleep(2500);
+      const max = await evalIn('window.__maxOut');
+      check(p.status === 200 && max === 1, `a live GET out and Settings opened: at most one GET /api/stop at once (${max})`);
+      await evalIn("document.getElementById('m-settings').click(), true");
+      await idleAgain(fv);
+      await evalIn('(window.fetch = window.__origFetch, true)');
     });
 
     await scenario('watchdog', 'the stub does nothing: still connected waitMs after the 202 -> "Ortoo did not stop. ..."', async () => {
