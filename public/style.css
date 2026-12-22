@@ -69,7 +69,6 @@ button, input { font: inherit; color: inherit; }
    stays put either way, and the call keeps its own width (its tooltip only over the call). */
 .menubar .mycall { margin-left: auto; align-self: center; padding: 0 8px; font: 700 17px/1 var(--mono); color: var(--text); white-space: nowrap; }
 .menubar > .menu.help-end { margin-left: auto; }
-.menubar > .mycall:not([hidden]) + .menu.help-end { margin-left: 0; }
 /* Stop Ortoo on the top bar (p014 g): the frame's --warn with a thin outline (the bar's chrome, which
    no scheme changes); after the call, Help right after it; with the call hidden it keeps both at the
    right end. The extra rule: Help's margin-left 0 after it too (else a wide gap). */

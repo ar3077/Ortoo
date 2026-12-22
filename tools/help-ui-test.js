@@ -15,7 +15,8 @@
 // with #m-help) last in .menubar; Stop and Help stay at the right end with the call hidden too. The call keeps its own width (its "Your call sign" tooltip
 // only over the call, not the empty bar), and the Help wrapper is not a flex column (it must not share the
 // Help dialog's .help class). CSS that does it: .mycall { margin-left: auto } and Help's wrapper
-// { margin-left: auto }, with 0 for Help's when the call shows (.mycall:not([hidden]) + ...). The menu bar and the dropdowns use the
+// { margin-left: auto }; since p014 g the Stop Ortoo button sits between them: its own margin-left auto
+// (0 after a shown call) and Help's 0 after it (#m-stop-ortoo + .menu.help-end). The menu bar and the dropdowns use the
 // chrome colours, which no scheme changes: the scheme loop guards against that changing.
 // The guide items follow /api/about (greyed when the file is missing): the checks wait for it.
 // Copy calls navigator.clipboard.writeText at click time (the test records it; your clipboard is never

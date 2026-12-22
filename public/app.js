@@ -70,7 +70,7 @@ const ui = {
 let state = {};
 let settings = {};
 let serverUp = false;
-let stopPhase = null; // Settings > Stop Ortoo... (see there): null | 'stopping' | 'late' | 'stopped'
+let stopPhase = null; // Stop Ortoo (Settings, or the top bar's button; see there): null | 'stopping' | 'late' | 'stopped'
 let stopTimer = null;
 let setupStopped = false; // Change...'s Yes (p014 c, d): Station Setup stops Ortoo; cleared when Ortoo answers again
 let setupAt = 0;          // when Yes was answered: Setup that never stops Ortoo lets the text lapse (setupActive)
@@ -820,7 +820,7 @@ function openMenu() {
   closeMenus(); // one menu open at a time (Help)
   settingsMenu.hidden = false;
   $('m-settings').setAttribute('aria-expanded', 'true');
-  refreshStopItem();
+  refreshStopSoon(); // never alongside a live GET /api/stop (p014 g review)
 }
 function closeMenus() {
   closeSubmenus();
@@ -1442,6 +1442,9 @@ function connectEvents() {
     if (stopPhase === 'stopping' || stopPhase === 'late') { stopGone(); return; } // Stop Ortoo: gone for good, no reconnect
     if (setupActive()) setupDown = true; // gone in time after Yes: Station Setup's doing, until Ortoo is back
     serverUp = false; renderState(); renderUpdating(); renderSetupStopped();
+    // Nothing to stop while Ortoo does not answer (p014 g review): greyed, so a click cannot mark the
+    // page stopped for good while an update or Station Setup brings Ortoo back. init asks again.
+    if (!stopPhase) setStopItems(true, noAnswerText());
   };
 }
 // Leaving the page closes the EventSource, so the server drops this page at once
@@ -1455,7 +1458,7 @@ window.addEventListener('pageshow', (e) => {
   if (e.persisted && !events && stopPhase !== 'stopped') connectEvents();
 });
 
-// ---- Settings > Stop Ortoo... (0.1.3 item 8) -------------------------------------
+// ---- Stop Ortoo: Settings > Stop Ortoo... (0.1.3 item 8), the top bar's button (p014 g) ----
 // POST /api/stop runs Stop (bin\ortoo-stop.ps1) outside the server: Ortoo goes within seconds,
 // then the modem. stopPhase: null; 'stopping' (asked; the banner and a watchdog: still connected
 // waitMs later = "did not stop": 'late', and Ortoo going after all still counts as stopped);
