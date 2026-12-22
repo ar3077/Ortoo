@@ -9,7 +9,8 @@
 # It opens with station.json's values, else those of the stick bundle's
 # C:\OrtooBundle\start-modem.ps1, else blanks; a device name that is only a part of a listed name is
 # replaced by the ONE full name it matches (several or none: left empty, the reason shown).
-# "Digipeater: repeat for other stations" (station.json "digi"; off by default): Start then runs the
+# "Digipeater: repeat for other stations" (station.json "digi"; on for a new station, off for a
+# station.json without it and for the bundle's values): Start then runs the
 # modem with --digi <call sign>. Save refuses a call sign the modem does not take for it (SSID -1 to
 # -15 or none) and, with vox, asks first (default No).
 # Save writes station.json (audioIn, audioOut, ptt, txDelay, digi; mode, cmdPort and kissPort too when

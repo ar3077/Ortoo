@@ -184,11 +184,12 @@ Steps:
    click Refresh devices: the COM port that went away is the interface.
    Plug it in again and click Refresh devices.
 5. TX delay: leave 0.25 seconds, unless your radio is slow to key up.
-6. Digipeater: leave "Digipeater: repeat for other stations" off, unless
-   other stations use this station as a Via (Connect ... Via [your call]).
-   Ticked, the modem repeats their sessions for your call sign. Use a PTT
-   line (rts:, dtr:, cm108), not vox. The call sign must have no SSID, or
-   -1 to -15. See section 9.
+6. Digipeater: "Digipeater: repeat for other stations" is ticked for a new
+   station, so other stations can use this station as a Via (Connect ...
+   Via [your call]). Ticked, the modem repeats their sessions for your call
+   sign by itself. Untick it if this station must not transmit for others.
+   Use a PTT line (rts:, dtr:, cm108), not vox. The call sign must have no
+   SSID, or -1 to -15. See section 9.
 7. Click Test PTT, then Yes. The radio transmits for 2 seconds. Check that
    it keyed.
 8. Leave "Test tone length" at 10 s. Click Test tone, then Yes. The radio

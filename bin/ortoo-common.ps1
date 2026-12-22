@@ -1025,7 +1025,9 @@ function Import-OrtooBundleStation([string]$File, $Devices, $Names = $null) {
 function Get-OrtooSetupValues($Paths, $Devices, [string]$BundleFile = 'C:\OrtooBundle\start-modem.ps1', $Names = $null) {
     $r = [pscustomobject]@{ Source = 'none'; Callsign = (Get-OrtooCallsign $Paths); Values = $null; Notes = @() }
     $notes = New-Object Collections.Generic.List[string]
-    $blank = [ordered]@{ audioIn = ''; audioOut = ''; ptt = ''; txDelay = 0.25; digi = $false }
+    # A new station (no station.json, no bundle): Digipeater on (p014 a). A station.json without
+    # "digi" stays off below, as Start takes it: an existing station never becomes a digipeater.
+    $blank = [ordered]@{ audioIn = ''; audioOut = ''; ptt = ''; txDelay = 0.25; digi = $true }
     $file = Join-Path $Paths.DataDir 'station.json'
     if (Test-Path -LiteralPath $file -PathType Leaf) {
         $st = $null
