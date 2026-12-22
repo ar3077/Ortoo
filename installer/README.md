@@ -28,7 +28,7 @@ for the current user only (`%LOCALAPPDATA%\Programs\Ortoo`), with the station's 
 
 A release, from its tag (`package.json`'s version must equal the tag without the `v`):
 
-    powershell -NoProfile -ExecutionPolicy Bypass -File installer\build-installer.ps1 -Tag v0.1.3
+    powershell -NoProfile -ExecutionPolicy Bypass -File installer\build-installer.ps1 -Tag v0.1.4
 
 Publish on GitHub as a full release (Set as the latest release); upload only the Setup.exe.
 
