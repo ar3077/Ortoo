@@ -280,6 +280,8 @@ try {
     $src = switch ($init.Source) { 'station.json' { "Values from $stationFile." } 'bundle' { '' } default { 'No station.json yet: choose the devices and the PTT, then Save.' } }
     if ($src) { Add-Info $src }
     foreach ($n in @($init.Notes)) { Add-Info $n }
+    # Opened ticked (a new station, p014 a): what Digipeater does, at once.
+    if ($digiBox.Checked) { Add-Info (Get-OrtooDigiInfo $call.Text) }
     if ($dev.Error) { Add-Info "The device list could not be read: $($dev.Error) Type the names, or plug the interface in and press Refresh devices." }
 
     # A test (ptt-test or tone) running: its handle; a timer notices its end.

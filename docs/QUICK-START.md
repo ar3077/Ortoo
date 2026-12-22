@@ -38,8 +38,8 @@ windows). Setup refuses while it runs.
      you as a Via (Full Guide, section 9). Untick it if this station
      must not transmit for others.
    - Click Save. "Start Ortoo now?": click Yes (step 3 is then done).
-   Moving from the USB-stick bundle? The values are already filled in.
-   Check them and click Save.
+   Moving from the USB-stick bundle? The values are already filled in;
+   Digipeater stays off. Check them and click Save.
    To change them later: in Ortoo, Settings > Station Setup..., Change...
 
 3. START

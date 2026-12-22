@@ -1047,6 +1047,7 @@ function Get-OrtooSetupValues($Paths, $Devices, [string]$BundleFile = 'C:\OrtooB
             return $r
         }
         $notes.Add("$file is not a JSON object: fix it or delete it, or Save will refuse to change it.")
+        $blank.digi = $false   # it is there: an existing station, never a digipeater by itself (p014 a)
     }
     $imp = Import-OrtooBundleStation $BundleFile $Devices $Names
     if ($imp) {

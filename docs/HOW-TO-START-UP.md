@@ -384,7 +384,7 @@ Cancel call: once your call is on the air, Ortoo waits a few seconds
 
 Settings at the station in the middle
   - Station Setup, "Digipeater: repeat for other stations" (for Connect
-    Via). Off by default. Ticked, Start Ortoo runs the modem as a
+    Via). On for a new station. Ticked, Start Ortoo runs the modem as a
     digipeater. Use a PTT line (rts:, dtr:, cm108). With vox, Save asks
     first ("Save anyway?", No is the default): a vox that is slow to key
     up, or still keyed from the last burst, spoils the repeats. The call
