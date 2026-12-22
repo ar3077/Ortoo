@@ -11,11 +11,11 @@
 //
 //   menu        Settings has "Stop Ortoo...", right after "Station Setup...", enabled; GET /api/stop
 //               { ok: true, why: '' }
-//   topbar      (p014 g) the top bar's #m-stop "Stop Ortoo": enabled, the same tooltip; its outline
+//   topbar      (p014 g) the top bar's #m-stop-ortoo "Stop Ortoo": enabled, the same tooltip; its outline
 //               the --warn mix (not --border); Enter on it opens the same box, Cancel focused; Cancel
 //               and Esc send nothing and give the focus back to it; Tab order Deliveries, Stop Ortoo,
 //               Help; Stop Ortoo in the box: the stub run once, the stopping banner
-//   topbar-live (p014 g) without opening Settings: a ping, a call, a link grey #m-stop within 2 s with
+//   topbar-live (p014 g) without opening Settings: a ping, a call, a link grey #m-stop-ortoo within 2 s with
 //               the server's reason as its title, and it comes back when they end; greyed, Tab skips
 //               it; 10 state updates that only move PTT ask GET /api/stop not once (a counter on the
 //               page), a change in what blocks Stop asks it
@@ -222,7 +222,7 @@ const BOX = `(() => { const d = document.getElementById('dlg-stop'); if (!d) ret
 const BANNER = "(() => { const b = document.getElementById('stop-banner'); return b && !b.hidden ? b.textContent.trim() : null; })()";
 const STATUS = "document.getElementById('status').textContent.trim()";
 // (p014 g) the top bar's button
-const TOP = "(() => { const b = document.getElementById('m-stop'); return b ? { text: b.textContent.trim(), disabled: b.disabled, title: b.title } : null; })()";
+const TOP = "(() => { const b = document.getElementById('m-stop-ortoo'); return b ? { text: b.textContent.trim(), disabled: b.disabled, title: b.title } : null; })()";
 const FOCUSED = "document.activeElement ? document.activeElement.id : null";
 async function tab() {
   await send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9 });
@@ -375,35 +375,35 @@ const kissSocks = new Set();
     await scenario('topbar', '(p014 g) the top bar\'s Stop Ortoo: enabled, the tooltip, the outline; Enter: the same box; Cancel / Esc: nothing, focus back; Tab order; Stop Ortoo from it', async () => {
       const before = stubCalls().length;
       const t = await waitFor(async () => { const x = await evalIn(TOP); return x && !x.disabled ? x : null; }, 5000, 'the button').catch(() => null) || await evalIn(TOP);
-      check(t && t.text === 'Stop Ortoo' && !t.disabled && t.title === T_TIP, `#m-stop "Stop Ortoo", enabled, title "${T_TIP}" (${J(t)})`);
+      check(t && t.text === 'Stop Ortoo' && !t.disabled && t.title === T_TIP, `#m-stop-ortoo "Stop Ortoo", enabled, title "${T_TIP}" (${J(t)})`);
       const look = await evalIn(`(() => {
-        const b = document.getElementById('m-stop');
+        const b = document.getElementById('m-stop-ortoo');
         const p = document.createElement('span'); p.style.border = '1px solid color-mix(in srgb, var(--warn) 55%, transparent)'; document.body.append(p);
         const q = document.createElement('span'); q.style.border = '1px solid var(--border)'; document.body.append(q);
         const r = { line: getComputedStyle(b).borderTopColor, mix: getComputedStyle(p).borderTopColor, border: getComputedStyle(q).borderTopColor };
         p.remove(); q.remove(); return r;
       })()`);
       check(look.line === look.mix && look.line !== look.border, `its outline the --warn mix (${J(look)})`);
-      await evalIn("document.getElementById('m-stop').focus(), true");
+      await evalIn("document.getElementById('m-stop-ortoo').focus(), true");
       await enter();
       await waitFor(async () => { const b = await evalIn(BOX); return b && b.open; }, 5000, 'the box from the top bar');
       let b = await evalIn(BOX);
       check(b.title === 'Stop Ortoo' && b.text === T_BOX && b.focused === 'Cancel', `Enter on it: the same box, Cancel focused (${J(b)})`);
       await evalIn("document.getElementById('stop-no').click(), true");
       await sleep(400);
-      check(!(await evalIn(BOX)).open && stubCalls().length === before && (await evalIn(FOCUSED)) === 'm-stop', `Cancel: closed, nothing sent, the focus back on it (${await evalIn(FOCUSED)})`);
+      check(!(await evalIn(BOX)).open && stubCalls().length === before && (await evalIn(FOCUSED)) === 'm-stop-ortoo', `Cancel: closed, nothing sent, the focus back on it (${await evalIn(FOCUSED)})`);
       await enter();
       await waitFor(async () => { const x = await evalIn(BOX); return x && x.open; }, 5000, 'the box again');
       await esc();
       await sleep(400);
-      check(!(await evalIn(BOX)).open && stubCalls().length === before && (await evalIn(FOCUSED)) === 'm-stop', `Esc: closed, nothing sent, the focus back on it (${await evalIn(FOCUSED)})`);
+      check(!(await evalIn(BOX)).open && stubCalls().length === before && (await evalIn(FOCUSED)) === 'm-stop-ortoo', `Esc: closed, nothing sent, the focus back on it (${await evalIn(FOCUSED)})`);
       await evalIn("document.getElementById('m-deliveries').focus(), true");
       await tab();
       const f1 = await evalIn(FOCUSED);
       await tab();
       const f2 = await evalIn(FOCUSED);
-      check(f1 === 'm-stop' && f2 === 'm-help', `Tab: Deliveries, Stop Ortoo, Help (${f1}, ${f2})`);
-      await evalIn("document.getElementById('m-stop').click(), true");
+      check(f1 === 'm-stop-ortoo' && f2 === 'm-help', `Tab: Deliveries, Stop Ortoo, Help (${f1}, ${f2})`);
+      await evalIn("document.getElementById('m-stop-ortoo').click(), true");
       await waitFor(async () => { const x = await evalIn(BOX); return x && x.open; }, 5000, 'the box');
       await evalIn("document.getElementById('stop-yes').click(), true");
       const ran = await becomes(() => stubCalls().length === before + 1, 5000);
