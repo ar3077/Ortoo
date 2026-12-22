@@ -110,7 +110,11 @@
 // start-twice      two Starts at once: one modem, one Ortoo, both Starts exit 0; only one decides about
 //                  the tab ("No page is open ... opening the browser" or "A page is already open"), the
 //                  other says "Another Start is opening the page: no new tab." and no box (p014 f: a
-//                  double click opened two tabs).
+//                  double click opened two tabs). Both run with ORTOO_START_PAGE_LOCK_TEST=1: as Starts that
+//                  would open the browser (the test's own Starts pass -NoBrowser).
+// start-hidden-page (p014 f review) a hidden -NoBrowser Start (Station Setup without Save, the updater,
+//                  the installer) in its page wait, and then the operator's Start: the operator's still
+//                  decides about the tab ("No page is open ... opening the browser"), it does not skip.
 // refuse-bundle    the USB-stick bundle's Ortoo running: refused, left alone.
 // start-timeout    -Timeout 0 (Start gives up on the console at once): no program left
 //                  running that run.json does not name.
@@ -1675,7 +1679,8 @@ $o.closedMs = $w.ElapsedMilliseconds
 
   await scenario('start-twice', 'two Starts at once (a double click): one modem and one Ortoo; the other Start finds them running', async () => {
     const { dir, st } = scratchStation('start-twice');
-    const [a, b] = await Promise.all([runStart(dir), runStart(dir)]);
+    const lock = { env: { ORTOO_START_PAGE_LOCK_TEST: '1' } };   // as two Starts that open the browser
+    const [a, b] = await Promise.all([runStart(dir, lock), runStart(dir, lock)]);
     const both = `${a.text}\n${b.text}`;
     const n = (re) => (both.match(re) || []).length;
     check(a.code === 0 && b.code === 0, `both Starts exit 0 (${a.code}, ${b.code})`);
@@ -1692,6 +1697,16 @@ $o.closedMs = $w.ElapsedMilliseconds
     const run = readRun(dir) || {};
     check(progs.length === 2 && progs.every((p) => Object.values(run).some((e) => e.pid === p.ProcessId)),
       `exactly the two programs run.json names are running (${progs.map((p) => `${p.Name} ${p.ProcessId}`).join(', ')})`);
+  });
+
+  await scenario('start-hidden-page', '(p014 f review) a hidden -NoBrowser Start in its page wait does not make the operator\'s Start skip the tab', async () => {
+    const { dir } = scratchStation('start-hidden-page');
+    let op = null;
+    const hidden = await runStart(dir, { onRunning: () => { op = runStart(dir, { env: { ORTOO_START_PAGE_LOCK_TEST: '1' } }); } });
+    const mine = await op;
+    check(hidden.code === 0 && /\(-NoBrowser: the browser was not opened\)/.test(hidden.text), `the hidden Start: exit 0, no browser (exit ${hidden.code})`);
+    check(mine && mine.code === 0 && /^(No page is open \(waited 6 s\): opening the browser\.|A page is already open: no new tab\.)$/m.test(mine.text) && !/Another Start is opening the page/.test(mine.text),
+      `the operator's Start, while the hidden one waits for a page: it decides about the tab itself, no skip (exit ${mine && mine.code})`);
   });
 
   await scenario('refuse-bundle', 'the USB-stick bundle\'s Ortoo running (its own data folder, no port of this station): refused, nothing started, it left alone', async () => {
