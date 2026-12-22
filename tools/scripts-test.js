@@ -179,6 +179,9 @@
 //                  a digipeater refused at Save ("Change the call sign, or untick Digipeater."); with vox
 //                  Get-OrtooDigiVoxQuestion asks (Yes/No, default No), none for a PTT line; Save writes
 //                  "digi" (true / false); its info line names the call.
+// setup-digi-note  (p015 C) Set-OrtooDigiInfoLine: the note once while ticked, rewritten in its place for
+//                  another call, gone when unticked, the other lines kept; the real dialog
+//                  (ORTOO_SETUP_TEST_DIGI: off, on, on, call=, off, call=, on) shows it so.
 // setup-wheel      (orange2 2) Set-OrtooNoWheel on a real (off-screen) form: the wheel, sent to the control
 //                  and its children as Windows does, changes nothing on a closed list or a NumericUpDown
 //                  (it does without); the Up arrow still works; an open list still gets it; Setup uses it
@@ -2306,10 +2309,12 @@ $o.blank = (Get-OrtooSetupValues $p $d (Join-Path $env:OT_DIR 'none.ps1')).Value
     const src = (readText(path.join(REPO, 'bin', 'ortoo-setup.ps1')) || '').replace(/\r/g, '');
     check(/\$digiBox = New-Object Windows\.Forms\.CheckBox\n/.test(src) && /\$digiBox\.Text = 'Digipeater: repeat for other stations'\n/.test(src) && /\$digiBox\.Checked = \[bool\]\$init\.Values\.digi\n/.test(src),
       'the checkbox: "Digipeater: repeat for other stations", checked from what Setup opens with');
-    check(/\$digiBox\.Add_CheckedChanged\(\{ if \(\$digiBox\.Checked\) \{ Add-Info \(Get-OrtooDigiInfo \$call\.Text\) \} \}\)/.test(src), 'ticked: the info line, with the call sign in the box');
+    // (p015 C) ticked, unticked and the call typed: Update-DigiInfo (Set-OrtooDigiInfoLine), not Add-Info.
+    check(/\$digiBox\.Add_CheckedChanged\(\{ Update-DigiInfo \}\)/.test(src) && /\$call\.Add_TextChanged\(\{ if \(\$digiBox\.Checked\) \{ Update-DigiInfo \} \}\)/.test(src)
+      && /Set-OrtooDigiInfoLine \$info\.Text \$call\.Text \$digiBox\.Checked/.test(src) && !/Add-Info \(Get-OrtooDigiInfo/.test(src), 'the info line: Update-DigiInfo on a tick, an untick and the call typed (one line, the call in the box)');
     // (p014 a review) a new station opens ticked: the info line shows at once, after the notes
     const iNotes = src.indexOf('foreach ($n in @($init.Notes)) { Add-Info $n }');
-    const iOpen = src.indexOf('if ($digiBox.Checked) { Add-Info (Get-OrtooDigiInfo $call.Text) }\n');
+    const iOpen = src.indexOf('    Update-DigiInfo\n');
     check(iNotes > 0 && iOpen > iNotes && iOpen - iNotes < 400, `opened ticked: the info line at once, after the notes (${iNotes}, ${iOpen})`);
     const save = (src.match(/function Save-Station \{[\s\S]*?\n    \}/) || [''])[0];
     const lines = save.split('\n');
@@ -2722,6 +2727,50 @@ $o.missing2 = @(Compare-OrtooPorts $p ([pscustomobject]@{ cmdPort = 8302 }))
       check(!(await procList()).some((p) => /ortoo-start\.ps1/i.test(p.CommandLine || '')), 'no ortoo-start.ps1 running');
     });
   }
+
+  // (p015 C) The Digipeater note in Setup's notes box: one line while ticked, following the call sign,
+  // gone when unticked; every other line kept, in its order. Set-OrtooInfoLine on its own, then the real
+  // dialog (ORTOO_SETUP_TEST_DIGI ticks, unticks and types; each step prints the box).
+  await scenario('setup-digi-note', 'Station Setup: the Digipeater note once while ticked, following the call sign, gone when unticked; the other notes kept (p015 C)', async () => {
+    const d7 = 'Digipeater: the modem repeats the sessions other stations route through N3LO-7 (Connect ... Via N3LO-7). Ortoo works as before. Use a PTT line, not VOX.';
+    const d9 = d7.replace(/N3LO-7/g, 'N3LO-9');
+    const r = await common(`
+$d7 = Get-OrtooDigiInfo 'N3LO-7'
+$o.off = Set-OrtooDigiInfoLine "A\`r\`n$d7\`r\`nB" 'N3LO-7' $false
+$o.follow = Set-OrtooDigiInfoLine "A\`r\`n$d7\`r\`nB" 'N3LO-9' $true
+$o.twice = Set-OrtooDigiInfoLine (Set-OrtooDigiInfoLine 'A' 'N3LO-7' $true) 'N3LO-7' $true
+$o.dups = Set-OrtooDigiInfoLine "A\`r\`n$d7\`r\`nB\`r\`n$d7" 'N3LO-9' $true
+$o.emptyOn = Set-OrtooDigiInfoLine '' 'N3LO-7' $true
+$o.emptyOff = Set-OrtooDigiInfoLine '' 'N3LO-7' $false
+$o.others = Set-OrtooDigiInfoLine "--- Test tone: vardefm tone\`r\`n$d7\`r\`n(test done)\`r\`nDevices read again: 2 input(s)" 'N3LO-7' $false
+`);
+    check(r.off === 'A\r\nB', `unticked: the note gone, the rest kept (${JSON.stringify(r.off)})`);
+    check(r.follow === `A\r\n${d9}\r\nB`, `ticked with another call: the note rewritten in its place (${JSON.stringify(r.follow)})`);
+    check(r.twice === `A\r\n${d7}`, `ticked twice: one note, at the end (${JSON.stringify(r.twice)})`);
+    check(r.dups === `A\r\n${d9}\r\nB`, `two old notes (one with an older call): one left, the first, rewritten (${JSON.stringify(r.dups)})`);
+    check(r.emptyOn === d7 && r.emptyOff === '', `an empty box: the note alone when ticked, empty when not (${JSON.stringify([r.emptyOn, r.emptyOff])})`);
+    check(r.others === '--- Test tone: vardefm tone\r\n(test done)\r\nDevices read again: 2 input(s)', `other lines (a test's output, a device note) kept, in order (${JSON.stringify(r.others)})`);
+    // The real dialog: a new station (no station.json) opens ticked, with N3LO-7 from settings.json.
+    const dir = freshDataDir('setup-digi-note');
+    fs.writeFileSync(path.join(dir, 'settings.json'), JSON.stringify({ callsign: 'N3LO-7' }));
+    const steps = ['open', 'off', 'on', 'on', 'call=N3LO-9', 'off', 'call=W1AW', 'on'];
+    const run = await runSetup(dir, 'cancel', false, { ORTOO_SETUP_TEST_DIGI: steps.slice(1).join(';') });
+    const got = run.text.split(/\r?\n/).filter((l) => l.startsWith('TESTDIGI ')).map((l) => {
+      const m = l.match(/^TESTDIGI ([^:]*): (.*)$/);
+      return m ? { step: m[1], lines: m[2] ? m[2].split(' | ') : [] } : { step: '?', lines: [] };
+    });
+    check(got.length === steps.length && got.every((g, i) => g.step === steps[i]), `every step reported (${got.map((g) => g.step).join(', ')})`);
+    const digi = (g) => (g ? g.lines.filter((l) => l.startsWith('Digipeater: the modem repeats the sessions ')) : []);
+    const rest = (g) => (g ? g.lines.filter((l) => !l.startsWith('Digipeater: the modem repeats the sessions ')).join(' | ') : null);
+    const want = [d7, null, d7, d7, d9, null, null, d7.replace(/N3LO-7/g, 'W1AW')];
+    want.forEach((w, i) => {
+      const n = digi(got[i]);
+      check(w ? n.length === 1 && n[0] === w : n.length === 0, `${steps[i]}: ${w ? `the note once (${w.match(/through (\S+)/)[1]})` : 'no note'} (${JSON.stringify(n)})`);
+    });
+    check(got.length === steps.length && got.every((g) => rest(g) === rest(got[0])) && /^No station\.json yet/.test(rest(got[0]) || ''), `the other notes the same in every step (${JSON.stringify(rest(got[0]))})`);
+    const iNote = got[4] ? got[4].lines.indexOf(d9) : -1;
+    check(iNote >= 0 && iNote === got[3].lines.indexOf(d7), `the call typed: the note stays where it was (line ${iNote})`);
+  });
 
   await scenario('setup-start-now', 'Station Setup\'s last box after Save asks "Start Ortoo now?" (Yes/No); Yes runs ortoo-start.ps1, hidden, with this ORTOO_SETTINGS', async () => {
     const src = (readText(path.join(REPO, 'bin', 'ortoo-setup.ps1')) || '').replace(/\r/g, '');
