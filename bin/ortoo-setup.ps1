@@ -263,6 +263,11 @@ try {
         if ($info.Text) { $info.AppendText("`r`n") }
         $info.AppendText(($Text -replace "`r?`n", "`r`n"))
     }
+    # The Digipeater note (p015 C): one line while ticked, with the call sign in the box; none unticked.
+    function Update-DigiInfo {
+        $t = Set-OrtooDigiInfoLine $info.Text $call.Text $digiBox.Checked
+        if ($t -cne $info.Text) { $info.Text = $t; $info.SelectionStart = $info.TextLength; $info.ScrollToCaret() }
+    }
 
     $save = New-Object Windows.Forms.Button
     $save.Text = 'Save'
@@ -281,7 +286,7 @@ try {
     if ($src) { Add-Info $src }
     foreach ($n in @($init.Notes)) { Add-Info $n }
     # Opened ticked (a new station, p014 a): what Digipeater does, at once.
-    if ($digiBox.Checked) { Add-Info (Get-OrtooDigiInfo $call.Text) }
+    Update-DigiInfo
     if ($dev.Error) { Add-Info "The device list could not be read: $($dev.Error) Type the names, or plug the interface in and press Refresh devices." }
 
     # A test (ptt-test or tone) running: its handle; a timer notices its end.
@@ -314,7 +319,8 @@ try {
         }
     })
     $pttBox.Add_TextChanged({ Update-Buttons })
-    $digiBox.Add_CheckedChanged({ if ($digiBox.Checked) { Add-Info (Get-OrtooDigiInfo $call.Text) } })
+    $digiBox.Add_CheckedChanged({ Update-DigiInfo })
+    $call.Add_TextChanged({ if ($digiBox.Checked) { Update-DigiInfo } })
     $testPtt.Add_Click({
         $ptt = ConvertFrom-OrtooPttText $pttBox.Text
         $bad = Test-OrtooPtt $ptt $script:dev
@@ -439,6 +445,18 @@ try {
     Update-Buttons
     # To the front (started by Ortoo's Change..., a background process, it would open behind the browser).
     $form.Add_Shown({ $form.TopMost = $true; $form.Activate(); $form.TopMost = $false; $call.Focus() })
+    # For tests (tools\scripts-test.js): ORTOO_SETUP_TEST_DIGI, steps split by ';' (on, off, call=<call>),
+    # run once the dialog is shown; first and after each step one line "TESTDIGI <step>: <the notes box,
+    # its lines joined by ' | '>" (the first step is "open").
+    if ($env:ORTOO_SETUP_TEST_DIGI) {
+        $form.Add_Shown({
+            [Console]::Out.WriteLine('TESTDIGI open: ' + (($info.Text -split "`r`n") -join ' | '))
+            foreach ($s in ($env:ORTOO_SETUP_TEST_DIGI -split ';')) {
+                if ($s -eq 'on') { $digiBox.Checked = $true } elseif ($s -eq 'off') { $digiBox.Checked = $false } elseif ($s -like 'call=*') { $call.Text = $s.Substring(5) }
+                [Console]::Out.WriteLine("TESTDIGI ${s}: " + (($info.Text -split "`r`n") -join ' | '))
+            }
+        })
+    }
     # For tests (tools\scripts-test.js): ORTOO_SETUP_TEST_CLOSE=cancel or x ends the dialog 1 s after it
     # is shown, as its Cancel button or as the window's X (the form's Close).
     if ($env:ORTOO_SETUP_TEST_CLOSE -in 'cancel', 'x') {

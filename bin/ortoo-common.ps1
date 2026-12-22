@@ -346,6 +346,27 @@ function Get-OrtooDigiInfo([string]$Call) {
     "Digipeater: the modem repeats the sessions other stations route through $c (Connect ... Via $c). Ortoo works as before. Use a PTT line, not VOX."
 }
 
+# A notes box's text (Station Setup, p015 C) with one line kept up to date: every line that starts
+# with $Prefix taken out; with $On, $Line in place of the first of them (at the end if there was
+# none). Every other line stays, in its order.
+function Set-OrtooInfoLine([string]$Text, [string]$Prefix, [string]$Line, [bool]$On) {
+    $out = New-Object Collections.Generic.List[string]
+    $placed = $false
+    if ($Text) {
+        foreach ($l in ($Text -split "`r?`n")) {
+            if (-not $l.StartsWith($Prefix, [StringComparison]::Ordinal)) { $out.Add($l); continue }
+            if ($On -and -not $placed) { $out.Add($Line); $placed = $true }
+        }
+    }
+    if ($On -and -not $placed) { $out.Add($Line) }
+    $out -join "`r`n"
+}
+
+# Station Setup's Digipeater note (Get-OrtooDigiInfo) for $Call: one line while ticked, none when not.
+function Set-OrtooDigiInfoLine([string]$Text, [string]$Call, [bool]$On) {
+    Set-OrtooInfoLine $Text 'Digipeater: the modem repeats the sessions ' (Get-OrtooDigiInfo $Call) $On
+}
+
 # extraArgs' own --digi (a hand edit, as the bundle ran it): then Start adds none.
 function Test-OrtooExtraDigi($Station) {
     [bool](@($Station.extraArgs) | Where-Object { [string]$_ -match '^--digi(=|$)' })
