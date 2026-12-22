@@ -107,7 +107,10 @@
 // start-stop       Start (run with the "ignore Ctrl+C" flag set, which it must clear for
 //                  its consoles), then Stop: exit 0, both by Ctrl+C, "T 0" after Stop,
 //                  run.json / port.txt gone, both consoles gone.
-// start-twice      two Starts at once: one modem, one Ortoo, both Starts exit 0.
+// start-twice      two Starts at once: one modem, one Ortoo, both Starts exit 0; only one decides about
+//                  the tab ("No page is open ... opening the browser" or "A page is already open"), the
+//                  other says "Another Start is opening the page: no new tab." and no box (p014 f: a
+//                  double click opened two tabs).
 // refuse-bundle    the USB-stick bundle's Ortoo running: refused, left alone.
 // start-timeout    -Timeout 0 (Start gives up on the console at once): no program left
 //                  running that run.json does not name.
@@ -1678,6 +1681,11 @@ $o.closedMs = $w.ElapsedMilliseconds
     check(a.code === 0 && b.code === 0, `both Starts exit 0 (${a.code}, ${b.code})`);
     check(n(/^modem pid \d+: started/gm) === 1 && n(/^Ortoo pid \d+: started/gm) === 1,
       `one modem and one Ortoo started in all (modem ${n(/^modem pid \d+: started/gm)}, Ortoo ${n(/^Ortoo pid \d+: started/gm)})`);
+    // (p014 f) one tab: only one Start opens the browser (or finds a page); the other leaves it to that one.
+    const decide = /^(No page is open \(waited 6 s\): opening the browser\.|A page is already open: no new tab\.|Ortoo did not answer .*: opening the browser\.)$/gm;
+    const other = /^Another Start is opening the page: no new tab\.$/gm;
+    check(n(decide) === 1 && n(other) === 1 && !/Its page is already open in your browser/.test(both),
+      `one Start decides about the tab, the other says "Another Start is opening the page: no new tab." (decide ${n(decide)}, other ${n(other)})`);
     await checkStarted(dir, st, startedLine(a.text, 'modem') ? a : b);
     const list = await procList();
     const progs = programsUnder(dir, list);
