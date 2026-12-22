@@ -284,6 +284,15 @@ let mock; let edge; let switched;
       await closeDialogs();
     });
 
+    await scenario('connect-route-novia', '(p015 B2) a modem without Via (mock-net): no route line', async () => {
+      await closeDialogs();
+      await evalIn("document.getElementById('m-connect').click()");
+      await evalIn("(() => { const e = document.getElementById('target'); e.value = 'W6ABC'; e.dispatchEvent(new Event('input', { bubbles: true })); })()");
+      const r = await evalIn("(() => { const e = document.getElementById('connect-route'); return e ? { hidden: e.hidden, text: e.textContent, via: document.getElementById('via1').disabled } : null; })()");
+      check(r && r.via && r.hidden, `Via disabled here, the line hidden (${JSON.stringify(r)})`);
+      await closeDialogs();
+    });
+
     await scenario('sendfile-recent', 'VardeFM: Send File → Recent, one entry per station, fills To only', async () => {
       await evalIn("document.getElementById('m-sendfile').click()");
       check(JSON.stringify(await openDialogs()) === '["dlg-sendfile"]', 'Send File open');
@@ -704,6 +713,51 @@ let mock; let edge; let switched;
       } finally { await unstubApi(); await closeDialogs(); }
     });
 
+    await scenario('connect-via-follow', '(p015 B1) Vias filled by a Recent pick go when another call is typed; Vias typed or edited by hand stay', async () => {
+      try {
+        await evalIn(`settings.recentPaths = ${C_PATHS}`);
+        await cOpen();
+        await cPick(C_ONE); await cSet('target', 'N3LO-9');
+        let s = await cState();
+        check(s.via1 === '' && s.via2 === '' && s.recent === '', `picked "${C_ONE}", typed N3LO-9: both Vias cleared (${JSON.stringify([s.via1, s.via2])})`);
+        await cPick(C_TWO); await cSet('via1', 'W6XYZ'); await cSet('target', 'N3LO-9');
+        s = await cState();
+        check(s.via1 === 'W6XYZ' && s.via2 === 'W7DIG', `picked "${C_TWO}", Via 1 edited to W6XYZ, then N3LO-9: the Vias kept (${JSON.stringify([s.via1, s.via2])})`);
+        await cOpen();
+        await cSet('via1', 'N3LO-7'); await cSet('target', 'N3LO-9');
+        s = await cState();
+        check(s.via1 === 'N3LO-7', `Via 1 typed first, then Call station (no pick): Via 1 kept (${JSON.stringify(s.via1)})`);
+        await cOpen();
+        await cPick(C_ONE); await cSet('target', 'n3lo-5');
+        s = await cState();
+        check(s.via1 === 'N3LO-7' && s.label === C_ONE, `picked "${C_ONE}", typed n3lo-5 (the same call): Via 1 and Recent kept (${JSON.stringify([s.via1, s.label])})`);
+      } finally { await closeDialogs(); }
+    });
+
+    await scenario('connect-route', '(p015 B2) a route line under the Vias: direct, via one, via two, updated on every change', async () => {
+      try {
+        await evalIn(`settings.recentPaths = ${C_PATHS}`);
+        await cOpen();
+        let s = await cState();
+        check(s.route && (s.route.hidden || !s.route.text), `empty Call station: no line (${JSON.stringify(s.route)})`);
+        await cSet('target', 'n3lo-9');
+        s = await cState();
+        check(s.route && !s.route.hidden && s.route.text === 'Calls N3LO-9 direct.', `N3LO-9: ${JSON.stringify(s.route)}`);
+        await cSet('via1', 'n3lo-7');
+        s = await cState();
+        check(s.route && s.route.text === 'Calls N3LO-9 via N3LO-7 (digipeated).', `Via 1 N3LO-7: ${JSON.stringify(s.route)}`);
+        await cSet('via2', 'W7DIG');
+        s = await cState();
+        check(s.route && s.route.text === 'Calls N3LO-9 via N3LO-7, W7DIG (digipeated).', `Via 2 W7DIG: ${JSON.stringify(s.route)}`);
+        await cPick(C_ONE);
+        s = await cState();
+        check(s.route && s.route.text === 'Calls N3LO-5 via N3LO-7 (digipeated).', `Recent "${C_ONE}": ${JSON.stringify(s.route)}`);
+        await cSet('target', 'N3LO-9');
+        s = await cState();
+        check(s.route && s.route.text === 'Calls N3LO-9 direct.', `then N3LO-9 typed (its Vias cleared): ${JSON.stringify(s.route)}`);
+      } finally { await closeDialogs(); }
+    });
+
     // Send File (K7LNK, not linked): two delivered entries with relays, one called station (To only).
     const sState = () => evalIn("({ to: document.getElementById('sf-to').value, via1: document.getElementById('sf-via1').value, via2: document.getElementById('sf-via2').value, recent: document.getElementById('sf-recent').value, label: (document.getElementById('sf-recent').selectedOptions[0] || {}).textContent || '' })");
     const sOpen = async () => {
@@ -729,6 +783,26 @@ let mock; let edge; let switched;
         await setField('to', 'K1XYA');
         s = await sState();
         check(s.recent === '', `then To K1XYA: Recent blank (${JSON.stringify(s.label)})`);
+      } finally { await closeDialogs(); }
+    });
+
+    await scenario('sendfile-via-follow', '(p015 B1) Send File: a delivered entry\'s relays go when another To is typed, unless edited by hand; a To-only entry leaves the Vias', async () => {
+      try {
+        await sOpen();
+        await pickSfRecent(S_ONE); await setField('to', 'K6ABC');
+        let s = await sState();
+        check(s.via1 === '' && s.via2 === '' && s.recent === '', `picked "${S_ONE}", To K6ABC: the relay cleared (${JSON.stringify([s.via1, s.via2])})`);
+        await pickSfRecent(S_TWO); await setField('via2', 'W7DIG'); await setField('to', 'W6DEF');
+        s = await sState();
+        check(s.via1 === 'N3LO-5' && s.via2 === 'W7DIG', `picked "${S_TWO}", Via 2 edited, then To W6DEF: the relays kept (${JSON.stringify([s.via1, s.via2])})`);
+        await sOpen();
+        await setField('via1', 'W6ABC'); await setField('to', 'W6DEF');
+        s = await sState();
+        check(s.via1 === 'W6ABC', `Via 1 typed, then To (no pick): kept (${JSON.stringify(s.via1)})`);
+        await sOpen();
+        await setField('via1', 'W6ABC'); await pickSfRecent('K1XYZ'); await setField('to', 'W6DEF');
+        s = await sState();
+        check(s.via1 === 'W6ABC', `Via 1 typed, "K1XYZ" picked (To only), then To W6DEF: Via 1 kept (${JSON.stringify(s.via1)})`);
       } finally { await closeDialogs(); }
     });
 

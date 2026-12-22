@@ -117,6 +117,9 @@
 //             far station needs nothing new); the Quick Start's line under 5. MAKE A CONTACT.
 // cancel-docs (pending cancel) Help's Connect entry and the Full Guide, 9: what Cancel call does
 //             once the call is on the air (waits, closes at once if it answers; press again).
+// via-follow-docs (p015 B) Help, Connect: a Recent path fills the Vias, another call clears them,
+//             hand-typed ones stay, the line under them shows the path; Send File: a Recent entry's
+//             relays go when another To is typed, hand-typed ones stay.
 // update-docs (update stages 1 and 2) Help's "Check for updates" entry (after Settings): what it
 //             shows, Install (download, SHA-256, Ortoo stops less than a minute; settings and messages
 //             kept; nothing without your click), the startup option (Chat Setup, on by default),
@@ -785,6 +788,17 @@ scenario('cancel-docs', '(pending cancel) Help, Connect, and the Full Guide, 9: 
   const s9 = flat(section(readText(GUIDE), 9));
   const gw = 'Cancel call: once your call is on the air, Ortoo waits a few seconds (Cancelling...) and closes the link at once if the station answers, so it is not left waiting. Press it again to stop at once.';
   check(s9.includes(gw), `Full Guide, 9: "${gw}"`);
+});
+
+scenario('via-follow-docs', '(p015 B) Help: Connect, a Recent path\'s Vias follow the call, the route line; Send File, a Recent entry\'s relays follow To', () => {
+  const html = flat(readText(path.join(REPO, 'public', 'index.html')));
+  const conn = (html.match(/<dt>Connect<\/dt><dd>(.*?)<\/dd>/) || [])[1] || '';
+  const cw = 'Picking a <em>Recent</em> path fills them; typing another call clears them again (Vias you typed yourself stay). The line under them shows the path the call takes.';
+  check(conn.includes(cw), `Help, Connect: "${cw}"`);
+  check(conn.indexOf(cw) > conn.indexOf('<em>Via 1</em> / <em>Via 2</em>: a live link') && conn.indexOf(cw) < conn.indexOf('To relay a file through Ortoo stations'), 'Help, Connect: right after the Via 1 / Via 2 sentence');
+  const sf = (html.match(/<dt>Send File<\/dt><dd>(.*?)<\/dd>/) || [])[1] || '';
+  const sw = 'A <em>Recent</em> entry\'s relays go again when you type another <em>To</em> (relays you typed yourself stay).';
+  check(sf.includes(sw) && sf.indexOf(sw) === sf.indexOf('and a receipt comes back the same way.') + 'and a receipt comes back the same way. '.length, `Help, Send File: "${sw}", after the relay sentence`);
 });
 
 scenario('width','no line of either guide over 80 columns (command lines, indented 5 or more, excepted)', () => {
