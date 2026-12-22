@@ -2270,6 +2270,11 @@ $o.on = (Get-OrtooSetupValues $p $d (Join-Path $env:OT_DIR 'none.ps1')).Values.d
 $o.off = (Get-OrtooSetupValues $p $d (Join-Path $env:OT_DIR 'none.ps1')).Values.digi
 [IO.File]::WriteAllText((Join-Path $p.DataDir 'station.json'), "{$base}")
 $o.absent = (Get-OrtooSetupValues $p $d (Join-Path $env:OT_DIR 'none.ps1')).Values.digi
+# (p014 a review) a station.json that is there but not readable as an object: an existing station, off
+[IO.File]::WriteAllText((Join-Path $p.DataDir 'station.json'), '[]')
+$o.notObject = (Get-OrtooSetupValues $p $d (Join-Path $env:OT_DIR 'none.ps1')).Values.digi
+[IO.File]::WriteAllText((Join-Path $p.DataDir 'station.json'), '')
+$o.empty = (Get-OrtooSetupValues $p $d (Join-Path $env:OT_DIR 'none.ps1')).Values.digi
 Remove-Item (Join-Path $p.DataDir 'station.json')
 $o.blank = (Get-OrtooSetupValues $p $d (Join-Path $env:OT_DIR 'none.ps1')).Values.digi
 `, { OT_PC: DEV_PC, OT_DIR: dir, ORTOO_SETTINGS: path.join(dir, 'settings.json'), ORTOO_NODE: process.execPath });
@@ -2282,10 +2287,15 @@ $o.blank = (Get-OrtooSetupValues $p $d (Join-Path $env:OT_DIR 'none.ps1')).Value
     check(r.on === true && r.off === false, `Setup opens with station.json's digi, true or false (${JSON.stringify([r.on, r.off])})`);
     check(r.absent === false, `a station.json without "digi" (an existing station): off, not turned into a digipeater (${JSON.stringify(r.absent)})`);
     check(r.blank === true, `no station.json (a new station): on (p014 a) (${JSON.stringify(r.blank)})`);
+    check(r.notObject === false && r.empty === false, `a station.json that is there but not an object ([], empty): off, it is an existing station (${JSON.stringify([r.notObject, r.empty])})`);
     const src = (readText(path.join(REPO, 'bin', 'ortoo-setup.ps1')) || '').replace(/\r/g, '');
     check(/\$digiBox = New-Object Windows\.Forms\.CheckBox\n/.test(src) && /\$digiBox\.Text = 'Digipeater: repeat for other stations'\n/.test(src) && /\$digiBox\.Checked = \[bool\]\$init\.Values\.digi\n/.test(src),
       'the checkbox: "Digipeater: repeat for other stations", checked from what Setup opens with');
     check(/\$digiBox\.Add_CheckedChanged\(\{ if \(\$digiBox\.Checked\) \{ Add-Info \(Get-OrtooDigiInfo \$call\.Text\) \} \}\)/.test(src), 'ticked: the info line, with the call sign in the box');
+    // (p014 a review) a new station opens ticked: the info line shows at once, after the notes
+    const iNotes = src.indexOf('foreach ($n in @($init.Notes)) { Add-Info $n }');
+    const iOpen = src.indexOf('if ($digiBox.Checked) { Add-Info (Get-OrtooDigiInfo $call.Text) }\n');
+    check(iNotes > 0 && iOpen > iNotes && iOpen - iNotes < 400, `opened ticked: the info line at once, after the notes (${iNotes}, ${iOpen})`);
     const save = (src.match(/function Save-Station \{[\s\S]*?\n    \}/) || [''])[0];
     const lines = save.split('\n');
     const at = (re) => lines.findIndex((l) => re.test(l));

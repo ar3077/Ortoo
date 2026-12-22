@@ -396,6 +396,10 @@ scenario('digi', 'digi: the Full Guide has no "Not in this version" (its one ite
     check(s4.includes(want), `Full Guide, 4: "${want}"`);
   }
   check(!s4.includes('leave "Digipeater: repeat for other stations" off'), 'Full Guide, 4: the old "leave ... off" is gone (p014 a)');
+  // (p014 a review) section 9's station-in-the-middle line follows
+  const s9d = flat(section(g, 9));
+  const w9d = 'Station Setup, "Digipeater: repeat for other stations" (for Connect Via). On for a new station. Ticked, Start Ortoo runs the modem as a digipeater.';
+  check(s9d.includes(w9d) && !/repeat for other stations" \(for Connect Via\)\. Off by default/.test(s9d), `Full Guide, 9: "${w9d}", no "Off by default"`);
   check(/\b7\. Click Test PTT\b/.test(s4) && /\b9\. Click Save\b/.test(s4), 'Full Guide, 4: the steps after it renumbered (7. Click Test PTT ... 9. Click Save)');
   const s3 = flat(section(g, 3));
   const w3 = 'Did the bundle run the modem as a digipeater (typed by hand)? Its start-modem.ps1 does not say so: tick "Digipeater: repeat for other stations" in Station Setup (section 4).';
@@ -410,6 +414,8 @@ scenario('digi', 'digi: the Full Guide has no "Not in this version" (its one ite
   const wq = '- Digipeater: ticked for a new station, so other stations can use you as a Via (Full Guide, section 9). Untick it if this station must not transmit for others.'; // (p014 a)
   const q2 = q.slice(q.indexOf('2. STATION SETUP'), q.indexOf('3. START'));
   check(q2.includes(wq) && q2.indexOf(wq) > q2.indexOf('Click Test PTT') && q2.indexOf(wq) < q2.indexOf('Click Save'), `Quick Start, 2: "${wq}", after Test PTT, before Save`);
+  const wqb = 'Moving from the USB-stick bundle? The values are already filled in; Digipeater stays off. Check them and click Save.'; // (p014 a review)
+  check(q2.includes(wqb), `Quick Start, 2: "${wqb}"`);
 });
 
 scenario('desktop-stop', 'the desktop "Stop Ortoo": the install step\'s one box "Desktop shortcuts to start and stop Ortoo"; Stop Ortoo on the desktop too, in the Full Guide\'s Stop step and the Quick Start\'s 6. STOP', () => {
