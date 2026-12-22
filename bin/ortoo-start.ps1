@@ -2,7 +2,7 @@
 # window of its own (conhost.exe, minimized; run-modem.ps1 / run-ortoo.ps1), then opens Ortoo in
 # the browser, unless a page of Ortoo's is open already (GET /api/pages; an old tab gets 6 s to
 # reconnect): then a box says so (one at a time; it closes by itself after 15 s), and no second tab
-# opens. The shortcut:
+# opens. Two Starts at once (a double click): only one of them decides about the tab. The shortcut:
 #
 #   powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "<bin>\ortoo-start.ps1"
 #
@@ -273,16 +273,33 @@ try {
     Say "Ortoo is running: $url"
     # Everything is started: the next Start need not wait for this one's page wait or box.
     try { $mutex.ReleaseMutex() } catch { }
-    # A new tab only if no page is open. An old tab (after a restart, or Station Setup) reconnects
-    # by itself within a few seconds: 6 s for it, asked every 500 ms (Wait-OrtooPage).
-    $page = Wait-OrtooPage $port 6
-    if ($page -eq 'open') {
-        Say 'A page is already open: no new tab.'
-        if ($NoPageBox) { Say '(-NoPageBox: no box)' } else { Inform 'Ortoo is running. Its page is already open in your browser.' }
+    # One Start at a time decides about the tab (p014 f): a double click's two Starts would each wait
+    # 6 s for a page side by side, see none, and open two tabs. One that finds another Start in this
+    # step leaves the tab to it (no box either). Released before the box (the box has its own
+    # one-at-a-time lock); a Start that died holding it leaves it abandoned, which counts as free.
+    $pageLock = New-Object Threading.Mutex($false, "Local\OrtooStartPage-$key")
+    try { $pageMine = $pageLock.WaitOne(0) } catch [Threading.AbandonedMutexException] { $pageMine = $true }
+    if (-not $pageMine) {
+        Say 'Another Start is opening the page: no new tab.'
+        $pageLock.Dispose()
     } else {
-        if ($page -eq 'no-answer') { Say "Ortoo did not answer $($url)api/pages (6 s): opening the browser." }
-        else { Say 'No page is open (waited 6 s): opening the browser.' }
-        if ($NoBrowser) { Say '(-NoBrowser: the browser was not opened)' } else { Start-Process $url }
+        try {
+            # A new tab only if no page is open. An old tab (after a restart, or Station Setup)
+            # reconnects by itself within a few seconds: 6 s for it, asked every 500 ms (Wait-OrtooPage).
+            $page = Wait-OrtooPage $port 6
+            if ($page -eq 'open') { Say 'A page is already open: no new tab.' }
+            else {
+                if ($page -eq 'no-answer') { Say "Ortoo did not answer $($url)api/pages (6 s): opening the browser." }
+                else { Say 'No page is open (waited 6 s): opening the browser.' }
+                if ($NoBrowser) { Say '(-NoBrowser: the browser was not opened)' } else { Start-Process $url }
+            }
+        } finally {
+            try { $pageLock.ReleaseMutex() } catch { }
+            $pageLock.Dispose()
+        }
+        if ($page -eq 'open') {
+            if ($NoPageBox) { Say '(-NoPageBox: no box)' } else { Inform 'Ortoo is running. Its page is already open in your browser.' }
+        }
     }
 } catch {
     Tell "Start Ortoo failed: $($_.Exception.Message)"
