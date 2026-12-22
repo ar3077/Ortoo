@@ -1593,12 +1593,24 @@ function recentLabel(p) {
   return `${p.target} via ${p.vias.join(', ')} (digipeated)`;
 }
 
+// A call sign field as the request takes it (trimmed, upper case).
+const callField = (id) => $(id).value.trim().toUpperCase();
+
+// What the last Recent pick filled in (p015 A): { target, via1, via2 }, or null. Recent shows the
+// pick only while the three fields still say that; typing anything else blanks it. The call itself
+// always uses the fields (form-connect's submit), never Recent.
+let connectPick = null;
+const recentFill = (p) => ({ target: String(p.target).toUpperCase(), via1: recentViasUsable(p) && caps().nativeVia ? String(p.vias[0] || '').toUpperCase() : '', via2: recentViasUsable(p) && caps().nativeVia ? String(p.vias[1] || '').toUpperCase() : '' });
+const sameFill = (a, b) => !!a && !!b && a.target === b.target && a.via1 === b.via1 && a.via2 === b.via2;
+
 function buildRecentPaths() {
   const list = recentPaths();
   const sel = $('recent-path');
-  const keep = sel.value;
   sel.replaceChildren(new Option('', ''), ...list.map((p, i) => new Option(recentLabel(p), String(i))));
-  sel.value = keep && Number(keep) < list.length ? keep : '';
+  // Rebuilt while open (a settings event): the pick by what it filled, not by its old index.
+  const at = connectPick ? list.findIndex((p) => sameFill(recentFill(p), connectPick)) : -1;
+  sel.value = at >= 0 ? String(at) : '';
+  if (at < 0) connectPick = null;
   $('recent-row').hidden = list.length === 0;
 }
 
@@ -1608,8 +1620,18 @@ $('recent-path').addEventListener('change', () => {
   $('target').value = p.target;
   if (recentViasUsable(p)) setConnectVias(p.vias[0] || '', p.vias[1] || '');
   else setConnectVias('', '');
+  connectPick = { target: callField('target'), via1: callField('via1'), via2: callField('via2') };
   $('connect-error').hidden = true;
 });
+
+// Typing in Call station, Via 1 or Via 2: Recent goes blank once the fields stop matching the pick.
+function connectFieldInput() {
+  if (!connectPick) return;
+  if (sameFill({ target: callField('target'), via1: callField('via1'), via2: callField('via2') }, connectPick)) return;
+  $('recent-path').value = '';
+  connectPick = null;
+}
+for (const id of ['target', 'via1', 'via2']) $(id).addEventListener('input', connectFieldInput);
 
 // A Recent path or Heard entry with a Via fills the fields only where Via
 // exists (applyViaCaps() has disabled them otherwise).
@@ -1620,6 +1642,7 @@ function setConnectVias(via1, via2) {
 }
 
 function openConnect({ callsign = '', via1 = '', via2 = '' } = {}) {
+  connectPick = null;
   buildRecentPaths();
   $('recent-path').value = '';
   $('connect-error').hidden = true;
@@ -1665,10 +1688,15 @@ function sendFileRecent() {
 }
 
 let sfRecent = []; // as listed when Send File opened (settings may change while it is open)
+// What the last pick filled in (p015 A): { to, vias: [Via 1, Via 2] } for a delivered entry, vias
+// null for a station called before (it fills To only, so only To is compared). Typing anything
+// else blanks Recent; Send always uses the fields.
+let sfPick = null;
 function buildSendFileRecent() {
   const list = sfRecent = sendFileRecent();
   $('sf-recent').replaceChildren(new Option('', ''), ...list.map((p, i) => new Option(p.label, String(i))));
   $('sf-recent').value = '';
+  sfPick = null;
   $('sf-recent-row').hidden = list.length === 0;
 }
 
@@ -1681,9 +1709,21 @@ $('sf-recent').addEventListener('change', () => {
     $('sf-via1').value = p.vias[0] || '';
     $('sf-via2').value = p.vias[1] || '';
   }
+  sfPick = { to: callField('sf-to'), vias: p.vias ? [callField('sf-via1'), callField('sf-via2')] : null };
   $('sf-error').hidden = true;
   updateRouteNote();
 });
+
+// Typing in To, Via 1 or Via 2: Recent goes blank once the fields stop matching the pick.
+function sfFieldInput() {
+  if (!sfPick) return;
+  // While To is the linked peer the Vias are held aside (setViasForLink): those count.
+  const vias = sfSavedVias ? sfSavedVias.map((v) => v.trim().toUpperCase()) : [callField('sf-via1'), callField('sf-via2')];
+  if (callField('sf-to') === sfPick.to && (!sfPick.vias || (vias[0] === sfPick.vias[0] && vias[1] === sfPick.vias[1]))) return;
+  $('sf-recent').value = '';
+  sfPick = null;
+}
+for (const id of ['sf-to', 'sf-via1', 'sf-via2']) $(id).addEventListener('input', sfFieldInput);
 
 // Heard stations (server keeps the list; live updates via the 'heard' event)
 let heard = [];
