@@ -774,12 +774,17 @@ let edge; let fv;
       await openDialog();
       await closeDialog();
       await plainOutage('Setup never stopped Ortoo, the dialog opened again meanwhile');
-      // The dialog's poll finds Ortoo back before the event stream does: the banner goes too.
-      await yes();
+      // The dialog's poll finds Ortoo back before the event stream does: the banner goes too. The
+      // dialog stays open from Yes on (opening it again while Ortoo answers would clear the flag).
       await openDialog();
+      await evalIn("document.getElementById('st-change').click(), true");
+      await evalIn("document.getElementById('st-yes').click(), true");
+      await becomes(async () => OPEN_RE.test((await dialog()).message || ''), 5000);
       await stopOrtoo();
-      await becomes(async () => (await evalIn(BANNER)) === T_SETUP_STOPPED, 3000);
+      const shown = await becomes(async () => (await evalIn(BANNER)) === T_SETUP_STOPPED, 3000);
+      check(shown, `the dialog open, Ortoo gone after Yes: the banner (${JSON.stringify(await evalIn(BANNER))})`);
       await evalIn('(events.close(), events = null, true)');
+      await sleep(2500); // one poll fails meanwhile (stationGone)
       await startOrtoo({ navigate: false });
       const cleared = await becomes(async () => (await evalIn(BANNER)) === null, 6000);
       check(cleared, `the poll finds Ortoo back first: the banner gone (${JSON.stringify(await evalIn(BANNER))})`);
