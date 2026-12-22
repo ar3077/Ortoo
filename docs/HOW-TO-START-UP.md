@@ -281,11 +281,12 @@ Stop:
    Each Stop is written to %LOCALAPPDATA%\Ortoo\stop.log.
 4. The browser tab stays open. Close it.
 
-From Ortoo's page: Settings > Stop Ortoo... Ortoo asks first. The page then
-says "Ortoo is stopping... You can close this tab." If all went well there is
-no box. If something did not stop, a box says so, as in step 3, and stop.log
-has it. Not while a call, a link, a file, a queued delivery, a ping, a level
-test or an update is going. While your station is repeating for other
+From Ortoo's page: Settings > Stop Ortoo... Ortoo asks first. Or the Stop
+Ortoo button at the right end of the top bar, before Help: the same. The page
+then says "Ortoo is stopping... You can close this tab." If all went well
+there is no box. If something did not stop, a box says so, as in step 3, and
+stop.log has it. Not while a call, a link, a file, a queued delivery, a ping,
+a level test or an update is going. While your station is repeating for other
 stations (digipeater), it asks first: Wait or Stop anyway. If the page does
 not answer, use Stop Ortoo in the Start menu. Only for an Ortoo started with
 Start Ortoo; one run by hand stops with Ctrl+C in its window.

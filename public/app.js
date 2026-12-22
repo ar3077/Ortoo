@@ -1402,6 +1402,8 @@ function connectEvents() {
     loadUpdateInfo().catch(() => { /* the dialog asks again */ });
     renderUpdateItem();
     onUpdateState();
+    stopKey = null; // (re)connected: ask afresh
+    stopStateChanged();
   });
   es.addEventListener('state', (e) => {
     const was = state.session;
@@ -1411,6 +1413,7 @@ function connectEvents() {
     renderUpdateItem();
     onUpdateState();
     stationStateChanged();
+    stopStateChanged();
     if (was !== state.session || wasPeer !== state.peer) rerenderQueueRows(); // Cancel / Retry now follow the link
     // New link (incoming or outgoing): put the cursor in the message box.
     if (was !== 'connected' && state.session === 'connected' && !document.querySelector('dialog[open]')) {
@@ -1466,19 +1469,44 @@ function stopBanner(text) {
   b.textContent = text || '';
   b.hidden = !text;
 }
-// The menu item: enabled unless the server says why not (its title then).
+// The menu item and the top bar's button (p014 g): enabled unless the server says why not (their
+// title then).
+function setStopItems(disabled, title) {
+  for (const id of ['mi-stop', 'm-stop-ortoo']) { const b = $(id); b.disabled = disabled; b.title = title; }
+}
 async function refreshStopItem() {
-  const item = $('mi-stop');
-  if (stopPhase === 'stopping' || stopPhase === 'stopped') { item.disabled = true; item.title = stoppingText(); return; }
+  if (stopPhase === 'stopping' || stopPhase === 'stopped') { setStopItems(true, stoppingText()); return; }
   try {
     const d = await api('/api/stop');
-    item.disabled = !d.ok;
-    item.title = d.ok ? STOP_TIP : d.why;
+    if (stopPhase === 'stopping' || stopPhase === 'stopped') { setStopItems(true, stoppingText()); return; }
+    setStopItems(!d.ok, d.ok ? STOP_TIP : d.why);
   } catch (err) {
-    item.disabled = true;
-    item.title = err instanceof TypeError ? `${appName} is not running.` : err.message;
+    setStopItems(true, err instanceof TypeError ? `${appName} is not running.` : err.message);
   }
 }
+// Live (p014 g): the state fields that feed the server's stopBlock(); only a change in them asks
+// GET /api/stop, once, never two at once (one more after the one out, if it changed meanwhile).
+let stopKey = null;
+let stopAsking = false;
+let stopAgain = false;
+function stopStateChanged() {
+  const s = state || {};
+  const key = JSON.stringify([s.session, s.peer, (s.transfers || []).map((t) => t.deliveryId), s.ping ? [s.ping.target, s.ping.phase] : null,
+    !!s.levelTest, s.update ? s.update.phase : null, s.relayQueue, !!s.cancelPending]);
+  if (key === stopKey) return;
+  stopKey = key;
+  refreshStopSoon();
+}
+async function refreshStopSoon() {
+  if (stopAsking) { stopAgain = true; return; }
+  stopAsking = true;
+  try {
+    do { stopAgain = false; await refreshStopItem(); } while (stopAgain);
+  } finally {
+    stopAsking = false;
+  }
+}
+$('m-stop-ortoo').addEventListener('click', () => { closeMenus(); openStop(); });
 function openStop() {
   $('stop-message').hidden = true;
   $('dlg-stop').showModal();
@@ -1503,6 +1531,7 @@ $('stop-yes').addEventListener('click', async () => {
 function stopStarted(waitMs, log) {
   stopPhase = 'stopping';
   stopBanner(stoppingText());
+  setStopItems(true, stoppingText());
   clearTimeout(stopTimer);
   stopTimer = setTimeout(() => {
     if (stopPhase !== 'stopping') return;
