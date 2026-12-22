@@ -11,8 +11,8 @@
 //              README.txt and QUICK-START.txt (marker text), as {app} of the installer
 //   copies     <w>\<name>\ortoo\ (a copy, no .git) for the docs and .git cases below
 //
-// Layout: the call (#mycall) and then the Help menu (div.menu with #m-help) last in .menubar; Help stays
-// at the right end with the call hidden too. The call keeps its own width (its "Your call sign" tooltip
+// Layout: the call (#mycall), the Stop Ortoo button (#m-stop, p014 g) and then the Help menu (div.menu
+// with #m-help) last in .menubar; Stop and Help stay at the right end with the call hidden too. The call keeps its own width (its "Your call sign" tooltip
 // only over the call, not the empty bar), and the Help wrapper is not a flex column (it must not share the
 // Help dialog's .help class). CSS that does it: .mycall { margin-left: auto } and Help's wrapper
 // { margin-left: auto }, with 0 for Help's when the call shows (.mycall:not([hidden]) + ...). The menu bar and the dropdowns use the
@@ -38,7 +38,10 @@
 //                 Report a problem, two separators; click, ArrowDown, Escape, click outside as
 //                 the Settings menu; opening one closes the other; Quick Start, Full Guide and
 //                 Report a problem open a new tab (window.open(url, '_blank', 'noopener')); at
-//                 900 px one row and the open dropdown inside the window; readable in every scheme
+//                 900 px one row and the open dropdown inside the window; readable in every scheme;
+//                 (p014 g) #m-stop "Stop Ortoo" between the call and Help, Help right after it (the
+//                 extra CSS rule), also with the call hidden; its text --warn and readable in every
+//                 scheme, Custom too
 //   about-dev     this checkout: version, commit (dev), Node, data and program folders, Windows;
 //                 modem "not connected", then the fake modem's VERSION reply
 //   about-copy    Copy: exactly the table's lines; the button says "Copied"
@@ -281,7 +284,9 @@ let edge;
         const menu = document.getElementById('help-menu');
         return {
           lastIsHelp: !!last && !!help && last.contains(help) && last.classList.contains('menu'),
-          beforeIsCall: kids.length > 1 && kids[kids.length - 2].id === 'mycall',
+          beforeIsStop: kids.length > 1 && kids[kids.length - 2].id === 'm-stop',
+          stopLabel: (document.getElementById('m-stop') || {}).textContent,
+          beforeIsCall: kids.length > 2 && kids[kids.length - 3].id === 'mycall',
           popup: help ? help.getAttribute('aria-haspopup') : null,
           role: menu ? menu.getAttribute('role') : null,
           items: menu ? [...menu.querySelectorAll(':scope > button')].map(${itemLabel}) : [],
@@ -291,7 +296,19 @@ let edge;
         };
       })()`);
       check(s.lastIsHelp, 'the last item of the top bar is the Help menu (div.menu with #m-help)');
-      check(s.beforeIsCall, 'the own call (#mycall) just before it');
+      check(s.beforeIsStop && s.stopLabel === 'Stop Ortoo', `the Stop Ortoo button (#m-stop, "${s.stopLabel}") just before it (p014 g)`);
+      check(s.beforeIsCall, 'the own call (#mycall) just before that');
+      // (p014 g) with the call hidden (no call sign yet): Stop and Help still at the right end, together.
+      const nh = await evalIn(`(() => {
+        const c = document.getElementById('mycall'); const was = c.hidden; c.hidden = true;
+        const bar = document.querySelector('.menubar').getBoundingClientRect();
+        const st = document.getElementById('m-stop').getBoundingClientRect();
+        const h = document.getElementById('m-help').parentElement.getBoundingClientRect();
+        c.hidden = was;
+        return { barR: bar.right, stopR: st.right, helpL: h.left, helpR: h.right };
+      })()`);
+      check(nh.helpR > nh.barR - 12 && nh.helpL - nh.stopR >= 0 && nh.helpL - nh.stopR <= 8,
+        `call hidden: Help at the right end, Stop right before it (${JSON.stringify(nh)}) (p014 g)`);
       check(s.popup === 'menu' && s.role === 'menu', `#m-help aria-haspopup "${s.popup}", #help-menu role "${s.role}"`);
       check(JSON.stringify(s.items) === JSON.stringify(['About Ortoo...', 'Check for updates...', 'Quick Start', 'Full Guide', 'Help topics...', 'Report a problem']), `items: ${s.items.join(' | ')}`);
       check(JSON.stringify(s.ids) === JSON.stringify(['mi-about', 'mi-update', 'mi-quickstart', 'mi-guide', 'mi-topics', 'mi-report']), `item ids: ${s.ids.join(' ')}`);
@@ -358,6 +375,22 @@ let edge;
         const a = contrast(...m.help); const b = contrast(...m.item);
         check(a >= 4.5 && b >= 4.5, `${theme}: Help ${a.toFixed(2)}:1, item ${b.toFixed(2)}:1`);
       }
+      // (p014 g) the Stop Ortoo button: the frame's --warn, readable on the bar in every scheme, Custom too.
+      for (const theme of [...themes, 'custom']) {
+        const m = await evalIn(`(() => {
+          settings.colorTheme = ${JSON.stringify(theme)};
+          if (${JSON.stringify(theme)} === 'custom') { settings.customBg = '#ffffff'; settings.customText = '#000000'; }
+          applyDisplay();
+          const bgOf = (el) => { let bg = 'rgba(0, 0, 0, 0)'; for (let n = el; n && /rgba\\(.*, 0\\)$|transparent/.test(bg); n = n.parentElement) bg = getComputedStyle(n).backgroundColor; return bg; };
+          const b = document.getElementById('m-stop');
+          const probe = document.createElement('span'); probe.style.color = 'var(--warn)'; document.body.append(probe);
+          const warn = getComputedStyle(probe).color; probe.remove();
+          return b ? { fg: getComputedStyle(b).color, bg: bgOf(b), warn } : null;
+        })()`);
+        const k = m ? contrast(m.fg, m.bg) : 0;
+        check(!!m && m.fg === m.warn && k >= 4.5, `${theme}: Stop Ortoo ${m && m.fg} (--warn ${m && m.warn}) on ${m && m.bg}, ${k.toFixed(2)}:1 (p014 g)`);
+      }
+      await evalIn(`(() => { settings.colorTheme = 'black'; delete settings.customBg; delete settings.customText; applyDisplay(); return true; })()`);
 
       // 900 px, a long call: one row; the open dropdown inside the window.
       await send('Emulation.setDeviceMetricsOverride', { width: 900, height: 700, deviceScaleFactor: 1, mobile: false });
@@ -375,6 +408,12 @@ let edge;
       const [top0, bottom0] = lay.rows[0];
       check(lay.rows.every(([t, b]) => t < bottom0 && b > top0), `900 px: one row (${lay.rows.map(([t, b]) => `${Math.round(t)}-${Math.round(b)}`).join(' ')})`);
       check(lay.drop[0] >= 0 && lay.drop[1] <= lay.width && lay.scrollW <= lay.width, `900 px: dropdown ${Math.round(lay.drop[0])}-${Math.round(lay.drop[1])}, page ${lay.scrollW} px`);
+      // (p014 g) Stop right of the call, Help right after Stop (the extra CSS rule: no wide gap).
+      const sp = await evalIn(`(() => {
+        const r = (id) => document.getElementById(id).getBoundingClientRect();
+        return { callR: r('mycall').right, stopL: r('m-stop').left, stopR: r('m-stop').right, helpL: document.getElementById('m-help').parentElement.getBoundingClientRect().left };
+      })()`);
+      check(sp.stopL >= sp.callR && sp.helpL - sp.stopR >= 0 && sp.helpL - sp.stopR <= 8, `900 px: Stop right of the call, Help within 8 px after it (${JSON.stringify(sp)}) (p014 g)`);
       const own = await evalIn(`(() => {
         const c = document.getElementById('mycall'); const w = document.getElementById('m-help').parentElement;
         const r = document.createRange(); r.selectNodeContents(c);

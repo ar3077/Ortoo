@@ -418,6 +418,17 @@ scenario('digi', 'digi: the Full Guide has no "Not in this version" (its one ite
   check(q2.includes(wqb), `Quick Start, 2: "${wqb}"`);
 });
 
+scenario('topbar-stop', '(p014 g) the Stop Ortoo button on the top bar: one sentence in Help (Settings entry) and in the Full Guide\'s "From Ortoo\'s page" paragraph; the Quick Start unchanged', () => {
+  const html = flat(readText(path.join(REPO, 'public', 'index.html')));
+  const dd = (html.match(/<dt>Settings<\/dt><dd>(.*?)<\/dd>/) || [])[1] || '';
+  const wh = 'The same <em>Stop Ortoo</em> button is at the right end of the top bar, before Help.';
+  check(dd.includes(wh) && dd.indexOf(wh) > dd.indexOf('<em>Stop Ortoo...</em>'), `Help, Settings: "${wh}", after the Stop Ortoo... sentence`);
+  const g = flat(readText(GUIDE));
+  const wg = 'Or the Stop Ortoo button at the right end of the top bar, before Help: the same.';
+  check(g.includes(wg) && g.indexOf(wg) > g.indexOf("From Ortoo's page: Settings > Stop Ortoo...") && g.indexOf(wg) - g.indexOf("From Ortoo's page: Settings > Stop Ortoo...") < 800, `Full Guide: "${wg}", in the "From Ortoo's page" paragraph`);
+  check(!/top bar/.test(flat(readText(QS))), 'Quick Start: no top-bar sentence (unchanged)');
+});
+
 scenario('desktop-stop', 'the desktop "Stop Ortoo": the install step\'s one box "Desktop shortcuts to start and stop Ortoo"; Stop Ortoo on the desktop too, in the Full Guide\'s Stop step and the Quick Start\'s 6. STOP', () => {
   const g = flat(readText(GUIDE));
   const w1 = '4. Leave "Desktop shortcuts to start and stop Ortoo" ticked if you want them. Click Next, then Install.';

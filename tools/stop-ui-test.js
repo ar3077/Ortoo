@@ -11,6 +11,14 @@
 //
 //   menu        Settings has "Stop Ortoo...", right after "Station Setup...", enabled; GET /api/stop
 //               { ok: true, why: '' }
+//   topbar      (p014 g) the top bar's #m-stop "Stop Ortoo": enabled, the same tooltip; its outline
+//               the --warn mix (not --border); Enter on it opens the same box, Cancel focused; Cancel
+//               and Esc send nothing and give the focus back to it; Tab order Deliveries, Stop Ortoo,
+//               Help; Stop Ortoo in the box: the stub run once, the stopping banner
+//   topbar-live (p014 g) without opening Settings: a ping, a call, a link grey #m-stop within 2 s with
+//               the server's reason as its title, and it comes back when they end; greyed, Tab skips
+//               it; 10 state updates that only move PTT ask GET /api/stop not once (a counter on the
+//               page), a change in what blocks Stop asks it
 //   stop        the box ("Stop Ortoo and the modem now? ..."), Cancel focused; Cancel and Esc send
 //               nothing; Stop Ortoo: 202 { waitMs, log }, the stub run once with -File <ps1>
 //               -BoxUnlessClean and ORTOO_SETTINGS = this settings.json, the line "Stop Ortoo:
@@ -136,6 +144,7 @@ const T_NO_SCRIPT = 'Stop Ortoo is not part of this copy of Ortoo (no bin\\ortoo
 const T_LINE = 'Stop Ortoo: Ortoo and the modem stop now.';
 const T_BOX = 'Stop Ortoo and the modem now? The modem releases PTT itself. To use Ortoo again: Start Ortoo (Start menu or desktop).';
 const T_STOPPING = 'Ortoo is stopping... You can close this tab.';
+const T_TIP = 'Stops Ortoo and the modem, as Stop Ortoo in the Start menu';
 const T_STOPPED = 'Ortoo stopped. You can close this tab. To start it again: Start Ortoo (Start menu or desktop).';
 const T_DID_NOT = `Ortoo did not stop. Use Stop Ortoo in the Start menu. Details: ${path.join(dataDir, 'stop.log')}`;
 const T_REPEATING_RE = /^Your station is repeating for other stations right now \(last repeat \d+ s ago\)\. Stopping Ortoo now would interrupt them\.$/;
@@ -212,6 +221,17 @@ const BOX = `(() => { const d = document.getElementById('dlg-stop'); if (!d) ret
     message: m && !m.hidden ? m.textContent.trim() : null }; })()`;
 const BANNER = "(() => { const b = document.getElementById('stop-banner'); return b && !b.hidden ? b.textContent.trim() : null; })()";
 const STATUS = "document.getElementById('status').textContent.trim()";
+// (p014 g) the top bar's button
+const TOP = "(() => { const b = document.getElementById('m-stop'); return b ? { text: b.textContent.trim(), disabled: b.disabled, title: b.title } : null; })()";
+const FOCUSED = "document.activeElement ? document.activeElement.id : null";
+async function tab() {
+  await send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9 });
+  await send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9 });
+}
+async function enter() {
+  await send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
+  await send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
+}
 const REPEAT_BOX = "(() => { const d = document.getElementById('dlg-repeating'); return { open: d.open, text: document.getElementById('rp-text').textContent, send: document.getElementById('rp-send').textContent.trim(), focused: document.activeElement ? document.activeElement.textContent.trim() : null }; })()";
 async function openMenu() {
   await evalIn("(() => { document.querySelectorAll('dialog[open]').forEach((d) => d.close()); return true; })()");
@@ -328,6 +348,8 @@ const kissSocks = new Set();
       const banner = await becomes(async () => (await evalIn(BANNER)) === T_STOPPING, 3000);
       check(banner, `the banner "${T_STOPPING}" (${J(await evalIn(BANNER))})`);
       check(!(await evalIn(BOX)).open, 'the box closed');
+      const top = await evalIn(TOP);
+      check(top && top.disabled && top.title === T_STOPPING, `the top bar's Stop Ortoo greyed, its title "${T_STOPPING}" (${J(top)}) (p014 g)`);
       // Ortoo goes (the stub stands in for Stop: the test ends it).
       await stopOrtoo();
       const stopped = await becomes(async () => (await evalIn(BANNER)) === T_STOPPED && (await evalIn(STATUS)) === T_STOPPED, 5000);
@@ -348,6 +370,78 @@ const kissSocks = new Set();
       await sleep(2000);
       check(cached && await pagesNow() === 0 && (await evalIn(BANNER)) === T_STOPPED, `back from the cache: still stopped, pages 0 (cached ${cached}, pages ${await pagesNow()}, ${J(await evalIn(BANNER))})`);
       await startOrtoo();
+    });
+
+    await scenario('topbar', '(p014 g) the top bar\'s Stop Ortoo: enabled, the tooltip, the outline; Enter: the same box; Cancel / Esc: nothing, focus back; Tab order; Stop Ortoo from it', async () => {
+      const before = stubCalls().length;
+      const t = await waitFor(async () => { const x = await evalIn(TOP); return x && !x.disabled ? x : null; }, 5000, 'the button').catch(() => null) || await evalIn(TOP);
+      check(t && t.text === 'Stop Ortoo' && !t.disabled && t.title === T_TIP, `#m-stop "Stop Ortoo", enabled, title "${T_TIP}" (${J(t)})`);
+      const look = await evalIn(`(() => {
+        const b = document.getElementById('m-stop');
+        const p = document.createElement('span'); p.style.border = '1px solid color-mix(in srgb, var(--warn) 55%, transparent)'; document.body.append(p);
+        const q = document.createElement('span'); q.style.border = '1px solid var(--border)'; document.body.append(q);
+        const r = { line: getComputedStyle(b).borderTopColor, mix: getComputedStyle(p).borderTopColor, border: getComputedStyle(q).borderTopColor };
+        p.remove(); q.remove(); return r;
+      })()`);
+      check(look.line === look.mix && look.line !== look.border, `its outline the --warn mix (${J(look)})`);
+      await evalIn("document.getElementById('m-stop').focus(), true");
+      await enter();
+      await waitFor(async () => { const b = await evalIn(BOX); return b && b.open; }, 5000, 'the box from the top bar');
+      let b = await evalIn(BOX);
+      check(b.title === 'Stop Ortoo' && b.text === T_BOX && b.focused === 'Cancel', `Enter on it: the same box, Cancel focused (${J(b)})`);
+      await evalIn("document.getElementById('stop-no').click(), true");
+      await sleep(400);
+      check(!(await evalIn(BOX)).open && stubCalls().length === before && (await evalIn(FOCUSED)) === 'm-stop', `Cancel: closed, nothing sent, the focus back on it (${await evalIn(FOCUSED)})`);
+      await enter();
+      await waitFor(async () => { const x = await evalIn(BOX); return x && x.open; }, 5000, 'the box again');
+      await esc();
+      await sleep(400);
+      check(!(await evalIn(BOX)).open && stubCalls().length === before && (await evalIn(FOCUSED)) === 'm-stop', `Esc: closed, nothing sent, the focus back on it (${await evalIn(FOCUSED)})`);
+      await evalIn("document.getElementById('m-deliveries').focus(), true");
+      await tab();
+      const f1 = await evalIn(FOCUSED);
+      await tab();
+      const f2 = await evalIn(FOCUSED);
+      check(f1 === 'm-stop' && f2 === 'm-help', `Tab: Deliveries, Stop Ortoo, Help (${f1}, ${f2})`);
+      await evalIn("document.getElementById('m-stop').click(), true");
+      await waitFor(async () => { const x = await evalIn(BOX); return x && x.open; }, 5000, 'the box');
+      await evalIn("document.getElementById('stop-yes').click(), true");
+      const ran = await becomes(() => stubCalls().length === before + 1, 5000);
+      const banner = await becomes(async () => (await evalIn(BANNER)) === T_STOPPING, 3000);
+      check(ran && banner, `Stop Ortoo from it: the stub ran once, the banner "${T_STOPPING}" (${stubCalls().length - before}, ${J(await evalIn(BANNER))})`);
+      await stopOrtoo();
+      await startOrtoo();
+    });
+
+    await scenario('topbar-live', '(p014 g) the top bar\'s Stop Ortoo follows the state without Settings: greyed with the reason during a ping / call / link, back after; Tab skips it greyed; GET /api/stop once per change, none for PTT-only updates', async () => {
+      await evalIn(`(() => { window.__stopGets = 0; const f = window.fetch; window.fetch = (u, o) => { if (String(u).endsWith('/api/stop') && !(o && o.method === 'POST')) window.__stopGets++; return f(u, o); }; return true; })()`);
+      const greyed = async (why) => becomes(async () => { const x = await evalIn(TOP); return x.disabled && x.title === why; }, 2000);
+      const back = async () => becomes(async () => { const x = await evalIn(TOP); return !x.disabled && x.title === T_TIP; }, 3000);
+      const p = await waitFor(async () => { const x = await request('POST', '/api/ping', { target: 'W1AW' }); return x.status === 200 ? x : null; }, 10000, 'a ping accepted');
+      check(p.status === 200 && await greyed('Ortoo is pinging W1AW: wait for the ping to end.'), `a ping: greyed within 2 s, the reason as its title (${J(await evalIn(TOP))})`);
+      await evalIn("document.getElementById('m-deliveries').focus(), true");
+      await tab();
+      check((await evalIn(FOCUSED)) === 'm-help', `greyed: Tab from Deliveries skips it to Help (${await evalIn(FOCUSED)})`);
+      await idleAgain(fv);
+      check(await back(), `the ping ended: enabled again (${J(await evalIn(TOP))})`);
+      await request('POST', '/api/connect', { callsign: 'W1AW' });
+      check(await greyed('Ortoo is calling W1AW: Cancel call first.'), `a call: greyed with its reason (${J(await evalIn(TOP))})`);
+      fv.connected(CALL, 'W1AW');
+      check(await greyed('Ortoo is linked with W1AW: Disconnect first.'), `linked: greyed with its reason (${J(await evalIn(TOP))})`);
+      await idleAgain(fv);
+      check(await back(), `idle again: enabled (${J(await evalIn(TOP))})`);
+      await sleep(1500);
+      const n0 = await evalIn('window.__stopGets');
+      for (let i = 0; i < 5; i++) { fv.pttOn(); await sleep(150); fv.pttOff(); await sleep(150); }
+      await sleep(1500);
+      const n1 = await evalIn('window.__stopGets');
+      check(n1 === n0, `10 PTT-only state updates: no GET /api/stop (${n1 - n0})`);
+      const s1 = await waitFor(async () => { const x = await request('POST', '/api/ping', { target: 'W1AW' }); return x.status === 200 ? x : null; }, 10000, 'a ping accepted');
+      await greyed('Ortoo is pinging W1AW: wait for the ping to end.');
+      const n2 = await evalIn('window.__stopGets');
+      check(s1.status === 200 && n2 > n1, `a change in what blocks Stop (a ping): asked (${n2 - n1})`);
+      await idleAgain(fv);
+      await evalIn('(window.fetch = window.fetch, true)');
     });
 
     await scenario('watchdog', 'the stub does nothing: still connected waitMs after the 202 -> "Ortoo did not stop. ..."', async () => {
@@ -420,6 +514,8 @@ const kissSocks = new Set();
         await openMenu();
         const dis = await becomes(async () => { const i = await evalIn(ITEM); return i.disabled && is(c.why, i.title); }, 5000);
         check(dis, `${c.name}: the item disabled, its title the reason (${J(await evalIn(ITEM))})`);
+        const top = await evalIn(TOP);
+        check(top && top.disabled && is(c.why, top.title), `${c.name}: the top bar's Stop Ortoo too, the same title (${J(top)}) (p014 g)`);
         await evalIn("document.getElementById('m-settings').click(), true");
         const r = await postStop();
         check(r.status === 409 && is(c.why, (r.json || {}).error), `${c.name}: POST 409, the same reason (${r.status} ${r.body})`);
