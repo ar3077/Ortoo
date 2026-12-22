@@ -72,18 +72,37 @@ let settings = {};
 let serverUp = false;
 let stopPhase = null; // Settings > Stop Ortoo... (see there): null | 'stopping' | 'late' | 'stopped'
 let stopTimer = null;
+let setupStopped = false; // Change...'s Yes (p014 c, d): Station Setup stops Ortoo; cleared when Ortoo answers again
 
 // ------------------------------------------------------------------ api --
 
 async function api(path, body) {
-  const res = await fetch(path, {
-    method: body === undefined ? 'GET' : 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: body === undefined ? undefined : JSON.stringify(body),
-  });
+  let res;
+  try {
+    res = await fetch(path, {
+      method: body === undefined ? 'GET' : 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+  } catch (err) {
+    // No answer at all: the browser's "Failed to fetch" says nothing. Still a TypeError, which the
+    // callers take as "Ortoo did not answer" (p014 c).
+    if (err instanceof TypeError) throw new TypeError(noAnswerText());
+    throw err;
+  }
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw apiError(data, res.status);
   return data;
+}
+// Why a request got no answer, as this page knows it (p014 c): Station Setup started from here, Stop
+// from here, an update from here, else plain.
+function noAnswerText() {
+  if (setupStopped) return `${appName} is stopping (Station Setup). Try again when it's back.`;
+  if (stopPhase === 'stopped') return stoppedText();
+  if (stopPhase) return stoppingText();
+  const x = readUpdating();
+  if (x) return `Updating to ${appName} ${x.version}...`;
+  return `${appName} is not answering (stopped, or starting again). Try again when it's back.`;
 }
 // A refusal as an Error; while repeating for other stations it carries { lastAgoS } (askIfRepeating).
 function apiError(data, status) {
@@ -256,6 +275,7 @@ function closingText(c, s) {
 function statusText() {
   if (!serverUp) {
     if (stopPhase === 'stopped') return stoppedText();
+    if (setupStopped) return setupStoppedText(); // Change...: Station Setup stopped it (p014 d)
     const x = readUpdating(); // an update started from this page's Ortoo: it stops and starts again
     if (x) return updatingLate(x) ? notBackText(x) : `Updating to ${appName} ${x.version}...`;
     return `Lost connection to ${appName} server. Reconnecting…`;
@@ -996,7 +1016,7 @@ async function loadStation() {
     if (seq !== stationSeq || !$('dlg-station').open) return;
     // Back after a failed load: Ortoo was restarted (e.g. Setup's "Start Ortoo now?"), or answers
     // again: the load error, or the "stops now" of a Change... that has run, is over.
-    if (stationGone) { stationGone = false; stationLaunched = false; stMessage(''); }
+    if (stationGone) { stationGone = false; stationLaunched = false; setupStopped = false; stMessage(''); }
     document.querySelector('#dlg-station .station-table').classList.remove('st-stale');
     renderStation(info);
   } catch (err) {
@@ -1044,6 +1064,7 @@ $('st-no').addEventListener('click', () => { stConfirm(false); $('st-change').fo
 $('st-yes').addEventListener('click', async () => {
   stConfirm(false);
   stationLaunched = true; // before the answer: a poll meanwhile must not turn Change... back on
+  setupStopped = true;
   stChangeOff(ST_TIP_LAUNCHED);
   try {
     await api('/api/station-setup', {});
@@ -1054,6 +1075,7 @@ $('st-yes').addEventListener('click', async () => {
     // (a one-off network error) the dialog is reset instead of staying stuck.
     if (err instanceof TypeError) { stationGone = true; stMessage(ST_OPEN, false); return; }
     stationLaunched = false;
+    setupStopped = false;
     stMessage(err.message, true);
     loadStation();
   }
@@ -1324,6 +1346,13 @@ function pageUpdated() {
 $('update-reload').addEventListener('click', () => location.reload());
 
 let events = null; // the page's one EventSource; null while the page is hidden
+// After Change... + Yes, Ortoo gone (p014 d): the page cannot see Setup's answer, so the text covers
+// both; the event stream keeps trying, and the next init clears it. Stop's own banner wins.
+const setupStoppedText = () => `${appName} stopped (Station Setup). After Cancel, or Save and "Start ${appName} now?" Yes, this page comes back by itself. After No: Start ${appName} (Start menu or desktop).`;
+function renderSetupStopped() {
+  if (stopPhase) return;
+  stopBanner(!serverUp && setupStopped ? setupStoppedText() : '');
+}
 function connectEvents() {
   if (events) events.close(); // never two
   const es = new EventSource('/api/events');
@@ -1336,6 +1365,8 @@ function connectEvents() {
       else if (data.pageId !== pageId && pageUpdated()) return;
     }
     serverUp = true;
+    setupStopped = false; // Ortoo answers again (Setup's Cancel, or "Start Ortoo now?" Yes)
+    renderSetupStopped();
     state = data.state;
     settings = data.settings;
     if (data.appName) { appName = data.appName; applyAppName(); }
@@ -1388,7 +1419,7 @@ function connectEvents() {
   es.addEventListener('rxpeak', (e) => onRxPeak(JSON.parse(e.data)));
   es.onerror = () => {
     if (stopPhase === 'stopping' || stopPhase === 'late') { stopGone(); return; } // Stop Ortoo: gone for good, no reconnect
-    serverUp = false; renderState(); renderUpdating();
+    serverUp = false; renderState(); renderUpdating(); renderSetupStopped();
   };
 }
 // Leaving the page closes the EventSource, so the server drops this page at once
