@@ -54,6 +54,14 @@
 //   real        no ORTOO_SETUP_CMD: the server runs the real powershell.exe on a recording script
 //               (ORTOO_SETUP_PS1): -StopFirst bound, ORTOO_SETTINGS, and it outlives the server
 //               that started it, killed meanwhile (review 3)
+//   setup-click (p014 c) after Yes and Ortoo gone: a request from the page (api()) fails with "Ortoo is
+//               stopping (Station Setup). Try again when it's back." (still a TypeError, as the "no
+//               answer" checks expect), never the browser's "Failed to fetch"; Ortoo gone without
+//               Change...: "Ortoo is not answering (stopped, or starting again). Try again when it's back."
+//   setup-no    (p014 d) after Yes, the dialog closed, Ortoo gone (Setup's Save + "Start Ortoo now?" No):
+//               the stop banner and the status bar say "Ortoo stopped (Station Setup). ..." instead of
+//               "Reconnecting..."; Ortoo back (Cancel, or Yes): banner gone, the page live, the normal
+//               status; a page that did not press Change... still says "Reconnecting..."
 //   default     without ORTOO_SETUP_PS1 the server finds <repo>\bin\ortoo-setup.ps1 (the dev layout)
 //               and hands it to the stub
 //   digi        (digi) the "Digipeater" row: station.json's digi with the call sign ("on (N3LO)" / "off"),
@@ -218,6 +226,13 @@ const CHANGE_TIP = 'Stops Ortoo and the modem, and opens Station Setup';
 const TIP_DOWN_RE = /^Ortoo is not running/;
 const TIP_LAUNCHED_RE = /^Station Setup (is open|was started)/;
 const TIP_LOADING_RE = /^Checking whether Station Setup can open/;
+// (p014 c, d)
+const T_SETUP_CLICK = "Ortoo is stopping (Station Setup). Try again when it's back.";
+const T_NO_ANSWER = "Ortoo is not answering (stopped, or starting again). Try again when it's back.";
+const T_SETUP_STOPPED = 'Ortoo stopped (Station Setup). After Cancel, or Save and "Start Ortoo now?" Yes, this page comes back by itself. After No: Start Ortoo (Start menu or desktop).';
+const BANNER = "(() => { const b = document.getElementById('stop-banner'); return b && !b.hidden ? b.textContent.trim() : null; })()";
+const STATUS = "document.getElementById('status').textContent.trim()";
+const API_ERR = "api('/api/state').then(() => null, (e) => [e instanceof TypeError, e.message])";
 // While the question shows, No / Yes is the only button row (setupdialog 1).
 const ONLY_NO_YES = (d) => !d.changeRow && JSON.stringify(d.buttons) === '["No","Yes"]';
 const NO_QUESTION = (d) => !d.confirm && d.changeRow && JSON.stringify(d.buttons) === '["Change...","Close"]';
@@ -670,6 +685,57 @@ let edge; let fv;
         await evalIn('(window.fetch = window.__realFetch, true)');
         await closeDialog();
       }
+    });
+
+    await scenario('setup-click', '(p014 c) a click while Station Setup stops Ortoo: "Ortoo is stopping (Station Setup). Try again when it\'s back.", not "Failed to fetch"; without Change...: the generic text', async () => {
+      await startOrtoo();
+      await stopOrtoo();
+      await becomes(() => evalIn('serverUp === false'), 8000);
+      const g = await evalIn(API_ERR);
+      check(Array.isArray(g) && g[0] === true && g[1] === T_NO_ANSWER, `Ortoo gone, no Change...: "${T_NO_ANSWER}", a TypeError (${JSON.stringify(g)})`);
+      await startOrtoo();
+      await openDialog();
+      await evalIn("document.getElementById('st-change').click(), true");
+      await evalIn("document.getElementById('st-yes').click(), true");
+      await becomes(async () => OPEN_RE.test((await dialog()).message || ''), 5000);
+      await closeDialog();
+      await stopOrtoo();
+      await becomes(() => evalIn('serverUp === false'), 8000);
+      const s = await evalIn(API_ERR);
+      check(Array.isArray(s) && s[0] === true && s[1] === T_SETUP_CLICK, `after Change... + Yes, Ortoo gone: "${T_SETUP_CLICK}", a TypeError, no "Failed to fetch" (${JSON.stringify(s)})`);
+      await startOrtoo();
+    });
+
+    await scenario('setup-no', '(p014 d) after Change... + Yes, Ortoo gone and not back (Save + "Start Ortoo now?" No): the banner and the status bar say so, not "Reconnecting..."; Ortoo back: the page as before', async () => {
+      await startOrtoo();
+      await stopOrtoo();
+      await becomes(() => evalIn('serverUp === false'), 8000);
+      await sleep(1000);
+      const plain = await evalIn(STATUS);
+      check(/Reconnecting/.test(plain) && (await evalIn(BANNER)) === null, `a page that did not press Change...: still "Reconnecting...", no banner (${JSON.stringify(plain)})`);
+      await startOrtoo();
+      await openDialog();
+      await evalIn("document.getElementById('st-change').click(), true");
+      await evalIn("document.getElementById('st-yes').click(), true");
+      await becomes(async () => OPEN_RE.test((await dialog()).message || ''), 5000);
+      await closeDialog();
+      await stopOrtoo();
+      const shown = await becomes(async () => (await evalIn(BANNER)) === T_SETUP_STOPPED, 3000);
+      await sleep(2500); // the event stream retries meanwhile: the text stays
+      const banner = await evalIn(BANNER);
+      const status = await evalIn(STATUS);
+      check(shown && banner === T_SETUP_STOPPED, `the banner: "${T_SETUP_STOPPED}" (${JSON.stringify(banner)})`);
+      check(status === T_SETUP_STOPPED && !/Reconnecting/.test(status), `the status bar says the same, no "Reconnecting" (${JSON.stringify(status)})`);
+      await startOrtoo({ navigate: false });
+      const back = await becomes(async () => (await evalIn('serverUp === true')) && (await evalIn(BANNER)) === null, 15000);
+      const st2 = await evalIn(STATUS);
+      check(back && !/Station Setup|Reconnecting/.test(st2), `Ortoo back: the banner gone, the page live, the normal status (${JSON.stringify(st2)})`);
+      await stopOrtoo();
+      await becomes(() => evalIn('serverUp === false'), 8000);
+      await sleep(1000);
+      const again = await evalIn(STATUS);
+      check(/Reconnecting/.test(again) && (await evalIn(BANNER)) === null, `after that, Ortoo gone again without Change...: "Reconnecting...", no banner (${JSON.stringify(again)})`);
+      await startOrtoo();
     });
 
     await scenario('load-error', 'Ortoo answers GET /api/station with an HTTP error: "Could not read the station: <reason>" (an error), not "Ortoo is not running"; gone once it answers again (review 5)', async () => {
