@@ -2750,9 +2750,11 @@ $o.others = Set-OrtooDigiInfoLine "--- Test tone: vardefm tone\`r\`n$d7\`r\`n(te
     check(r.dups === `A\r\n${d9}\r\nB`, `two old notes (one with an older call): one left, the first, rewritten (${JSON.stringify(r.dups)})`);
     check(r.emptyOn === d7 && r.emptyOff === '', `an empty box: the note alone when ticked, empty when not (${JSON.stringify([r.emptyOn, r.emptyOff])})`);
     check(r.others === '--- Test tone: vardefm tone\r\n(test done)\r\nDevices read again: 2 input(s)', `other lines (a test's output, a device note) kept, in order (${JSON.stringify(r.others)})`);
-    // The real dialog: a new station (no station.json) opens ticked, with N3LO-7 from settings.json.
+    // The real dialog, opened ticked from a station.json with "digi": true (not from no station.json:
+    // Setup would read C:\OrtooBundle\start-modem.ps1 where there is one), N3LO-7 from settings.json.
     const dir = freshDataDir('setup-digi-note');
     fs.writeFileSync(path.join(dir, 'settings.json'), JSON.stringify({ callsign: 'N3LO-7' }));
+    fs.writeFileSync(path.join(dir, 'station.json'), JSON.stringify({ version: 1, audioIn: 'CABLE Output (VB-Audio Virtual Cable)', audioOut: 'CABLE Input (VB-Audio Virtual Cable)', ptt: 'vox', digi: true }));
     const steps = ['open', 'off', 'on', 'on', 'call=N3LO-9', 'off', 'call=W1AW', 'on'];
     const run = await runSetup(dir, 'cancel', false, { ORTOO_SETUP_TEST_DIGI: steps.slice(1).join(';') });
     const got = run.text.split(/\r?\n/).filter((l) => l.startsWith('TESTDIGI ')).map((l) => {
@@ -2767,7 +2769,7 @@ $o.others = Set-OrtooDigiInfoLine "--- Test tone: vardefm tone\`r\`n$d7\`r\`n(te
       const n = digi(got[i]);
       check(w ? n.length === 1 && n[0] === w : n.length === 0, `${steps[i]}: ${w ? `the note once (${w.match(/through (\S+)/)[1]})` : 'no note'} (${JSON.stringify(n)})`);
     });
-    check(got.length === steps.length && got.every((g) => rest(g) === rest(got[0])) && /^No station\.json yet/.test(rest(got[0]) || ''), `the other notes the same in every step (${JSON.stringify(rest(got[0]))})`);
+    check(got.length === steps.length && got.every((g) => rest(g) === rest(got[0])) && /^Values from /.test(rest(got[0]) || ''), `the other notes the same in every step (${JSON.stringify(rest(got[0]))})`);
     const iNote = got[4] ? got[4].lines.indexOf(d9) : -1;
     check(iNote >= 0 && iNote === got[3].lines.indexOf(d7), `the call typed: the note stays where it was (line ${iNote})`);
   });
