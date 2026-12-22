@@ -229,7 +229,7 @@ async function tab() {
   await send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9 });
 }
 async function enter() {
-  await send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
+  await send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, text: '\r' });
   await send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
 }
 const REPEAT_BOX = "(() => { const d = document.getElementById('dlg-repeating'); return { open: d.open, text: document.getElementById('rp-text').textContent, send: document.getElementById('rp-send').textContent.trim(), focused: document.activeElement ? document.activeElement.textContent.trim() : null }; })()";

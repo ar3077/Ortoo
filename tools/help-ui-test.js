@@ -383,9 +383,12 @@ let edge;
           applyDisplay();
           const bgOf = (el) => { let bg = 'rgba(0, 0, 0, 0)'; for (let n = el; n && /rgba\\(.*, 0\\)$|transparent/.test(bg); n = n.parentElement) bg = getComputedStyle(n).backgroundColor; return bg; };
           const b = document.getElementById('m-stop');
+          const was = b ? b.disabled : false; if (b) b.disabled = false; // its enabled look (here Start did not start Ortoo: greyed)
           const probe = document.createElement('span'); probe.style.color = 'var(--warn)'; document.body.append(probe);
           const warn = getComputedStyle(probe).color; probe.remove();
-          return b ? { fg: getComputedStyle(b).color, bg: bgOf(b), warn } : null;
+          const r = b ? { fg: getComputedStyle(b).color, bg: bgOf(b), warn } : null;
+          if (b) b.disabled = was;
+          return r;
         })()`);
         const k = m ? contrast(m.fg, m.bg) : 0;
         check(!!m && m.fg === m.warn && k >= 4.5, `${theme}: Stop Ortoo ${m && m.fg} (--warn ${m && m.warn}) on ${m && m.bg}, ${k.toFixed(2)}:1 (p014 g)`);
