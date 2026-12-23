@@ -895,7 +895,7 @@ scenario('pat-docs', '(Winlink (Pat)) Help, the Full Guide (13, contents, Where 
     'Internet only: Pat reaches Winlink over the internet, and <span data-app-name>Ortoo</span> keeps the radio.',
     "Pat starts with your call sign (without the -SSID); Pat's own page asks for your grid square, and your Winlink password goes in Pat's settings.",
     'Pat keeps its settings, mail and password in its own folder, %LOCALAPPDATA%\\Ortoo-Pat,',
-    '<em>Stop Ortoo</em> and an update end Pat too; while Pat is connected, they ask first: <em>Wait</em> or <em>Stop anyway</em> (<em>Install anyway</em>).']) {
+    '<em>Stop Ortoo</em> and an update end Pat too; while Pat is connected or dialing, they ask first: <em>Wait</em> or <em>Stop anyway</em> (<em>Install anyway</em>).']) {
     check(dd.includes(w), `Help, Winlink (Pat): "${w}"`);
   }
   check(/never reads them/.test(dd) && /backups and uninstall leave them alone/.test(dd) && /a Pat you may already have/.test(dd), 'Help: never read; backups and uninstall leave them alone; apart from your own Pat');
@@ -918,7 +918,7 @@ scenario('pat-docs', '(Winlink (Pat)) Help, the Full Guide (13, contents, Where 
   }
   check(!/127\.0\.0\.1:1\b/.test(s13), 'Full Guide, 13: not the internal VARA FM address');
   const s11 = flat(section(g, 11));
-  const u = "Winlink (Pat)'s folder (%LOCALAPPDATA%\\Ortoo-Pat: Pat's settings, mail and password) is never deleted either; the last box names it. Delete it by hand if you want it gone.";
+  const u = "Winlink (Pat)'s folder (%LOCALAPPDATA%\\Ortoo-Pat: Pat's settings, mail and password) is never deleted either; the uninstaller's question about your data folder names it. Delete it by hand if you want it gone.";
   check(s11.includes(u), `Full Guide, 11: "${u}"`);
   const readme = flat(readText(path.join(REPO, 'README.md')));
   const r = (readme.match(/## Winlink \(Pat\) (.*?)(?: ## |$)/) || ['', ''])[1];

@@ -13,6 +13,7 @@
 //            (never listens) | 'portTaken' (exit 0 with Pat's bind message,
 //            as a real Pat does) | 'portTakenOnce' (that the first time only)
 //   disconnectClears  false: POST /api/disconnect leaves "connected" as it is
+//   statusDelayMs  GET /api/status answers this late (a slow Pat)
 //   ignoreCtrlC  true: a console Ctrl+C does not end it (as a real Pat during a
 //            session: the first Ctrl+C only aborts the link)
 // <folder>\status.json (optional, read on every GET /api/status): the status.
@@ -72,7 +73,7 @@ if (path.basename(process.execPath).toLowerCase() !== 'node.exe') {
     } else {
       const srv = http.createServer((req, res) => {
         const send = (code, body, type = 'application/json') => { res.writeHead(code, { 'Content-Type': type }); res.end(body); };
-        if (req.method === 'GET' && req.url === '/api/status') return send(200, JSON.stringify(status()));
+        if (req.method === 'GET' && req.url === '/api/status') return setTimeout(() => send(200, JSON.stringify(status())), B.statusDelayMs || 0);
         if (req.method === 'POST' && req.url === '/api/disconnect') {
           rec({ disconnect: true });
           if (B.disconnectClears !== false) {

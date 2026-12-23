@@ -40,7 +40,12 @@
 //   untouched; again with patForce: POST /api/disconnect to Pat, its end
 //   awaited (ORTOO_PAT_DISCONNECT_WAIT_MS, 2 s here, when Pat never
 //   disconnects), Pat ended, then Stop / the update; meanwhile Winlink is
-//   refused ("stopping").
+//   refused ("stopping"). stop-race: two Stops at once while Pat answers
+//   slowly: one runs. update-race: during Install's wait for Pat, a check by
+//   hand starts nothing, Winlink and a second Install are refused.
+// adopt-exit: a Pat found through ortoo-pat.json (not Ortoo's child) is left
+//   running when Ortoo stops (Ctrl+C), its record kept: its pid is never
+//   killed unless that Pat still answers (Stop: ended).
 // ortoo-ctrlc: Ortoo stopped with a console Ctrl+C ends its Pat (one that
 //   ignores the Ctrl+C itself, as Pat during a session does).
 
@@ -634,6 +639,71 @@ async function run() {
         check(disconnects(quiet).length === n0 + 1, 'disconnect sent once');
         check(await gone(pid), 'Pat ended');
       } finally { await gh.close(); }
+    });
+
+    const slow = fakePat('slow', { statusDelayMs: 800 });
+    await scenario('stop-race', 'two Stops at once while Pat answers slowly: one runs, the other is refused', async () => {
+      await stopReady(slow, { connected: false, dialing: false });
+      const rs = await Promise.all([api('POST', '/api/stop', {}), api('POST', '/api/stop', {})]);
+      const st = rs.map((r) => r.status).sort();
+      check(JSON.stringify(st) === '[202,409]', `202 and 409 (${rs.map((r) => `${r.status} ${r.txt.slice(0, 80)}`).join(' / ')})`);
+      await sleep(1500);
+      check(stubRuns().length === 1, `Stop ran once (${stubRuns().length})`);
+    });
+
+    await scenario('update-race', "during Install's wait for Pat: a check starts nothing; Winlink and a second Install refused", async () => {
+      const GH = 7987;
+      const gh = await fakeGitHub(GH);
+      try {
+        const API = `http://127.0.0.1:${GH}`;
+        const bytes = crypto.randomBytes(200000);
+        gh.reply = { status: 200, json: release('0.1.2', { base: API, asset: { size: bytes.length, digest: `sha256:${crypto.createHash('sha256').update(bytes).digest('hex')}` } }) };
+        gh.download = { bytes, mode: 'ok' };
+        const pid = await stopReady(deaf, { connected: true, dialing: false, remote_addr: 'W1AW-10' },
+          { ORTOO_UPDATE_API: API, ORTOO_UPDATE_AS: '0.1.1', ORTOO_UPDATE_TIMEOUT_MS: '1500', ORTOO_UPDATE_CMD: path.join(__dirname, 'update', 'fake-launcher.js') });
+        const c = await api('POST', '/api/update/check', {});
+        check(c.status === 200 && c.json.update.latest.newer, `the check finds 0.1.2 (${c.status})`);
+        const first = api('POST', '/api/update/install', { version: '0.1.2', patForce: true }); // waits 2 s for Pat
+        await sleep(600);
+        const asked = gh.requests.filter((r) => /releases\/latest/.test(r.path)).length;
+        const c2 = await api('POST', '/api/update/check', {});
+        check(c2.status === 200 && c2.json.update && c2.json.update.phase !== 'checking', `a check meanwhile: no new check (${c2.status} ${c2.json && c2.json.update && c2.json.update.phase})`);
+        check(gh.requests.filter((r) => /releases\/latest/.test(r.path)).length === asked, 'GitHub not asked again');
+        const o = await open();
+        check(o.status === 409, `Winlink meanwhile: 409 (${o.status} ${o.txt.slice(0, 120)})`);
+        const i2 = await api('POST', '/api/update/install', { version: '0.1.2', patForce: true });
+        check(i2.status === 409, `a second Install: 409 (${i2.status} ${i2.txt.slice(0, 120)})`);
+        const f = await first;
+        check(f.status === 202, `the first Install: 202 (${f.status} ${f.txt.slice(0, 160)})`);
+        check(await gone(pid), 'Pat ended');
+      } finally { await gh.close(); }
+    });
+
+    await scenario('adopt-exit', "a Pat found through ortoo-pat.json is left running when Ortoo stops; Stop ends it while it answers", async () => {
+      await endPats(good, quiet, deaf, slow);
+      await stopServer();
+      const port = 3578;
+      const own = spawn(good.exe, ['http', '--addr', `127.0.0.1:${port}`], { env: { ...process.env, NODE_OPTIONS: `--require "${FAKE_PAT.replace(/\\/g, '/')}"` }, stdio: 'ignore', windowsHide: true });
+      let up = false;
+      for (let i = 0; i < 50 && !up; i++) { up = await patUp(port); if (!up) await sleep(100); }
+      fs.writeFileSync(path.join(PAT_HOME, 'ortoo-pat.json'), JSON.stringify({ pid: own.pid, port }));
+      const proc = await startServer({}, { ctrlc: true });
+      await api('POST', '/api/pat/path', { path: good.exe });
+      const r = await open();
+      check(r.status === 200 && r.json.port === port, `found it (${r.status} ${r.txt.slice(0, 120)})`);
+      proc.ctrlc();
+      const code = await Promise.race([proc.exited, sleep(8000).then(() => 'still running')]);
+      server = null;
+      check(code !== 'still running', `Ortoo exited (${code})`);
+      await sleep(500);
+      check(pidAlive(own.pid), 'that Pat still runs (not ours to kill on exit)');
+      const rec = readJson(path.join(PAT_HOME, 'ortoo-pat.json'));
+      check(rec && rec.pid === own.pid, 'ortoo-pat.json kept');
+      await stopReady(good, { connected: false, dialing: false }); // finds it again
+      check(httpRuns(good).filter((x) => x.pid === own.pid).length === 1, 'the same Pat found again');
+      const s = await api('POST', '/api/stop', {});
+      check(s.status === 202 && await gone(own.pid), `Stop ends it while it answers (${s.status})`);
+      try { own.kill(); } catch { /* gone */ }
     });
   } finally {
     await stopServer();
