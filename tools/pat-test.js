@@ -23,7 +23,8 @@
 //   PAT_MYCALL = Ortoo's call without the SSID only while Pat has no
 //   config.json), waits for Pat's /api/status, answers its /ui address and
 //   writes the chat line; then the same Pat again; one Pat for two clicks at
-//   once; an Ortoo ended hard finds its Pat again (<profile>\ortoo-pat.json);
+//   once; an Ortoo ended hard ends its Pat too; a Pat <profile>\ortoo-pat.json
+//   names that answers is used, not a second one;
 //   Pat's passwords never reach Ortoo's settings, state or logs; a crash, a
 //   port taken (once: another port; always: given up) or no answer shows
 //   Pat's last line and leaves no Pat; no pat.exe: needPath with the
@@ -342,17 +343,38 @@ async function run() {
       check(httpRuns(good).length === 2, `one more run (${httpRuns(good).length} in all)`);
     });
 
-    await scenario('open-adopt', 'Ortoo ended hard and started again: it finds its Pat, starts none', async () => {
+    await scenario('open-hard-end', 'Ortoo ended hard: its Pat ends too (a child in libuv\'s job object)', async () => {
       const before = httpRuns(good);
       const pid = before[before.length - 1].pid;
       const rec = readJson(path.join(PAT_HOME, 'ortoo-pat.json'));
       check(rec && rec.pid === pid, `<profile>\\ortoo-pat.json names Pat (${JSON.stringify(rec)})`);
       await stopServer(); // TerminateProcess: no shutdown handler runs
-      check(pidAlive(pid), 'Pat still runs after Ortoo ended hard');
+      check(await gone(pid), 'Pat ended with Ortoo');
       await startServer();
       const r = await open();
-      check(r.status === 200 && rec && r.json.port === rec.port, `200, Pat's port (${r.status} ${r.txt.slice(0, 160)})`);
-      check(httpRuns(good).length === before.length, `no new run (${httpRuns(good).length})`);
+      check(r.status === 200, `a click starts a new Pat (${r.status} ${r.txt.slice(0, 160)})`);
+      check(httpRuns(good).length === before.length + 1, `one new run (${httpRuns(good).length - before.length})`);
+    });
+
+    await scenario('open-adopt', 'a Pat that ortoo-pat.json names and that answers (another Ortoo of this data folder): used, no second one', async () => {
+      await endPats(good);
+      await stopServer();
+      const port = 3579;
+      const own = spawn(good.exe, ['http', '--addr', `127.0.0.1:${port}`], { env: { ...process.env, NODE_OPTIONS: `--require "${FAKE_PAT.replace(/\\/g, '/')}"` }, stdio: 'ignore', windowsHide: true });
+      let up = false;
+      for (let i = 0; i < 50 && !up; i++) { up = await patUp(port); if (!up) await sleep(100); }
+      fs.writeFileSync(path.join(PAT_HOME, 'ortoo-pat.json'), JSON.stringify({ pid: own.pid, port }));
+      await startServer();
+      const n = httpRuns(good).length;
+      const r = await open();
+      check(r.status === 200 && r.json.port === port, `200, port ${port} (${r.status} ${r.txt.slice(0, 160)})`);
+      check(httpRuns(good).length === n, `no new run (${httpRuns(good).length - n})`);
+      // A record whose Pat is gone: forgotten, a new Pat started.
+      own.kill();
+      await gone(own.pid);
+      const r2 = await open();
+      check(r2.status === 200 && r2.json.port !== port, `Pat gone: a new one (${r2.status} ${r2.txt.slice(0, 160)})`);
+      check(httpRuns(good).length === n + 1, `one new run (${httpRuns(good).length - n})`);
     });
 
     await scenario('open-config', 'with a config.json: no PAT_MYCALL; its passwords reach nothing of Ortoo\'s', async () => {
