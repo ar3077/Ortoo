@@ -671,8 +671,10 @@ async function run() {
         check(gh.requests.filter((r) => /releases\/latest/.test(r.path)).length === asked, 'GitHub not asked again');
         const o = await open();
         check(o.status === 409, `Winlink meanwhile: 409 (${o.status} ${o.txt.slice(0, 120)})`);
+        const t2 = Date.now();
         const i2 = await api('POST', '/api/update/install', { version: '0.1.2', patForce: true });
-        check(i2.status === 409, `a second Install: 409 (${i2.status} ${i2.txt.slice(0, 120)})`);
+        const s2 = (Date.now() - t2) / 1000;
+        check(i2.status === 409 && s2 < 0.5, `a second Install: 409 at once, not after Pat's wait (${i2.status} in ${s2.toFixed(1)} s: ${i2.txt.slice(0, 120)})`);
         const f = await first;
         check(f.status === 202, `the first Install: 202 (${f.status} ${f.txt.slice(0, 160)})`);
         check(await gone(pid), 'Pat ended');
@@ -686,6 +688,7 @@ async function run() {
       const own = spawn(good.exe, ['http', '--addr', `127.0.0.1:${port}`], { env: { ...process.env, NODE_OPTIONS: `--require "${FAKE_PAT.replace(/\\/g, '/')}"` }, stdio: 'ignore', windowsHide: true });
       let up = false;
       for (let i = 0; i < 50 && !up; i++) { up = await patUp(port); if (!up) await sleep(100); }
+      fs.mkdirSync(PAT_HOME, { recursive: true }); // run alone (--only), no Pat has made it yet
       fs.writeFileSync(path.join(PAT_HOME, 'ortoo-pat.json'), JSON.stringify({ pid: own.pid, port }));
       const proc = await startServer({}, { ctrlc: true });
       await api('POST', '/api/pat/path', { path: good.exe });
