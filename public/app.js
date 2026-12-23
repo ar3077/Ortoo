@@ -1084,15 +1084,19 @@ $('st-change').addEventListener('click', () => {
   $('st-no').focus();
 });
 $('st-no').addEventListener('click', () => { stConfirm(false); $('st-change').focus(); });
-$('st-yes').addEventListener('click', async () => {
+$('st-yes').addEventListener('click', () => {
   stConfirm(false);
+  // Winlink (Pat) connected or dialing: asked first, as Stop (Change anyway / Wait).
+  askIfPatBusy(stationChange, 'Change anyway').catch(() => {});
+});
+async function stationChange(patForce) {
   stationLaunched = true; // before the answer: a poll meanwhile must not turn Change... back on
   setupStopped = true;
   setupAt = Date.now();
   setupDown = false;
   stChangeOff(ST_TIP_LAUNCHED);
   try {
-    await api('/api/station-setup', {});
+    await api('/api/station-setup', patForce ? { patForce: true } : {});
     stMessage(ST_OPEN, false);
   } catch (err) {
     // No answer at all (a network error, not a refusal): Ortoo stopped before it answered, which
@@ -1101,10 +1105,11 @@ $('st-yes').addEventListener('click', async () => {
     if (err instanceof TypeError) { stationGone = true; stMessage(ST_OPEN, false); return; }
     stationLaunched = false;
     setupStopped = false;
+    if (err.patBusy) { stMessage(''); loadStation(); throw err; } // askIfPatBusy asks
     stMessage(err.message, true);
     loadStation();
   }
-});
+}
 
 async function openAbout() {
   $('about-rows').replaceChildren();

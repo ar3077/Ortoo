@@ -7331,9 +7331,16 @@ const routes = {
   // Settings > Station Setup... (see "Station Setup from the page").
   'GET /api/station': (req, res) => sendJson(res, 200, stationInfo()),
   'POST /api/station-setup': async (req, res) => {
+    // patForce only as JSON (the page's); a form from another site can't send JSON without asking.
+    const { patForce } = isJsonPost(req) ? await readBody(req).catch(() => ({})) : {};
     const why = stationChangeBlock();
     if (why) return sendJson(res, 409, { error: why });
+    const patBusy = patForce === true ? null : await patBusyRefusal('Opening Station Setup');
+    if (patBusy) return sendJson(res, 409, patBusy);
+    const why2 = stationChangeBlock(); // again: Pat's answer took time (a Stop or a second Change... meanwhile)
+    if (why2) return sendJson(res, 409, { error: why2 });
     stationSetupAt = Date.now();
+    await patEnd('Station Setup'); // Winlink (Pat): asked above if it was in a session
     let failed;
     try { failed = await startStationSetup(); } catch (err) { failed = err.message; }
     if (failed) {
@@ -7997,7 +8004,7 @@ const routes = {
     const refused = patRefusal(req);
     if (refused) return sendJson(res, refused[0], { error: refused[1] });
     await readBody(req).catch(() => ({}));
-    const held = stopHeldText() || (updateJob || installPrep ? `An update is starting: ${APP_NAME} stops in a moment.` : '');
+    const held = stopHeldText() || stationSetupHeldText() || (updateJob || installPrep ? `An update is starting: ${APP_NAME} stops in a moment.` : '');
     if (held) return sendJson(res, 409, { error: held });
     try {
       if (!patOpening) patOpening = patOpen().finally(() => { patOpening = null; });
