@@ -207,6 +207,7 @@ const held = [];
       check(a && a.target === '_blank' && /noopener/.test(a.rel), `in a new tab, noopener (${a && a.target} ${a && a.rel})`);
       check(await shown('#pat-browse') && /Browse for pat\.exe/.test(await text('#pat-browse')), 'Browse for pat.exe... shown');
       check(!(await shown('#pat-open')), 'no Open button yet');
+      check(!(await shown('#pat-msg')), `no error line, Ortoo not asked (${await text('#pat-msg')})`);
       check(/internet/i.test(await text('#dlg-pat')), 'says internet only');
       await sleep(500);
       check((await pages()).length === n, 'no tab opened');

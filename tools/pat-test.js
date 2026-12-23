@@ -255,7 +255,7 @@ async function run() {
       const r = await api('POST', '/api/pat/path', { path: hang.exe });
       const secs = (Date.now() - s) / 1000;
       check(r.status === 400, `400 (${r.status} ${r.txt.slice(0, 200)})`);
-      check(secs < 12, `answered in ${secs.toFixed(1)} s (under 12)`);
+      check(secs < 16, `answered in ${secs.toFixed(1)} s (under 16: PAT_VERSION_MS 10 s)`);
       const runs = hang.runs();
       await sleep(500);
       check(runs.length === 1 && !pidAlive(runs[0].pid), `its process is gone (${runs.map((x) => `${x.pid} ${pidAlive(x.pid) ? 'alive' : 'gone'}`).join(', ')})`);
