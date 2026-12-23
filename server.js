@@ -598,6 +598,50 @@ async function setPatPath(p) {
   return { status: 200, body: { path: p } };
 }
 
+// Browse for pat.exe... (POST /api/pat/browse): a native Open dialog in front, as the folder picker
+// (PICK_FOLDER_PS), for files named pat.exe. ORTOO_TEST_PAT_PICK (tests only): a file holding the
+// "picked" path (empty: Cancel), no dialog. Resolves { path } (null if cancelled) or { path: null,
+// timedOut: true }.
+const PICK_PAT_PS = `
+[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+Add-Type -AssemblyName System.Windows.Forms
+$screen = [System.Windows.Forms.Screen]::FromPoint([System.Windows.Forms.Cursor]::Position).WorkingArea
+$owner = New-Object System.Windows.Forms.Form -Property @{
+  TopMost = $true; ShowInTaskbar = $false; FormBorderStyle = 'None'; Opacity = 0
+  StartPosition = 'Manual'; Size = New-Object System.Drawing.Size(1, 1)
+  Location = New-Object System.Drawing.Point(($screen.Left + $screen.Width / 2), ($screen.Top + $screen.Height / 3))
+}
+$owner.Show()
+$owner.Activate()
+$dlg = New-Object System.Windows.Forms.OpenFileDialog
+$dlg.Title = 'Choose pat.exe (Winlink Pat)'
+$dlg.Filter = 'Pat (pat.exe)|pat.exe'
+$dlg.CheckFileExists = $true
+$dlg.DereferenceLinks = $true
+if ($env:ORTOO_START_DIR -and (Test-Path -LiteralPath $env:ORTOO_START_DIR)) { $dlg.InitialDirectory = $env:ORTOO_START_DIR }
+if ($dlg.ShowDialog($owner) -eq [System.Windows.Forms.DialogResult]::OK) { [Console]::Out.Write($dlg.FileName) }
+$owner.Close()
+$owner.Dispose()
+`;
+function pickPatExe() {
+  const test = process.env.ORTOO_TEST_PAT_PICK;
+  if (test) {
+    let picked = '';
+    try { picked = fs.readFileSync(test, 'utf8').trim(); } catch { /* none: Cancel */ }
+    return Promise.resolve({ path: picked || null });
+  }
+  const start = settings.patPath ? path.dirname(settings.patPath) : path.join(os.homedir(), 'Downloads');
+  return new Promise((resolve, reject) => {
+    execFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-STA', '-ExecutionPolicy', 'Bypass', '-Command', PICK_PAT_PS],
+      { env: { ...process.env, ORTOO_START_DIR: start }, windowsHide: true, encoding: 'utf8', timeout: PICK_FOLDER_TIMEOUT_MS },
+      (err, stdout, stderr) => {
+        if (err && err.killed) resolve({ path: null, timedOut: true });
+        else if (err) reject(new Error((String(stderr || '').trim().split(/\r?\n/)[0] || `the picker closed unexpectedly (${err.code})`).slice(0, 200)));
+        else resolve({ path: stdout.trim() || null });
+      });
+  });
+}
+
 // Starting Pat (POST /api/pat/open): "pat.exe http --addr 127.0.0.1:<free port>" as Ortoo's child,
 // in Pat's profile, with PAT_VARAFM_ADDR=127.0.0.1:1 at every start (internet only: a VARA FM call
 // fails at once, Ortoo keeps the modem; a value saved in Pat's settings never matters) and
@@ -7876,6 +7920,26 @@ const routes = {
     sendJson(res, r.status, r.body);
   },
 
+  // Winlink (Pat): Browse for pat.exe...: the picked file checked and saved as POST /api/pat/path;
+  // { path: null } (and timedOut) when nothing was picked.
+  'POST /api/pat/browse': async (req, res) => {
+    const refused = patRefusal(req);
+    if (refused) return sendJson(res, refused[0], { error: refused[1] });
+    await readBody(req).catch(() => ({}));
+    if (process.platform !== 'win32' && !process.env.ORTOO_TEST_PAT_PICK) return sendJson(res, 501, { error: 'Browse is only available on Windows' });
+    if (pickerOpen) return sendJson(res, 409, { error: 'A picker is already open' });
+    pickerOpen = true;
+    try {
+      const picked = await pickPatExe();
+      if (!picked.path) return sendJson(res, 200, { path: null, ...(picked.timedOut ? { timedOut: true } : {}) });
+      const r = await setPatPath(picked.path);
+      sendJson(res, r.status, r.body);
+    } catch (err) {
+      sendJson(res, 500, { error: `Could not open the picker: ${err.message}` });
+    } finally {
+      pickerOpen = false;
+    }
+  },
   // Winlink (Pat): our Pat, found or started: { url, port }; 409 { needPath, releases } without a
   // usable pat.exe; 500 with why it did not start (Pat's last line).
   'POST /api/pat/open': async (req, res) => {

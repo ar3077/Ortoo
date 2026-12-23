@@ -37,6 +37,8 @@
     <button role="menuitem" id="m-clear" title="Clear the message display">Clear</button>
     <button role="menuitem" id="m-sendfile" title="Send a file to the connected station">Send File</button>
     <button role="menuitem" id="m-deliveries" aria-pressed="false" title="Show or hide the list of files sent and received">Deliveries</button>
+    <!-- Winlink (Pat), internet only: for everyone; the first click asks for pat.exe (app.js openPat) -->
+    <button role="menuitem" id="m-pat" title="Winlink (Pat): Winlink email with Pat, a separate program, over the internet. Opens in a new tab.">Winlink</button>
     <!-- Own call, so two stations' pages can't be mistaken for each other (app.js renderState) -->
     <span class="mycall" id="mycall" title="Your call sign" hidden></span>
     <!-- Stop Ortoo (p014 g): the same box as Settings > Stop Ortoo... (app.js openStop); greyed as it -->
@@ -317,6 +319,22 @@
       <div class="buttons">
         <button value="send" id="rp-send">Send anyway</button>
         <button value="wait" id="rp-wait" class="primary" autofocus>Wait</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Winlink (Pat): pat.exe not chosen yet, or Pat did not start (app.js openPatDialog) -->
+  <dialog id="dlg-pat">
+    <form method="dialog">
+      <h2>Winlink (Pat)</h2>
+      <p>Pat is a free Winlink email program, not part of Ortoo. Ortoo starts it and opens its page in a new tab. Over the internet only: Ortoo keeps the radio.</p>
+      <p>Get Pat for Windows from <a id="pat-releases" href="https://github.com/la5nta/pat/releases" target="_blank" rel="noopener noreferrer">Pat's Releases page</a> (the file ending in windows_i386.zip), unzip it, then choose pat.exe.</p>
+      <p id="pat-path" hidden></p>
+      <p id="pat-msg" class="error" hidden></p>
+      <div class="buttons">
+        <button type="button" id="pat-browse">Browse for pat.exe...</button>
+        <button type="button" id="pat-open" class="primary" hidden>Open Winlink (Pat)</button>
+        <button value="cancel" id="pat-close">Close</button>
       </div>
     </form>
   </dialog>

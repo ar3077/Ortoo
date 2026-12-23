@@ -1552,6 +1552,54 @@ function stopGone() {
   renderState();
 }
 
+// ---- Winlink (Pat), internet only (server.js "Winlink (Pat)") ----
+// The menu bar's button: with pat.exe set, Pat's page in a new tab (Ortoo starts Pat if it isn't
+// running); else, or when Pat does not start, the dialog (Pat's Releases page, Browse for pat.exe...,
+// the reason). The tab is opened at the click, blank, and sent to Pat once it answers: a tab opened
+// after waiting for Ortoo would be blocked as a pop-up.
+function openPatDialog(msg = '') {
+  const p = settings.patPath || '';
+  $('pat-path').textContent = p ? `pat.exe: ${p}` : '';
+  $('pat-path').hidden = !p;
+  $('pat-open').hidden = !p;
+  $('pat-msg').textContent = msg;
+  $('pat-msg').hidden = !msg;
+  if (!$('dlg-pat').open) $('dlg-pat').showModal();
+}
+let patOpening = false;
+async function openPat() {
+  if (!settings.patPath) { openPatDialog(); return; }
+  if (patOpening) return;
+  patOpening = true;
+  const tab = window.open('about:blank', '_blank');
+  try {
+    const r = await api('/api/pat/open', {});
+    if (tab && !tab.closed) { tab.opener = null; tab.location.href = r.url; } else window.open(r.url, '_blank', 'noopener');
+    if ($('dlg-pat').open) $('dlg-pat').close();
+  } catch (err) {
+    if (tab) tab.close();
+    openPatDialog(err.message);
+  } finally {
+    patOpening = false;
+  }
+}
+$('m-pat').addEventListener('click', () => { closeMenus(); openPat(); });
+$('pat-open').addEventListener('click', () => openPat());
+$('pat-browse').addEventListener('click', async () => {
+  const b = $('pat-browse');
+  b.disabled = true;
+  $('pat-msg').hidden = true;
+  try {
+    const r = await api('/api/pat/browse', {});
+    if (r.path) settings = { ...settings, patPath: r.path };
+    openPatDialog(r.timedOut ? 'No file was chosen in time.' : '');
+  } catch (err) {
+    openPatDialog(err.message);
+  } finally {
+    b.disabled = false;
+  }
+});
+
 // ------------------------------------------------------------ dialogs --
 
 document.querySelectorAll('[data-close]').forEach((b) =>
