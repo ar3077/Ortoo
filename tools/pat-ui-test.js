@@ -17,6 +17,12 @@
 //   open        Open: Pat's page in a new tab, the dialog closes, the chat line
 //   again       the menu button with pat.exe set: a new tab on the same Pat,
 //               no dialog
+//   stop-ask    Pat connected: Stop Ortoo asks first (the box: "Winlink (Pat) is
+//               connected to W1AW-10. ...", Stop anyway / Wait); Wait sends
+//               nothing; Stop anyway: Pat ended, Stop runs (ORTOO_STOP_CMD stub)
+//   update-ask  Pat connected: Install now asks the same (Install anyway / Wait);
+//               Install anyway: Pat ended, the download starts (fake GitHub,
+//               ORTOO_UPDATE_CMD)
 //   error       Pat does not start: the dialog with Pat's last line, no tab
 //               left behind
 
@@ -28,6 +34,8 @@ const net = require('net');
 const path = require('path');
 const { spawn } = require('child_process');
 const { launchEdge } = require('./edge');
+const crypto = require('crypto');
+const { fakeGitHub, release } = require('./update/fake-github');
 
 const REPO = path.join(__dirname, '..');
 const FAKE_PAT = path.join(__dirname, 'fake-pat.js');
@@ -38,6 +46,13 @@ const RELEASES = 'https://github.com/la5nta/pat/releases';
 const workdir = process.argv[2] || fs.mkdtempSync(path.join(os.tmpdir(), 'ortoo-pat-ui-test-'));
 fs.mkdirSync(workdir, { recursive: true });
 const PICK = path.join(workdir, 'pick.txt');
+const GH = 7986;
+const API = `http://127.0.0.1:${GH}`;
+const STUB = path.join(workdir, 'stop-stub.js');
+const STUB_LOG = path.join(workdir, 'stop-stub.log');
+const STOP_PS1 = path.join(workdir, 'ortoo-stop.ps1');
+const stubRuns = () => (fs.existsSync(STUB_LOG) ? fs.readFileSync(STUB_LOG, 'utf8') : '').split('\n').filter(Boolean);
+const pidAlive = (pid) => { try { process.kill(pid, 0); return true; } catch (err) { return err.code === 'EPERM'; } };
 const sleep = (ms) => new Promise((r) => { setTimeout(r, ms); });
 const t0 = Date.now();
 const out = (...p) => console.log(`[${String(((Date.now() - t0) / 1000).toFixed(1)).padStart(5)} s]`, ...p);
@@ -88,7 +103,7 @@ function fakePat(folder, behaviour = {}) {
   const exe = path.join(dir, 'pat.exe');
   fs.copyFileSync(process.execPath, exe);
   fs.writeFileSync(path.join(dir, 'behaviour.json'), JSON.stringify(behaviour));
-  return { dir, exe, runs: () => (fs.existsSync(path.join(dir, 'runs.log')) ? fs.readFileSync(path.join(dir, 'runs.log'), 'utf8') : '').split('\n').filter(Boolean).map((l) => JSON.parse(l)) };
+  return { dir, exe, status: (x) => fs.writeFileSync(path.join(dir, 'status.json'), JSON.stringify(x)), runs: () => (fs.existsSync(path.join(dir, 'runs.log')) ? fs.readFileSync(path.join(dir, 'runs.log'), 'utf8') : '').split('\n').filter(Boolean).map((l) => JSON.parse(l)) };
 }
 function holdPort(port) {
   return new Promise((resolve, reject) => {
@@ -103,15 +118,28 @@ const settingsPath = path.join(dir, 'settings.json');
 let ortoo;
 function startOrtoo() {
   fs.mkdirSync(dir, { recursive: true });
-  fs.writeFileSync(settingsPath, JSON.stringify({ callsign: 'N3LO-4', varaCmdPort: MODEM_PORTS[0], varaDataPort: MODEM_PORTS[1], kissPort: MODEM_PORTS[2],
+  const old = fs.existsSync(settingsPath) ? JSON.parse(fs.readFileSync(settingsPath, 'utf8')) : {};
+  fs.writeFileSync(settingsPath, JSON.stringify({ ...old, callsign: 'N3LO-4', varaCmdPort: MODEM_PORTS[0], varaDataPort: MODEM_PORTS[1], kissPort: MODEM_PORTS[2],
     saveLog: false, checkUpdates: false, downloadDir: path.join(workdir, 'Received') }, null, 2));
   const o = fs.openSync(path.join(workdir, 'server.out'), 'a');
   ortoo = spawn(process.execPath, [path.join(REPO, 'server.js')], {
     env: { ...process.env, ORTOO_SETTINGS: settingsPath, PORT: String(HTTP), ORTOO_DOCUMENTS: path.join(workdir, 'Documents'),
       NODE_OPTIONS: `--require "${FAKE_PAT.replace(/\\/g, '/')}"`, HTTP_PROXY: 'http://127.0.0.1:9', HTTPS_PROXY: 'http://127.0.0.1:9',
-      ORTOO_TEST_PAT_PICK: PICK, ORTOO_PAT_START_WAIT_MS: '3000' },
+      ORTOO_TEST_PAT_PICK: PICK, ORTOO_PAT_START_WAIT_MS: '3000', ORTOO_PAT_DISCONNECT_WAIT_MS: '2000',
+      ORTOO_STOP_CMD: STUB, ORTOO_STOP_PS1: STOP_PS1,
+      ORTOO_UPDATE_API: API, ORTOO_UPDATE_AS: '0.1.1', ORTOO_UPDATE_TIMEOUT_MS: '1500', ORTOO_UPDATE_CMD: path.join(__dirname, 'update', 'fake-launcher.js') },
     stdio: ['ignore', o, o], windowsHide: true,
   });
+  // run.json as Start writes it: Stop Ortoo runs only for an Ortoo Start started.
+  fs.writeFileSync(path.join(dir, 'run.json'), JSON.stringify({ ortoo: { pid: ortoo.pid, started: new Date().toISOString(), exe: process.execPath } }));
+}
+// A fresh Ortoo and page (after Stop, the page stays "stopping").
+async function restart() {
+  await stopOrtoo();
+  startOrtoo();
+  await waitFor(async () => (await fetch(`http://127.0.0.1:${HTTP}/api/state`)).ok, 20000, 'Ortoo');
+  await send('Page.navigate', { url: `http://127.0.0.1:${HTTP}/` });
+  await waitFor(() => evalIn("typeof renderState === 'function' && serverUp === true"), 20000, 'page');
 }
 async function stopOrtoo() {
   if (!ortoo) return;
@@ -127,6 +155,7 @@ const post = async (p, body) => {
 };
 
 let edge;
+let gh;
 const held = [];
 (async () => {
   out(`workdir ${workdir}`);
@@ -134,6 +163,12 @@ const held = [];
     for (const p of MODEM_PORTS) held.push(await holdPort(p));
     const good = fakePat('good');
     const crash = fakePat('crash', { http: 'crash' });
+    fs.writeFileSync(STUB, `require('fs').appendFileSync(${JSON.stringify(STUB_LOG)}, JSON.stringify(process.argv.slice(2)) + '\\n');\n`);
+    fs.writeFileSync(STOP_PS1, '# never run: ORTOO_STOP_CMD stands in\r\n');
+    gh = await fakeGitHub(GH);
+    const bytes = crypto.randomBytes(200000);
+    gh.reply = { status: 200, json: release('0.1.2', { base: API, asset: { size: bytes.length, digest: `sha256:${crypto.createHash('sha256').update(bytes).digest('hex')}` } }) };
+    gh.download = { bytes, mode: 'ok', chunkMs: 100 };
     startOrtoo();
     edge = launchEdge({ cdp: CDP, profile: path.join(workdir, 'edge'), args: ['--proxy-server=127.0.0.1:9'] });
     await waitFor(async () => {
@@ -205,6 +240,61 @@ const held = [];
       check(good.runs().filter((r) => r.args[0] === 'http').length === 1, 'still one Pat');
     });
 
+    const patPid = () => { const r = good.runs().filter((x) => x.args[0] === 'http'); return r.length ? r[r.length - 1].pid : 0; };
+    const boxText = () => text('#dlg-repeating');
+    const boxOpen = () => evalIn("document.getElementById('dlg-repeating').open");
+
+    await scenario('stop-ask', 'Pat connected: Stop Ortoo asks first; Wait sends nothing; Stop anyway ends Pat, Stop runs', async () => {
+      const pid = patPid();
+      good.status({ connected: true, dialing: false, remote_addr: 'W1AW-10' });
+      await click('#m-stop-ortoo');
+      await click('#stop-yes');
+      check(await becomes(boxOpen, 4000), 'a box opens');
+      const t = await boxText();
+      check(/Winlink \(Pat\) is connected to W1AW-10\./.test(t), `it says "Winlink (Pat) is connected to W1AW-10." (${t.replace(/\s+/g, ' ').trim()})`);
+      check(!/Repeating for other stations/.test(t), 'not the repeating title');
+      check((await text('#rp-send')).trim() === 'Stop anyway', `buttons Stop anyway / Wait (${(await text('#rp-send')).trim()})`);
+      await click('#rp-wait');
+      await sleep(500);
+      check(stubRuns().length === 0 && pidAlive(pid), 'Wait: nothing run, Pat untouched');
+      await click('#stop-yes');
+      check(await becomes(boxOpen, 4000), 'asked again');
+      await click('#rp-send');
+      check(await becomes(() => stubRuns().length === 1, 8000), 'Stop anyway: Stop ran');
+      check(await becomes(() => !pidAlive(pid), 4000), 'Pat ended');
+      good.status({ connected: false, dialing: false });
+    });
+
+    await scenario('update-ask', 'Pat connected: Install now asks first; Install anyway ends Pat, the download starts', async () => {
+      await restart();
+      let r = await post('/api/pat/open', {});
+      check(r.status === 200, `Pat opened (${r.status})`);
+      const pid = patPid();
+      good.status({ connected: true, dialing: false, remote_addr: 'W1AW-10' });
+      await click('#m-help');
+      await click('#mi-update');
+      check(await becomes(async () => shown('#upd-install'), 6000), 'the update dialog offers Install');
+      await click('#upd-install');
+      await click('#upd-yes');
+      check(await becomes(boxOpen, 4000), 'a box opens');
+      const t = await boxText();
+      check(/Winlink \(Pat\) is connected to W1AW-10\./.test(t), `it says so (${t.replace(/\s+/g, ' ').trim()})`);
+      check((await text('#rp-send')).trim() === 'Install anyway', `Install anyway (${(await text('#rp-send')).trim()})`);
+      await click('#rp-wait');
+      await sleep(500);
+      check(pidAlive(pid) && !(await evalIn("!!(state.update && ['downloading','starting'].includes(state.update.phase))")), 'Wait: Pat untouched, no download');
+      await click('#upd-install');
+      await click('#upd-yes');
+      check(await becomes(boxOpen, 4000), 'asked again');
+      await click('#rp-send');
+      check(await becomes(() => !pidAlive(pid), 6000), 'Install anyway: Pat ended');
+      check(await becomes(() => evalIn("!!(state.update && ['downloading','starting','failed'].includes(state.update.phase) || readUpdating())"), 6000), 'the install went on');
+      good.status({ connected: false, dialing: false });
+      await restart();
+      r = await post('/api/pat/open', {});
+      check(r.status === 200, `Pat again for the next scenario (${r.status})`);
+    });
+
     await scenario('error', "Pat does not start: the dialog with Pat's last line, no tab left", async () => {
       const r = await post('/api/pat/path', { path: crash.exe });
       check(r.status === 200, `pat.exe set to one that crashes (${r.status})`);
@@ -221,6 +311,7 @@ const held = [];
     results.push({ name: 'setup', title: err.message, ok: false });
   } finally {
     try { ws && ws.close(); } catch { /* closed */ }
+    if (gh) await gh.close().catch(() => {});
     if (edge) { const { left } = await edge.close(); if (left.length) out(`Edge processes still running: ${left.join(', ')}`); }
     await stopOrtoo();
     for (const s of held) s.close();
