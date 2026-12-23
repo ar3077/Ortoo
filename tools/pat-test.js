@@ -160,6 +160,7 @@ async function startServer(env = {}, { ctrlc = false } = {}) {
       PAT_MYCALL: 'W0RONG', PAT_HTTPADDR: '0.0.0.0:8080', // the user's own: must not reach Ortoo's Pat
       NODE_OPTIONS: `--require "${FAKE_PAT.replace(/\\/g, '/')}"`, HTTP_PROXY: 'http://127.0.0.1:9', HTTPS_PROXY: 'http://127.0.0.1:9', ...env },
     stdio: [ctrlc ? 'pipe' : 'ignore', fd, fd], windowsHide: true,
+    cwd: workdir, // so path-bad's relative "good\\pat.exe" names a real pat.exe from Ortoo's folder
   });
   fs.closeSync(fd);
   if (ctrlc) proc.ctrlc = () => proc.stdin.write('ctrlc\n');
