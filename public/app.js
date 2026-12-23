@@ -1584,11 +1584,15 @@ function stopGone() {
 // running); else, or when Pat does not start, the dialog (Pat's Releases page, Browse for pat.exe...,
 // the reason). The tab is opened at the click, blank, and sent to Pat once it answers: a tab opened
 // after waiting for Ortoo would be blocked as a pop-up.
+// Settings > Winlink (Pat)... opens the dialog itself, with the current pat.exe. patNextStart: Pat runs
+// from another pat.exe than the one chosen (server.js patNextStart): the note says when the new one is used.
+let patNextStart = false;
 function openPatDialog(msg = '') {
   const p = settings.patPath || '';
   $('pat-path').textContent = p ? `pat.exe: ${p}` : '';
   $('pat-path').hidden = !p;
   $('pat-open').hidden = !p;
+  $('pat-note').hidden = !(p && patNextStart);
   $('pat-msg').textContent = msg;
   $('pat-msg').hidden = !msg;
   if (!$('dlg-pat').open) $('dlg-pat').showModal();
@@ -1611,6 +1615,16 @@ async function openPat() {
   }
 }
 $('m-pat').addEventListener('click', () => { closeMenus(); openPat(); });
+$('mi-pat').addEventListener('click', async () => {
+  closeMenus();
+  try {
+    const r = await api('/api/pat');
+    settings = { ...settings, patPath: r.path || '' };
+    patNextStart = r.nextStart === true;
+  } catch { patNextStart = false; }
+  openPatDialog();
+});
+$('mi-pat').addEventListener('mouseenter', () => closeSubmenus());
 $('pat-open').addEventListener('click', () => openPat());
 $('pat-browse').addEventListener('click', async () => {
   const b = $('pat-browse');
@@ -1618,7 +1632,7 @@ $('pat-browse').addEventListener('click', async () => {
   $('pat-msg').hidden = true;
   try {
     const r = await api('/api/pat/browse', {});
-    if (r.path) settings = { ...settings, patPath: r.path };
+    if (r.path) { settings = { ...settings, patPath: r.path }; patNextStart = r.nextStart === true; }
     openPatDialog(r.timedOut ? 'No file was chosen in time.' : '');
   } catch (err) {
     openPatDialog(err.message);

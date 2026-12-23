@@ -590,7 +590,13 @@ async function setPatPath(p) {
   try { saveSettings(settings); } catch (err) { return { status: 500, body: { error: `Could not save: ${err.message}` } }; }
   broadcast('settings', settings);
   addLog('sys', `Winlink (Pat): pat.exe is ${p}`);
-  return { status: 200, body: { path: p } };
+  return { status: 200, body: { path: p, nextStart: patNextStart() } };
+}
+// Pat runs from another pat.exe than Settings' (changed while it runs): the new one is used at Pat's
+// next start, the running Pat is kept (GET /api/pat, and the answer of a new path).
+function patNextStart() {
+  if (!pat) return false;
+  return String(pat.exe || '').toLowerCase() !== String(settings.patPath || '').toLowerCase();
 }
 
 // Browse for pat.exe... (POST /api/pat/browse): a native Open dialog in front, as the folder picker
@@ -653,7 +659,7 @@ const PAT_PORT_TAKEN_RE = /only one usage of each socket address|address already
 const patRecordFile = () => path.join(PAT_HOME, 'ortoo-pat.json');
 const patConsoleFile = () => path.join(PAT_HOME, 'pat-console.log');
 const patConfigFile = () => path.join(patDir('XDG_CONFIG_HOME'), 'pat', 'config.json');
-let pat = null;          // { pid, port, proc } (proc null: found by ortoo-pat.json)
+let pat = null;          // { pid, port, proc, exe } (proc null: found by ortoo-pat.json; exe: the pat.exe it runs from)
 let patOpening = null;   // the start under way: a second click waits for it
 
 // A request to Pat on 127.0.0.1:port: its JSON answer, or null.
@@ -734,7 +740,7 @@ async function patOpen() {
   try { rec = JSON.parse(fs.readFileSync(patRecordFile(), 'utf8')); } catch { /* none */ }
   if (rec && Number.isInteger(rec.pid) && Number.isInteger(rec.port)) {
     if (pidAlive(rec.pid) && await patStatus(rec.port)) {
-      pat = { pid: rec.pid, port: rec.port, proc: null };
+      pat = { pid: rec.pid, port: rec.port, proc: null, exe: typeof rec.exe === 'string' ? rec.exe : null };
       debug(`pat: found pid ${rec.pid} on 127.0.0.1:${rec.port} (ortoo-pat.json)`);
       return { port: rec.port, started: false };
     }
@@ -761,12 +767,12 @@ async function patOpen() {
     debug(`pat: started ${exe} http --addr 127.0.0.1:${port} (pid ${proc.pid})${env.PAT_MYCALL ? ` PAT_MYCALL=${env.PAT_MYCALL}` : ''}`);
     const up = await patWaitUp(port, exited, PAT_START_MS);
     if (up === 'up') {
-      pat = { pid: proc.pid, port, proc };
+      pat = { pid: proc.pid, port, proc, exe };
       proc.once('exit', (code) => {
         debug(`pat: pid ${proc.pid} exited (code ${code})`);
         if (pat && pat.proc === proc) patForget();
       });
-      try { fs.writeFileSync(patRecordFile(), JSON.stringify({ pid: proc.pid, port })); } catch (err) { debug(`pat: ortoo-pat.json not written: ${err.message}`); }
+      try { fs.writeFileSync(patRecordFile(), JSON.stringify({ pid: proc.pid, port, exe })); } catch (err) { debug(`pat: ortoo-pat.json not written: ${err.message}`); }
       addLog('sys', `Winlink (Pat) opened on 127.0.0.1:${port}, internet only. ${APP_NAME} keeps the modem.`);
       return { port, started: true };
     }
@@ -7970,6 +7976,8 @@ const routes = {
   },
 
   // Winlink (Pat) (see "Winlink (Pat)"): Settings' pat.exe, checked; only from this computer's page.
+  // Winlink (Pat): Settings' pat.exe (null: none yet); nextStart: Pat runs from another one.
+  'GET /api/pat': (req, res) => sendJson(res, 200, { path: settings.patPath || null, nextStart: patNextStart() }),
   'POST /api/pat/path': async (req, res) => {
     const refused = patRefusal(req);
     if (refused) return sendJson(res, refused[0], { error: refused[1] });

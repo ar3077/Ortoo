@@ -20,6 +20,7 @@
         <button role="menuitem" id="mi-levels" disabled title="needs VardeFM 0.3.2-ortoo.2 or later"><span class="check"></span><span class="label">Audio Level Check...</span></button>
         <button role="menuitem" id="mi-station-setup"><span class="check"></span><span class="label">Station Setup...</span></button>
         <button role="menuitem" id="mi-stop"><span class="check"></span><span class="label">Stop Ortoo...</span></button>
+        <button role="menuitem" id="mi-pat"><span class="check"></span><span class="label">Winlink (Pat)...</span></button>
         <div class="submenu-host">
           <button role="menuitem" aria-haspopup="menu" aria-expanded="false"><span class="check"></span><span class="label">Font Size</span><span class="arrow">▸</span></button>
           <div class="dropdown submenu" id="font-menu" role="menu" aria-label="Font Size" hidden></div>
@@ -330,6 +331,7 @@
       <p>Pat is a free Winlink email program, not part of Ortoo. Ortoo starts it and opens its page in a new tab. Over the internet only: Ortoo keeps the radio.</p>
       <p>Get Pat for Windows from <a id="pat-releases" href="https://github.com/la5nta/pat/releases" target="_blank" rel="noopener noreferrer">Pat's Releases page</a> (the file ending in windows_i386.zip), unzip it, then choose pat.exe.</p>
       <p id="pat-path" hidden></p>
+      <p id="pat-note" hidden>Winlink (Pat) is running now from the pat.exe chosen before. The new one is used at Pat's next start: Pat stops when Ortoo stops.</p>
       <p id="pat-msg" class="error" hidden></p>
       <div class="buttons">
         <button type="button" id="pat-browse">Browse for pat.exe...</button>
