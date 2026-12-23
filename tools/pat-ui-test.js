@@ -25,7 +25,7 @@
 //               ORTOO_UPDATE_CMD)
 //   settings    Settings > Winlink (Pat)... (after Stop Ortoo...): the dialog with the current
 //               pat.exe, Browse, Open; another pat.exe while Pat runs: a note that the new
-//               one is used at Pat's next start (also when opened again); back: no note
+//               one is used at Pat's next start (also after a reload); back: no note
 //   setup-ask   Pat connected: Settings > Station Setup... > Change... > Yes asks
 //               the same (Change anyway / Wait); Wait starts nothing; Change
 //               anyway: Pat ended, Setup started (ORTOO_SETUP_CMD stub)
@@ -273,9 +273,13 @@ const held = [];
       check(await becomes(async () => (await text('#pat-path')).includes(other.exe), 5000), `the new pat.exe shown (${await text('#pat-path')})`);
       check(await becomes(() => shown('#pat-note'), 3000) && /next start/i.test(await text('#pat-note')), `the note (${await text('#pat-note')})`);
       await click('#pat-close');
+      // The page reloaded (it remembers nothing): the note comes from Ortoo (GET /api/pat).
+      await send('Page.reload');
+      await sleep(500);
+      await waitFor(() => evalIn("typeof renderState === 'function' && serverUp === true"), 20000, 'page again');
       await click('#m-settings');
       await click('#mi-pat');
-      check(await becomes(dlgOpen, 3000) && await becomes(() => shown('#pat-note'), 3000), 'opened again: the note still');
+      check(await becomes(dlgOpen, 3000) && await becomes(() => shown('#pat-note'), 3000), 'opened again after a reload: the note still');
       fs.writeFileSync(PICK, good.exe);
       await click('#pat-browse');
       check(await becomes(async () => (await text('#pat-path')).includes(good.exe), 5000), 'back to the running pat.exe');
