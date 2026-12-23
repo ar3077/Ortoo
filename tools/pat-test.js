@@ -702,8 +702,13 @@ async function run() {
       check(pidAlive(own.pid), 'that Pat still runs (not ours to kill on exit)');
       const rec = readJson(path.join(PAT_HOME, 'ortoo-pat.json'));
       check(rec && rec.pid === own.pid, 'ortoo-pat.json kept');
-      await stopReady(good, { connected: false, dialing: false }); // finds it again
-      check(httpRuns(good).filter((x) => x.pid === own.pid).length === 1, 'the same Pat found again');
+      // A Stop-ready Ortoo again (as stopReady, but without ending any Pat): it finds the same Pat.
+      fs.rmSync(STUB_LOG, { force: true });
+      const p2 = await startServer({ ORTOO_STOP_CMD: STUB, ORTOO_STOP_PS1: STOP_PS1 });
+      fs.writeFileSync(path.join(DATA, 'run.json'), JSON.stringify({ ortoo: { pid: p2.pid, started: new Date().toISOString(), exe: process.execPath } }));
+      const n = httpRuns(good).length;
+      const r2 = await open();
+      check(r2.status === 200 && r2.json.port === port && httpRuns(good).length === n, `the same Pat found again (${r2.status} ${r2.txt.slice(0, 100)})`);
       const s = await api('POST', '/api/stop', {});
       check(s.status === 202 && await gone(own.pid), `Stop ends it while it answers (${s.status})`);
       try { own.kill(); } catch { /* gone */ }
