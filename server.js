@@ -551,8 +551,9 @@ function patEnv() {
 
 // This computer's own page only: from 127.0.0.1 (ORTOO_TEST_LOCAL_ADDRESS, tests only, narrows that
 // to one address, so a test can be "another computer"), with this computer's name in Host (not a
-// name of another site that points here: DNS rebinding), Origin (if any) the same, and as JSON (no
-// form of another site can send that). [status, reason] or null.
+// name of another site that points here: DNS rebinding), and as JSON (no form of another site can
+// send that). Another site's Origin is refused for every POST before this (foreignOrigin).
+// [status, reason] or null.
 const LOOPBACK_ADDRESSES = ['127.0.0.1', '::1', '::ffff:127.0.0.1'];
 const LOCAL_HOST_RE = /^(?:127\.0\.0\.1|localhost|\[::1\])(?::\d+)?$/i;
 function patRefusal(req) {
@@ -561,12 +562,6 @@ function patRefusal(req) {
   if (!LOOPBACK_ADDRESSES.includes(addr) || (only && addr !== only)) return [403, 'Only this computer can do that.'];
   const host = String(req.headers.host || '');
   if (!LOCAL_HOST_RE.test(host)) return [403, `Refused: ${host || 'no Host'} is not this computer.`];
-  const origin = req.headers.origin;
-  if (origin !== undefined) {
-    let same = false;
-    try { const u = new URL(origin); same = u.protocol === 'http:' && u.host === host; } catch { /* "null" */ }
-    if (!same) return [403, "Refused: another site's page."];
-  }
   if (!isJsonPost(req)) return [415, UPDATE_JSON];
   return null;
 }
@@ -705,7 +700,7 @@ function patKillNow() {
   debug(`pat: ended (pid ${p.pid})`);
   patForget();
 }
-process.on('exit', patKillNow);
+process.on('exit', patKillNow); // Ortoo stopping (shutdown's process.exit) ends its Pat
 const baseCall = (call) => String(call || '').toUpperCase().split('-')[0];
 function patNeedPath(text) {
   const err = new Error(text);
@@ -8246,7 +8241,6 @@ listenFrom(HTTP_PORT, MAX_PORT_TRIES);
 function shutdown(why) {
   debug(`shutdown (${why})`);
   removePortFile();
-  patKillNow(); // Winlink (Pat): ours ends with us
   if (reconnectTimer) clearTimeout(reconnectTimer);
   if (state.session !== 'idle') varaSend('DISCONNECT');
   for (const res of clients) res.end();
