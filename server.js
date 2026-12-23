@@ -598,6 +598,149 @@ async function setPatPath(p) {
   return { status: 200, body: { path: p } };
 }
 
+// Starting Pat (POST /api/pat/open): "pat.exe http --addr 127.0.0.1:<free port>" as Ortoo's child,
+// in Pat's profile, with PAT_VARAFM_ADDR=127.0.0.1:1 at every start (internet only: a VARA FM call
+// fails at once, Ortoo keeps the modem; a value saved in Pat's settings never matters) and
+// PAT_MYCALL = Ortoo's call without the SSID only while the profile has no config.json yet (Pat lets
+// the variable override the file, so later it would hide the operator's own change). Started when
+// Pat's /api/status answers (never by its exit code: a Pat whose port is taken exits 0). One Pat:
+// the one this Ortoo started, or the one <profile>\ortoo-pat.json names if it still answers (an
+// Ortoo ended hard leaves its Pat running). Pat's console output: <profile>\pat-console.log (its
+// last line is shown when it does not start). Ortoo stopping (Ctrl+C) ends its Pat.
+const PAT_START_MS = Number(process.env.ORTOO_PAT_START_WAIT_MS) || 10000; // tests: shorter
+const PAT_TRIES = 3;                   // a port taken between our check and Pat's start: another one
+const PAT_PORT_TAKEN_RE = /only one usage of each socket address|address already in use/i;
+const patRecordFile = () => path.join(PAT_HOME, 'ortoo-pat.json');
+const patConsoleFile = () => path.join(PAT_HOME, 'pat-console.log');
+const patConfigFile = () => path.join(patDir('XDG_CONFIG_HOME'), 'pat', 'config.json');
+let pat = null;          // { pid, port, proc } (proc null: found by ortoo-pat.json)
+let patOpening = null;   // the start under way: a second click waits for it
+
+// A request to Pat on 127.0.0.1:port: its JSON answer, or null.
+function patRequest(method, port, p, ms = 2000) {
+  return new Promise((resolve) => {
+    const req = http.request({ host: '127.0.0.1', port, path: p, method, timeout: ms, headers: { 'Content-Length': 0 } }, (res) => {
+      let txt = '';
+      res.setEncoding('utf8');
+      res.on('data', (c) => { if (txt.length < 65536) txt += c; });
+      res.on('end', () => { try { resolve(res.statusCode === 200 ? JSON.parse(txt) : null); } catch { resolve(null); } });
+    });
+    req.on('timeout', () => req.destroy());
+    req.on('error', () => resolve(null));
+    req.end();
+  });
+}
+// Pat's /api/status ({ connected, dialing, remote_addr, ... }), or null: not Pat, or not answering.
+async function patStatus(port) {
+  const j = await patRequest('GET', port, '/api/status');
+  return j && typeof j === 'object' && 'connected' in j ? j : null;
+}
+function patFreePort() {
+  return new Promise((resolve, reject) => {
+    const srv = net.createServer();
+    srv.once('error', reject);
+    srv.listen(0, '127.0.0.1', () => { const { port } = srv.address(); srv.close(() => resolve(port)); });
+  });
+}
+// The last line Pat wrote (its console output), at most 300 characters; '' for none.
+function patLastLine() {
+  try {
+    const lines = fs.readFileSync(patConsoleFile(), 'utf8').slice(-8192).split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+    return (lines.pop() || '').slice(0, 300);
+  } catch { return ''; }
+}
+function patForget() {
+  pat = null;
+  try { fs.rmSync(patRecordFile(), { force: true }); } catch { /* left: checked before use */ }
+}
+// Ends our Pat at once (TerminateProcess: safe for Pat's mailbox in every test).
+function patKillNow() {
+  if (!pat) return;
+  const p = pat;
+  try { if (p.proc) p.proc.kill(); else process.kill(p.pid); } catch { /* gone already */ }
+  debug(`pat: ended (pid ${p.pid})`);
+  patForget();
+}
+process.on('exit', patKillNow);
+const baseCall = (call) => String(call || '').toUpperCase().split('-')[0];
+function patNeedPath(text) {
+  const err = new Error(text);
+  err.needPath = true;
+  return err;
+}
+// Waits for Pat's /api/status: 'up', 'late' (no answer in ms), or { code } / { err } (it exited).
+async function patWaitUp(port, exited, ms) {
+  let end = null;
+  exited.then((x) => { end = x; });
+  const until = Date.now() + ms;
+  while (Date.now() < until) {
+    if (end) return end;
+    if (await patStatus(port)) return 'up';
+    if (end) return end;
+    await new Promise((r) => { setTimeout(r, 200); });
+  }
+  return end || 'late';
+}
+// { port, started }: our Pat, found or started. Throws: needPath (no usable pat.exe), else why not.
+async function patOpen() {
+  if (pat) {
+    if ((!pat.proc || pat.proc.exitCode === null) && await patStatus(pat.port)) return { port: pat.port, started: false };
+    debug(`pat: pid ${pat.pid} on ${pat.port} no longer answers`);
+    patKillNow();
+  }
+  let rec = null;
+  try { rec = JSON.parse(fs.readFileSync(patRecordFile(), 'utf8')); } catch { /* none */ }
+  if (rec && Number.isInteger(rec.pid) && Number.isInteger(rec.port)) {
+    if (pidAlive(rec.pid) && await patStatus(rec.port)) {
+      pat = { pid: rec.pid, port: rec.port, proc: null };
+      debug(`pat: found pid ${rec.pid} on 127.0.0.1:${rec.port} (ortoo-pat.json)`);
+      return { port: rec.port, started: false };
+    }
+    patForget();
+  }
+  const exe = settings.patPath;
+  if (!exe) throw patNeedPath('Choose pat.exe first.');
+  try {
+    if (path.basename(exe).toLowerCase() !== 'pat.exe' || !fs.statSync(exe).isFile()) throw new Error('not a file');
+  } catch { throw patNeedPath(`pat.exe is no longer there (${exe}). Choose it again.`); }
+  patFolders();
+  const env = { ...patEnv(), PAT_VARAFM_ADDR: '127.0.0.1:1' };
+  const call = baseCall(settings.callsign);
+  if (!fs.existsSync(patConfigFile()) && call && call !== baseCall(DEFAULT_SETTINGS.callsign)) env.PAT_MYCALL = call;
+  let line = '';
+  for (let i = 1; i <= PAT_TRIES; i++) {
+    const port = await patFreePort();
+    const fd = fs.openSync(patConsoleFile(), 'w');
+    let proc;
+    try {
+      proc = spawn(exe, ['http', '--addr', `127.0.0.1:${port}`], { env, cwd: PAT_HOME, stdio: ['ignore', fd, fd], windowsHide: true });
+    } finally { fs.closeSync(fd); }
+    const exited = new Promise((resolve) => { proc.once('exit', (code) => resolve({ code })); proc.once('error', (err) => resolve({ err })); });
+    debug(`pat: started ${exe} http --addr 127.0.0.1:${port} (pid ${proc.pid})${env.PAT_MYCALL ? ` PAT_MYCALL=${env.PAT_MYCALL}` : ''}`);
+    const up = await patWaitUp(port, exited, PAT_START_MS);
+    if (up === 'up') {
+      pat = { pid: proc.pid, port, proc };
+      proc.once('exit', (code) => {
+        debug(`pat: pid ${proc.pid} exited (code ${code})`);
+        if (pat && pat.proc === proc) patForget();
+      });
+      try { fs.writeFileSync(patRecordFile(), JSON.stringify({ pid: proc.pid, port })); } catch (err) { debug(`pat: ortoo-pat.json not written: ${err.message}`); }
+      addLog('sys', `Winlink (Pat) opened on 127.0.0.1:${port}, internet only. ${APP_NAME} keeps the modem.`);
+      return { port, started: true };
+    }
+    if (up === 'late') {
+      try { proc.kill(); } catch { /* gone */ }
+      await Promise.race([exited, new Promise((r) => { setTimeout(r, 3000); })]);
+      line = patLastLine();
+      throw new Error(`Winlink (Pat) did not answer within ${secondsText(PAT_START_MS)}${line ? `: ${line}` : ''}`);
+    }
+    line = up.err ? up.err.message : patLastLine();
+    debug(`pat: exited at start (${up.err ? up.err.message : `code ${up.code}`}): ${line}`);
+    if (!PAT_PORT_TAKEN_RE.test(line)) break;
+  }
+  throw new Error(`Winlink (Pat) did not start: ${line || 'it exited without a message'}`);
+}
+
 // ------------------------------------------------------------- modem link --
 
 let cmdSock = null;
@@ -7733,6 +7876,23 @@ const routes = {
     sendJson(res, r.status, r.body);
   },
 
+  // Winlink (Pat): our Pat, found or started: { url, port }; 409 { needPath, releases } without a
+  // usable pat.exe; 500 with why it did not start (Pat's last line).
+  'POST /api/pat/open': async (req, res) => {
+    const refused = patRefusal(req);
+    if (refused) return sendJson(res, refused[0], { error: refused[1] });
+    await readBody(req).catch(() => ({}));
+    try {
+      if (!patOpening) patOpening = patOpen().finally(() => { patOpening = null; });
+      const { port } = await patOpening;
+      sendJson(res, 200, { url: `http://127.0.0.1:${port}/ui`, port });
+    } catch (err) {
+      if (err.needPath) return sendJson(res, 409, { error: err.message, needPath: true, releases: PAT_RELEASES_URL });
+      addLog('sys', err.message);
+      sendJson(res, 500, { error: err.message });
+    }
+  },
+
   // Opens a native folder picker (Settings > Change…); replies { type: 'folder-picked', path } (path null if cancelled), or
   // with timedOut: true after PICK_FOLDER_TIMEOUT_MS. Doesn't change settings —
   // the dialog's Save button does that.
@@ -7982,6 +8142,7 @@ listenFrom(HTTP_PORT, MAX_PORT_TRIES);
 function shutdown(why) {
   debug(`shutdown (${why})`);
   removePortFile();
+  patKillNow(); // Winlink (Pat): ours ends with us
   if (reconnectTimer) clearTimeout(reconnectTimer);
   if (state.session !== 'idle') varaSend('DISCONNECT');
   for (const res of clients) res.end();
