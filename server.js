@@ -785,6 +785,35 @@ async function patOpen() {
   throw new Error(`Winlink (Pat) did not start: ${line || 'it exited without a message'}`);
 }
 
+// Stop Ortoo and an update end our Pat first (Ortoo stopping would end it anyway). In a session
+// (Pat's /api/status: connected or dialing) the operator is asked first: patBusyRefusal is the 409's
+// body (patBusy: the page asks, then sends again with patForce), null when Pat is not in one.
+// patEnd: POST /api/disconnect, Pat's end of the session awaited (PAT_DISCONNECT_MS at most), then
+// Pat ended.
+const PAT_DISCONNECT_MS = Number(process.env.ORTOO_PAT_DISCONNECT_WAIT_MS) || 30000; // tests: shorter
+const patInSession = (s) => !!s && (s.connected === true || s.dialing === true);
+async function patBusyRefusal(what) {
+  if (!pat) return null;
+  const s = await patStatus(pat.port);
+  if (!patInSession(s)) return null;
+  const now = s.connected ? `connected${s.remote_addr ? ` to ${s.remote_addr}` : ''}` : 'dialing';
+  return { error: `Winlink (Pat) is ${now}. ${what} ends that connection.`, patBusy: true };
+}
+async function patEnd(why) {
+  const p = pat;
+  if (!p) return;
+  if (patInSession(await patStatus(p.port))) {
+    addLog('sys', `Winlink (Pat): disconnecting (${why})...`);
+    await patRequest('POST', p.port, '/api/disconnect', 5000);
+    const until = Date.now() + PAT_DISCONNECT_MS;
+    while (Date.now() < until && patInSession(await patStatus(p.port))) await new Promise((r) => { setTimeout(r, 300); });
+  }
+  if (pat !== p) return;
+  const exited = p.proc && p.proc.exitCode === null ? new Promise((r) => { p.proc.once('exit', r); }) : null;
+  patKillNow();
+  if (exited) await Promise.race([exited, new Promise((r) => { setTimeout(r, 3000); })]);
+}
+
 // ------------------------------------------------------------- modem link --
 
 let cmdSock = null;
@@ -7317,12 +7346,15 @@ const routes = {
   'GET /api/stop': (req, res) => { const why = stopBlock(); sendJson(res, 200, { ok: !why, why }); },
   'POST /api/stop': async (req, res) => {
     if (!isJsonPost(req)) return sendJson(res, 415, { error: UPDATE_JSON });
-    const { force } = await readBody(req).catch(() => ({}));
+    const { force, patForce } = await readBody(req).catch(() => ({}));
     const why = stopBlock();
     if (why) return sendJson(res, 409, { error: why });
+    const patBusy = patForce === true ? null : await patBusyRefusal(`Stopping ${APP_NAME}`);
+    if (patBusy) return sendJson(res, 409, patBusy);
     const repeating = repeatingRefusal(force === true, `Stop ${APP_NAME}`, `Stopping ${APP_NAME}`);
     if (repeating) return sendJson(res, 409, repeating);
     stopAt = Date.now();
+    await patEnd(`Stop ${APP_NAME}`); // Winlink (Pat): asked above if it was in a session
     let failed;
     try { failed = await launchOutside(stopScript(), ['-BoxUnlessClean'], process.env.ORTOO_STOP_CMD, 'stop'); } catch (err) { failed = err.message; }
     if (failed) {
@@ -7349,7 +7381,7 @@ const routes = {
   // The body is read before anything is checked: two requests at once can't both pass the checks.
   'POST /api/update/install': async (req, res) => {
     if (!isJsonPost(req)) return sendJson(res, 415, { error: UPDATE_JSON });
-    const { version } = await readBody(req).catch(() => ({}));
+    const { version, patForce } = await readBody(req).catch(() => ({}));
     const why = updateWhy();
     if (why) return sendJson(res, 409, { error: why });
     const busy = updateBlock();
@@ -7364,7 +7396,13 @@ const routes = {
     // A test address serves test bytes: those never reach the real launcher (and so a real Setup),
     // but in an installed test build with ORTOO_UPDATE_REAL_SETUP=1 (installer-test's end to end).
     if (UPDATE_API_ENV && !UPDATE_CMD && !UPDATE_REAL_SETUP) return sendJson(res, 409, { error: 'ORTOO_UPDATE_API is set (a test address): this copy never runs a Setup, only ORTOO_UPDATE_CMD.' });
-    sendJson(res, 202, { update: startInstall(updateAsset) });
+    const patBusy = patForce === true ? null : await patBusyRefusal('Installing the update');
+    if (patBusy) return sendJson(res, 409, patBusy);
+    if (updateJob || updateBlock()) return sendJson(res, 409, { error: updateBlock() || 'An update is starting already.' }); // meanwhile
+    const asset = updateAsset;
+    await patEnd('the update'); // Winlink (Pat): asked above if it was in a session
+    if (updateJob || updateBlock()) return sendJson(res, 409, { error: updateBlock() || 'An update is starting already.' }); // while Pat ended
+    sendJson(res, 202, { update: startInstall(asset) });
   },
   // Cancel: stops the download (not once Setup was started); state.update back to the check's result.
   'POST /api/update/cancel': async (req, res) => {
@@ -7946,6 +7984,8 @@ const routes = {
     const refused = patRefusal(req);
     if (refused) return sendJson(res, refused[0], { error: refused[1] });
     await readBody(req).catch(() => ({}));
+    const held = stopHeldText() || (updateJob ? `An update is starting: ${APP_NAME} stops in a moment.` : '');
+    if (held) return sendJson(res, 409, { error: held });
     try {
       if (!patOpening) patOpening = patOpen().finally(() => { patOpening = null; });
       const { port } = await patOpening;
