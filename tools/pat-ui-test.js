@@ -1,4 +1,4 @@
-// pat-ui-test.js: the menu bar's "Winlink (Pat)" in Ortoo's own page (headless
+// pat-ui-test.js: the menu bar's "Winlink" (Winlink (Pat)) in Ortoo's own page (headless
 // Edge). Pat is tools/fake-pat.js in a copy of node.exe (see pat-test.js);
 // nothing contacts Winlink (HTTP_PROXY / HTTPS_PROXY point at a dead port, and
 // Edge runs with --proxy-server at one too).
@@ -8,7 +8,7 @@
 // One Ortoo (HTTP 3571, no modem: the settings' modem ports 9973-9975 are held
 // by silent listeners), CDP 9271. Browse's picker is ORTOO_TEST_PAT_PICK.
 //
-//   button      "Winlink (Pat)" in the menu bar, enabled, with no modem online
+//   button      "Winlink" in the menu bar (tooltip: Winlink (Pat) ...), enabled, with no modem online
 //               (for everyone)
 //   first       no pat.exe yet: the click opens the dialog (Pat's Releases page
 //               as a link to a new tab, Browse for pat.exe..., internet only),
@@ -76,7 +76,8 @@ async function evalIn(expr, userGesture = false) {
   return r.result.value;
 }
 const click = (sel) => evalIn(`document.querySelector(${JSON.stringify(sel)}).click()`, true);
-const pages = async () => (await (await fetch(`http://127.0.0.1:${CDP}/json/list`)).json()).filter((t) => t.type === 'page');
+// Web pages only: Edge may open its own (edge://sync-confirmation-dialog/) on its own.
+const pages = async () => (await (await fetch(`http://127.0.0.1:${CDP}/json/list`)).json()).filter((t) => t.type === 'page' && !/^edge:/.test(t.url));
 const shown = (sel) => evalIn(`(() => { const e = document.querySelector(${JSON.stringify(sel)}); return !!e && !e.hidden && e.offsetParent !== null; })()`);
 const text = (sel) => evalIn(`(document.querySelector(${JSON.stringify(sel)}) || {}).textContent || ''`);
 const dlgOpen = () => evalIn("document.getElementById('dlg-pat') ? document.getElementById('dlg-pat').open : false");
@@ -153,9 +154,11 @@ const held = [];
     await send('Page.navigate', { url: `http://127.0.0.1:${HTTP}/` });
     await waitFor(() => evalIn("typeof renderState === 'function' && serverUp === true"), 20000, 'page');
 
-    await scenario('button', '"Winlink (Pat)" in the menu bar, enabled, no modem online', async () => {
+    await scenario('button', '"Winlink" in the menu bar, enabled, no modem online', async () => {
       check(await shown('.menubar #m-pat'), 'shown in the menu bar');
-      check((await text('#m-pat')).trim() === 'Winlink (Pat)', `text "${(await text('#m-pat')).trim()}"`);
+      // "Winlink", not "Winlink (Pat)": the bar must stay one row at 900 px with a long call (mycall-ui narrow).
+      check((await text('#m-pat')).trim() === 'Winlink', `text "${(await text('#m-pat')).trim()}"`);
+      check(/^Winlink \(Pat\)/.test(await evalIn("document.getElementById('m-pat').title")), `its tooltip names Winlink (Pat) (${await evalIn("document.getElementById('m-pat').title")})`);
       check(!(await evalIn("!!(document.getElementById('m-pat') || {}).disabled")), 'enabled');
       check(await evalIn("state.vara !== 'online'"), 'with no modem online');
     });
