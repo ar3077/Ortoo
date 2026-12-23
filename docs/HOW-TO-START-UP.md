@@ -662,8 +662,8 @@ Stop Ortoo, updates and Station Setup's Change... end Pat too. While Pat
 is connected (or dialing), they ask first: Wait, or Stop anyway (Install
 anyway, Change anyway). Pat's connection is closed before Pat ends. Closing
 Pat's tab does not stop Pat; Stop Ortoo does. Stop Ortoo and Station Setup
-from the Start menu do not ask: they end Pat at once, without closing its
-connection first.
+from the Start menu do not ask: Pat stops with Ortoo, and Ortoo does not
+close its connection first.
 
 To use another pat.exe (a newer Pat, say): Settings > Winlink (Pat)...
 shows the one in use. Click "Browse for pat.exe..." and choose the new one.

@@ -1087,7 +1087,9 @@ $('st-no').addEventListener('click', () => { stConfirm(false); $('st-change').fo
 $('st-yes').addEventListener('click', () => {
   stConfirm(false);
   // Winlink (Pat) connected or dialing: asked first, as Stop (Change anyway / Wait).
-  askIfPatBusy(stationChange, 'Change anyway').catch(() => {});
+  askIfPatBusy(stationChange, 'Change anyway').then((r) => {
+    if (r === null && !$('st-change').disabled) $('st-change').focus(); // Wait: back on Change...
+  }).catch(() => {});
 });
 async function stationChange(patForce) {
   stationLaunched = true; // before the answer: a poll meanwhile must not turn Change... back on
@@ -1609,6 +1611,7 @@ async function openPat() {
     if ($('dlg-pat').open) $('dlg-pat').close();
   } catch (err) {
     if (tab) tab.close();
+    patNextStart = false; // Pat did not start (a running one would have answered): none runs
     openPatDialog(err.message);
   } finally {
     patOpening = false;

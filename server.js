@@ -6907,7 +6907,7 @@ function linkWorkBlock() {
 function stationChangeBlock() {
   const busy = linkWorkBlock();
   if (busy) return busy;
-  if (updateJob) return `An update is starting: ${APP_NAME} stops in a moment.`;
+  if (updateJob || installPrep) return `An update is starting: ${APP_NAME} stops in a moment.`;
   if (!setupScript()) return 'Station Setup is not part of this copy of Ortoo (no bin\\ortoo-setup.ps1).';
   return '';
 }
