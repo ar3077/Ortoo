@@ -237,13 +237,16 @@ const held = [];
       await click('#m-pat');
       check(await becomes(async () => (await pages()).filter((t) => t.url === url).length === n + 1, 10000), `another tab on ${url}`);
       check(!(await dlgOpen()), 'no dialog');
-      check(good.runs().filter((r) => r.args[0] === 'http').length === 1, 'still one Pat');
+      check(good.runs().filter((r) => r.args && r.args[0] === 'http').length === 1, 'still one Pat');
     });
 
-    const patPid = () => { const r = good.runs().filter((x) => x.args[0] === 'http'); return r.length ? r[r.length - 1].pid : 0; };
+    const patPid = () => { const r = good.runs().filter((x) => x.args && x.args[0] === 'http'); return r.length ? r[r.length - 1].pid : 0; };
     const boxText = () => text('#dlg-repeating');
     const boxOpen = () => evalIn("document.getElementById('dlg-repeating').open");
 
+    // Pat's tabs opened in front: Ortoo's page back in front (in a background tab Edge holds back a
+    // dialog's close event, and with it the answer of the box).
+    await send('Page.bringToFront');
     await scenario('stop-ask', 'Pat connected: Stop Ortoo asks first; Wait sends nothing; Stop anyway ends Pat, Stop runs', async () => {
       const pid = patPid();
       good.status({ connected: true, dialing: false, remote_addr: 'W1AW-10' });
@@ -298,7 +301,7 @@ const held = [];
     await scenario('error', "Pat does not start: the dialog with Pat's last line, no tab left", async () => {
       const r = await post('/api/pat/path', { path: crash.exe });
       check(r.status === 200, `pat.exe set to one that crashes (${r.status})`);
-      for (const x of good.runs()) if (x.args[0] === 'http') { try { process.kill(x.pid); } catch { /* gone */ } }
+      for (const x of good.runs()) if (x.args && x.args[0] === 'http') { try { process.kill(x.pid); } catch { /* gone */ } }
       await sleep(500);
       const n = (await pages()).length;
       await click('#m-pat');
