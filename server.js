@@ -217,6 +217,7 @@ function loadSettings() {
     if (!Object.hasOwn(MODEM_CAPS, s.lastModem)) s.lastModem = null;
     // A hand-edited empty / null folder: the default (the page can't save '').
     if (typeof s.downloadDir !== 'string' || !s.downloadDir.trim()) s.downloadDir = DEFAULT_SETTINGS.downloadDir;
+    if (s.patPath !== undefined && typeof s.patPath !== 'string') delete s.patPath; // Winlink (Pat)'s pat.exe, set only once chosen
     delete s.varaMode; // old setting (status bar label); the modem's VERSION string replaces it
     return s;
   } catch (err) {
@@ -511,6 +512,90 @@ function pickFolder(startDir) {
       },
     );
   });
+}
+
+// ----------------------------------------------------------- Winlink (Pat) --
+// Winlink (Pat), internet only: the menu bar's "Winlink (Pat)" starts Pat (the free Winlink client,
+// not part of Ortoo: the operator downloads it) and opens its own page in a new tab. Pat runs in a
+// profile of its own, outside Ortoo's data folder (so Ortoo's backups and uninstall never copy or
+// delete Pat's mail or password): <data folder>-Pat, e.g. %LOCALAPPDATA%\Ortoo-Pat (a test build's
+// "Ortoo Test-Pat"), its XDG_CONFIG_HOME, XDG_DATA_HOME, XDG_STATE_HOME and XDG_CACHE_HOME pointed
+// there. Pat owns everything in it; Ortoo never opens Pat's config.json (it only checks whether it
+// exists) and never asks Pat for it (/api/config answers passwords in plain text).
+// Settings' patPath: only a file named pat.exe that answers "pat version", set by POST
+// /api/pat/path or Browse (POST /api/pat/browse); only from this computer's own page (patRefusal).
+const PAT_RELEASES_URL = 'https://github.com/la5nta/pat/releases';
+const PAT_VERSION_MS = 5000;                  // "pat version" answers at once
+const PAT_VERSION_RE = /^pat v?\d+\.\d+/i;    // "pat v1.1.0 (...) windows/386 - go1.x"
+const PAT_HOME = (() => {
+  const data = path.dirname(path.resolve(SETTINGS_PATH));
+  return path.join(path.dirname(data), `${path.basename(data)}-Pat`);
+})();
+const PAT_DIRS = { XDG_CONFIG_HOME: 'config', XDG_DATA_HOME: 'data', XDG_STATE_HOME: 'state', XDG_CACHE_HOME: 'cache' };
+const patDir = (k) => path.join(PAT_HOME, PAT_DIRS[k]);
+// Pat's own folders exist before Pat first runs: without <config>\pat, Pat moves an old
+// %USERPROFILE%\.wl2k (config and mailbox of a Pat before 0.13) into this profile
+// (pat internal/directories MigrateLegacyDataDir).
+function patFolders() {
+  for (const k of Object.keys(PAT_DIRS)) fs.mkdirSync(patDir(k), { recursive: true });
+  fs.mkdirSync(path.join(patDir('XDG_CONFIG_HOME'), 'pat'), { recursive: true });
+}
+// Pat's environment: ours without any PAT_ variable of the operator's own (Pat lets those override
+// its config), the profile's folders.
+function patEnv() {
+  const env = {};
+  for (const [k, v] of Object.entries(process.env)) if (!/^PAT_/i.test(k) && !/^XDG_/i.test(k)) env[k] = v;
+  for (const k of Object.keys(PAT_DIRS)) env[k] = patDir(k);
+  return env;
+}
+
+// This computer's own page only: from 127.0.0.1 (ORTOO_TEST_LOCAL_ADDRESS, tests only, narrows that
+// to one address, so a test can be "another computer"), with this computer's name in Host (not a
+// name of another site that points here: DNS rebinding), Origin (if any) the same, and as JSON (no
+// form of another site can send that). [status, reason] or null.
+const LOOPBACK_ADDRESSES = ['127.0.0.1', '::1', '::ffff:127.0.0.1'];
+const LOCAL_HOST_RE = /^(?:127\.0\.0\.1|localhost|\[::1\])(?::\d+)?$/i;
+function patRefusal(req) {
+  const addr = req.socket.remoteAddress;
+  const only = process.env.ORTOO_TEST_LOCAL_ADDRESS;
+  if (!LOOPBACK_ADDRESSES.includes(addr) || (only && addr !== only)) return [403, 'Only this computer can do that.'];
+  const host = String(req.headers.host || '');
+  if (!LOCAL_HOST_RE.test(host)) return [403, `Refused: ${host || 'no Host'} is not this computer.`];
+  const origin = req.headers.origin;
+  if (origin !== undefined) {
+    let same = false;
+    try { const u = new URL(origin); same = u.protocol === 'http:' && u.host === host; } catch { /* "null" */ }
+    if (!same) return [403, "Refused: another site's page."];
+  }
+  if (!isJsonPost(req)) return [415, UPDATE_JSON];
+  return null;
+}
+
+// Why this can't be Pat's program ('' if it can): a full path to a file named pat.exe that answers
+// "pat version" (run in Pat's profile, ended after PAT_VERSION_MS).
+async function patExeProblem(p) {
+  if (typeof p !== 'string' || !p.trim()) return 'Choose pat.exe.';
+  if (!path.isAbsolute(p) || !/^(?:[A-Za-z]:\\|\\\\)/.test(p)) return `${p} is not a full path to pat.exe.`;
+  if (path.basename(p).toLowerCase() !== 'pat.exe') return `Only a file named pat.exe can be Pat (this is ${path.basename(p)}).`;
+  try { if (!fs.statSync(p).isFile()) return `${p} is not a file.`; } catch { return `${p} is not there.`; }
+  try { patFolders(); } catch (err) { return `Could not make Pat's folder ${PAT_HOME}: ${err.message}`; }
+  const first = await new Promise((resolve) => {
+    execFile(p, ['version'], { env: patEnv(), cwd: PAT_HOME, timeout: PAT_VERSION_MS, windowsHide: true, encoding: 'utf8' },
+      (err, stdout) => resolve(err ? null : String(stdout || '').trim().split(/\r?\n/)[0]));
+  });
+  debug(`pat: ${p} version: ${first === null ? '(no answer)' : first}`);
+  if (first === null || !PAT_VERSION_RE.test(first)) return `${p} did not answer "pat version" as Pat does: is it Pat for Windows?`;
+  return '';
+}
+// Saves a checked pat.exe as Settings' patPath; { status, body } for the answer.
+async function setPatPath(p) {
+  const why = await patExeProblem(p);
+  if (why) return { status: 400, body: { error: why } };
+  settings = { ...settings, patPath: p };
+  try { saveSettings(settings); } catch (err) { return { status: 500, body: { error: `Could not save: ${err.message}` } }; }
+  broadcast('settings', settings);
+  addLog('sys', `Winlink (Pat): pat.exe is ${p}`);
+  return { status: 200, body: { path: p } };
 }
 
 // ------------------------------------------------------------- modem link --
@@ -7637,6 +7722,15 @@ const routes = {
     }
     addLog('sys', 'Settings saved');
     sendJson(res, 200, settings);
+  },
+
+  // Winlink (Pat) (see "Winlink (Pat)"): Settings' pat.exe, checked; only from this computer's page.
+  'POST /api/pat/path': async (req, res) => {
+    const refused = patRefusal(req);
+    if (refused) return sendJson(res, refused[0], { error: refused[1] });
+    const { path: p } = await readBody(req).catch(() => ({}));
+    const r = await setPatPath(p);
+    sendJson(res, r.status, r.body);
   },
 
   // Opens a native folder picker (Settings > Change…); replies { type: 'folder-picked', path } (path null if cancelled), or
