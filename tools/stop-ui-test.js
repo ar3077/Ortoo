@@ -13,7 +13,7 @@
 //               { ok: true, why: '' }
 //   topbar      (p014 g) the top bar's #m-stop-ortoo "Stop Ortoo": enabled, the same tooltip; its outline
 //               the --warn mix (not --border); Enter on it opens the same box, Cancel focused; Cancel
-//               and Esc send nothing and give the focus back to it; Tab order Deliveries, Stop Ortoo,
+//               and Esc send nothing and give the focus back to it; Tab order Deliveries, Winlink, Stop Ortoo,
 //               Help; Stop Ortoo in the box: the stub run once, the stopping banner
 //   topbar-live (p014 g) without opening Settings: a ping, a call, a link grey #m-stop-ortoo within 2 s with
 //               the server's reason as its title, and it comes back when they end; greyed, Tab skips
@@ -405,10 +405,12 @@ const kissSocks = new Set();
       check(!(await evalIn(BOX)).open && stubCalls().length === before && (await evalIn(FOCUSED)) === 'm-stop-ortoo', `Esc: closed, nothing sent, the focus back on it (${await evalIn(FOCUSED)})`);
       await evalIn("document.getElementById('m-deliveries').focus(), true");
       await tab();
+      const f0 = await evalIn(FOCUSED);
+      await tab();
       const f1 = await evalIn(FOCUSED);
       await tab();
       const f2 = await evalIn(FOCUSED);
-      check(f1 === 'm-stop-ortoo' && f2 === 'm-help', `Tab: Deliveries, Stop Ortoo, Help (${f1}, ${f2})`);
+      check(f0 === 'm-pat' && f1 === 'm-stop-ortoo' && f2 === 'm-help', `Tab: Deliveries, Winlink, Stop Ortoo, Help (${f0}, ${f1}, ${f2})`);
       await evalIn("document.getElementById('m-stop-ortoo').click(), true");
       await waitFor(async () => { const x = await evalIn(BOX); return x && x.open; }, 5000, 'the box');
       await evalIn("document.getElementById('stop-yes').click(), true");
@@ -425,9 +427,9 @@ const kissSocks = new Set();
       const back = async () => becomes(async () => { const x = await evalIn(TOP); return !x.disabled && x.title === T_TIP; }, 3000);
       const p = await waitFor(async () => { const x = await request('POST', '/api/ping', { target: 'W1AW' }); return x.status === 200 ? x : null; }, 10000, 'a ping accepted');
       check(p.status === 200 && await greyed('Ortoo is pinging W1AW: wait for the ping to end.'), `a ping: greyed within 2 s, the reason as its title (${J(await evalIn(TOP))})`);
-      await evalIn("document.getElementById('m-deliveries').focus(), true");
+      await evalIn("document.getElementById('m-pat').focus(), true");
       await tab();
-      check((await evalIn(FOCUSED)) === 'm-help', `greyed: Tab from Deliveries skips it to Help (${await evalIn(FOCUSED)})`);
+      check((await evalIn(FOCUSED)) === 'm-help', `greyed: Tab from Winlink skips it to Help (${await evalIn(FOCUSED)})`);
       await idleAgain(fv);
       check(await back(), `the ping ended: enabled again (${J(await evalIn(TOP))})`);
       await request('POST', '/api/connect', { callsign: 'W1AW' });
