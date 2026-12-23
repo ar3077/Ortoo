@@ -50,6 +50,7 @@
 //   a stub) as Stop: Pat idle: ended, Setup started; connected: 409 { patBusy }
 //   ("Opening Station Setup ends that connection."), nothing started; with
 //   patForce: disconnect, Pat ended, then Setup.
+// setup-race: two Change... at once while Pat answers slowly: one Setup, one 409.
 // adopt-exit: a Pat found through ortoo-pat.json (not Ortoo's child) is left
 //   running when Ortoo stops (Ctrl+C), its record kept: its pid is never
 //   killed unless that Pat still answers (Stop: ended).
@@ -396,18 +397,22 @@ async function run() {
       const own = spawn(good.exe, ['http', '--addr', `127.0.0.1:${port}`], { env: { ...process.env, NODE_OPTIONS: `--require "${FAKE_PAT.replace(/\\/g, '/')}"` }, stdio: 'ignore', windowsHide: true });
       let up = false;
       for (let i = 0; i < 50 && !up; i++) { up = await patUp(port); if (!up) await sleep(100); }
-      fs.writeFileSync(path.join(PAT_HOME, 'ortoo-pat.json'), JSON.stringify({ pid: own.pid, port }));
+      fs.writeFileSync(path.join(PAT_HOME, 'ortoo-pat.json'), JSON.stringify({ pid: own.pid, port, exe: good.exe }));
       await startServer();
       const n = httpRuns(good).length;
       const r = await open();
       check(r.status === 200 && r.json.port === port, `200, port ${port} (${r.status} ${r.txt.slice(0, 160)})`);
       check(httpRuns(good).length === n, `no new run (${httpRuns(good).length - n})`);
+      const g = await api('GET', '/api/pat');
+      check(g.json && g.json.path === good.exe && g.json.nextStart === false, `its pat.exe from the record: nextStart false (${g.txt.slice(0, 200)})`);
       // A record whose Pat is gone: forgotten, a new Pat started.
       own.kill();
       await gone(own.pid);
       const r2 = await open();
       check(r2.status === 200 && r2.json.port !== port, `Pat gone: a new one (${r2.status} ${r2.txt.slice(0, 160)})`);
       check(httpRuns(good).length === n + 1, `one new run (${httpRuns(good).length - n})`);
+      const rec = readJson(path.join(PAT_HOME, 'ortoo-pat.json')) || {};
+      check(rec.exe === good.exe && rec.port === r2.json.port, `ortoo-pat.json names its pat.exe (${JSON.stringify(rec)})`);
     });
 
     await scenario('open-config', 'with a config.json: no PAT_MYCALL; its passwords reach nothing of Ortoo\'s', async () => {
@@ -444,6 +449,8 @@ async function run() {
       const o2 = await open();
       check(o2.status === 200 && o.json && o2.json && o2.json.port === o.json.port, `Open: the same Pat (${o.json && o.json.port} / ${o2.json && o2.json.port})`);
       check(httpRuns(other).length === 0, 'the new pat.exe not started');
+      const u = await api('POST', '/api/pat/path', { path: good.exe.toUpperCase() });
+      check(u.status === 200 && u.json && u.json.nextStart === false, `the running one in capitals: nextStart false (Windows paths) (${u.status} ${u.txt.slice(0, 200)})`);
       const b = await api('POST', '/api/pat/path', { path: good.exe });
       check(b.status === 200 && b.json && b.json.nextStart === false, `back to the running one: nextStart false (${b.txt.slice(0, 200)})`);
       await endPats(good, other);
@@ -685,6 +692,15 @@ async function run() {
       check(stubRuns().length === 1, `Stop ran once (${stubRuns().length})`);
     });
 
+    await scenario('setup-race', "two Change... at once while Pat answers slowly: one Setup, the other refused", async () => {
+      await stopReady(slow, { connected: false, dialing: false });
+      const rs = await Promise.all([api('POST', '/api/station-setup', {}), api('POST', '/api/station-setup', {})]);
+      const st = rs.map((r) => r.status).sort();
+      check(JSON.stringify(st) === '[202,409]', `202 and 409 (${rs.map((r) => `${r.status} ${r.txt.slice(0, 80)}`).join(' / ')})`);
+      await sleep(1500);
+      check(setupRuns().length === 1, `Setup ran once (${setupRuns().length})`);
+    });
+
     await scenario('update-race', "during Install's wait for Pat: a check starts nothing; Winlink and a second Install refused", async () => {
       const GH = 7987;
       const gh = await fakeGitHub(GH);
@@ -733,6 +749,10 @@ async function run() {
       check(r.json && r.json.error === 'Winlink (Pat) is connected to W1AW-10. Opening Station Setup ends that connection.', `the text (${r.json && r.json.error})`);
       await sleep(300);
       check(setupRuns().length === 0 && pidAlive(pid) && disconnects(quiet).length === n0, 'nothing started, Pat untouched');
+      const t = await fetch(`http://127.0.0.1:${HTTP}/api/station-setup`, { method: 'POST', headers: { 'Content-Type': 'text/plain' }, body: JSON.stringify({ patForce: true }) });
+      const tj = await t.json().catch(() => null);
+      check(t.status === 409 && tj && tj.patBusy === true, `patForce not as JSON (a form): asked all the same (${t.status} ${JSON.stringify(tj)})`);
+      check(setupRuns().length === 0 && pidAlive(pid), 'still nothing started');
       const f = await api('POST', '/api/station-setup', { patForce: true });
       check(f.status === 202, `patForce: 202 (${f.status} ${f.txt.slice(0, 200)})`);
       const d = disconnects(quiet);
