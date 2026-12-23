@@ -529,8 +529,8 @@ Your data is kept. The old program is also in %LOCALAPPDATA%\Ortoo\backups.
 Received files and chat logs (Documents\Ortoo\Received, the chat logs in
 its Logs folder) and C:\OrtooBundle are never deleted.
 Winlink (Pat)'s folder (%LOCALAPPDATA%\Ortoo-Pat: Pat's settings, mail and
-password) is never deleted either; the last box names it. Delete it by hand
-if you want it gone.
+password) is never deleted either; the uninstaller's question about your
+data folder names it. Delete it by hand if you want it gone.
 
 
 12. IF SOMETHING GOES WRONG
