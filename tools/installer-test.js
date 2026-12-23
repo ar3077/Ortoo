@@ -1916,6 +1916,12 @@ async function issText() {
     check(/relay queue, backups and debug logs\?'/.test(q), `the question deletes "backups and debug logs" (not "logs": the chat logs are kept) (${(q.match(/'Also delete[^']*'/) || ['none'])[0]})`);
     check(/'Received files and chat logs are kept either way\.'/.test(q),
       `the delete-the-data-folder question: "Received files and chat logs are kept either way." (${(q.match(/'Received[^']*'/) || ['none'])[0]})`);
+    // Winlink (Pat): Pat's profile (mail, settings, password) is <data>-Pat, outside the data folder: the
+    // question says it is kept, and where, when it exists; nothing in the uninstaller deletes it.
+    const uninst = (/^procedure CurUninstallStepChanged[\s\S]*?^end;$/m.exec(iss) || [''])[0];
+    check(/\+ PatNote,/.test(q) && /if DirExists\(DataDirValue \+ '-Pat'\) then\s+PatNote := #13#10#13#10 \+ 'Winlink \(Pat\) mail, settings and password are kept either way, in ' \+ DataDirValue \+ '-Pat\.?'/.test(uninst),
+      `the question adds "Winlink (Pat) mail, settings and password are kept either way, in <data>-Pat" when that folder exists (${(uninst.match(/PatNote := [^;]*/) || ['none'])[0]})`);
+    check(!/-Pat'\)?\s*,\s*True/.test(iss) && !/DelTree\([^)]*-Pat/.test(iss), 'nothing deletes <data>-Pat');
     // orange3 K: Setup marks the data folder it uses (ortoo-data.txt), and the delete accepts the mark.
     const deletable = (/^function DataDirDeletable[\s\S]*?^end;$/m.exec(iss) || [''])[0];
     const steps = (/^procedure CurStepChanged[\s\S]*?^end;$/m.exec(iss) || [''])[0];
