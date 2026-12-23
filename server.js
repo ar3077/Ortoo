@@ -643,8 +643,9 @@ function pickPatExe() {
 // PAT_MYCALL = Ortoo's call without the SSID only while the profile has no config.json yet (Pat lets
 // the variable override the file, so later it would hide the operator's own change). Started when
 // Pat's /api/status answers (never by its exit code: a Pat whose port is taken exits 0). One Pat:
-// the one this Ortoo started, or the one <profile>\ortoo-pat.json names if it still answers (an
-// Ortoo ended hard leaves its Pat running). Pat's console output: <profile>\pat-console.log (its
+// the one this Ortoo started, or the one <profile>\ortoo-pat.json names if it still answers (another
+// Ortoo of this data folder started it; Ortoo's own child ends with it, even when Ortoo is ended
+// hard: libuv puts it in a job object that ends it). Pat's console output: <profile>\pat-console.log (its
 // last line is shown when it does not start). Ortoo stopping (Ctrl+C) ends its Pat.
 const PAT_START_MS = Number(process.env.ORTOO_PAT_START_WAIT_MS) || 10000; // tests: shorter
 const PAT_TRIES = 3;                   // a port taken between our check and Pat's start: another one
@@ -692,11 +693,13 @@ function patForget() {
   pat = null;
   try { fs.rmSync(patRecordFile(), { force: true }); } catch { /* left: checked before use */ }
 }
-// Ends our Pat at once (TerminateProcess: safe for Pat's mailbox in every test).
+// Ends our Pat at once (TerminateProcess: safe for Pat's mailbox in every test). Only Ortoo's own
+// child: a Pat found through ortoo-pat.json is ended by patEnd, and only while it still answers
+// (its pid may since belong to another program); Ortoo stopping leaves it, and its record.
 function patKillNow() {
-  if (!pat) return;
+  if (!pat || !pat.proc) return;
   const p = pat;
-  try { if (p.proc) p.proc.kill(); else process.kill(p.pid); } catch { /* gone already */ }
+  try { p.proc.kill(); } catch { /* gone already */ }
   debug(`pat: ended (pid ${p.pid})`);
   patForget();
 }
@@ -725,7 +728,7 @@ async function patOpen() {
   if (pat) {
     if ((!pat.proc || pat.proc.exitCode === null) && await patStatus(pat.port)) return { port: pat.port, started: false };
     debug(`pat: pid ${pat.pid} on ${pat.port} no longer answers`);
-    patKillNow();
+    if (pat.proc) patKillNow(); else patForget();
   }
   let rec = null;
   try { rec = JSON.parse(fs.readFileSync(patRecordFile(), 'utf8')); } catch { /* none */ }
@@ -804,7 +807,12 @@ async function patEnd(why) {
     while (Date.now() < until && patInSession(await patStatus(p.port))) await new Promise((r) => { setTimeout(r, 300); });
   }
   if (pat !== p) return;
-  const exited = p.proc && p.proc.exitCode === null ? new Promise((r) => { p.proc.once('exit', r); }) : null;
+  if (!p.proc) { // found through ortoo-pat.json: its pid only while that Pat still answers
+    if (await patStatus(p.port)) { try { process.kill(p.pid); } catch { /* gone */ } debug(`pat: ended pid ${p.pid} (ortoo-pat.json)`); }
+    if (pat === p) patForget();
+    return;
+  }
+  const exited = p.proc.exitCode === null ? new Promise((r) => { p.proc.once('exit', r); }) : null;
   patKillNow();
   if (exited) await Promise.race([exited, new Promise((r) => { setTimeout(r, 3000); })]);
 }
@@ -6430,7 +6438,7 @@ function dailyUpdateCheck() {
 // Runs a check (by 'startup', 'daily' or 'hand'), or joins the one running; resolves to state.update.
 // While an install goes (downloading, Setup starting) no check runs: its state is the answer.
 function checkForUpdate(by) {
-  if (updateJob) return Promise.resolve(state.update);
+  if (updateJob || installPrep) return Promise.resolve(state.update); // installPrep: Install ending Winlink (Pat)
   if (updateRun) {
     if (by === 'hand' && updateRun.by !== 'hand') { updateRun.by = 'hand'; setState({ update: { ...state.update, by: 'hand' } }); }
     if (by !== 'hand') { updateRun.announce = true; updateRun.kind = updateRun.kind || by; } // its line is still written, if it finds one
@@ -6512,8 +6520,11 @@ function readAsset(j, version) {
 }
 // Why Install can't start now ('' if it can): an install already going, a ping, a level test, and
 // what blocks Change... (linkWorkBlock).
+// Install is ending Winlink (Pat) before it starts (POST /api/update/install): as updateJob for
+// a second Install, an update check, Stop and Winlink.
+let installPrep = false;
 function updateBlock() {
-  if (updateJob) return 'An update is starting already.';
+  if (updateJob || installPrep) return 'An update is starting already.';
   if (state.ping) return `${APP_NAME} is pinging ${state.ping.target}: wait for the ping to end.`;
   if (levelTest || state.levelTest) return 'A level test is running: wait for it to end.';
   return linkWorkBlock();
@@ -6917,7 +6928,7 @@ function startedByStart() {
 // call). The digipeater question comes after (POST only).
 function stopBlock() {
   if (stopHeldText()) return `${APP_NAME} is stopping already.`;
-  if (updateJob) return `An update is starting: ${APP_NAME} stops in a moment.`;
+  if (updateJob || installPrep) return `An update is starting: ${APP_NAME} stops in a moment.`;
   if (state.ping) return `${APP_NAME} is pinging ${state.ping.target}: wait for the ping to end.`;
   if (levelTest || state.levelTest) return 'A level test is running: wait for it to end.';
   const busy = linkWorkBlock();
@@ -7346,6 +7357,8 @@ const routes = {
     if (why) return sendJson(res, 409, { error: why });
     const patBusy = patForce === true ? null : await patBusyRefusal(`Stopping ${APP_NAME}`);
     if (patBusy) return sendJson(res, 409, patBusy);
+    const why2 = stopBlock(); // again: Pat's answer took time (another Stop or an Install meanwhile)
+    if (why2) return sendJson(res, 409, { error: why2 });
     const repeating = repeatingRefusal(force === true, `Stop ${APP_NAME}`, `Stopping ${APP_NAME}`);
     if (repeating) return sendJson(res, 409, repeating);
     stopAt = Date.now();
@@ -7391,11 +7404,16 @@ const routes = {
     // A test address serves test bytes: those never reach the real launcher (and so a real Setup),
     // but in an installed test build with ORTOO_UPDATE_REAL_SETUP=1 (installer-test's end to end).
     if (UPDATE_API_ENV && !UPDATE_CMD && !UPDATE_REAL_SETUP) return sendJson(res, 409, { error: 'ORTOO_UPDATE_API is set (a test address): this copy never runs a Setup, only ORTOO_UPDATE_CMD.' });
-    const patBusy = patForce === true ? null : await patBusyRefusal('Installing the update');
-    if (patBusy) return sendJson(res, 409, patBusy);
-    if (updateJob || updateBlock()) return sendJson(res, 409, { error: updateBlock() || 'An update is starting already.' }); // meanwhile
+    // Winlink (Pat): asked first if it is in a session, then ended. Meanwhile (Pat's answer, its
+    // disconnect: up to PAT_DISCONNECT_MS) installPrep holds off a second Install, an update check
+    // (it would replace the asset and the state) and Winlink.
     const asset = updateAsset;
-    await patEnd('the update'); // Winlink (Pat): asked above if it was in a session
+    installPrep = true;
+    try {
+      const patBusy = patForce === true ? null : await patBusyRefusal('Installing the update');
+      if (patBusy) return sendJson(res, 409, patBusy);
+      await patEnd('the update');
+    } finally { installPrep = false; }
     if (updateJob || updateBlock()) return sendJson(res, 409, { error: updateBlock() || 'An update is starting already.' }); // while Pat ended
     sendJson(res, 202, { update: startInstall(asset) });
   },
@@ -7979,7 +7997,7 @@ const routes = {
     const refused = patRefusal(req);
     if (refused) return sendJson(res, refused[0], { error: refused[1] });
     await readBody(req).catch(() => ({}));
-    const held = stopHeldText() || (updateJob ? `An update is starting: ${APP_NAME} stops in a moment.` : '');
+    const held = stopHeldText() || (updateJob || installPrep ? `An update is starting: ${APP_NAME} stops in a moment.` : '');
     if (held) return sendJson(res, 409, { error: held });
     try {
       if (!patOpening) patOpening = patOpen().finally(() => { patOpening = null; });
