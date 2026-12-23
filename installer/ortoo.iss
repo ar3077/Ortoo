@@ -806,13 +806,20 @@ begin
     'Ortoo is uninstalled. Delete that empty folder later.', mbInformation, MB_OK, IDOK);
 end;
 
+// Winlink (Pat)'s profile (its mail, settings and password) is <data folder>-Pat (server.js PAT_HOME),
+// outside the data folder: never deleted here; the question says it is kept, and where.
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+var
+  PatNote: String;
 begin
   if CurUninstallStep = usPostUninstall then AppDirLeft;
   if (CurUninstallStep = usPostUninstall) and (not UninstallSilent) and DirExists(DataDirValue) then
   begin
+    PatNote := '';
+    if DirExists(DataDirValue + '-Pat') then
+      PatNote := #13#10#13#10 + 'Winlink (Pat) mail, settings and password are kept either way, in ' + DataDirValue + '-Pat.';
     if MsgBox('Also delete your Ortoo settings, station setup, Deliveries, relay queue, backups and debug logs?' + #13#10#13#10 +
-        DataDirValue + #13#10#13#10 + 'Received files and chat logs are kept either way.', mbConfirmation, MB_YESNO or MB_DEFBUTTON2) = IDYES then
+        DataDirValue + #13#10#13#10 + 'Received files and chat logs are kept either way.' + PatNote, mbConfirmation, MB_YESNO or MB_DEFBUTTON2) = IDYES then
     begin
       if DataDirDeletable(DataDirValue) then
       begin
