@@ -18,6 +18,18 @@
 //   for "pat version"; <profile>\config\pat exists before Pat first runs (else
 //   Pat moves an old %USERPROFILE%\.wl2k mailbox into it); PAT_ variables of
 //   Ortoo's own environment never reach Pat.
+// open-*: POST /api/pat/open starts Pat once ("pat.exe http --addr
+//   127.0.0.1:<free port>", PAT_VARAFM_ADDR=127.0.0.1:1 every start,
+//   PAT_MYCALL = Ortoo's call without the SSID only while Pat has no
+//   config.json), waits for Pat's /api/status, answers its /ui address and
+//   writes the chat line; then the same Pat again; one Pat for two clicks at
+//   once; an Ortoo ended hard finds its Pat again (<profile>\ortoo-pat.json);
+//   Pat's passwords never reach Ortoo's settings, state or logs; a crash, a
+//   port taken (once: another port; always: given up) or no answer shows
+//   Pat's last line and leaves no Pat; no pat.exe: needPath with the
+//   Releases page. Refused as path-* is.
+// ortoo-ctrlc: Ortoo stopped with a console Ctrl+C ends its Pat (one that
+//   ignores the Ctrl+C itself, as Pat during a session does).
 
 'use strict';
 
@@ -114,16 +126,22 @@ function writeSettings(extra = {}) {
 }
 
 let server = null;
-async function startServer(env = {}) {
+const CONPTY_RUN = path.join(__dirname, 'conpty-run.ps1');
+async function startServer(env = {}, { ctrlc = false } = {}) {
   const logFile = path.join(workdir, 'server.out');
   const fd = fs.openSync(logFile, 'a');
-  const proc = spawn(process.execPath, [SERVER_JS], {
+  const cmd = ctrlc
+    ? ['powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', CONPTY_RUN, process.execPath, SERVER_JS]]
+    : [process.execPath, [SERVER_JS]];
+  const proc = spawn(cmd[0], cmd[1], {
     env: { ...process.env, ORTOO_SETTINGS: SETTINGS, PORT: String(HTTP), ORTOO_DOCUMENTS: path.join(workdir, 'Documents'),
+      ORTOO_PAT_START_WAIT_MS: '3000',
       PAT_MYCALL: 'W0RONG', PAT_HTTPADDR: '0.0.0.0:8080', // the user's own: must not reach Ortoo's Pat
       NODE_OPTIONS: `--require "${FAKE_PAT.replace(/\\/g, '/')}"`, HTTP_PROXY: 'http://127.0.0.1:9', HTTPS_PROXY: 'http://127.0.0.1:9', ...env },
-    stdio: ['ignore', fd, fd], windowsHide: true,
+    stdio: [ctrlc ? 'pipe' : 'ignore', fd, fd], windowsHide: true,
   });
   fs.closeSync(fd);
+  if (ctrlc) proc.ctrlc = () => proc.stdin.write('ctrlc\n');
   proc.exited = new Promise((resolve) => proc.once('exit', (code) => resolve(code)));
   server = proc;
   if (!await waitUp(15000)) throw new Error('Ortoo did not start (see server.out)');
@@ -140,6 +158,19 @@ function stopServer() {
   });
 }
 const settingsNow = async () => (await api('GET', '/api/settings')).json || {};
+const logTexts = async () => (((await api('GET', '/api/state')).json || {}).log || []).map((l) => l.text || '');
+const httpRuns = (fp) => fp.runs().filter((r) => r.args && r.args[0] === 'http');
+const open = () => api('POST', '/api/pat/open', {});
+async function gone(pid, ms = 4000) {
+  const end = Date.now() + ms;
+  while (Date.now() < end) { if (!pidAlive(pid)) return true; await sleep(100); }
+  return !pidAlive(pid);
+}
+// Ends every fake Pat still running from these folders (between scenarios).
+async function endPats(...fps) {
+  for (const fp of fps) for (const r of httpRuns(fp)) if (pidAlive(r.pid)) { try { process.kill(r.pid); } catch { /* gone */ } await gone(r.pid); }
+}
+const patUp = (port) => api('GET', '/api/status', undefined, { port, timeout: 2000 }).then((r) => r.status === 200, () => false);
 
 async function run() {
   out(`workdir ${workdir}`);
@@ -153,6 +184,13 @@ async function run() {
     const named = fakePat('named', {}, 'notpat.exe');
     const garbage = fakePat('garbage', { version: 'garbage' });
     const hang = fakePat('hang', { version: 'hang' });
+
+    await scenario('open-nopath', 'no pat.exe yet: needPath and the Releases page, nothing run', async () => {
+      const r = await open();
+      check(r.status === 409, `409 (${r.status} ${r.txt.slice(0, 200)})`);
+      check(r.json && r.json.needPath === true, 'needPath: true');
+      check(r.json && r.json.releases === 'https://github.com/la5nta/pat/releases', `the Releases page (${r.json && r.json.releases})`);
+    });
 
     await scenario('path-ok', 'a pat.exe that answers "pat version" is saved', async () => {
       const r = await api('POST', '/api/pat/path', { path: good.exe });
@@ -261,9 +299,171 @@ async function run() {
       check(other.runs().length === 0, 'not run');
       check((await settingsNow()).patPath === good.exe, 'patPath unchanged');
     });
+
+    const crash = fakePat('crash', { http: 'crash' });
+    const once = fakePat('once', { http: 'portTakenOnce' });
+    const taken = fakePat('taken', { http: 'portTaken' });
+    const hung = fakePat('hung', { http: 'hang' });
+    const stubborn = fakePat('stubborn', { ignoreCtrlC: true });
+    const cfgFile = path.join(PAT_HOME, 'config', 'pat', 'config.json');
+    let first = null;
+
+    await scenario('open-first', 'first start: Pat on a free 127.0.0.1 port, the variables, the chat line', async () => {
+      const r = await open();
+      check(r.status === 200, `200 (${r.status} ${r.txt.slice(0, 300)})`);
+      const port = r.json && r.json.port;
+      check(r.json && r.json.url === `http://127.0.0.1:${port}/ui`, `url http://127.0.0.1:<port>/ui (${r.json && r.json.url})`);
+      const runs = httpRuns(good);
+      check(runs.length === 1, `one "pat http" run (${runs.length})`);
+      const x = runs[0] || { args: [], env: {} };
+      first = x;
+      check(JSON.stringify(x.args) === JSON.stringify(['http', '--addr', `127.0.0.1:${port}`]), `args http --addr 127.0.0.1:${port} (${JSON.stringify(x.args)})`);
+      check(x.env.PAT_VARAFM_ADDR === '127.0.0.1:1', `PAT_VARAFM_ADDR=127.0.0.1:1 (${x.env.PAT_VARAFM_ADDR})`);
+      check(x.env.PAT_MYCALL === 'N3LO', `PAT_MYCALL=N3LO, Ortoo's ${CALL} without the SSID (${x.env.PAT_MYCALL})`);
+      check(x.env.XDG_CONFIG_HOME === path.join(PAT_HOME, 'config') && x.env.XDG_STATE_HOME === path.join(PAT_HOME, 'state'), 'the profile\'s XDG folders');
+      check(!('PAT_HTTPADDR' in x.env), 'no PAT_HTTPADDR from Ortoo\'s environment');
+      check(await patUp(port), `Pat answers on 127.0.0.1:${port}`);
+      const want = `Winlink (Pat) opened on 127.0.0.1:${port}, internet only. Ortoo keeps the modem.`;
+      check((await logTexts()).includes(want), `chat line "${want}"`);
+    });
+
+    await scenario('open-again', 'a second click: the same Pat, nothing started', async () => {
+      const r = await open();
+      check(r.status === 200 && first && r.json.port === Number(first.args[2].split(':')[1]), `200, the same port (${r.status} ${r.txt.slice(0, 160)})`);
+      check(httpRuns(good).length === 1, `still one run (${httpRuns(good).length})`);
+    });
+
+    await scenario('open-two', 'Pat gone, two clicks at once: one new Pat', async () => {
+      process.kill(first.pid);
+      check(await gone(first.pid), 'the first Pat ended (by the test)');
+      const [a, b] = await Promise.all([open(), open()]);
+      check(a.status === 200 && b.status === 200, `both 200 (${a.status}, ${b.status} ${b.txt.slice(0, 160)})`);
+      check(a.json && b.json && a.json.port === b.json.port, `the same port (${a.json && a.json.port}, ${b.json && b.json.port})`);
+      check(httpRuns(good).length === 2, `one more run (${httpRuns(good).length} in all)`);
+    });
+
+    await scenario('open-adopt', 'Ortoo ended hard and started again: it finds its Pat, starts none', async () => {
+      const before = httpRuns(good);
+      const pid = before[before.length - 1].pid;
+      const rec = readJson(path.join(PAT_HOME, 'ortoo-pat.json'));
+      check(rec && rec.pid === pid, `<profile>\\ortoo-pat.json names Pat (${JSON.stringify(rec)})`);
+      await stopServer(); // TerminateProcess: no shutdown handler runs
+      check(pidAlive(pid), 'Pat still runs after Ortoo ended hard');
+      await startServer();
+      const r = await open();
+      check(r.status === 200 && rec && r.json.port === rec.port, `200, Pat's port (${r.status} ${r.txt.slice(0, 160)})`);
+      check(httpRuns(good).length === before.length, `no new run (${httpRuns(good).length})`);
+    });
+
+    await scenario('open-config', 'with a config.json: no PAT_MYCALL; its passwords reach nothing of Ortoo\'s', async () => {
+      await endPats(good);
+      fs.writeFileSync(cfgFile, JSON.stringify({ mycall: 'N3LO', secure_login_password: 'PW-MARK-7731',
+        auxiliary_addresses: [{ address: 'AUX-MARK-5521', password: 'AUXPW-MARK-9917' }] }));
+      const r = await open();
+      check(r.status === 200, `200 (${r.status} ${r.txt.slice(0, 200)})`);
+      const runs = httpRuns(good);
+      const x = runs[runs.length - 1] || { env: {} };
+      check(!('PAT_MYCALL' in x.env), `no PAT_MYCALL (${x.env.PAT_MYCALL})`);
+      check(x.env.PAT_VARAFM_ADDR === '127.0.0.1:1', 'PAT_VARAFM_ADDR=127.0.0.1:1 again');
+      const texts = [JSON.stringify((await api('GET', '/api/state')).json), JSON.stringify(await settingsNow()), readText(path.join(workdir, 'server.out')) || ''];
+      for (const f of fs.readdirSync(DATA)) { const t = readText(path.join(DATA, f)); if (t !== null) texts.push(t); }
+      const all = texts.join('\n');
+      for (const m of ['PW-MARK-7731', 'AUX-MARK-5521', 'AUXPW-MARK-9917']) check(!all.includes(m), `${m} in none of state, settings, server output, data folder files`);
+    });
+
+    // Sets Settings' pat.exe through the API (it must pass the check).
+    const usePat = async (fp) => { await endPats(good, crash, once, taken, hung, stubborn); const r = await api('POST', '/api/pat/path', { path: fp.exe }); if (r.status !== 200) throw new Error(`could not set ${fp.exe}: ${r.txt}`); };
+
+    await scenario('open-crash', 'Pat crashes at start: its last line, no Pat left', async () => {
+      await usePat(crash);
+      const r = await open();
+      check(r.status === 500, `500 (${r.status})`);
+      check(r.json && /panic: fake crash/.test(r.json.error || ''), `Pat's last line (${r.json && r.json.error})`);
+      check((await logTexts()).some((t) => /panic: fake crash/.test(t)), 'and in the chat');
+      const runs = httpRuns(crash);
+      check(runs.length === 1 && !pidAlive(runs[0].pid), 'one run, gone');
+    });
+
+    await scenario('open-taken-once', 'Pat exits 0 with "port taken" once: another port, Pat runs', async () => {
+      await usePat(once);
+      const r = await open();
+      check(r.status === 200, `200 (${r.status} ${r.txt.slice(0, 200)})`);
+      check(httpRuns(once).length === 2, `two runs (${httpRuns(once).length})`);
+      check(r.json && await patUp(r.json.port), 'Pat answers');
+    });
+
+    await scenario('open-taken', 'Pat says "port taken" every time: given up after 3, its line shown', async () => {
+      await usePat(taken);
+      const r = await open();
+      check(r.status === 500, `500 (${r.status})`);
+      check(r.json && /Only one usage/.test(r.json.error || ''), `Pat's line (${r.json && r.json.error})`);
+      check(httpRuns(taken).length === 3, `three runs (${httpRuns(taken).length})`);
+    });
+
+    await scenario('open-hang', 'Pat never answers: given up (ORTOO_PAT_START_WAIT_MS 3 s), Pat ended', async () => {
+      await usePat(hung);
+      const s0 = Date.now();
+      const r = await open();
+      const secs = (Date.now() - s0) / 1000;
+      check(r.status === 500, `500 (${r.status} ${r.txt.slice(0, 200)})`);
+      check(secs >= 2.5 && secs < 9, `after about 3 s (${secs.toFixed(1)} s)`);
+      check(r.json && /starting/.test(r.json.error || ''), `Pat's last line (${r.json && r.json.error})`);
+      const runs = httpRuns(hung);
+      check(runs.length === 1 && await gone(runs[0].pid), 'Pat ended');
+    });
+
+    await scenario('open-refused', "another site's page, Host, computer, not JSON: refused, nothing started", async () => {
+      await usePat(good);
+      const n = httpRuns(good).length;
+      const o = await api('POST', '/api/pat/open', {}, { headers: { Origin: 'http://evil.example' } });
+      check(o.status === 403, `Origin evil.example: 403 (${o.status})`);
+      const h = await api('POST', '/api/pat/open', {}, { headers: { Host: `evil.example:${HTTP}` } });
+      check(h.status === 403, `Host evil.example: 403 (${h.status})`);
+      const f = await api('POST', '/api/pat/open', '{}', { raw: true, headers: { 'Content-Type': 'text/plain' } });
+      check(f.status === 415, `text/plain: 415 (${f.status})`);
+      await stopServer();
+      await startServer({ ORTOO_TEST_LOCAL_ADDRESS: '127.0.0.9' });
+      const c = await open();
+      check(c.status === 403, `another computer: 403 (${c.status})`);
+      await stopServer();
+      await startServer();
+      check(httpRuns(good).length === n, `nothing started (${httpRuns(good).length - n} runs)`);
+    });
+
+    await scenario('open-gone', 'pat.exe no longer there: needPath, with the reason', async () => {
+      await usePat(once);
+      await endPats(once);
+      fs.rmSync(once.exe);
+      const r = await open();
+      check(r.status === 409 && r.json && r.json.needPath === true, `409 needPath (${r.status} ${r.txt.slice(0, 200)})`);
+      check(r.json && /not there|no longer/i.test(r.json.error || ''), `the reason (${r.json && r.json.error})`);
+    });
+
+    await scenario('ortoo-ctrlc', 'Ortoo stopped with a console Ctrl+C ends its Pat (one that ignores Ctrl+C)', async () => {
+      await usePat(stubborn);
+      await stopServer();
+      const proc = await startServer({}, { ctrlc: true });
+      const r = await open();
+      check(r.status === 200, `Pat started (${r.status} ${r.txt.slice(0, 160)})`);
+      const runs = httpRuns(stubborn);
+      const pid = runs.length ? runs[runs.length - 1].pid : 0;
+      proc.ctrlc();
+      const code = await Promise.race([proc.exited, sleep(8000).then(() => 'still running')]);
+      check(code !== 'still running', `Ortoo exited (${code})`);
+      check(pid && await gone(pid), `Pat (pid ${pid}) ended with Ortoo`);
+      check(!fs.existsSync(path.join(PAT_HOME, 'ortoo-pat.json')), 'ortoo-pat.json removed');
+      server = null;
+      await startServer();
+    });
   } finally {
     await stopServer();
     for (const s of held) s.close();
+    for (const d of fs.readdirSync(workdir)) { // no fake Pat left running
+      for (const l of (readText(path.join(workdir, d, 'runs.log')) || '').split('\n').filter(Boolean)) {
+        const r = JSON.parse(l);
+        if (r.args && r.args[0] === 'http' && pidAlive(r.pid)) { try { process.kill(r.pid); } catch { /* gone */ } }
+      }
+    }
   }
 }
 

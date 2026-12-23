@@ -13,6 +13,8 @@
 //            (never listens) | 'portTaken' (exit 0 with Pat's bind message,
 //            as a real Pat does) | 'portTakenOnce' (that the first time only)
 //   disconnectClears  false: POST /api/disconnect leaves "connected" as it is
+//   ignoreCtrlC  true: a console Ctrl+C does not end it (as a real Pat during a
+//            session: the first Ctrl+C only aborts the link)
 // <folder>\status.json (optional, read on every GET /api/status): the status.
 // <folder>\runs.log: one JSON line per run: args, the XDG_ and PAT_ variables,
 //   cwd, whether <XDG_CONFIG_HOME>\pat existed at start; and one line per
@@ -41,6 +43,7 @@ if (path.basename(process.execPath).toLowerCase() !== 'node.exe') {
     return { active_listeners: [], connected: false, dialing: false, remote_addr: '', http_clients: [], config_hash: 'fake', ...s };
   };
   const hold = () => setInterval(() => {}, 1 << 30);
+  if (B.ignoreCtrlC) { process.on('SIGINT', () => rec({ ctrlc: true })); process.on('SIGBREAK', () => {}); }
 
   if (args[0] === 'version') {
     const v = B.version || 'ok';
