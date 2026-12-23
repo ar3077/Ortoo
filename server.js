@@ -525,7 +525,7 @@ function pickFolder(startDir) {
 // Settings' patPath: only a file named pat.exe that answers "pat version", set by POST
 // /api/pat/path or Browse (POST /api/pat/browse); only from this computer's own page (patRefusal).
 const PAT_RELEASES_URL = 'https://github.com/la5nta/pat/releases';
-const PAT_VERSION_MS = 5000;                  // "pat version" answers at once
+const PAT_VERSION_MS = 10000;                 // "pat version" answers at once (a first run may be scanned)
 const PAT_VERSION_RE = /^pat v?\d+\.\d+/i;    // "pat v1.1.0 (...) windows/386 - go1.x"
 const PAT_HOME = (() => {
   const data = path.dirname(path.resolve(SETTINGS_PATH));
