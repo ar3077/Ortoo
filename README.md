@@ -40,6 +40,14 @@ Request, ED Capacity Poll, SitRep), by Oliver K6OLI, under the MIT licence:
 https://github.com/K6OLI/LAXNORTHEAST-FORMS. A form file (.json) you send or
 receive opens in its form, read-only. More in the Full Guide, section 8.
 
+## Winlink (Pat)
+
+The Winlink button opens Pat, a free Winlink email program
+(https://github.com/la5nta/pat), in a new tab, over the internet only. Ortoo
+keeps the radio. Pat is not included: download it from Pat's Releases page,
+then choose pat.exe. Pat keeps its own settings, mail and password, apart
+from Ortoo's. More in the Full Guide, section 13.
+
 ## Updates
 
 The release notes of each version start with one of two lines:

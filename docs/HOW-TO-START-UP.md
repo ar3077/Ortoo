@@ -26,12 +26,14 @@ Contents
   10. Update and roll back
   11. Uninstall
   12. If something goes wrong
+  13. Winlink (Pat), internet only
 
 Where things are
   Program:        %LOCALAPPDATA%\Programs\Ortoo
   Your data:      %LOCALAPPDATA%\Ortoo
                   (settings, station, history, forms, backups)
   Received files: Documents\Ortoo\Received, unless you chose another folder
+  Winlink (Pat):  %LOCALAPPDATA%\Ortoo-Pat (only if you use Winlink)
   Start menu:     Ortoo (Start Ortoo, Stop Ortoo, Ortoo Station Setup,
                   Ortoo data folder, Ortoo Quick Start, Ortoo Full Guide)
 
@@ -526,6 +528,9 @@ Your data is kept. The old program is also in %LOCALAPPDATA%\Ortoo\backups.
 
 Received files and chat logs (Documents\Ortoo\Received, the chat logs in
 its Logs folder) and C:\OrtooBundle are never deleted.
+Winlink (Pat)'s folder (%LOCALAPPDATA%\Ortoo-Pat: Pat's settings, mail and
+password) is never deleted either; the last box names it. Delete it by hand
+if you want it gone.
 
 
 12. IF SOMETHING GOES WRONG
@@ -617,3 +622,43 @@ Start says "the digipeater needs this station's call sign", or "the modem
 takes a digipeater's call sign with no SSID or with -1 to -15".
   Open Station Setup. Enter the call sign, or one with no SSID or -1 to -15.
   Or untick Digipeater. Then Start Ortoo again. See section 9.
+
+
+13. WINLINK (PAT), INTERNET ONLY
+--------------------------------
+The Winlink button in Ortoo's top bar opens Pat, a free Winlink email
+program, in a new browser tab. Pat is a separate program: it is not part of
+Ortoo, and Ortoo does not install it. This first version is internet only:
+Pat reaches Winlink over the internet, and Ortoo keeps the radio and the
+modem. Pat cannot use VardeFM from Ortoo yet.
+
+First time:
+1. Click Winlink in the top bar. A box opens.
+2. Click "Pat's Releases page". Download the file ending in windows_i386.zip
+   (for example pat_1.1.0_windows_i386.zip). Unzip it, for example into
+   Documents\Pat.
+3. In the box, click "Browse for pat.exe..." and choose pat.exe. Ortoo
+   accepts only a file named pat.exe that answers as Pat.
+4. Click "Open Winlink (Pat)". Pat's page opens in a new tab.
+5. Pat's page asks for your call sign (Ortoo fills it in, without the
+   -SSID) and your grid square (Maidenhead locator). Save. Your Winlink
+   password goes in Pat's settings too.
+
+After that, Winlink opens Pat's page at once. Ortoo starts Pat when it is
+not running, and the messages say "Winlink (Pat) opened on
+127.0.0.1:[port], internet only. Ortoo keeps the modem." If Pat does not
+start, the box shows Pat's last line. If you moved pat.exe, choose it again
+there.
+
+Pat's folder: %LOCALAPPDATA%\Ortoo-Pat. Pat keeps its settings, mail and
+password there. Ortoo never reads them, and Ortoo's backups and uninstall
+leave this folder alone. It is separate from any Pat you already use: that
+one is not touched, and keeps its own settings and mail.
+
+Pat talks to Winlink itself (to check your call sign and password, and to
+send and receive mail). Ortoo sends Winlink nothing.
+
+Stop Ortoo and updates end Pat too. While Pat is connected (or dialing),
+they ask first: Wait, or Stop anyway (Install anyway). Pat's connection is
+closed before Pat ends. Closing Pat's tab does not stop Pat; Stop Ortoo
+does.
