@@ -134,6 +134,14 @@
 //             6. STOP, the Full Guide, 6 after the Start menu steps (asks first, "Ortoo is
 //             stopping... You can close this tab.", a box only when something did not stop,
 //             stop.log, the Start menu if the page does not answer).
+// pat-docs   (Winlink (Pat), internet only) Help's "Winlink (Pat)" entry (last): the Winlink button,
+//             a separate program, Pat's Releases page and the windows_i386.zip, Browse for pat.exe...,
+//             internet only (Ortoo keeps the radio), the call without the SSID, the grid square and
+//             password on Pat's page, its own folder %LOCALAPPDATA%\Ortoo-Pat (never read, left by
+//             backups and uninstall, apart from a Pat already there), Stop Ortoo and updates ask
+//             first; the Full Guide: section 13 (in the contents), "Where things are", section 11
+//             (never deleted, the box names it); README.md's "## Winlink (Pat)": not included, the
+//             Releases page, internet only, the Full Guide's section 13.
 
 'use strict';
 
@@ -875,6 +883,46 @@ scenario('stop-docs', '(0.1.3 item 8) Settings > Stop Ortoo...: Help (Settings),
     check(s6.includes(w), `Full Guide, 6: "${w}"`);
   }
   check(s6.indexOf("From Ortoo's page: Settings > Stop Ortoo") > s6.indexOf('4. The browser tab stays open.'), 'Full Guide, 6: after the Start menu steps');
+});
+
+scenario('pat-docs', '(Winlink (Pat)) Help, the Full Guide (13, contents, Where things are, 11) and README.md', () => {
+  const html = flat(readText(path.join(REPO, 'public', 'index.html')));
+  const dd = (html.match(/<dt>Winlink \(Pat\)<\/dt><dd>(.*?)<\/dd>/) || [])[1] || '';
+  check(/<dt>Winlink \(Pat\)<\/dt><dd>(?:(?!<dt>).)*<\/dd>\s*<\/dl>/.test(html), 'Help: Winlink (Pat) is the last entry');
+  for (const w of ['<em>Winlink</em> in the top bar opens Pat, a free Winlink email program, in a new tab.',
+    'Pat is not part of <span data-app-name>Ortoo</span>: the first time, the button asks for it.',
+    "Download Pat for Windows from <em>Pat's Releases page</em> (the file ending in windows_i386.zip), unzip it, then <em>Browse for pat.exe...</em>",
+    'Internet only: Pat reaches Winlink over the internet, and <span data-app-name>Ortoo</span> keeps the radio.',
+    "Pat starts with your call sign (without the -SSID); Pat's own page asks for your grid square, and your Winlink password goes in Pat's settings.",
+    'Pat keeps its settings, mail and password in its own folder, %LOCALAPPDATA%\\Ortoo-Pat,',
+    '<em>Stop Ortoo</em> and an update end Pat too; while Pat is connected, they ask first: <em>Wait</em> or <em>Stop anyway</em> (<em>Install anyway</em>).']) {
+    check(dd.includes(w), `Help, Winlink (Pat): "${w}"`);
+  }
+  check(/never reads them/.test(dd) && /backups and uninstall leave them alone/.test(dd) && /a Pat you may already have/.test(dd), 'Help: never read; backups and uninstall leave them alone; apart from your own Pat');
+  const g = readText(GUIDE);
+  check(/^  12\. If something goes wrong\n  13\. Winlink \(Pat\), internet only\n/m.test(g), 'Full Guide contents: 13. Winlink (Pat), internet only');
+  check(/^  Winlink \(Pat\):  %LOCALAPPDATA%\\Ortoo-Pat \(only if you use Winlink\)$/m.test(g), 'Full Guide, Where things are: Winlink (Pat)');
+  const s13 = flat(section(g, 13));
+  for (const w of ['The Winlink button in Ortoo\'s top bar opens Pat, a free Winlink email program, in a new browser tab.',
+    'Pat is a separate program: it is not part of Ortoo, and Ortoo does not install it.',
+    'Pat reaches Winlink over the internet, and Ortoo keeps the radio and the modem.',
+    '2. Click "Pat\'s Releases page". Download the file ending in windows_i386.zip',
+    '3. In the box, click "Browse for pat.exe..." and choose pat.exe. Ortoo accepts only a file named pat.exe that answers as Pat.',
+    '(Ortoo fills it in, without the -SSID)',
+    '"Winlink (Pat) opened on 127.0.0.1:[port], internet only. Ortoo keeps the modem."',
+    "Pat's folder: %LOCALAPPDATA%\\Ortoo-Pat. Pat keeps its settings, mail and password there. Ortoo never reads them, and Ortoo's backups and uninstall leave this folder alone.",
+    'It is separate from any Pat you already use',
+    'Pat talks to Winlink itself',
+    'Stop Ortoo and updates end Pat too. While Pat is connected (or dialing), they ask first: Wait, or Stop anyway (Install anyway).']) {
+    check(s13.includes(w), `Full Guide, 13: "${w}"`);
+  }
+  check(!/127\.0\.0\.1:1\b/.test(s13), 'Full Guide, 13: not the internal VARA FM address');
+  const s11 = flat(section(g, 11));
+  const u = "Winlink (Pat)'s folder (%LOCALAPPDATA%\\Ortoo-Pat: Pat's settings, mail and password) is never deleted either; the last box names it. Delete it by hand if you want it gone.";
+  check(s11.includes(u), `Full Guide, 11: "${u}"`);
+  const readme = flat(readText(path.join(REPO, 'README.md')));
+  const r = (readme.match(/## Winlink \(Pat\) (.*?)(?: ## |$)/) || ['', ''])[1];
+  for (const w of ['https://github.com/la5nta/pat', 'over the internet only', 'Pat is not included', 'Full Guide, section 13']) check(r.includes(w), `README.md, ## Winlink (Pat): "${w}"`);
 });
 
 console.log('');
