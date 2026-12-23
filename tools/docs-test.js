@@ -139,8 +139,11 @@
 //             internet only (Ortoo keeps the radio), the call without the SSID, the grid square and
 //             password on Pat's page, its own folder %LOCALAPPDATA%\Ortoo-Pat (never read, left by
 //             backups and uninstall, apart from a Pat already there), Stop Ortoo and updates ask
-//             first; the Full Guide: section 13 (in the contents), "Where things are", section 11
-//             (never deleted, the box names it); README.md's "## Winlink (Pat)": not included, the
+//             first, Station Setup's Change... too (Change anyway), Settings > Winlink (Pat)...
+//             (another pat.exe, used at Pat's next start; Help's Settings entry names it); the
+//             Full Guide: section 13 (in the contents), "Where things are", section 11
+//             (never deleted, the box names it), 13 also: Change anyway, Settings > Winlink
+//             (Pat)..., the next start, the Start menu's Stop and Setup do not ask; README.md's "## Winlink (Pat)": not included, the
 //             Releases page, internet only, the Full Guide's section 13.
 
 'use strict';
@@ -895,9 +898,12 @@ scenario('pat-docs', '(Winlink (Pat)) Help, the Full Guide (13, contents, Where 
     'Internet only: Pat reaches Winlink over the internet, and <span data-app-name>Ortoo</span> keeps the radio.',
     "Pat starts with your call sign (without the -SSID); Pat's own page asks for your grid square, and your Winlink password goes in Pat's settings.",
     'Pat keeps its settings, mail and password in its own folder, %LOCALAPPDATA%\\Ortoo-Pat,',
-    '<em>Stop Ortoo</em> and an update end Pat too; while Pat is connected or dialing, they ask first: <em>Wait</em> or <em>Stop anyway</em> (<em>Install anyway</em>).']) {
+    "<em>Stop Ortoo</em>, an update and Station Setup's <em>Change...</em> end Pat too; while Pat is connected or dialing, they ask first: <em>Wait</em> or <em>Stop anyway</em> (<em>Install anyway</em>, <em>Change anyway</em>).",
+    '<em>Winlink (Pat)...</em> in Settings shows the pat.exe in use and lets you choose another; while Pat runs, the new one is used at Pat\'s next start, after <span data-app-name>Ortoo</span> stops.']) {
     check(dd.includes(w), `Help, Winlink (Pat): "${w}"`);
   }
+  const sd = (html.match(/<dt>Settings<\/dt><dd>(.*?)<\/dd>/) || [])[1] || '';
+  check(sd.includes('<em>Winlink (Pat)...</em>: which pat.exe the Winlink button uses (see Winlink (Pat)).'), 'Help, Settings: names Winlink (Pat)...');
   check(/never reads them/.test(dd) && /backups and uninstall leave them alone/.test(dd) && /a Pat you may already have/.test(dd), 'Help: never read; backups and uninstall leave them alone; apart from your own Pat');
   const g = readText(GUIDE);
   check(/^  12\. If something goes wrong\n  13\. Winlink \(Pat\), internet only\n/m.test(g), 'Full Guide contents: 13. Winlink (Pat), internet only');
@@ -913,7 +919,9 @@ scenario('pat-docs', '(Winlink (Pat)) Help, the Full Guide (13, contents, Where 
     "Pat's folder: %LOCALAPPDATA%\\Ortoo-Pat. Pat keeps its settings, mail and password there. Ortoo never reads them, and Ortoo's backups and uninstall leave this folder alone.",
     'It is separate from any Pat you already use',
     'Pat talks to Winlink itself',
-    'Stop Ortoo and updates end Pat too. While Pat is connected (or dialing), they ask first: Wait, or Stop anyway (Install anyway).']) {
+    "Stop Ortoo, updates and Station Setup's Change... end Pat too. While Pat is connected (or dialing), they ask first: Wait, or Stop anyway (Install anyway, Change anyway).",
+    'Stop Ortoo and Station Setup from the Start menu do not ask: they end Pat at once, without closing its connection first.',
+    'To use another pat.exe (a newer Pat, say): Settings > Winlink (Pat)... shows the one in use. Click "Browse for pat.exe..." and choose the new one. If Pat is running, it keeps running from the old one; the new one is used at Pat\'s next start, after Ortoo stops.']) {
     check(s13.includes(w), `Full Guide, 13: "${w}"`);
   }
   check(!/127\.0\.0\.1:1\b/.test(s13), 'Full Guide, 13: not the internal VARA FM address');
