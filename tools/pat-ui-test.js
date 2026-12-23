@@ -363,6 +363,7 @@ const held = [];
       await sleep(500);
       check(setupRuns().length === 0 && pidAlive(pid), 'Wait: nothing started, Pat untouched');
       check(await becomes(async () => evalIn("!document.getElementById('st-change').disabled"), 4000), 'Change... enabled again');
+      check(await becomes(async () => evalIn("document.activeElement && document.activeElement.id === 'st-change'"), 3000), `Wait: focus on Change... (${await evalIn("document.activeElement && document.activeElement.id")})`);
       await click('#st-change');
       await click('#st-yes');
       check(await becomes(boxOpen, 4000), 'asked again');
@@ -381,8 +382,10 @@ const held = [];
       for (const x of good.runs()) if (x.args && x.args[0] === 'http') { try { process.kill(x.pid); } catch { /* gone */ } }
       await sleep(500);
       const n = (await pages()).length;
+      await evalIn('patNextStart = true, true'); // as left by an earlier change while the old Pat ran (review 2)
       await click('#m-pat');
       check(await becomes(async () => (await dlgOpen()) && /panic: fake crash/.test(await text('#pat-msg')), 8000), `the dialog with Pat's line (${await text('#pat-msg')})`);
+      check(!(await shown('#pat-note')), 'no "running now" note: no Pat runs');
       await sleep(500);
       check((await pages()).length === n, `no tab left (${(await pages()).map((t) => t.url).join(', ')})`);
     });

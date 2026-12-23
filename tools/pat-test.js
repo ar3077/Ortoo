@@ -50,6 +50,7 @@
 //   a stub) as Stop: Pat idle: ended, Setup started; connected: 409 { patBusy }
 //   ("Opening Station Setup ends that connection."), nothing started; with
 //   patForce: disconnect, Pat ended, then Setup.
+// update-race also: Change... during Install's wait for Pat is refused (review 3).
 // setup-race: two Change... at once while Pat answers slowly: one Setup, one 409.
 // adopt-exit: a Pat found through ortoo-pat.json (not Ortoo's child) is left
 //   running when Ortoo stops (Ctrl+C), its record kept: its pid is never
@@ -725,6 +726,8 @@ async function run() {
         const i2 = await api('POST', '/api/update/install', { version: '0.1.2', patForce: true });
         const s2 = (Date.now() - t2) / 1000;
         check(i2.status === 409 && s2 < 0.5, `a second Install: 409 at once, not after Pat's wait (${i2.status} in ${s2.toFixed(1)} s: ${i2.txt.slice(0, 120)})`);
+        const ch = await api('POST', '/api/station-setup', { patForce: true });
+        check(ch.status === 409 && setupRuns().length === 0, `Change... meanwhile: 409, no Setup (${ch.status} ${ch.txt.slice(0, 120)})`);
         const f = await first;
         check(f.status === 202, `the first Install: 202 (${f.status} ${f.txt.slice(0, 160)})`);
         check(await gone(pid), 'Pat ended');

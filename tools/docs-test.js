@@ -920,7 +920,7 @@ scenario('pat-docs', '(Winlink (Pat)) Help, the Full Guide (13, contents, Where 
     'It is separate from any Pat you already use',
     'Pat talks to Winlink itself',
     "Stop Ortoo, updates and Station Setup's Change... end Pat too. While Pat is connected (or dialing), they ask first: Wait, or Stop anyway (Install anyway, Change anyway).",
-    'Stop Ortoo and Station Setup from the Start menu do not ask: they end Pat at once, without closing its connection first.',
+    'Stop Ortoo and Station Setup from the Start menu do not ask: Pat stops with Ortoo, and Ortoo does not close its connection first.',
     'To use another pat.exe (a newer Pat, say): Settings > Winlink (Pat)... shows the one in use. Click "Browse for pat.exe..." and choose the new one. If Pat is running, it keeps running from the old one; the new one is used at Pat\'s next start, after Ortoo stops.']) {
     check(s13.includes(w), `Full Guide, 13: "${w}"`);
   }
