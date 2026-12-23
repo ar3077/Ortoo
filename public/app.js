@@ -114,6 +114,7 @@ function noAnswerText() {
 function apiError(data, status) {
   const err = new Error(data.error || `HTTP ${status}`);
   if (data.repeating) err.repeating = data.repeating;
+  if (data.patBusy) err.patBusy = true; // Winlink (Pat) in a session (askIfPatBusy)
   return err;
 }
 
@@ -121,8 +122,9 @@ function apiError(data, status) {
 // CQ, Broadcast and level test bursts with its text (server.js repeatingRefusal). The box asks:
 // Wait (the default, and Esc) sends nothing; Send anyway sends again with force. sendLabel: that
 // button's text ("Stop anyway" for Stop Ortoo).
-function repeatingBox(text, sendLabel = 'Send anyway') {
+function repeatingBox(text, sendLabel = 'Send anyway', title = 'Repeating for other stations') {
   const d = $('dlg-repeating');
+  d.querySelector('h2').textContent = title;
   $('rp-text').textContent = text;
   $('rp-send').textContent = sendLabel;
   d.returnValue = '';
@@ -138,6 +140,19 @@ async function askIfRepeating(send, sendLabel) {
   } catch (err) {
     if (!err.repeating) throw err;
     if (await repeatingBox(err.message, sendLabel) !== 'send') return null;
+    return send(true);
+  }
+}
+
+// Winlink (Pat) is connected or dialing: the server refuses Stop Ortoo and Install with { patBusy }
+// (server.js patBusyRefusal); the same box asks, titled Winlink (Pat): Wait sends nothing, sendLabel
+// sends again with patForce (Ortoo then disconnects Pat and ends it). send(patForce): the request.
+async function askIfPatBusy(send, sendLabel) {
+  try {
+    return await send(false);
+  } catch (err) {
+    if (!err.patBusy) throw err;
+    if (await repeatingBox(err.message, sendLabel, 'Winlink (Pat)') !== 'send') return null;
     return send(true);
   }
 }
@@ -1190,10 +1205,17 @@ $('upd-yes').addEventListener('click', async () => {
   updConfirm = false;
   $('upd-yes').disabled = true;
   try {
-    const r = await netFetch('/api/update/install', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ version: u && u.latest ? u.latest.version : '' }),
+    const install = (patForce) => netFetch('/api/update/install', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ version: u && u.latest ? u.latest.version : '', ...(patForce ? { patForce: true } : {}) }),
     });
-    const j = await r.json().catch(() => ({}));
+    let r = await install(false);
+    let j = await r.json().catch(() => ({}));
+    // Winlink (Pat) in a session: asked first (askIfPatBusy's box); Wait: nothing sent, the dialog as it was.
+    if (r.status === 409 && j.patBusy) {
+      if (await repeatingBox(j.error, 'Install anyway', 'Winlink (Pat)') !== 'send') { renderUpdateDialog({ u }); return; }
+      r = await install(true);
+      j = await r.json().catch(() => ({}));
+    }
     updRefused = r.ok ? '' : j.error || `Install failed (HTTP ${r.status}).`;
     const now = state.update && INSTALL_PHASES.includes(state.update.phase) ? state.update : null; // the state may be ahead
     // Refused because another tab started the install meanwhile: that install, not the click's view.
@@ -1520,7 +1542,7 @@ $('stop-yes').addEventListener('click', async () => {
   msg.hidden = true;
   let r;
   try {
-    r = await askIfRepeating((force) => api('/api/stop', force ? { force: true } : {}), 'Stop anyway');
+    r = await askIfPatBusy((patForce) => askIfRepeating((force) => api('/api/stop', { ...(force ? { force: true } : {}), ...(patForce ? { patForce: true } : {}) }), 'Stop anyway'), 'Stop anyway');
   } catch (err) {
     // No answer at all (not a refusal): Ortoo already gone, as Change...'s.
     if (err instanceof TypeError) { $('dlg-stop').close(); stopStarted(0, ''); return; }
