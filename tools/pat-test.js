@@ -13,6 +13,11 @@
 //   site's page, a Host that is not this computer, another computer
 //   (ORTOO_TEST_LOCAL_ADDRESS, see path-remote), or not as JSON. POST
 //   /api/settings can't set it.
+// profile: Pat runs in its own profile outside the data folder (<data>-Pat:
+//   XDG_CONFIG_HOME, XDG_DATA_HOME, XDG_STATE_HOME, XDG_CACHE_HOME there), even
+//   for "pat version"; <profile>\config\pat exists before Pat first runs (else
+//   Pat moves an old %USERPROFILE%\.wl2k mailbox into it); PAT_ variables of
+//   Ortoo's own environment never reach Pat.
 
 'use strict';
 
@@ -114,6 +119,7 @@ async function startServer(env = {}) {
   const fd = fs.openSync(logFile, 'a');
   const proc = spawn(process.execPath, [SERVER_JS], {
     env: { ...process.env, ORTOO_SETTINGS: SETTINGS, PORT: String(HTTP), ORTOO_DOCUMENTS: path.join(workdir, 'Documents'),
+      PAT_MYCALL: 'W0RONG', PAT_HTTPADDR: '0.0.0.0:8080', // the user's own: must not reach Ortoo's Pat
       NODE_OPTIONS: `--require "${FAKE_PAT.replace(/\\/g, '/')}"`, HTTP_PROXY: 'http://127.0.0.1:9', HTTPS_PROXY: 'http://127.0.0.1:9', ...env },
     stdio: ['ignore', fd, fd], windowsHide: true,
   });
@@ -156,6 +162,17 @@ async function run() {
       check((readJson(SETTINGS) || {}).patPath === good.exe, 'settings.json has it');
       const runs = good.runs();
       check(runs.length === 1 && JSON.stringify(runs[0].args) === '["version"]', `run once as "pat version" (${JSON.stringify(runs.map((x) => x.args))})`);
+    });
+
+    await scenario('profile', "Pat's own profile outside the data folder, even for \"pat version\"", async () => {
+      const r = good.runs()[0] || { env: {} };
+      const want = { XDG_CONFIG_HOME: 'config', XDG_DATA_HOME: 'data', XDG_STATE_HOME: 'state', XDG_CACHE_HOME: 'cache' };
+      for (const [k, sub] of Object.entries(want)) check(r.env[k] === path.join(PAT_HOME, sub), `${k} = ${path.join(PAT_HOME, sub)} (${r.env[k]})`);
+      const rel = path.relative(DATA, PAT_HOME);
+      check(rel.startsWith('..'), `the profile is not inside the data folder (${PAT_HOME})`);
+      check(r.configDirExisted === true, '<profile>\\config\\pat existed before Pat ran (no .wl2k migration)');
+      check(!('PAT_MYCALL' in r.env) && !('PAT_HTTPADDR' in r.env), `no PAT_ variable from Ortoo's environment (${JSON.stringify(r.env)})`);
+      check(r.cwd && path.resolve(r.cwd).toLowerCase() === PAT_HOME.toLowerCase(), `run in the profile folder (${r.cwd})`);
     });
 
     await scenario('path-name', 'a file not named pat.exe is refused, and never run', async () => {
