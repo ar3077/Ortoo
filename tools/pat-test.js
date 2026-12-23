@@ -29,6 +29,10 @@
 //   port taken (once: another port; always: given up) or no answer shows
 //   Pat's last line and leaves no Pat; no pat.exe: needPath with the
 //   Releases page. Refused as path-* is.
+// browse-*: POST /api/pat/browse (Browse for pat.exe...): the picked file is
+//   checked and saved as path-* does; cancelled: nothing changes; refused as
+//   path-* is. The picker is ORTOO_TEST_PAT_PICK (tests only: a file holding
+//   the "picked" path, empty for Cancel), never a real dialog here.
 // ortoo-ctrlc: Ortoo stopped with a console Ctrl+C ends its Pat (one that
 //   ignores the Ctrl+C itself, as Pat during a session does).
 
@@ -51,6 +55,7 @@ const workdir = args[0] || fs.mkdtempSync(path.join(os.tmpdir(), 'ortoo-pat-test
 const HTTP = 3570;
 const MODEM_PORTS = [9970, 9971, 9972];
 const DATA = path.join(workdir, 'data');
+const PICK = path.join(workdir, 'pick.txt'); // what the test picker "picks" (ORTOO_TEST_PAT_PICK)
 const SETTINGS = path.join(DATA, 'settings.json');
 const PAT_HOME = path.join(workdir, 'data-Pat');
 const CALL = 'N3LO-4';
@@ -136,7 +141,7 @@ async function startServer(env = {}, { ctrlc = false } = {}) {
     : [process.execPath, [SERVER_JS]];
   const proc = spawn(cmd[0], cmd[1], {
     env: { ...process.env, ORTOO_SETTINGS: SETTINGS, PORT: String(HTTP), ORTOO_DOCUMENTS: path.join(workdir, 'Documents'),
-      ORTOO_PAT_START_WAIT_MS: '3000',
+      ORTOO_PAT_START_WAIT_MS: '3000', ORTOO_TEST_PAT_PICK: PICK,
       PAT_MYCALL: 'W0RONG', PAT_HTTPADDR: '0.0.0.0:8080', // the user's own: must not reach Ortoo's Pat
       NODE_OPTIONS: `--require "${FAKE_PAT.replace(/\\/g, '/')}"`, HTTP_PROXY: 'http://127.0.0.1:9', HTTPS_PROXY: 'http://127.0.0.1:9', ...env },
     stdio: [ctrlc ? 'pipe' : 'ignore', fd, fd], windowsHide: true,
@@ -459,6 +464,43 @@ async function run() {
       const r = await open();
       check(r.status === 409 && r.json && r.json.needPath === true, `409 needPath (${r.status} ${r.txt.slice(0, 200)})`);
       check(r.json && /not there|no longer/i.test(r.json.error || ''), `the reason (${r.json && r.json.error})`);
+    });
+
+    await scenario('browse-ok', 'Browse: the picked pat.exe is checked and saved', async () => {
+      await usePat(good);
+      fs.writeFileSync(PICK, other.exe);
+      const r = await api('POST', '/api/pat/browse', {});
+      check(r.status === 200 && r.json && r.json.path === other.exe, `200, the path (${r.status} ${r.txt.slice(0, 200)})`);
+      check((await settingsNow()).patPath === other.exe, 'patPath is the picked pat.exe');
+      check(other.runs().some((x) => x.args[0] === 'version'), 'it was checked with "pat version"');
+    });
+
+    await scenario('browse-cancel', 'Browse cancelled: path null, nothing changes', async () => {
+      fs.writeFileSync(PICK, '');
+      const r = await api('POST', '/api/pat/browse', {});
+      check(r.status === 200 && r.json && r.json.path === null, `200, path null (${r.status} ${r.txt.slice(0, 200)})`);
+      check((await settingsNow()).patPath === other.exe, 'patPath unchanged');
+    });
+
+    await scenario('browse-bad', 'Browse picks a file not named pat.exe, or one that does not answer: refused', async () => {
+      fs.writeFileSync(PICK, named.exe);
+      const r = await api('POST', '/api/pat/browse', {});
+      check(r.status === 400, `notpat.exe: 400 (${r.status} ${r.txt.slice(0, 200)})`);
+      fs.writeFileSync(PICK, garbage.exe);
+      const g = await api('POST', '/api/pat/browse', {});
+      check(g.status === 400, `garbage: 400 (${g.status} ${g.txt.slice(0, 200)})`);
+      check((await settingsNow()).patPath === other.exe, 'patPath unchanged');
+    });
+
+    await scenario('browse-refused', "Browse from another site's page or Host, not as JSON: refused", async () => {
+      fs.writeFileSync(PICK, good.exe);
+      const o = await api('POST', '/api/pat/browse', {}, { headers: { Origin: 'http://evil.example' } });
+      check(o.status === 403, `Origin evil.example: 403 (${o.status})`);
+      const h = await api('POST', '/api/pat/browse', {}, { headers: { Host: `evil.example:${HTTP}` } });
+      check(h.status === 403, `Host evil.example: 403 (${h.status})`);
+      const f = await api('POST', '/api/pat/browse', '{}', { raw: true, headers: { 'Content-Type': 'text/plain' } });
+      check(f.status === 415, `text/plain: 415 (${f.status})`);
+      check((await settingsNow()).patPath === other.exe, 'patPath unchanged');
     });
 
     await scenario('ortoo-ctrlc', 'Ortoo stopped with a console Ctrl+C ends its Pat (one that ignores Ctrl+C)', async () => {
