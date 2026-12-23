@@ -33,6 +33,14 @@
 //   checked and saved as path-* does; cancelled: nothing changes; refused as
 //   path-* is. The picker is ORTOO_TEST_PAT_PICK (tests only: a file holding
 //   the "picked" path, empty for Cancel), never a real dialog here.
+// stop-* / update-*: Stop Ortoo (POST /api/stop; ORTOO_STOP_CMD a stub that
+//   records its run) and Install (POST /api/update/install; a fake GitHub and
+//   ORTOO_UPDATE_CMD, as update-test): Pat idle: ended, no question; Pat
+//   connected or dialing: 409 { patBusy } naming the station, nothing run, Pat
+//   untouched; again with patForce: POST /api/disconnect to Pat, its end
+//   awaited (ORTOO_PAT_DISCONNECT_WAIT_MS, 2 s here, when Pat never
+//   disconnects), Pat ended, then Stop / the update; meanwhile Winlink is
+//   refused ("stopping").
 // ortoo-ctrlc: Ortoo stopped with a console Ctrl+C ends its Pat (one that
 //   ignores the Ctrl+C itself, as Pat during a session does).
 
@@ -44,6 +52,8 @@ const net = require('net');
 const path = require('path');
 const http = require('http');
 const { spawn } = require('child_process');
+const { fakeGitHub, release } = require('./update/fake-github');
+const crypto = require('crypto');
 
 const APP_DIR = path.join(__dirname, '..');
 const SERVER_JS = path.join(APP_DIR, 'server.js');
@@ -74,6 +84,11 @@ async function scenario(name, title, fn) {
   results.push({ name, title, ok: checks.length > 0 && checks.every(Boolean) });
 }
 
+// true once fn() is truthy within ms, else false.
+async function becomes(fn, ms) {
+  const end = Date.now() + ms;
+  for (;;) { try { if (await fn()) return true; } catch { /* not yet */ } if (Date.now() > end) return false; await sleep(100); }
+}
 const readText = (f) => { try { return fs.readFileSync(f, 'utf8'); } catch { return null; } };
 const readJson = (f) => { try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch { return null; } };
 const pidAlive = (pid) => { try { process.kill(pid, 0); return true; } catch (err) { return err.code === 'EPERM'; } };
@@ -141,7 +156,7 @@ async function startServer(env = {}, { ctrlc = false } = {}) {
     : [process.execPath, [SERVER_JS]];
   const proc = spawn(cmd[0], cmd[1], {
     env: { ...process.env, ORTOO_SETTINGS: SETTINGS, PORT: String(HTTP), ORTOO_DOCUMENTS: path.join(workdir, 'Documents'),
-      ORTOO_PAT_START_WAIT_MS: '3000', ORTOO_TEST_PAT_PICK: PICK,
+      ORTOO_PAT_START_WAIT_MS: '3000', ORTOO_TEST_PAT_PICK: PICK, ORTOO_PAT_DISCONNECT_WAIT_MS: '2000',
       PAT_MYCALL: 'W0RONG', PAT_HTTPADDR: '0.0.0.0:8080', // the user's own: must not reach Ortoo's Pat
       NODE_OPTIONS: `--require "${FAKE_PAT.replace(/\\/g, '/')}"`, HTTP_PROXY: 'http://127.0.0.1:9', HTTPS_PROXY: 'http://127.0.0.1:9', ...env },
     stdio: [ctrlc ? 'pipe' : 'ignore', fd, fd], windowsHide: true,
@@ -518,6 +533,106 @@ async function run() {
       check(!fs.existsSync(path.join(PAT_HOME, 'ortoo-pat.json')), 'ortoo-pat.json removed');
       server = null;
       await startServer();
+    });
+
+    // ---- Stop Ortoo and update (step e) ----
+    const STUB = path.join(workdir, 'stop-stub.js');
+    const STUB_LOG = path.join(workdir, 'stop-stub.log');
+    const STOP_PS1 = path.join(workdir, 'ortoo-stop.ps1');
+    fs.writeFileSync(STUB, `require('fs').appendFileSync(${JSON.stringify(STUB_LOG)}, JSON.stringify({ t: Date.now(), argv: process.argv.slice(2) }) + '\\n');\n`);
+    fs.writeFileSync(STOP_PS1, '# never run: ORTOO_STOP_CMD stands in\r\n');
+    const stubRuns = () => (readText(STUB_LOG) || '').split('\n').filter(Boolean).map((l) => JSON.parse(l));
+    // A fresh Ortoo that Start "started" (run.json names it), with Pat (pat) running in `status`.
+    async function stopReady(fp, status, env = {}) {
+      await endPats(good, crash, once, taken, hung, stubborn, fp);
+      await stopServer();
+      fs.rmSync(STUB_LOG, { force: true });
+      fp.status({ connected: false, dialing: false, remote_addr: '' });
+      const proc = await startServer({ ORTOO_STOP_CMD: STUB, ORTOO_STOP_PS1: STOP_PS1, ...env });
+      fs.writeFileSync(path.join(DATA, 'run.json'), JSON.stringify({ ortoo: { pid: proc.pid, started: new Date().toISOString(), exe: process.execPath } }));
+      const r = await api('POST', '/api/pat/path', { path: fp.exe });
+      if (r.status !== 200) throw new Error(`pat.exe not set: ${r.txt}`);
+      const o = await open();
+      if (o.status !== 200) throw new Error(`Pat did not open: ${o.txt}`);
+      fp.status(status);
+      const runs = httpRuns(fp);
+      return runs[runs.length - 1].pid;
+    }
+    const disconnects = (fp) => fp.runs().filter((x) => x.disconnect);
+    const quiet = fakePat('quiet', {});
+    const deaf = fakePat('deaf', { disconnectClears: false });
+
+    await scenario('stop-idle', 'Stop Ortoo with Pat idle: no question, Pat ended, then Stop', async () => {
+      const pid = await stopReady(quiet, { connected: false, dialing: false });
+      const r = await api('POST', '/api/stop', {});
+      check(r.status === 202, `202 (${r.status} ${r.txt.slice(0, 200)})`);
+      check(await gone(pid), 'Pat ended');
+      check(disconnects(quiet).length === 0, 'no disconnect sent (not in a session)');
+      check(await becomes(() => stubRuns().length === 1, 3000), 'Stop ran');
+    });
+
+    await scenario('stop-busy', 'Stop Ortoo with Pat connected: asked first; then disconnect, Pat ended, Stop', async () => {
+      const n0 = disconnects(quiet).length;
+      const pid = await stopReady(quiet, { connected: true, dialing: false, remote_addr: 'W1AW-10' });
+      const r = await api('POST', '/api/stop', {});
+      check(r.status === 409 && r.json && r.json.patBusy === true, `409 patBusy (${r.status} ${r.txt.slice(0, 200)})`);
+      check(r.json && /Winlink \(Pat\)/.test(r.json.error) && /W1AW-10/.test(r.json.error), `the reason names Winlink (Pat) and W1AW-10 (${r.json && r.json.error})`);
+      await sleep(300);
+      check(stubRuns().length === 0 && pidAlive(pid) && disconnects(quiet).length === n0, 'nothing run, Pat untouched');
+      const f = await api('POST', '/api/stop', { patForce: true });
+      check(f.status === 202, `patForce: 202 (${f.status} ${f.txt.slice(0, 200)})`);
+      const d = disconnects(quiet);
+      check(d.length === n0 + 1, `POST /api/disconnect sent to Pat once (${d.length - n0})`);
+      check(await gone(pid), 'Pat ended');
+      check(await becomes(() => stubRuns().length === 1, 3000), 'Stop ran');
+      const st = stubRuns()[0];
+      check(st && d.length && d[d.length - 1].t < st.t, 'the disconnect before Stop');
+      const o = await open();
+      check(o.status === 409 && /stopping/i.test(o.txt), `Winlink while stopping: 409 (${o.status} ${o.txt.slice(0, 160)})`);
+    });
+
+    await scenario('stop-dialing', 'Stop Ortoo with Pat dialing: asked first', async () => {
+      await stopReady(quiet, { connected: false, dialing: true });
+      const r = await api('POST', '/api/stop', {});
+      check(r.status === 409 && r.json && r.json.patBusy === true, `409 patBusy (${r.status} ${r.txt.slice(0, 200)})`);
+      check(r.json && /dialing/i.test(r.json.error), `the reason says dialing (${r.json && r.json.error})`);
+    });
+
+    await scenario('stop-deaf', 'Pat never disconnects: ended after ORTOO_PAT_DISCONNECT_WAIT_MS (2 s), then Stop', async () => {
+      const pid = await stopReady(deaf, { connected: true, dialing: false, remote_addr: 'W1AW-10' });
+      const s0 = Date.now();
+      const f = await api('POST', '/api/stop', { patForce: true });
+      const secs = (Date.now() - s0) / 1000;
+      check(f.status === 202, `patForce: 202 (${f.status} ${f.txt.slice(0, 200)})`);
+      check(secs >= 1.8 && secs < 8, `after about 2 s (${secs.toFixed(1)} s)`);
+      check(disconnects(deaf).length === 1, 'disconnect sent once');
+      check(await gone(pid), 'Pat ended');
+      check(await becomes(() => stubRuns().length === 1, 3000), 'Stop ran');
+    });
+
+    await scenario('update-busy', 'Install with Pat connected: asked first; then disconnect, Pat ended, the update', async () => {
+      const GH = 7985;
+      const gh = await fakeGitHub(GH);
+      try {
+        const API = `http://127.0.0.1:${GH}`;
+        const bytes = crypto.randomBytes(200000);
+        gh.reply = { status: 200, json: release('0.1.2', { base: API, asset: { size: bytes.length, digest: `sha256:${crypto.createHash('sha256').update(bytes).digest('hex')}` } }) };
+        gh.download = { bytes, mode: 'ok' };
+        const n0 = disconnects(quiet).length;
+        const pid = await stopReady(quiet, { connected: true, dialing: false, remote_addr: 'W1AW-10' },
+          { ORTOO_UPDATE_API: API, ORTOO_UPDATE_AS: '0.1.1', ORTOO_UPDATE_TIMEOUT_MS: '1500', ORTOO_UPDATE_CMD: path.join(__dirname, 'update', 'fake-launcher.js') });
+        const c = await api('POST', '/api/update/check', {});
+        check(c.status === 200 && c.json.update && c.json.update.latest && c.json.update.latest.newer, `the check finds 0.1.2 (${c.status} ${c.txt.slice(0, 160)})`);
+        const r = await api('POST', '/api/update/install', { version: '0.1.2' });
+        check(r.status === 409 && r.json && r.json.patBusy === true, `409 patBusy (${r.status} ${r.txt.slice(0, 200)})`);
+        check(r.json && /Winlink \(Pat\)/.test(r.json.error) && /W1AW-10/.test(r.json.error), `the reason (${r.json && r.json.error})`);
+        await sleep(300);
+        check(pidAlive(pid) && disconnects(quiet).length === n0, 'Pat untouched');
+        const f = await api('POST', '/api/update/install', { version: '0.1.2', patForce: true });
+        check(f.status === 202, `patForce: 202 (${f.status} ${f.txt.slice(0, 200)})`);
+        check(disconnects(quiet).length === n0 + 1, 'disconnect sent once');
+        check(await gone(pid), 'Pat ended');
+      } finally { await gh.close(); }
     });
   } finally {
     await stopServer();
