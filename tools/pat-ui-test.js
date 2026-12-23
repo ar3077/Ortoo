@@ -23,6 +23,9 @@
 //   update-ask  Pat connected: Install now asks the same (Install anyway / Wait);
 //               Install anyway: Pat ended, the download starts (fake GitHub,
 //               ORTOO_UPDATE_CMD)
+//   setup-ask   Pat connected: Settings > Station Setup... > Change... > Yes asks
+//               the same (Change anyway / Wait); Wait starts nothing; Change
+//               anyway: Pat ended, Setup started (ORTOO_SETUP_CMD stub)
 //   error       Pat does not start: the dialog with Pat's last line, no tab
 //               left behind
 
@@ -51,6 +54,10 @@ const API = `http://127.0.0.1:${GH}`;
 const STUB = path.join(workdir, 'stop-stub.js');
 const STUB_LOG = path.join(workdir, 'stop-stub.log');
 const STOP_PS1 = path.join(workdir, 'ortoo-stop.ps1');
+const SETUP_STUB = path.join(workdir, 'setup-stub.js');
+const SETUP_LOG = path.join(workdir, 'setup-stub.log');
+const SETUP_PS1 = path.join(workdir, 'ortoo-setup.ps1');
+const setupRuns = () => (fs.existsSync(SETUP_LOG) ? fs.readFileSync(SETUP_LOG, 'utf8') : '').split('\n').filter(Boolean);
 const stubRuns = () => (fs.existsSync(STUB_LOG) ? fs.readFileSync(STUB_LOG, 'utf8') : '').split('\n').filter(Boolean);
 const pidAlive = (pid) => { try { process.kill(pid, 0); return true; } catch (err) { return err.code === 'EPERM'; } };
 const sleep = (ms) => new Promise((r) => { setTimeout(r, ms); });
@@ -126,7 +133,7 @@ function startOrtoo() {
     env: { ...process.env, ORTOO_SETTINGS: settingsPath, PORT: String(HTTP), ORTOO_DOCUMENTS: path.join(workdir, 'Documents'),
       NODE_OPTIONS: `--require "${FAKE_PAT.replace(/\\/g, '/')}"`, HTTP_PROXY: 'http://127.0.0.1:9', HTTPS_PROXY: 'http://127.0.0.1:9',
       ORTOO_TEST_PAT_PICK: PICK, ORTOO_PAT_START_WAIT_MS: '3000', ORTOO_PAT_DISCONNECT_WAIT_MS: '2000',
-      ORTOO_STOP_CMD: STUB, ORTOO_STOP_PS1: STOP_PS1,
+      ORTOO_STOP_CMD: STUB, ORTOO_STOP_PS1: STOP_PS1, ORTOO_SETUP_CMD: SETUP_STUB, ORTOO_SETUP_PS1: SETUP_PS1,
       ORTOO_UPDATE_API: API, ORTOO_UPDATE_AS: '0.1.1', ORTOO_UPDATE_TIMEOUT_MS: '1500', ORTOO_UPDATE_CMD: path.join(__dirname, 'update', 'fake-launcher.js') },
     stdio: ['ignore', o, o], windowsHide: true,
   });
@@ -165,6 +172,8 @@ const held = [];
     const crash = fakePat('crash', { http: 'crash' });
     fs.writeFileSync(STUB, `require('fs').appendFileSync(${JSON.stringify(STUB_LOG)}, JSON.stringify(process.argv.slice(2)) + '\\n');\n`);
     fs.writeFileSync(STOP_PS1, '# never run: ORTOO_STOP_CMD stands in\r\n');
+    fs.writeFileSync(SETUP_STUB, `require('fs').appendFileSync(${JSON.stringify(SETUP_LOG)}, JSON.stringify(process.argv.slice(2)) + '\\n');\n`);
+    fs.writeFileSync(SETUP_PS1, '# never run: ORTOO_SETUP_CMD stands in\r\n');
     gh = await fakeGitHub(GH);
     const bytes = crypto.randomBytes(200000);
     gh.reply = { status: 200, json: release('0.1.2', { base: API, asset: { size: bytes.length, digest: `sha256:${crypto.createHash('sha256').update(bytes).digest('hex')}` } }) };
@@ -296,6 +305,35 @@ const held = [];
       good.status({ connected: false, dialing: false });
       await restart();
       r = await post('/api/pat/open', {});
+      check(r.status === 200, `Pat again for the next scenario (${r.status})`);
+    });
+
+    await scenario('setup-ask', "Pat connected: Station Setup's Change... asks first; Wait starts nothing; Change anyway ends Pat, Setup starts", async () => {
+      await send('Page.bringToFront');
+      const pid = patPid();
+      good.status({ connected: true, dialing: false, remote_addr: 'W1AW-10' });
+      await click('#m-settings');
+      await click('#mi-station-setup');
+      check(await becomes(async () => evalIn("document.getElementById('dlg-station').open && !document.getElementById('st-change').disabled"), 6000), 'Station Setup dialog, Change... enabled');
+      await click('#st-change');
+      await click('#st-yes');
+      check(await becomes(boxOpen, 4000), 'a box opens');
+      const t = await boxText();
+      check(/Winlink \(Pat\) is connected to W1AW-10\. Opening Station Setup ends that connection\./.test(t), `the text (${t.replace(/\s+/g, ' ').trim()})`);
+      check((await text('#rp-send')).trim() === 'Change anyway', `Change anyway / Wait (${(await text('#rp-send')).trim()})`);
+      await click('#rp-wait');
+      await sleep(500);
+      check(setupRuns().length === 0 && pidAlive(pid), 'Wait: nothing started, Pat untouched');
+      check(await becomes(async () => evalIn("!document.getElementById('st-change').disabled"), 4000), 'Change... enabled again');
+      await click('#st-change');
+      await click('#st-yes');
+      check(await becomes(boxOpen, 4000), 'asked again');
+      await click('#rp-send');
+      check(await becomes(() => setupRuns().length === 1, 8000), 'Change anyway: Setup started');
+      check(await becomes(() => !pidAlive(pid), 4000), 'Pat ended');
+      good.status({ connected: false, dialing: false });
+      await restart();
+      const r = await post('/api/pat/open', {});
       check(r.status === 200, `Pat again for the next scenario (${r.status})`);
     });
 

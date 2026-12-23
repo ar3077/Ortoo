@@ -43,6 +43,10 @@
 //   refused ("stopping"). stop-race: two Stops at once while Pat answers
 //   slowly: one runs. update-race: during Install's wait for Pat, a check by
 //   hand starts nothing, Winlink and a second Install are refused.
+// setup-*: Station Setup's Change... (POST /api/station-setup; ORTOO_SETUP_CMD
+//   a stub) as Stop: Pat idle: ended, Setup started; connected: 409 { patBusy }
+//   ("Opening Station Setup ends that connection."), nothing started; with
+//   patForce: disconnect, Pat ended, then Setup.
 // adopt-exit: a Pat found through ortoo-pat.json (not Ortoo's child) is left
 //   running when Ortoo stops (Ctrl+C), its record kept: its pid is never
 //   killed unless that Pat still answers (Stop: ended).
@@ -548,13 +552,20 @@ async function run() {
     fs.writeFileSync(STUB, `require('fs').appendFileSync(${JSON.stringify(STUB_LOG)}, JSON.stringify({ t: Date.now(), argv: process.argv.slice(2) }) + '\\n');\n`);
     fs.writeFileSync(STOP_PS1, '# never run: ORTOO_STOP_CMD stands in\r\n');
     const stubRuns = () => (readText(STUB_LOG) || '').split('\n').filter(Boolean).map((l) => JSON.parse(l));
+    const SETUP_STUB = path.join(workdir, 'setup-stub.js');
+    const SETUP_LOG = path.join(workdir, 'setup-stub.log');
+    const SETUP_PS1 = path.join(workdir, 'ortoo-setup.ps1');
+    fs.writeFileSync(SETUP_STUB, `require('fs').appendFileSync(${JSON.stringify(SETUP_LOG)}, JSON.stringify({ t: Date.now(), argv: process.argv.slice(2) }) + '\\n');\n`);
+    fs.writeFileSync(SETUP_PS1, '# never run: ORTOO_SETUP_CMD stands in\r\n');
+    const setupRuns = () => (readText(SETUP_LOG) || '').split('\n').filter(Boolean).map((l) => JSON.parse(l));
     // A fresh Ortoo that Start "started" (run.json names it), with Pat (pat) running in `status`.
     async function stopReady(fp, status, env = {}) {
       await endPats(good, crash, once, taken, hung, stubborn, fp);
       await stopServer();
       fs.rmSync(STUB_LOG, { force: true });
+      fs.rmSync(SETUP_LOG, { force: true });
       fp.status({ connected: false, dialing: false, remote_addr: '' });
-      const proc = await startServer({ ORTOO_STOP_CMD: STUB, ORTOO_STOP_PS1: STOP_PS1, ...env });
+      const proc = await startServer({ ORTOO_STOP_CMD: STUB, ORTOO_STOP_PS1: STOP_PS1, ORTOO_SETUP_CMD: SETUP_STUB, ORTOO_SETUP_PS1: SETUP_PS1, ...env });
       fs.writeFileSync(path.join(DATA, 'run.json'), JSON.stringify({ ortoo: { pid: proc.pid, started: new Date().toISOString(), exe: process.execPath } }));
       const r = await api('POST', '/api/pat/path', { path: fp.exe });
       if (r.status !== 200) throw new Error(`pat.exe not set: ${r.txt}`);
@@ -679,6 +690,36 @@ async function run() {
         check(f.status === 202, `the first Install: 202 (${f.status} ${f.txt.slice(0, 160)})`);
         check(await gone(pid), 'Pat ended');
       } finally { await gh.close(); }
+    });
+
+    await scenario('setup-idle', "Station Setup's Change... with Pat idle: no question, Pat ended, then Setup", async () => {
+      const n0 = disconnects(quiet).length;
+      const pid = await stopReady(quiet, { connected: false, dialing: false });
+      const r = await api('POST', '/api/station-setup', {});
+      check(r.status === 202, `202 (${r.status} ${r.txt.slice(0, 200)})`);
+      check(await gone(pid), 'Pat ended');
+      check(disconnects(quiet).length === n0, 'no disconnect sent');
+      check(await becomes(() => setupRuns().length === 1, 3000), 'Setup started');
+    });
+
+    await scenario('setup-busy', "Change... with Pat connected: asked first; Change anyway: disconnect, Pat ended, Setup", async () => {
+      const n0 = disconnects(quiet).length;
+      const pid = await stopReady(quiet, { connected: true, dialing: false, remote_addr: 'W1AW-10' });
+      const r = await api('POST', '/api/station-setup', {});
+      check(r.status === 409 && r.json && r.json.patBusy === true, `409 patBusy (${r.status} ${r.txt.slice(0, 200)})`);
+      check(r.json && r.json.error === 'Winlink (Pat) is connected to W1AW-10. Opening Station Setup ends that connection.', `the text (${r.json && r.json.error})`);
+      await sleep(300);
+      check(setupRuns().length === 0 && pidAlive(pid) && disconnects(quiet).length === n0, 'nothing started, Pat untouched');
+      const f = await api('POST', '/api/station-setup', { patForce: true });
+      check(f.status === 202, `patForce: 202 (${f.status} ${f.txt.slice(0, 200)})`);
+      const d = disconnects(quiet);
+      check(d.length === n0 + 1, `disconnect sent once (${d.length - n0})`);
+      check(await gone(pid), 'Pat ended');
+      check(await becomes(() => setupRuns().length === 1, 3000), 'Setup started');
+      const st = setupRuns()[0];
+      check(st && d.length && d[d.length - 1].t < st.t, 'the disconnect before Setup');
+      const o = await open();
+      check(o.status === 409, `Winlink while Setup opens: 409 (${o.status} ${o.txt.slice(0, 160)})`);
     });
 
     await scenario('adopt-exit', "a Pat found through ortoo-pat.json is left running when Ortoo stops; Stop ends it while it answers", async () => {
