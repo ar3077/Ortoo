@@ -658,7 +658,14 @@ one is not touched, and keeps its own settings and mail.
 Pat talks to Winlink itself (to check your call sign and password, and to
 send and receive mail). Ortoo sends Winlink nothing.
 
-Stop Ortoo and updates end Pat too. While Pat is connected (or dialing),
-they ask first: Wait, or Stop anyway (Install anyway). Pat's connection is
-closed before Pat ends. Closing Pat's tab does not stop Pat; Stop Ortoo
-does.
+Stop Ortoo, updates and Station Setup's Change... end Pat too. While Pat
+is connected (or dialing), they ask first: Wait, or Stop anyway (Install
+anyway, Change anyway). Pat's connection is closed before Pat ends. Closing
+Pat's tab does not stop Pat; Stop Ortoo does. Stop Ortoo and Station Setup
+from the Start menu do not ask: they end Pat at once, without closing its
+connection first.
+
+To use another pat.exe (a newer Pat, say): Settings > Winlink (Pat)...
+shows the one in use. Click "Browse for pat.exe..." and choose the new one.
+If Pat is running, it keeps running from the old one; the new one is used
+at Pat's next start, after Ortoo stops.
