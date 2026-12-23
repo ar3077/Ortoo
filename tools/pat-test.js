@@ -43,6 +43,9 @@
 //   refused ("stopping"). stop-race: two Stops at once while Pat answers
 //   slowly: one runs. update-race: during Install's wait for Pat, a check by
 //   hand starts nothing, Winlink and a second Install are refused.
+// path-next: pat.exe changed while Pat runs (Settings > Winlink (Pat)...): saved, the answer and
+//   GET /api/pat say nextStart (the running Pat keeps going; the new one at Pat's next start);
+//   Open keeps the running Pat; back to its own pat.exe: nextStart false.
 // setup-*: Station Setup's Change... (POST /api/station-setup; ORTOO_SETUP_CMD
 //   a stub) as Stop: Pat idle: ended, Setup started; connected: 409 { patBusy }
 //   ("Opening Station Setup ends that connection."), nothing started; with
@@ -425,6 +428,26 @@ async function run() {
 
     // Sets Settings' pat.exe through the API (it must pass the check).
     const usePat = async (fp) => { await endPats(good, crash, once, taken, hung, stubborn); const r = await api('POST', '/api/pat/path', { path: fp.exe }); if (r.status !== 200) throw new Error(`could not set ${fp.exe}: ${r.txt}`); };
+
+    await scenario('path-next', 'pat.exe changed while Pat runs: saved, nextStart; the running Pat is kept', async () => {
+      await usePat(good);
+      const g0 = await api('GET', '/api/pat');
+      check(g0.status === 200 && g0.json && g0.json.path === good.exe && g0.json.nextStart === false, `GET /api/pat, no Pat: { path, nextStart: false } (${g0.status} ${g0.txt.slice(0, 200)})`);
+      const o = await open();
+      check(o.status === 200, `open (${o.status})`);
+      const g1 = await api('GET', '/api/pat');
+      check(g1.json && g1.json.nextStart === false, `Pat runs from it: nextStart false (${g1.txt.slice(0, 200)})`);
+      const r = await api('POST', '/api/pat/path', { path: other.exe });
+      check(r.status === 200 && r.json && r.json.path === other.exe && r.json.nextStart === true, `another pat.exe: 200 nextStart (${r.status} ${r.txt.slice(0, 200)})`);
+      const g2 = await api('GET', '/api/pat');
+      check(g2.json && g2.json.path === other.exe && g2.json.nextStart === true, `GET: the new path, nextStart (${g2.txt.slice(0, 200)})`);
+      const o2 = await open();
+      check(o2.status === 200 && o.json && o2.json && o2.json.port === o.json.port, `Open: the same Pat (${o.json && o.json.port} / ${o2.json && o2.json.port})`);
+      check(httpRuns(other).length === 0, 'the new pat.exe not started');
+      const b = await api('POST', '/api/pat/path', { path: good.exe });
+      check(b.status === 200 && b.json && b.json.nextStart === false, `back to the running one: nextStart false (${b.txt.slice(0, 200)})`);
+      await endPats(good, other);
+    });
 
     await scenario('open-crash', 'Pat crashes at start: its last line, no Pat left', async () => {
       await usePat(crash);

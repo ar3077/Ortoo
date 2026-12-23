@@ -23,6 +23,9 @@
 //   update-ask  Pat connected: Install now asks the same (Install anyway / Wait);
 //               Install anyway: Pat ended, the download starts (fake GitHub,
 //               ORTOO_UPDATE_CMD)
+//   settings    Settings > Winlink (Pat)... (after Stop Ortoo...): the dialog with the current
+//               pat.exe, Browse, Open; another pat.exe while Pat runs: a note that the new
+//               one is used at Pat's next start (also when opened again); back: no note
 //   setup-ask   Pat connected: Settings > Station Setup... > Change... > Yes asks
 //               the same (Change anyway / Wait); Wait starts nothing; Change
 //               anyway: Pat ended, Setup started (ORTOO_SETUP_CMD stub)
@@ -170,6 +173,7 @@ const held = [];
     for (const p of MODEM_PORTS) held.push(await holdPort(p));
     const good = fakePat('good');
     const crash = fakePat('crash', { http: 'crash' });
+    const other = fakePat('other');
     fs.writeFileSync(STUB, `require('fs').appendFileSync(${JSON.stringify(STUB_LOG)}, JSON.stringify(process.argv.slice(2)) + '\\n');\n`);
     fs.writeFileSync(STOP_PS1, '# never run: ORTOO_STOP_CMD stands in\r\n');
     fs.writeFileSync(SETUP_STUB, `require('fs').appendFileSync(${JSON.stringify(SETUP_LOG)}, JSON.stringify(process.argv.slice(2)) + '\\n');\n`);
@@ -248,6 +252,36 @@ const held = [];
       check(await becomes(async () => (await pages()).filter((t) => t.url === url).length === n + 1, 10000), `another tab on ${url}`);
       check(!(await dlgOpen()), 'no dialog');
       check(good.runs().filter((r) => r.args && r.args[0] === 'http').length === 1, 'still one Pat');
+    });
+
+    await scenario('settings', 'Settings > Winlink (Pat)...: the dialog, current pat.exe; changed while Pat runs: the next-start note', async () => {
+      await send('Page.bringToFront');
+      const item = await evalIn("(() => { const b = document.getElementById('mi-pat'); return b ? { text: b.textContent.trim(), inSettings: !!b.closest('#settings-menu'), afterStop: !!b.previousElementSibling && b.previousElementSibling.id === 'mi-stop' } : null; })()");
+      check(item && item.text === 'Winlink (Pat)...' && item.inSettings && item.afterStop, `in Settings after Stop Ortoo... (${JSON.stringify(item)})`);
+      const n = (await pages()).length;
+      await click('#m-settings');
+      await click('#mi-pat');
+      check(await becomes(dlgOpen, 3000), 'the dialog opens');
+      check((await text('#pat-path')).includes(good.exe), `the current pat.exe (${await text('#pat-path')})`);
+      check(await shown('#pat-browse') && await shown('#pat-open'), 'Browse and Open');
+      check(/^Open/.test((await text('#pat-open')).trim()), `Open (${(await text('#pat-open')).trim()})`);
+      check(!(await shown('#pat-note')), 'no note');
+      await sleep(300);
+      check((await pages()).length === n, 'no tab');
+      fs.writeFileSync(PICK, other.exe);
+      await click('#pat-browse');
+      check(await becomes(async () => (await text('#pat-path')).includes(other.exe), 5000), `the new pat.exe shown (${await text('#pat-path')})`);
+      check(await becomes(() => shown('#pat-note'), 3000) && /next start/i.test(await text('#pat-note')), `the note (${await text('#pat-note')})`);
+      await click('#pat-close');
+      await click('#m-settings');
+      await click('#mi-pat');
+      check(await becomes(dlgOpen, 3000) && await becomes(() => shown('#pat-note'), 3000), 'opened again: the note still');
+      fs.writeFileSync(PICK, good.exe);
+      await click('#pat-browse');
+      check(await becomes(async () => (await text('#pat-path')).includes(good.exe), 5000), 'back to the running pat.exe');
+      check(await becomes(async () => !(await shown('#pat-note')), 3000), 'no note');
+      await click('#pat-close');
+      check(other.runs().filter((r) => r.args && r.args[0] === 'http').length === 0, 'the other pat.exe never started');
     });
 
     const patPid = () => { const r = good.runs().filter((x) => x.args && x.args[0] === 'http'); return r.length ? r[r.length - 1].pid : 0; };
