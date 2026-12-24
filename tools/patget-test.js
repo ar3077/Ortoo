@@ -266,6 +266,7 @@ let gh = null;
       const e = (info.get && info.get.error) || '';
       check(info.get && info.get.phase === 'failed', `failed (${JSON.stringify(info.get)})`);
       check(/could not reach GitHub/.test(e) && /internet connection/.test(e) && /Pat's Releases page/.test(e), `the text (${e})`);
+      check((e.match(/by hand/g) || []).length === 1, `the by-hand way once (${e})`);
       check(info.path === null && leftovers().length === 0, `nothing set or kept (${leftovers().join(', ')})`);
       const again = await api('POST', '/api/pat/get', {});
       check(again.status === 202, `Get again after a failure: 202 (${again.status})`);
