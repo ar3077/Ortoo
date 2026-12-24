@@ -1584,8 +1584,8 @@ function stopGone() {
 
 // ---- Winlink (Pat), internet only (server.js "Winlink (Pat)") ----
 // The menu bar's button: with pat.exe set, Pat's page in a new tab (Ortoo starts Pat if it isn't
-// running); else, or when Pat does not start, the dialog (Pat's Releases page, Browse for pat.exe...,
-// the reason). The tab is opened at the click, blank, and sent to Pat once it answers: a tab opened
+// running); else, or when Pat does not start, the dialog (Get Pat for me and Pat's Releases page
+// before pat.exe is set, Browse for pat.exe..., the reason). The tab is opened at the click, blank, and sent to Pat once it answers: a tab opened
 // after waiting for Ortoo would be blocked as a pop-up.
 // Settings > Winlink (Pat)... opens the dialog itself, with the current pat.exe. patNextStart: Pat runs
 // from another pat.exe than the one chosen (server.js patNextStart): the note says when the new one is used.
@@ -1696,6 +1696,7 @@ async function openPat(fromDialog = false, config = false) {
     if ($('dlg-pat').open) $('dlg-pat').close();
   } catch (err) {
     if (tab) tab.close();
+    patReadyText = ''; // the reason alone
     patNextStart = false; // Pat did not start (a running one would have answered): none runs
     openPatDialog(err.message);
   } finally {
