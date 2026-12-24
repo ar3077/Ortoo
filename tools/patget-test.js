@@ -34,6 +34,7 @@
 //   get-badpat    its pat.exe does not answer "pat version" as Pat: refused, nothing kept
 //   get-blocked   its pat.exe does not start (spawn UNKNOWN, as Windows security blocking it):
 //                 "Windows security may have blocked it ...", nothing kept, no by-hand way
+//   get-write-blocked  writing its pat.exe fails while unpacking: blocked as well
 //   get-removed   its pat.exe gone right after unpacking (ORTOO_TEST_PAT_UNPACK_REMOVES, only
 //                 with the local update API): blocked as well, not "no pat.exe"
 //   get-check-cancel  while pat.exe is checked: Cancel and a new Get refused (409); nothing kept
@@ -383,6 +384,19 @@ let gh = null;
       await api('POST', '/api/pat/get', {});
       const n = await finished();
       check(/has no pat\.exe/.test((n.get && n.get.error) || '') && !BLOCKED.test((n.get && n.get.error) || ''), `a zip that never had pat.exe: still "no pat.exe" (${n.get && n.get.error})`);
+    });
+
+    await scenario('get-write-blocked', 'its pat.exe cannot be written while unpacking (as Windows security refusing it): blocked, not "could not be saved"', async () => {
+      // An earlier entry makes pat.exe a folder, so writing pat.exe itself fails (EISDIR), as when
+      // Windows security refuses the file (UNKNOWN or EPERM).
+      const { z, sha: s } = other([{ name: 'pat.exe/readme.txt', data: 'x' }, { name: 'pat.exe', data: exeBytes }]);
+      await fresh(gh, { bytes: z, mode: 'ok' }, { ORTOO_TEST_PAT_ZIP_SHA256: s });
+      await api('POST', '/api/pat/get', {});
+      const info = await finished();
+      const e = (info.get && info.get.error) || '';
+      check(info.get && info.get.phase === 'failed' && BLOCKED.test(e) && /pat\.exe/.test(e) && /Nothing was kept/.test(e), `failed: blocked, nothing kept (${e})`);
+      check(!/could not be saved|by hand/i.test(e), 'not "The download could not be saved", no by-hand way');
+      check(info.path === null && leftovers().length === 0, `nothing set or kept (${leftovers().join(', ')})`);
     });
 
     await scenario('get-check-cancel', "while pat.exe is checked ('checking'): Cancel refused, the check ends it; nothing kept", async () => {
