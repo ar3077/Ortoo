@@ -583,9 +583,7 @@ async function patExeProblem(p) {
   if (!path.isAbsolute(p) || !/^(?:[A-Za-z]:\\|\\\\)/.test(p)) return `${p} is not a full path to pat.exe.`;
   if (path.basename(p).toLowerCase() !== 'pat.exe') return `Only a file named pat.exe can be Pat (this is ${path.basename(p)}).`;
   let st;
-  try { st = fs.statSync(p); } catch (err) {
-    return err.code === 'ENOENT' || err.code === 'ENOTDIR' ? patGoneText(p) : `Windows could not read ${p} (${err.code || err.message}). ${PAT_BLOCKED_HELP}`;
-  }
+  try { st = fs.statSync(p); } catch { return patGoneText(p); } // a pat.exe Windows will not read still stats: spawn says EPERM
   if (!st.isFile()) return `${p} is not a file.`;
   try { patFolders(); } catch (err) { return `Could not make Pat's folder ${PAT_HOME}: ${err.message}`; }
   const first = await new Promise((resolve) => {
