@@ -643,7 +643,7 @@ async function run() {
       const r = await open();
       check(r.status === 409 && r.json && r.json.needPath === true, `409 needPath (${r.status} ${r.txt.slice(0, 200)})`);
       check(r.json && r.json.error === GONE, `"${GONE}" (${r.json && r.json.error})`);
-      check(debugHas(once.exe), 'the path in the debug log');
+      check(debugHas(once.exe, 'ENOENT'), 'the path and the error code in the debug log');
     });
 
     await scenario('open-blocked', 'pat.exe set, then Windows does not start it (spawn UNKNOWN): 500, Windows security may have blocked it', async () => {
@@ -695,6 +695,7 @@ async function run() {
       const e = (r.json && r.json.error) || '';
       check(r.status === 400, `400 (${r.status} ${r.txt.slice(0, 200)})`);
       check(e === PATH_START, `"${PATH_START}" (${e})`);
+      check(debugHas(exe, 'UNKNOWN'), 'the path and the error code in the debug log');
       check((await settingsNow()).patPath === other.exe, 'patPath unchanged');
     });
 

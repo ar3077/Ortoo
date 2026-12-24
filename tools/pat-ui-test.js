@@ -585,6 +585,10 @@ const held = [];
         await click('#pat-browse');
         check(await becomes(async () => (await text('#pat-msg')).trim() === PATH_START, 5000) && await oneMessage(), `gone, Browse blocked: only "${PATH_START}" (${await text('#pat-msg')})`);
         await fits('11-gone-browse-blocked');
+        // Browse again: the old message put away at once (a focus event meanwhile must not bring it back).
+        const left = await evalIn("(document.getElementById('pat-browse').click(), document.getElementById('pat-msg').textContent)", true);
+        check(left === '', `Browse: the old message's text cleared at the click (${left})`);
+        await becomes(async () => (await text('#pat-msg')).trim() === PATH_START, 5000);
         // As after a Get whose pat.exe Windows did not start (its text: patget-test get-blocked).
         await evalIn(`renderPatDialog(${JSON.stringify(GOT_START)}), true`);
         check(await oneMessage(), 'Get blocked: only its message');

@@ -45,6 +45,8 @@
 //   get-gone      pat.exe set by Get, then deleted (as Windows security may do): GET /api/pat gone
 //                 (false while it is there or none is set); Get again puts it back, Pat's settings
 //                 and mail as they were, still saved (Open on /ui)
+//   get-removed-late  its pat.exe gone once in place, before "pat version" (the same switch,
+//                 =placed): "Pat was downloaded, but Windows removed it. ..."
 //   get-refused   from a foreign Origin, not as JSON, or with a foreign Host: refused (as every
 //                 /api/pat call), nothing downloaded
 'use strict';
@@ -390,6 +392,7 @@ let gh = null;
       const info = await finished();
       const e = (info.get && info.get.error) || '';
       check(info.get && info.get.phase === 'failed' && e === GOT_GONE, `failed: "${GOT_GONE}" (${e})`);
+      check(debugHas(path.join(PAT_HOME, 'pat-1.1.0'), 'gone'), 'where it was, in the debug log');
       check(!/has no pat\.exe|by hand/i.test(e), 'not "Pat\'s zip has no pat.exe", no by-hand way');
       check(info.path === null && leftovers().length === 0, `nothing set or kept (${leftovers().join(', ')})`);
       const { z: z2, sha: s2 } = other([{ name: 'LICENSE', data: LICENSE }]);
@@ -415,6 +418,17 @@ let gh = null;
       await api('POST', '/api/pat/get', {});
       const oe = ((await finished()).get || {}).error || '';
       check(/could not be saved/.test(oe) && !BLOCKED.test(oe), `another file not written: still "could not be saved" (${oe})`);
+      check(info.path === null && leftovers().length === 0, `nothing set or kept (${leftovers().join(', ')})`);
+    });
+
+    await scenario('get-removed-late', "its pat.exe gone once in place, before it is checked (ORTOO_TEST_PAT_UNPACK_REMOVES=placed): \"Pat was downloaded, but Windows removed it\"", async () => {
+      const { z, sha: s } = other([{ name: 'LICENSE', data: LICENSE }, { name: 'pat.exe', data: exeBytes }]);
+      await fresh(gh, { bytes: z, mode: 'ok' }, { ORTOO_TEST_PAT_ZIP_SHA256: s, ORTOO_TEST_PAT_UNPACK_REMOVES: 'placed' });
+      await api('POST', '/api/pat/get', {});
+      const info = await finished();
+      const e = (info.get && info.get.error) || '';
+      check(info.get && info.get.phase === 'failed' && e === GOT_GONE, `failed: "${GOT_GONE}" (${e})`);
+      check(debugHas(path.join(PAT_HOME, 'pat-1.1.0', 'pat.exe'), 'not there'), 'its path in the debug log');
       check(info.path === null && leftovers().length === 0, `nothing set or kept (${leftovers().join(', ')})`);
     });
 
