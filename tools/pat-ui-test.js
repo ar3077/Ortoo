@@ -18,6 +18,8 @@
 //               and Cancel (back as before); then done: the unpacked pat.exe
 //               shown, Open offered, Get hidden
 //   browse      Browse: pat.exe shown in the dialog, Open Winlink (Pat) offered
+//   (first-open text: "Pat needs your grid square ... click Save Changes." in the dialog
+//               while pat.exe is set and Pat's settings were never saved)
 //   open        Open, not saved once yet: Pat's settings page (/ui/config) in a
 //               new tab, the dialog closes, the chat line
 //   again       saved once (config.json written again), the menu button: a new
@@ -65,6 +67,7 @@ const API = `http://127.0.0.1:${GH}`;
 const STUB = path.join(workdir, 'stop-stub.js');
 const STUB_LOG = path.join(workdir, 'stop-stub.log');
 const STOP_PS1 = path.join(workdir, 'ortoo-stop.ps1');
+const FIRST = 'Pat needs your grid square and your Winlink password. Enter them on the next page and click Save Changes.';
 const PAT_CFG = path.join(workdir, 'data-Pat', 'config', 'pat', 'config.json');
 const SETUP_STUB = path.join(workdir, 'setup-stub.js');
 const SETUP_LOG = path.join(workdir, 'setup-stub.log');
@@ -257,6 +260,7 @@ const held = [];
         check(await becomes(async () => /pat-1\.1\.0\\pat_1\.1\.0_windows_i386\\pat\.exe/.test(await text('#pat-path')), 30000), `done: the unpacked pat.exe shown (${await text('#pat-path')})`);
         check(await shown('#pat-open') && !(await shown('#pat-get')) && !(await shown('#pat-progress')), 'Open offered, Get hidden');
         check((await text('#pat-browse')).trim() === 'Browse for pat.exe...', `Browse for pat.exe... now (${(await text('#pat-browse')).trim()})`);
+        check(await shown('#pat-first') && (await text('#pat-first')).trim() === FIRST, `before the first open: "${FIRST}" (${(await text('#pat-first')).trim()})`);
       } finally { gh.download = keep; }
     });
 
@@ -269,8 +273,15 @@ const held = [];
     });
 
     let url = null;
-    await scenario('open', "Open, not saved once yet: Pat's settings page in a new tab, the dialog closes, the chat line", async () => {
+    await scenario('open', "not saved once yet: the menu button asks first (no tab); Open: Pat's settings page in a new tab, the dialog closes, the chat line", async () => {
+      await click('#pat-close');
       const n = (await pages()).length;
+      await click('#m-pat');
+      check(await becomes(dlgOpen, 3000), 'the menu button: the dialog, not a tab');
+      check(await shown('#pat-first') && (await text('#pat-first')).trim() === FIRST, `the first-open text (${(await text('#pat-first')).trim()})`);
+      check(await shown('#pat-open'), 'Open offered');
+      await sleep(300);
+      check((await pages()).length === n, 'no tab yet');
       await click('#pat-open');
       const tab = await waitFor(async () => (await pages()).find((t) => /^http:\/\/127\.0\.0\.1:\d+\/ui\/config$/.test(t.url)), 10000, "Pat's tab").catch(() => null);
       url = tab && tab.url.replace(/\/config$/, '');
@@ -292,6 +303,10 @@ const held = [];
       check(await becomes(async () => (await pages()).filter((t) => t.url === url).length === n + 1, 10000), `another tab on ${url}`);
       check(!(await dlgOpen()), 'no dialog');
       check(good.runs().filter((r) => r.args && r.args[0] === 'http').length === 1, 'still one Pat');
+      await click('#m-settings');
+      await click('#mi-pat');
+      check(await becomes(dlgOpen, 3000) && !(await shown('#pat-first')), 'saved: Settings > Winlink (Pat)... without the first-open text');
+      await click('#pat-close');
     });
 
     await scenario('settings', 'Settings > Winlink (Pat)...: the dialog, current pat.exe; changed while Pat runs: the next-start note', async () => {
