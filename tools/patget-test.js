@@ -29,6 +29,7 @@
 //   get-flat      a zip with pat.exe at its top: found there
 //   get-slip      a zip with "../evil.txt": refused, nothing written outside, nothing kept
 //   get-nopat     a zip without pat.exe: refused, nothing kept
+//   get-badpat    its pat.exe does not answer "pat version" as Pat: refused, nothing kept
 //   get-refused   from a foreign Origin, not as JSON, or with a foreign Host: refused (as every
 //                 /api/pat call), nothing downloaded
 'use strict';
@@ -320,6 +321,15 @@ let gh = null;
       await api('POST', '/api/pat/get', {});
       const info = await finished();
       check(info.get && info.get.phase === 'failed' && /no pat\.exe/.test(info.get.error || ''), `failed: no pat.exe (${JSON.stringify(info.get)})`);
+      check(info.path === null && leftovers().length === 0, `nothing set or kept (${leftovers().join(', ')})`);
+    });
+
+    await scenario('get-badpat', 'its pat.exe does not answer as Pat: refused with the reason, nothing kept', async () => {
+      const { z, sha: s } = other([{ name: 'pat.exe', data: exeBytes }, { name: 'behaviour.json', data: JSON.stringify({ version: 'garbage' }) }]);
+      await fresh(gh, { bytes: z, mode: 'ok' }, { ORTOO_TEST_PAT_ZIP_SHA256: s });
+      await api('POST', '/api/pat/get', {});
+      const info = await finished();
+      check(info.get && info.get.phase === 'failed' && /did not answer as Pat|not Pat|pat version/i.test(info.get.error || '') && /Nothing was kept/.test(info.get.error || ''), `failed with the reason (${JSON.stringify(info.get)})`);
       check(info.path === null && leftovers().length === 0, `nothing set or kept (${leftovers().join(', ')})`);
     });
 
