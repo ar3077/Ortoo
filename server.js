@@ -811,7 +811,7 @@ async function patOpen() {
   if (!exe) throw patNeedPath('Choose pat.exe first.');
   try {
     if (path.basename(exe).toLowerCase() !== 'pat.exe' || !fs.statSync(exe).isFile()) throw new Error('not a file');
-  } catch { debug(`pat: ${exe}: no longer there`); throw patNeedPath(PAT_GONE_TEXT); }
+  } catch (err) { debug(`pat: ${exe}: no longer there (${err.code || err.message})`); throw patNeedPath(PAT_GONE_TEXT); }
   patFolders();
   const env = { ...patEnv(), PAT_VARAFM_ADDR: '127.0.0.1:1' };
   const call = baseCall(settings.callsign);
@@ -1041,9 +1041,9 @@ async function runPatGet(g) {
     let hadPat;
     try { hadPat = unzipTo(fs.readFileSync(part), tmp); } catch (err) { throw err.userText ? err : savedFail(err); }
     patRm(part);
-    if (UPDATE_API_ENV && UPDATE_API_LOCAL && process.env.ORTOO_TEST_PAT_UNPACK_REMOVES === '1') { // tests: as Windows security does
-      for (let f = findPatExe(tmp); f; f = findPatExe(tmp)) fs.rmSync(f);
-    }
+    // tests: pat.exe removed as Windows security does: right after unpacking ('1'), or once in place ('placed')
+    const removes = UPDATE_API_ENV && UPDATE_API_LOCAL ? process.env.ORTOO_TEST_PAT_UNPACK_REMOVES || '' : '';
+    if (removes === '1') for (let f = findPatExe(tmp); f; f = findPatExe(tmp)) fs.rmSync(f);
     const found = findPatExe(tmp);
     if (!found && hadPat) debug(`pat: get: pat.exe gone from ${tmp} right after unpacking`);
     if (!found) throw updateFail(hadPat ? PAT_GOT_GONE : PAT_ZIP_NOPAT);
@@ -1051,6 +1051,7 @@ async function runPatGet(g) {
     await patRename(tmp, dir);
     placed = true;
     g.phase = 'checking';
+    if (removes === 'placed') fs.rmSync(path.join(dir, path.relative(tmp, found)));
     const r = await setPatPath(path.join(dir, path.relative(tmp, found)));
     // blocked: no by-hand way (a copy by hand would be too)
     if (r.status !== 200) throw updateFail(r.body.blocked === 'gone' ? PAT_GOT_GONE : r.body.blocked ? PAT_GOT_START : `${r.body.error} Nothing was kept. ${PAT_BY_HAND}`);

@@ -1733,6 +1733,7 @@ $('pat-browse').addEventListener('click', async () => {
   const b = $('pat-browse');
   b.disabled = true;
   $('pat-msg').hidden = true;
+  $('pat-msg').textContent = ''; // not brought back by a focus event while the picker is open
   patReadyText = '';
   try {
     const r = await api('/api/pat/browse', {});
