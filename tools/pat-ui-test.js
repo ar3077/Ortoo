@@ -501,7 +501,7 @@ const held = [];
       check(r.status === 200, `pat.exe set (${r.status})`);
       fs.rmSync(g.exe);
       const cfg0 = fs.readFileSync(PAT_CFG);
-      const GONE = /^pat\.exe is no longer there \((.*)\)\. Windows security may have blocked it: look in Windows Security > Protection history\. Get Pat for me again, or choose another pat\.exe\. Pat's settings and mail are kept\.$/;
+      const GONE = /^pat\.exe is no longer there \((.*)\)\. Windows security may have blocked it\. The rest of Ortoo works\. Look in Windows Security > Protection history\. Get Pat for me again, or choose another pat\.exe\. Pat's settings and mail are kept\.$/;
       const asFirst = async (how) => {
         const t = (await text('#pat-gone')).trim();
         check(await shown('#pat-gone') && GONE.test(t) && t.includes(g.exe), `${how}: the box says pat.exe is gone (${t})`);
