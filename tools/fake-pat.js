@@ -14,6 +14,8 @@
 //            as a real Pat does) | 'portTakenOnce' (that the first time only)
 //   disconnectClears  false: POST /api/disconnect leaves "connected" as it is
 //   statusDelayMs  GET /api/status answers this late (a slow Pat)
+//   writeConfig  false: no default config.json at the first start (as Pat writes one, with
+//            PAT_MYCALL, when <XDG_CONFIG_HOME>\pat\config.json is missing)
 //   ignoreCtrlC  true: a console Ctrl+C does not end it (as a real Pat during a
 //            session: the first Ctrl+C only aborts the link)
 // <folder>\status.json (optional, read on every GET /api/status): the status.
@@ -62,6 +64,11 @@ if (path.basename(process.execPath).toLowerCase() !== 'node.exe') {
       if (fs.existsSync(flag)) mode = 'ok'; else { fs.writeFileSync(flag, ''); mode = 'portTaken'; }
     }
     console.log('2026/12/23 12:00:00 Pat v1.1.0 (fake) starting');
+    const cfgFile = cfgHome ? path.join(cfgHome, 'pat', 'config.json') : null;
+    if (cfgFile && B.writeConfig !== false && (mode === 'ok' || mode === 'hang') && !fs.existsSync(cfgFile)) {
+      fs.mkdirSync(path.dirname(cfgFile), { recursive: true });
+      fs.writeFileSync(cfgFile, JSON.stringify({ mycall: process.env.PAT_MYCALL || '', secure_login_password: '', locator: '' }, null, 2));
+    }
     if (mode === 'crash') {
       console.error('panic: fake crash for the test');
       process.exit(2);
@@ -81,7 +88,7 @@ if (path.basename(process.execPath).toLowerCase() !== 'node.exe') {
           }
           return send(200, '{}');
         }
-        if (req.method === 'GET' && (req.url === '/ui' || req.url === '/')) return send(200, '<!doctype html><title>fake Pat</title>', 'text/html');
+        if (req.method === 'GET' && (req.url === '/ui' || req.url === '/ui/config' || req.url === '/')) return send(200, '<!doctype html><title>fake Pat</title>', 'text/html');
         return send(404, '{"error":"not found"}');
       });
       srv.listen(port, addr.split(':')[0] || '127.0.0.1', () => console.log(`2026/12/23 12:00:00 Listening for HTTP on ${addr}`));

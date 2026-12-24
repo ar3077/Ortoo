@@ -16,7 +16,8 @@
 // /repos/ar3077/Ortoo/releases/latest gets gh.reply; anything else gets 404, so a
 // wrong path shows up as a failure in the test as well as in gh.requests, but for the
 // download (update stage 2):
-//   GET /ar3077/Ortoo/releases/download/<tag>/<name>  302 to /cdn/<tag>/<name> on this
+//   GET /ar3077/Ortoo/releases/download/<tag>/<name> (or /la5nta/pat/..., Get Pat for me)
+//       302 to /cdn/<tag>/<name> on this
 //       same fake (GitHub sends its files from another host); gh.download.redirect false:
 //       the bytes at once
 //   GET /cdn/<tag>/<name>  gh.download: { bytes, mode, chunk, chunkMs }
@@ -67,7 +68,7 @@ function release(version, { body = 'Update: Optional\r\n\r\n## What is new\r\n\r
   };
 }
 
-const DL_RE = /^\/ar3077\/Ortoo\/releases\/download\/([^/]+)\/([^/]+)$/;
+const DL_RE = /^\/(?:ar3077\/Ortoo|la5nta\/pat)\/releases\/download\/([^/]+)\/([^/]+)$/;
 const CDN_RE = /^\/cdn\/([^/]+)\/([^/]+)$/;
 
 // The download's bytes as gh.download says.
