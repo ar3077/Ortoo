@@ -670,12 +670,12 @@ scenario('onefile', '(2h, full release) one file to download: the latest release
   check(g.length && q.length && readme.length && tpl.length && html.length, 'README.md, both guides, the release-notes template and index.html read');
   const sha = user.filter(([, t]) => /\.sha256\b|both files/i.test(t)).map(([n]) => n);
   check(!sha.length, `no ".sha256" (nor "both files") in README.md, the guides, the template or Help (${sha.join(', ') || 'none'})`);
-  const R1 = `Download: open the latest release, ${REL_LATEST}, and download only one file from its Assets: Ortoo-[version]-Setup.exe (for example Ortoo-0.1.5-Setup.exe). Run it.`;
+  const R1 = `Download: open the latest release, ${REL_LATEST}, and download only one file from its Assets: Ortoo-[version]-Setup.exe (for example Ortoo-0.1.6-Setup.exe). Run it.`;
   check(flat(readme).includes(R1), `README.md: "${R1}"`);
   const R2 = `Older versions: ${REL}`;
   check(flat(readme).includes(R2) && !flat(readme).includes(`${R2}/latest`), `README.md: "${R2}"`);
   const s1 = flat(section(g, 1));
-  const G1 = `Open the latest release: ${REL_LATEST} In Assets, download only one file: Ortoo-[version]-Setup.exe (for example Ortoo-0.1.5-Setup.exe).`;
+  const G1 = `Open the latest release: ${REL_LATEST} In Assets, download only one file: Ortoo-[version]-Setup.exe (for example Ortoo-0.1.6-Setup.exe).`;
   check(s1.includes(G1), `Full Guide, 1: "${G1}" (${JSON.stringify(s1.slice(0, 160))})`);
   const CODE = 'The green Code button (Download ZIP) and the "Source code" files under Assets are the source code, not the installer.';
   check(flat(readme).includes(CODE), `README.md: "${CODE}"`);
@@ -686,8 +686,8 @@ scenario('onefile', '(2h, full release) one file to download: the latest release
     .filter(([, t]) => /pre-?release/i.test(t) || /Under the release,/.test(flat(t))).map(([n]) => n);
   check(!preRel.length, `no "pre-release" nor the old "Under the release," in README.md, the guides or Help (${preRel.join(', ') || 'none'})`);
   const G3 = 'Optional check: on the release page, GitHub shows the file\'s SHA-256 next to it.';
-  check(s1.includes(G3) && s1.includes('Get-FileHash .\\Ortoo-0.1.5-Setup.exe -Algorithm SHA256') && s1.includes('Compare the Hash it prints with the SHA-256 on the release page.'),
-    `Full Guide, 1: "${G3}", "Get-FileHash .\\Ortoo-0.1.5-Setup.exe -Algorithm SHA256", "Compare the Hash it prints with the SHA-256 on the release page."`);
+  check(s1.includes(G3) && s1.includes('Get-FileHash .\\Ortoo-0.1.6-Setup.exe -Algorithm SHA256') && s1.includes('Compare the Hash it prints with the SHA-256 on the release page.'),
+    `Full Guide, 1: "${G3}", "Get-FileHash .\\Ortoo-0.1.6-Setup.exe -Algorithm SHA256", "Compare the Hash it prints with the SHA-256 on the release page."`);
   const elsewhere = [['README.md', readme], ['Quick Start', q]].filter(([, t]) => /Get-FileHash|SHA-?256/i.test(t)).map(([n]) => n);
   check(!elsewhere.length, `the hash check is in the Full Guide only: none in README.md or the Quick Start (${elsewhere.join(', ') || 'none'})`);
   const G10 = '1. Download the new Setup.exe from the latest release (section 1).';
