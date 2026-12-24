@@ -823,6 +823,130 @@ async function patEnd(why) {
   if (exited) await Promise.race([exited, new Promise((r) => { setTimeout(r, 3000); })]);
 }
 
+// Get Pat for me (POST /api/pat/get): Pat's Windows zip from Pat's GitHub releases, its SHA-256
+// pinned, downloaded as an update's Setup.exe is (downloadChecked) to <Pat's folder>\pat-download.part,
+// unpacked (unzipTo) into <Pat's folder>\pat-1.1.0 with every file of it (Pat's licence), never into
+// Ortoo's data folder; its pat.exe checked and saved as Browse's (setPatPath). Nothing is kept when
+// it fails or is cancelled. GET /api/pat's get: { phase 'downloading' | 'unpacking' | 'failed',
+// done, total, error } while it runs or after it failed, else null. Tests: ORTOO_UPDATE_API (local)
+// points the download at the fake GitHub, and only then ORTOO_TEST_PAT_ZIP_SHA256 replaces the pin.
+const PAT_ZIP_PATH = '/la5nta/pat/releases/download/v1.1.0/pat_1.1.0_windows_i386.zip';
+const PAT_ZIP_PIN = 'b5854b1bc6dc8341b2ee8d5648e8a5990d1bf6d3a4c729df6ba8ce4145b373e0';
+const PAT_ZIP_MAX = 150000000;   // the zip
+const PAT_UNZIP_MAX = 400000000; // all its files unpacked
+const PAT_BY_HAND = "Download Pat by hand from Pat's Releases page and use Browse.";
+const PAT_ZIP_MISMATCH = `The download does not match Pat 1.1.0 (its SHA-256); it was deleted. Nothing was changed. ${PAT_BY_HAND}`;
+const PAT_ZIP_BAD = `Pat's zip was not understood; nothing was kept. ${PAT_BY_HAND}`;
+const PAT_ZIP_NOPAT = `Pat's zip has no pat.exe; nothing was kept. ${PAT_BY_HAND}`;
+const patZipSha = () => (UPDATE_API_ENV && UPDATE_API_LOCAL && process.env.ORTOO_TEST_PAT_ZIP_SHA256) || PAT_ZIP_PIN;
+let patGet = null; // { job, phase, done, total, error }
+const patGetInfo = () => (patGet ? { phase: patGet.phase, done: patGet.done, total: patGet.total, error: patGet.error } : null);
+const patGetting = () => !!patGet && patGet.phase !== 'failed';
+
+// Unpacks a .zip (entries stored or deflated; no zip64, no encryption) into dir. Every name is
+// checked before anything is written: one that would leave dir (.., a drive, a backslash) and
+// anything else not understood throws PAT_ZIP_BAD.
+function unzipTo(buf, dir) {
+  const bad = (why) => { debug(`pat: zip: ${why}`); return updateFail(PAT_ZIP_BAD); };
+  let end = -1;
+  for (let i = buf.length - 22; i >= Math.max(0, buf.length - 22 - 65535); i--) if (buf.readUInt32LE(i) === 0x06054b50) { end = i; break; }
+  if (end < 0) throw bad('no end record');
+  const count = buf.readUInt16LE(end + 10);
+  let p = buf.readUInt32LE(end + 16);
+  const files = [];
+  let total = 0;
+  for (let n = 0; n < count; n++) {
+    if (p + 46 > buf.length || buf.readUInt32LE(p) !== 0x02014b50) throw bad('central record');
+    const flags = buf.readUInt16LE(p + 8);
+    const method = buf.readUInt16LE(p + 10);
+    const crc = buf.readUInt32LE(p + 16);
+    const csize = buf.readUInt32LE(p + 20);
+    const usize = buf.readUInt32LE(p + 24);
+    const nlen = buf.readUInt16LE(p + 28);
+    const off = buf.readUInt32LE(p + 42);
+    const name = buf.toString('utf8', p + 46, p + 46 + nlen);
+    p += 46 + nlen + buf.readUInt16LE(p + 30) + buf.readUInt16LE(p + 32);
+    if (flags & 1) throw bad(`${name}: encrypted`);
+    const isDir = name.endsWith('/');
+    const parts = (isDir ? name.slice(0, -1) : name).split('/');
+    if (parts.some((s) => !s || s === '.' || s === '..' || /[\\:*?"<>|\x00-\x1f]/.test(s))) throw bad(`name ${JSON.stringify(name)}`);
+    total += usize;
+    if (total > PAT_UNZIP_MAX) throw bad('too big');
+    files.push({ parts, isDir, method, crc, csize, usize, off });
+  }
+  for (const f of files) {
+    const target = path.join(dir, ...f.parts);
+    if (f.isDir) { fs.mkdirSync(target, { recursive: true }); continue; }
+    if (f.off + 30 > buf.length || buf.readUInt32LE(f.off) !== 0x04034b50) throw bad('local record');
+    const start = f.off + 30 + buf.readUInt16LE(f.off + 26) + buf.readUInt16LE(f.off + 28);
+    const raw = buf.subarray(start, start + f.csize);
+    if (raw.length !== f.csize) throw bad('cut short');
+    let data;
+    if (f.method === 0) data = raw;
+    else if (f.method === 8) {
+      try { data = zlib.inflateRawSync(raw, { maxOutputLength: Math.max(f.usize, 1) }); } catch (err) { throw bad(`inflate: ${err.message}`); }
+    } else throw bad(`method ${f.method}`);
+    if (data.length !== f.usize || (zlib.crc32(data) >>> 0) !== f.crc) throw bad(`${f.parts.join('/')}: size or CRC`);
+    fs.mkdirSync(path.dirname(target), { recursive: true });
+    fs.writeFileSync(target, data);
+  }
+}
+// The pat.exe nearest the top of dir, or null.
+function findPatExe(dir) {
+  let level = [dir];
+  while (level.length) {
+    const next = [];
+    for (const d of level) {
+      let list = [];
+      try { list = fs.readdirSync(d, { withFileTypes: true }); } catch { continue; }
+      const exe = list.find((e) => e.isFile() && e.name.toLowerCase() === 'pat.exe');
+      if (exe) return path.join(d, exe.name);
+      for (const e of list) if (e.isDirectory()) next.push(path.join(d, e.name));
+    }
+    level = next;
+  }
+  return null;
+}
+async function runPatGet(g) {
+  const { job } = g;
+  const part = path.join(PAT_HOME, 'pat-download.part');
+  const dir = path.join(PAT_HOME, 'pat-1.1.0');
+  const tmp = `${dir}.new`;
+  const rm = (f) => { try { fs.rmSync(f, { recursive: true, force: true }); } catch (err) { debug(`pat: could not delete ${f}: ${err.message}`); } };
+  let placed = false;
+  try {
+    try { fs.mkdirSync(PAT_HOME, { recursive: true }); } catch (err) { throw savedFail(err); }
+    debug(`pat: get: ${UPDATE_DL}${PAT_ZIP_PATH} (SHA-256 ${patZipSha()})`);
+    await downloadChecked(job, { url: `${UPDATE_DL}${PAT_ZIP_PATH}`, part, max: PAT_ZIP_MAX, sha256: patZipSha(), mismatch: PAT_ZIP_MISMATCH,
+      onProgress: (done, total) => { if (patGet === g) Object.assign(g, { done, total }); } });
+    if (job.cancelled) return;
+    g.phase = 'unpacking';
+    rm(tmp);
+    try { unzipTo(fs.readFileSync(part), tmp); } catch (err) { throw err.userText ? err : savedFail(err); }
+    rm(part);
+    const found = findPatExe(tmp);
+    if (!found) throw updateFail(PAT_ZIP_NOPAT);
+    try { fs.rmSync(dir, { recursive: true, force: true }); fs.renameSync(tmp, dir); } catch (err) { throw savedFail(err); }
+    placed = true;
+    if (job.cancelled) return;
+    const r = await setPatPath(path.join(dir, path.relative(tmp, found)));
+    if (r.status !== 200) throw updateFail(`${r.body.error} Nothing was kept. ${PAT_BY_HAND}`);
+    if (patGet === g) patGet = null;
+    addLog('sys', `Winlink (Pat): Pat 1.1.0 downloaded into ${dir}.`);
+  } catch (err) {
+    if (err[CANCELLED] || job.cancelled) return;
+    let text = err.userText || `The download failed (${err.message}). Nothing was changed.`;
+    if (/^The download (stopped|failed)/.test(text)) text += ` Check the internet connection and try again, or download Pat by hand from Pat's Releases page and use Browse.`;
+    debug(`pat: get: ${text}`);
+    if (patGet === g) patGet = { ...g, phase: 'failed', error: text };
+  } finally {
+    rm(part);
+    rm(tmp);
+    if (placed && job.cancelled) rm(dir);
+    else if (placed && patGet && patGet.job === job && patGet.phase === 'failed') rm(dir);
+  }
+}
+
 // ------------------------------------------------------------- modem link --
 
 let cmdSock = null;
@@ -6611,52 +6735,66 @@ async function fetchSetup(job) {
     debug(`update: ${exe} is there but does not match: downloaded again`);
     try { fs.rmSync(exe, { force: true }); } catch (err) { throw savedFail(err); }
   }
-  let fh;
-  try { fh = await fs.promises.open(part, 'w'); } catch (err) { throw savedFail(err); }
-  const hash = crypto.createHash('sha256');
-  let done = 0; let shownAt = 0; let ok = false; let stallTimer = null;
-  const alive = () => { clearTimeout(stallTimer); stallTimer = setTimeout(() => { job.stalled = true; job.ac.abort(); }, UPDATE_STALL_MS); };
-  try {
-    alive();
-    let res;
-    try {
-      res = await fetch(asset.url, { headers: { 'User-Agent': 'Ortoo' }, signal: job.ac.signal });
-    } catch (err) { throw cutOff(job, err, 'could not reach GitHub'); }
-    debug(`update: download: HTTP ${res.status} from ${res.url}`);
-    if (!res.ok) throw updateFail(stoppedText(`HTTP ${res.status}`));
-    try {
-      for await (const chunk of res.body) {
-        alive();
-        done += chunk.length;
-        if (done > asset.size) throw updateFail(UPDATE_MISMATCH);
-        hash.update(chunk);
-        try { await fh.write(chunk); } catch (err) { throw savedFail(err); }
-        if (Date.now() - shownAt >= 250 && updateJob === job && !job.cancelled) {
-          shownAt = Date.now();
-          setState({ update: { ...state.update, progress: { done, total: asset.size } } });
-        }
-      }
-    } catch (err) {
-      if (err.userText) throw err;
-      throw cutOff(job, err, 'the connection was lost');
-    }
-    if (done !== asset.size || hash.digest('hex') !== asset.sha256) {
-      debug(`update: download: ${done} of ${asset.size} bytes, the SHA-256 does not match`);
-      throw updateFail(UPDATE_MISMATCH);
-    }
-    ok = true;
-  } finally {
-    clearTimeout(stallTimer);
-    if (!ok) job.ac.abort();
-    await fh.close().catch(() => {});
-    if (!ok) try { fs.rmSync(part, { force: true }); } catch (err) { debug(`update: could not delete ${part}: ${err.message}`); }
-  }
+  const done = await downloadChecked(job, { url: asset.url, part, size: asset.size, sha256: asset.sha256, mismatch: UPDATE_MISMATCH,
+    onProgress: (n) => { if (updateJob === job) setState({ update: { ...state.update, progress: { done: n, total: asset.size } } }); } });
   try { fs.renameSync(part, exe); } catch (err) {
     try { fs.rmSync(part, { force: true }); } catch { /* left: pruned at the next start */ }
     throw savedFail(err);
   }
   debug(`update: ${exe}: ${done} bytes, the SHA-256 matches`);
   return exe;
+}
+// One download (an update's Setup.exe, Get Pat for me's zip): url to part, following redirects, its
+// size (size if known, exactly; else at most max) and SHA-256 checked while it comes. job: { ac,
+// cancelled, stalled } (Cancel: job.cancelled, then job.ac.abort()). onProgress(done, total) every
+// 250 ms at most (total: size, else the Content-Length, else null). Resolves to the byte count;
+// throws updateFail (stoppedText, mismatch, savedFail) or CANCELLED, part deleted.
+async function downloadChecked(job, { url, part, size = null, max = UPDATE_MAX_SETUP, sha256, mismatch, onProgress }) {
+  let fh;
+  try { fh = await fs.promises.open(part, 'w'); } catch (err) { throw savedFail(err); }
+  const hash = crypto.createHash('sha256');
+  let done = 0; let shownAt = 0; let ok = false; let stallTimer = null; let total = size;
+  const alive = () => { clearTimeout(stallTimer); stallTimer = setTimeout(() => { job.stalled = true; job.ac.abort(); }, UPDATE_STALL_MS); };
+  try {
+    alive();
+    let res;
+    try {
+      res = await fetch(url, { headers: { 'User-Agent': 'Ortoo' }, signal: job.ac.signal });
+    } catch (err) { throw cutOff(job, err, 'could not reach GitHub'); }
+    debug(`download: HTTP ${res.status} from ${res.url}`);
+    if (!res.ok) throw updateFail(stoppedText(`HTTP ${res.status}`));
+    if (!total) {
+      const n = Number(res.headers.get('content-length'));
+      if (Number.isInteger(n) && n > 0 && n <= max) total = n;
+    }
+    try {
+      for await (const chunk of res.body) {
+        alive();
+        done += chunk.length;
+        if (done > (size || max)) throw updateFail(mismatch);
+        hash.update(chunk);
+        try { await fh.write(chunk); } catch (err) { throw savedFail(err); }
+        if (Date.now() - shownAt >= 250 && !job.cancelled && onProgress) {
+          shownAt = Date.now();
+          onProgress(done, total);
+        }
+      }
+    } catch (err) {
+      if (err.userText) throw err;
+      throw cutOff(job, err, 'the connection was lost');
+    }
+    if ((size && done !== size) || hash.digest('hex') !== sha256) {
+      debug(`download: ${done}${size ? ` of ${size}` : ''} bytes, the SHA-256 does not match`);
+      throw updateFail(mismatch);
+    }
+    ok = true;
+  } finally {
+    clearTimeout(stallTimer);
+    if (!ok) job.ac.abort();
+    await fh.close().catch(() => {});
+    if (!ok) try { fs.rmSync(part, { force: true }); } catch (err) { debug(`download: could not delete ${part}: ${err.message}`); }
+  }
+  return done;
 }
 // bin\ortoo-update.ps1 of this copy: <checkout>\bin, or {app}\bin beside {app}\app\server.js.
 function updateScript() {
@@ -7977,7 +8115,33 @@ const routes = {
 
   // Winlink (Pat) (see "Winlink (Pat)"): Settings' pat.exe, checked; only from this computer's page.
   // Winlink (Pat): Settings' pat.exe (null: none yet); nextStart: Pat runs from another one.
-  'GET /api/pat': (req, res) => sendJson(res, 200, { path: settings.patPath || null, nextStart: patNextStart() }),
+  'GET /api/pat': (req, res) => sendJson(res, 200, { path: settings.patPath || null, nextStart: patNextStart(), get: patGetInfo() }),
+  // Get Pat for me (see "Get Pat for me"): 202 { get }; 409 while one runs, or while Ortoo stops.
+  'POST /api/pat/get': async (req, res) => {
+    const refused = patRefusal(req);
+    if (refused) return sendJson(res, refused[0], { error: refused[1] });
+    await readBody(req).catch(() => ({}));
+    const held = stopHeldText() || stationSetupHeldText() || (updateJob || installPrep ? `An update is starting: ${APP_NAME} stops in a moment.` : '');
+    if (held) return sendJson(res, 409, { error: held });
+    if (patGetting()) return sendJson(res, 409, { error: 'Pat is being downloaded already.' });
+    const g = { job: { ac: new AbortController(), cancelled: false, stalled: false }, phase: 'downloading', done: 0, total: null, error: null };
+    patGet = g;
+    runPatGet(g);
+    sendJson(res, 202, { get: patGetInfo() });
+  },
+  // Cancel (or, after a failure, put away its text): get back to null, nothing kept.
+  'POST /api/pat/get/cancel': async (req, res) => {
+    const refused = patRefusal(req);
+    if (refused) return sendJson(res, refused[0], { error: refused[1] });
+    await readBody(req).catch(() => ({}));
+    if (patGet) {
+      patGet.job.cancelled = true;
+      patGet.job.ac.abort();
+      debug('pat: get: cancelled');
+    }
+    patGet = null;
+    sendJson(res, 200, { get: null });
+  },
   'POST /api/pat/path': async (req, res) => {
     const refused = patRefusal(req);
     if (refused) return sendJson(res, refused[0], { error: refused[1] });
