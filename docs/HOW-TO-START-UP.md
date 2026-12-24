@@ -665,14 +665,18 @@ windows_i386.zip), unzip it and use Browse.
 Sending mail:
 1. In Pat's page, click Compose. Fill in To, Subject and the message.
 2. Click Post. The message goes to Pat's Outbox.
-3. Click Action > Connect. Choose telnet (over the internet) and click
-   Connect. Pat sends what is in the Outbox and fetches new mail.
+3. Click Action > Connect. Under "(select alias)", choose telnet, then
+   click Connect. Pat sends what is in the Outbox and fetches new mail.
 
 The browser may ask whether Pat's page (127.0.0.1) may show
 notifications. Click Allow or Block: mail works either way.
 
 Winlink mail sent to a regular email address may land in that mailbox's
 spam folder: look there if it does not arrive.
+
+If Windows security blocks pat.exe (it can take a new program for a threat
+by mistake), the box says so. The rest of Ortoo works. To see what it did,
+look in Windows Security > Protection history.
 
 Pat's folder: %LOCALAPPDATA%\Ortoo-Pat. Pat keeps its settings, mail and
 password there. Ortoo never reads them, and Ortoo's backups and uninstall

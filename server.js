@@ -566,18 +566,38 @@ function patRefusal(req) {
   return null;
 }
 
+// A pat.exe Windows does not start or read, or that is gone (Windows security may block or
+// quarantine a new program, even Pat, by mistake): the reason says so, for Get, Browse and Open.
+// It never suggests turning Windows security off or an exclusion.
+const PAT_BLOCKED_HELP = `Windows security may have blocked it. The rest of ${APP_NAME} works. Look in Windows Security > Protection history.`;
+const patGoneText = (p) => `${p} is no longer there. ${PAT_BLOCKED_HELP}`;
+// err: from spawning pat.exe (Node throws at once for most Windows errors, e.g. spawn UNKNOWN when
+// Windows refuses the program; ENOENT comes later, as an 'error').
+const patStartText = (p, err) => (err.code === 'ENOENT' ? patGoneText(p) : `Windows did not start ${p} (${err.code || err.message}). ${PAT_BLOCKED_HELP}`);
+const patSpawnErr = (err) => !!err && typeof err.syscall === 'string' && err.syscall.startsWith('spawn');
+
 // Why this can't be Pat's program ('' if it can): a full path to a file named pat.exe that answers
 // "pat version" (run in Pat's profile, ended after PAT_VERSION_MS).
 async function patExeProblem(p) {
   if (typeof p !== 'string' || !p.trim()) return 'Choose pat.exe.';
   if (!path.isAbsolute(p) || !/^(?:[A-Za-z]:\\|\\\\)/.test(p)) return `${p} is not a full path to pat.exe.`;
   if (path.basename(p).toLowerCase() !== 'pat.exe') return `Only a file named pat.exe can be Pat (this is ${path.basename(p)}).`;
-  try { if (!fs.statSync(p).isFile()) return `${p} is not a file.`; } catch { return `${p} is not there.`; }
+  let st;
+  try { st = fs.statSync(p); } catch (err) {
+    return err.code === 'ENOENT' || err.code === 'ENOTDIR' ? patGoneText(p) : `Windows could not read ${p} (${err.code || err.message}). ${PAT_BLOCKED_HELP}`;
+  }
+  if (!st.isFile()) return `${p} is not a file.`;
   try { patFolders(); } catch (err) { return `Could not make Pat's folder ${PAT_HOME}: ${err.message}`; }
   const first = await new Promise((resolve) => {
-    execFile(p, ['version'], { env: patEnv(), cwd: PAT_HOME, timeout: PAT_VERSION_MS, windowsHide: true, encoding: 'utf8' },
-      (err, stdout) => resolve(err ? null : String(stdout || '').trim().split(/\r?\n/)[0]));
+    try {
+      execFile(p, ['version'], { env: patEnv(), cwd: PAT_HOME, timeout: PAT_VERSION_MS, windowsHide: true, encoding: 'utf8' },
+        (err, stdout) => resolve(patSpawnErr(err) ? { err } : err ? null : String(stdout || '').trim().split(/\r?\n/)[0]));
+    } catch (err) { resolve({ err }); }
   });
+  if (first && first.err) {
+    debug(`pat: ${p} version: not started (${first.err.code || first.err.message})`);
+    return patStartText(p, first.err);
+  }
   debug(`pat: ${p} version: ${first === null ? '(no answer)' : first}`);
   if (first === null || !PAT_VERSION_RE.test(first)) return `${p} did not answer "pat version" as Pat does: is it Pat for Windows?`;
   return '';
@@ -585,7 +605,7 @@ async function patExeProblem(p) {
 // Saves a checked pat.exe as Settings' patPath; { status, body } for the answer.
 async function setPatPath(p) {
   const why = await patExeProblem(p);
-  if (why) return { status: 400, body: { error: why } };
+  if (why) return { status: 400, body: { error: why, ...(why.includes(PAT_BLOCKED_HELP) ? { blocked: true } : {}) } };
   const next = { ...settings, patPath: p };
   try { saveSettings(next); } catch (err) { return { status: 500, body: { error: `Could not save: ${err.message}` } }; }
   settings = next; // only once saved: a Get that fails here leaves nothing pointing at its folder
@@ -773,7 +793,7 @@ async function patOpen() {
   if (!exe) throw patNeedPath('Choose pat.exe first.');
   try {
     if (path.basename(exe).toLowerCase() !== 'pat.exe' || !fs.statSync(exe).isFile()) throw new Error('not a file');
-  } catch { throw patNeedPath(`pat.exe is no longer there (${exe}). Choose it again.`); }
+  } catch { throw patNeedPath(`pat.exe is no longer there (${exe}). ${PAT_BLOCKED_HELP} Or choose it again.`); }
   patFolders();
   const env = { ...patEnv(), PAT_VARAFM_ADDR: '127.0.0.1:1' };
   const call = baseCall(settings.callsign);
@@ -786,6 +806,9 @@ async function patOpen() {
     let proc;
     try {
       proc = spawn(exe, ['http', '--addr', `127.0.0.1:${port}`], { env, cwd: PAT_HOME, stdio: ['ignore', fd, fd], windowsHide: true });
+    } catch (err) {
+      debug(`pat: ${exe} not started: ${err.code || err.message}`);
+      throw new Error(patStartText(exe, err));
     } finally { fs.closeSync(fd); }
     const exited = new Promise((resolve) => { proc.once('exit', (code) => resolve({ code })); proc.once('error', (err) => resolve({ err })); });
     debug(`pat: started ${exe} http --addr 127.0.0.1:${port} (pid ${proc.pid})${env.PAT_MYCALL ? ` PAT_MYCALL=${env.PAT_MYCALL}` : ''}`);
@@ -807,6 +830,7 @@ async function patOpen() {
       line = patLastLine();
       throw new Error(`Winlink (Pat) did not answer within ${secondsText(PAT_START_MS)}${line ? `: ${line}` : ''}`);
     }
+    if (up.err && patSpawnErr(up.err)) { debug(`pat: ${exe} not started: ${up.err.code || up.err.message}`); throw new Error(patStartText(exe, up.err)); }
     line = up.err ? up.err.message : patLastLine();
     debug(`pat: exited at start (${up.err ? up.err.message : `code ${up.code}`}): ${line}`);
     if (!PAT_PORT_TAKEN_RE.test(line)) break;
@@ -921,6 +945,7 @@ function unzipTo(buf, dir) {
     fs.mkdirSync(path.dirname(target), { recursive: true });
     fs.writeFileSync(target, data);
   }
+  return files.some((f) => !f.isDir && f.parts[f.parts.length - 1].toLowerCase() === 'pat.exe'); // it had a pat.exe
 }
 // The pat.exe nearest the top of dir, or null.
 function findPatExe(dir) {
@@ -990,16 +1015,20 @@ async function runPatGet(g) {
       onProgress: (done, total) => { if (patGet === g) Object.assign(g, { done, total }); } });
     if (job.cancelled) return;
     g.phase = 'unpacking';
-    try { unzipTo(fs.readFileSync(part), tmp); } catch (err) { throw err.userText ? err : savedFail(err); }
+    let hadPat;
+    try { hadPat = unzipTo(fs.readFileSync(part), tmp); } catch (err) { throw err.userText ? err : savedFail(err); }
     patRm(part);
+    if (UPDATE_API_ENV && UPDATE_API_LOCAL && process.env.ORTOO_TEST_PAT_UNPACK_REMOVES === '1') { // tests: as Windows security does
+      for (let f = findPatExe(tmp); f; f = findPatExe(tmp)) fs.rmSync(f);
+    }
     const found = findPatExe(tmp);
-    if (!found) throw updateFail(PAT_ZIP_NOPAT);
+    if (!found) throw updateFail(hadPat ? `pat.exe was gone right after it was unpacked. ${PAT_BLOCKED_HELP} Nothing was kept.` : PAT_ZIP_NOPAT);
     if (fs.existsSync(dir)) { await patRename(dir, old); movedOld = true; }
     await patRename(tmp, dir);
     placed = true;
     g.phase = 'checking';
     const r = await setPatPath(path.join(dir, path.relative(tmp, found)));
-    if (r.status !== 200) throw updateFail(`${r.body.error} Nothing was kept. ${PAT_BY_HAND}`);
+    if (r.status !== 200) throw updateFail(`${r.body.error} Nothing was kept.${r.body.blocked ? '' : ` ${PAT_BY_HAND}`}`); // blocked: a copy by hand would be too
     ok = true;
     if (patGet === g) { patGet = null; patReady = PAT_GET_VERSION; }
     addLog('sys', `Winlink (Pat): Pat ${PAT_GET_VERSION} downloaded into ${dir}.`);
