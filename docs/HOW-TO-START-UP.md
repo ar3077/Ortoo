@@ -627,22 +627,29 @@ takes a digipeater's call sign with no SSID or with -1 to -15".
 13. WINLINK (PAT), INTERNET ONLY
 --------------------------------
 The Winlink button in Ortoo's top bar opens Pat, a free Winlink email
-program, in a new browser tab. Pat is a separate program: it is not part of
-Ortoo, and Ortoo does not install it. This first version is internet only:
+program, in a new browser tab. Pat is a separate program, not part of
+Ortoo; Ortoo can download it for you. This first version is internet only:
 Pat reaches Winlink over the internet, and Ortoo keeps the radio and the
 modem. Pat cannot use VardeFM from Ortoo yet.
 
 First time:
 1. Click Winlink in the top bar. A box opens.
-2. Click "Pat's Releases page". Download the file ending in windows_i386.zip
-   (for example pat_1.1.0_windows_i386.zip). Unzip it, for example into
-   Documents\Pat.
-3. In the box, click "Browse for pat.exe..." and choose pat.exe. Ortoo
-   accepts only a file named pat.exe that answers as Pat.
-4. Click "Open Winlink (Pat)". Pat's page opens in a new tab.
-5. Pat's page asks for your call sign (Ortoo fills it in, without the
-   -SSID) and your grid square (Maidenhead locator). Save. Your Winlink
-   password goes in Pat's settings too.
+2. Click "Get Pat for me". Ortoo downloads Pat 1.1.0 for Windows from Pat's
+   Releases page on GitHub and sets it up in Pat's folder. The box shows
+   how far it is; Cancel stops it.
+   If you already have Pat, click "I already have it: Browse..." instead
+   and choose its pat.exe. Ortoo accepts only a file named pat.exe that
+   answers as Pat.
+3. The box says "Pat needs your grid square and your Winlink password.
+   Enter them on the next page and click Save Changes." Click "Open
+   Winlink (Pat)". Pat's settings page opens in a new tab.
+4. Your call sign is there already (Ortoo fills it in, without the -SSID).
+   Enter your grid square (Maidenhead locator) and your Winlink password.
+   Click Save Changes.
+
+Until you have saved once, Winlink shows the box again and opens Pat's
+settings page. Later, Settings > Winlink (Pat)... > "Pat's settings" opens
+it.
 
 After that, Winlink opens Pat's page at once. Ortoo starts Pat when it is
 not running, and the messages say "Winlink (Pat) opened on
@@ -650,10 +657,22 @@ not running, and the messages say "Winlink (Pat) opened on
 start, the box shows Pat's last line. If you moved pat.exe, choose it again
 there.
 
+If the download fails, the box says why (no internet connection, or not
+the expected file). Nothing is kept. Try again, or download Pat by hand
+from Pat's Releases page (the link in the box; the file ending in
+windows_i386.zip), unzip it and use Browse.
+
+Sending mail:
+1. In Pat's page, click Compose. Fill in To, Subject and the message.
+2. Click Post. The message goes to Pat's Outbox.
+3. Click Action > Connect. Choose telnet (over the internet) and click
+   Connect. Pat sends what is in the Outbox and fetches new mail.
+
 Pat's folder: %LOCALAPPDATA%\Ortoo-Pat. Pat keeps its settings, mail and
 password there. Ortoo never reads them, and Ortoo's backups and uninstall
-leave this folder alone. It is separate from any Pat you already use: that
-one is not touched, and keeps its own settings and mail.
+leave this folder alone. Get Pat for me puts Pat itself there too, in
+pat-1.1.0, with Pat's licence. It is separate from any Pat you already
+use: that one is not touched, and keeps its own settings and mail.
 
 Pat talks to Winlink itself (to check your call sign and password, and to
 send and receive mail). Ortoo sends Winlink nothing.
