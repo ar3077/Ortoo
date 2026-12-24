@@ -659,6 +659,28 @@ const PAT_PORT_TAKEN_RE = /only one usage of each socket address|address already
 const patRecordFile = () => path.join(PAT_HOME, 'ortoo-pat.json');
 const patConsoleFile = () => path.join(PAT_HOME, 'pat-console.log');
 const patConfigFile = () => path.join(patDir('XDG_CONFIG_HOME'), 'pat', 'config.json');
+// Saved once: Pat's settings page (Save Changes) writes config.json again. Ortoo never reads it: when a
+// start of Pat wrote it (there was none before), its time and size are kept in ortoo-pat-default.json;
+// saved = config.json there and changed since (or there before Ortoo first started Pat). Until then
+// Open goes to Pat's settings page, /ui/config.
+const patDefaultFile = () => path.join(PAT_HOME, 'ortoo-pat-default.json');
+function patSaved() {
+  let st;
+  try { st = fs.statSync(patConfigFile()); } catch { return false; }
+  let def = null;
+  try { def = JSON.parse(fs.readFileSync(patDefaultFile(), 'utf8')); } catch { return true; }
+  return !(def && st.mtimeMs === def.mtimeMs && st.size === def.size);
+}
+async function patNoteDefault() {
+  for (let i = 0; i < 10; i++) {
+    try {
+      const st = fs.statSync(patConfigFile());
+      fs.writeFileSync(patDefaultFile(), JSON.stringify({ mtimeMs: st.mtimeMs, size: st.size }));
+      debug(`pat: Pat wrote its default config.json (${st.size} bytes): not saved yet`);
+      return;
+    } catch { await new Promise((r) => { setTimeout(r, 100); }); }
+  }
+}
 let pat = null;          // { pid, port, proc, exe } (proc null: found by ortoo-pat.json; exe: the pat.exe it runs from)
 let patOpening = null;   // the start under way: a second click waits for it
 
@@ -754,7 +776,8 @@ async function patOpen() {
   patFolders();
   const env = { ...patEnv(), PAT_VARAFM_ADDR: '127.0.0.1:1' };
   const call = baseCall(settings.callsign);
-  if (!fs.existsSync(patConfigFile()) && call && call !== baseCall(DEFAULT_SETTINGS.callsign)) env.PAT_MYCALL = call;
+  const hadConfig = fs.existsSync(patConfigFile());
+  if (!hadConfig && call && call !== baseCall(DEFAULT_SETTINGS.callsign)) env.PAT_MYCALL = call;
   let line = '';
   for (let i = 1; i <= PAT_TRIES; i++) {
     const port = await patFreePort();
@@ -773,6 +796,7 @@ async function patOpen() {
         if (pat && pat.proc === proc) patForget();
       });
       try { fs.writeFileSync(patRecordFile(), JSON.stringify({ pid: proc.pid, port, exe })); } catch (err) { debug(`pat: ortoo-pat.json not written: ${err.message}`); }
+      if (!hadConfig) await patNoteDefault();
       addLog('sys', `Winlink (Pat) opened on 127.0.0.1:${port}, internet only. ${APP_NAME} keeps the modem.`);
       return { port, started: true };
     }
@@ -8115,7 +8139,7 @@ const routes = {
 
   // Winlink (Pat) (see "Winlink (Pat)"): Settings' pat.exe, checked; only from this computer's page.
   // Winlink (Pat): Settings' pat.exe (null: none yet); nextStart: Pat runs from another one.
-  'GET /api/pat': (req, res) => sendJson(res, 200, { path: settings.patPath || null, nextStart: patNextStart(), get: patGetInfo() }),
+  'GET /api/pat': (req, res) => sendJson(res, 200, { path: settings.patPath || null, nextStart: patNextStart(), saved: patSaved(), get: patGetInfo() }),
   // Get Pat for me (see "Get Pat for me"): 202 { get }; 409 while one runs, or while Ortoo stops.
   'POST /api/pat/get': async (req, res) => {
     const refused = patRefusal(req);
@@ -8181,7 +8205,7 @@ const routes = {
     try {
       if (!patOpening) patOpening = patOpen().finally(() => { patOpening = null; });
       const { port } = await patOpening;
-      sendJson(res, 200, { url: `http://127.0.0.1:${port}/ui`, port });
+      sendJson(res, 200, { url: `http://127.0.0.1:${port}/ui${patSaved() ? '' : '/config'}`, port }); // not saved once: Pat's settings page
     } catch (err) {
       if (err.needPath) return sendJson(res, 409, { error: err.message, needPath: true, releases: PAT_RELEASES_URL });
       addLog('sys', err.message);
