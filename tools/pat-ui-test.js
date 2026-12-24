@@ -18,7 +18,8 @@
 //               and Cancel (back as before); then done: the unpacked pat.exe
 //               shown, Open offered, Get hidden, "Pat 1.1.0 is downloaded and
 //               ready." (not after a failure or Cancel), "Get Pat for me downloads
-//               ..." hidden (the first paragraph, the path, the first-open text kept)
+//               ..." hidden (the first paragraph, the path, the first-open text kept);
+//               closed and opened again: no "ready" any more
 //   browse      Browse: pat.exe shown in the dialog, Open Winlink (Pat) offered, no
 //               "ready" any more
 //   (again also: Settings > Winlink (Pat)... has "Pat's settings": a new tab on /ui/config)
@@ -274,6 +275,11 @@ const held = [];
         check(!(await shown('#pat-msg')), 'no error line');
         check(!(await shown('#pat-about')), '"Get Pat for me downloads ..." hidden now, pat.exe set');
         check(await shown('#pat-path') && await evalIn("!document.querySelector('#dlg-pat > form > p:first-of-type').hidden && /^Pat is a free Winlink email program/.test(document.querySelector('#dlg-pat > form > p:first-of-type').textContent)"), 'the first paragraph and the pat.exe path kept');
+        await click('#pat-close');
+        await click('#m-settings');
+        await click('#mi-pat');
+        check(await becomes(dlgOpen, 3000) && await becomes(() => shown('#pat-path'), 3000), 'closed and opened again (Settings > Winlink (Pat)...)');
+        check(!(await shown('#pat-ready')), 'then no "ready" any more');
       } finally { gh.download = keep; }
     });
 
