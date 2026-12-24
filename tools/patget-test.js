@@ -30,6 +30,10 @@
 //   get-slip      a zip with "../evil.txt": refused, nothing written outside, nothing kept
 //   get-nopat     a zip without pat.exe: refused, nothing kept
 //   get-badpat    its pat.exe does not answer "pat version" as Pat: refused, nothing kept
+//   get-check-cancel  while pat.exe is checked: Cancel and a new Get refused (409); nothing kept
+//   get-cancel-again  Cancel, then Get at once: the new one completes, nothing left over
+//   get-keep-old  a Get failing after an earlier one: the old pat-1.1.0 kept and still set
+//   get-status also: an HTTP error gets no internet hint, only the by-hand way
 //   get-refused   from a foreign Origin, not as JSON, or with a foreign Host: refused (as every
 //                 /api/pat call), nothing downloaded
 'use strict';
@@ -283,6 +287,7 @@ let gh = null;
       const info = await finished();
       const e = (info.get && info.get.error) || '';
       check(info.get && info.get.phase === 'failed' && /HTTP 404/.test(e), `failed: HTTP 404 (${e})`);
+      check(!/internet connection/.test(e) && /download Pat by hand/.test(e) && !/Try again\. .*try again/i.test(e), `no internet hint for an HTTP error, the by-hand way (${e})`);
       check(leftovers().length === 0, 'nothing kept');
     });
 
@@ -331,6 +336,54 @@ let gh = null;
       const info = await finished();
       check(info.get && info.get.phase === 'failed' && /did not answer as Pat|not Pat|pat version/i.test(info.get.error || '') && /Nothing was kept/.test(info.get.error || ''), `failed with the reason (${JSON.stringify(info.get)})`);
       check(info.path === null && leftovers().length === 0, `nothing set or kept (${leftovers().join(', ')})`);
+    });
+
+    await scenario('get-check-cancel', "while pat.exe is checked ('checking'): Cancel refused, the check ends it; nothing kept", async () => {
+      const { z, sha: s } = other([{ name: 'pat.exe', data: exeBytes }, { name: 'behaviour.json', data: JSON.stringify({ version: 'hang' }) }]);
+      await fresh(gh, { bytes: z, mode: 'ok' }, { ORTOO_TEST_PAT_ZIP_SHA256: s });
+      await api('POST', '/api/pat/get', {});
+      check(await becomes(async () => ((await patInfo()).get || {}).phase === 'checking', 10000), 'phase checking');
+      const c = await api('POST', '/api/pat/get/cancel', {});
+      check(c.status === 409, `Cancel: 409 (${c.status} ${c.txt.slice(0, 160)})`);
+      const n = await api('POST', '/api/pat/get', {});
+      check(n.status === 409, `a new Get meanwhile: 409 (${n.status})`);
+      const info = await finished(30000);
+      check(info.get && info.get.phase === 'failed' && /did not answer/.test(info.get.error || ''), `then failed: did not answer (${JSON.stringify(info.get)})`);
+      check(info.path === null && leftovers().length === 0 && (readJson(SETTINGS) || {}).patPath === undefined, `nothing set or kept (${leftovers().join(', ')})`);
+    });
+
+    await scenario('get-cancel-again', 'Cancel, then Get at once: the new one completes', async () => {
+      await fresh(gh, { bytes: zip, mode: 'ok', chunk: 1 << 20, chunkMs: 100 });
+      await api('POST', '/api/pat/get', {});
+      await becomes(async () => ((await patInfo()).get || {}).done > 0, 10000);
+      await api('POST', '/api/pat/get/cancel', {});
+      gh.download = ok;
+      const r = await api('POST', '/api/pat/get', {});
+      check(r.status === 202, `Get again: 202 (${r.status} ${r.txt.slice(0, 160)})`);
+      const info = await finished();
+      const exe = path.join(PROGRAM, 'pat_1.1.0_windows_i386', 'pat.exe');
+      check(info.path === exe && !info.get && fs.existsSync(exe), `done (${JSON.stringify(info).slice(0, 300)})`);
+      const left = leftovers().filter((f) => !f.startsWith('pat-1.1.0\\'));
+      check(left.length === 0, `no part or temp folder left (${left.join(', ')})`);
+    });
+
+    await scenario('get-keep-old', 'Pat got before, a new Get fails: the old pat-1.1.0 and its pat.exe kept and still set', async () => {
+      const a = other([{ name: 'LICENSE', data: LICENSE }, { name: 'pat.exe', data: exeBytes }]);
+      await fresh(gh, { bytes: a.z, mode: 'ok' }, { ORTOO_TEST_PAT_ZIP_SHA256: a.sha });
+      await api('POST', '/api/pat/get', {});
+      const first = await finished();
+      const exe = path.join(PROGRAM, 'pat.exe');
+      check(first.path === exe, `the first Get set ${exe} (${first.path})`);
+      const b = other([{ name: 'pat.exe', data: exeBytes }, { name: 'behaviour.json', data: JSON.stringify({ version: 'garbage' }) }]);
+      await stopServer();
+      gh.download = { bytes: b.z, mode: 'ok' };
+      await startServer({ ORTOO_TEST_PAT_ZIP_SHA256: b.sha });
+      await api('POST', '/api/pat/get', {});
+      const info = await finished();
+      check(info.get && info.get.phase === 'failed', `the second fails (${JSON.stringify(info.get)})`);
+      check(info.path === exe && fs.existsSync(exe) && fs.existsSync(path.join(PROGRAM, 'LICENSE')) && !fs.existsSync(path.join(PROGRAM, 'behaviour.json')), 'the old pat-1.1.0 kept as it was, still set');
+      const left = leftovers().filter((f) => !f.startsWith('pat-1.1.0\\'));
+      check(left.length === 0, `nothing else left (${left.join(', ')})`);
     });
 
     await scenario('get-refused', 'foreign Origin, not JSON, foreign Host: refused, nothing downloaded', async () => {
