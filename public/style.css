@@ -452,6 +452,11 @@ dialog input:disabled::placeholder { color: transparent; }
 dialog label:has(> input:disabled) { color: var(--off); cursor: not-allowed; }
 dialog.wide { width: min(620px, calc(100vw - 32px)); }
 #dlg-settings { width: min(480px, calc(100vw - 32px)); max-height: calc(100vh - 32px); }
+/* Winlink (Pat): wide enough for its buttons in one row, all of it in a 900x600 window. */
+#dlg-pat { width: min(620px, calc(100vw - 32px)); max-height: calc(100vh - 32px); overflow: auto; }
+#dlg-pat form { gap: 10px; }
+#dlg-pat form > p { margin: 0; }
+#pat-path { overflow-wrap: anywhere; }
 dialog fieldset {
   display: flex;
   flex-direction: column;

@@ -1620,16 +1620,20 @@ function openPatDialog(msg = '') {
   renderPatDialog(msg);
   if (!$('dlg-pat').open) $('dlg-pat').showModal();
 }
+// The pat.exe set is gone (server.js PAT_GONE_TEXT says the same after a failed Open).
+const PAT_GONE_TEXT = 'Pat is missing. Windows security may have removed it: see Windows Security > Protection history. Get Pat again, or choose another pat.exe. Your Pat settings and mail are safe.';
+// One message at a time: a failed Get, Browse or Open (msg) hides the "gone", "ready", first-open
+// and next-start lines; in a window too small for the box, the message is scrolled into view.
 function renderPatDialog(msg = '') {
   const set = settings.patPath || '';
   const p = patGone ? '' : set; // a pat.exe gone: as none
   $('pat-path').textContent = p ? `pat.exe: ${p}` : '';
   $('pat-path').hidden = !p;
-  $('pat-gone').textContent = set && patGone ? `pat.exe is no longer there (${set}). Windows security may have blocked it. The rest of ${appName} works. Look in Windows Security > Protection history. Get Pat for me again, or choose another pat.exe. Pat's settings and mail are kept.` : '';
-  $('pat-gone').hidden = !(set && patGone) || patGetBusy;
+  $('pat-gone').textContent = set && patGone ? PAT_GONE_TEXT : '';
+  $('pat-gone').hidden = !(set && patGone) || patGetBusy || !!msg;
   $('pat-about').hidden = !!p; // Get Pat for me's paragraph: not once pat.exe is set
   $('pat-ready').textContent = patReadyText;
-  $('pat-ready').hidden = !patReadyText || patGetBusy;
+  $('pat-ready').hidden = !patReadyText || patGetBusy || !!msg;
   $('pat-get').hidden = !!p || patGetBusy;
   $('pat-browse').hidden = patGetBusy;
   $('pat-browse').textContent = p ? 'Browse for pat.exe...' : 'I already have it: Browse...';
@@ -1637,10 +1641,11 @@ function renderPatDialog(msg = '') {
   $('pat-progress').hidden = !patGetBusy;
   $('pat-open').hidden = !p || patGetBusy;
   $('pat-config').hidden = !p || patGetBusy;
-  $('pat-first').hidden = !(p && patSaved === false) || patGetBusy;
-  $('pat-note').hidden = !(p && patNextStart);
+  $('pat-first').hidden = !(p && patSaved === false) || patGetBusy || !!msg;
+  $('pat-note').hidden = !(p && patNextStart) || !!msg;
   $('pat-msg').textContent = msg;
   $('pat-msg').hidden = !msg;
+  if (msg) requestAnimationFrame(() => { if (!$('pat-msg').hidden) $('pat-msg').scrollIntoView({ block: 'nearest' }); }); // once shown
 }
 async function patPoll() {
   if (patPolling) return;
