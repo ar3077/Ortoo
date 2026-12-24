@@ -11,8 +11,12 @@
 //   button      "Winlink" in the menu bar (tooltip: Winlink (Pat) ...), enabled, with no modem online
 //               (for everyone)
 //   first       no pat.exe yet: the click opens the dialog (Pat's Releases page
-//               as a link to a new tab, Browse for pat.exe..., internet only),
-//               no tab
+//               as a link to a new tab, "Get Pat for me" the main button, then
+//               "I already have it: Browse...", internet only), no tab
+//   get         Get Pat for me (fake GitHub, a test zip): offline: the plain line,
+//               Get again offered; slow: the progress (Downloading Pat: x of y MB)
+//               and Cancel (back as before); then done: the unpacked pat.exe
+//               shown, Open offered, Get hidden
 //   browse      Browse: pat.exe shown in the dialog, Open Winlink (Pat) offered
 //   open        Open: Pat's page in a new tab, the dialog closes, the chat line
 //   again       the menu button with pat.exe set: a new tab on the same Pat,
@@ -42,6 +46,9 @@ const { spawn } = require('child_process');
 const { launchEdge } = require('./edge');
 const crypto = require('crypto');
 const { fakeGitHub, release } = require('./update/fake-github');
+const { makeZip } = require('./update/make-zip');
+const PAT_ZIP = makeZip([{ name: 'pat_1.1.0_windows_i386/LICENSE', data: 'MIT (fake)\r\n', deflate: true },
+  { name: 'pat_1.1.0_windows_i386/pat.exe', data: fs.readFileSync(process.execPath) }]);
 
 const REPO = path.join(__dirname, '..');
 const FAKE_PAT = path.join(__dirname, 'fake-pat.js');
@@ -137,6 +144,7 @@ function startOrtoo() {
       NODE_OPTIONS: `--require "${FAKE_PAT.replace(/\\/g, '/')}"`, HTTP_PROXY: 'http://127.0.0.1:9', HTTPS_PROXY: 'http://127.0.0.1:9',
       ORTOO_TEST_PAT_PICK: PICK, ORTOO_PAT_START_WAIT_MS: '3000', ORTOO_PAT_DISCONNECT_WAIT_MS: '2000',
       ORTOO_STOP_CMD: STUB, ORTOO_STOP_PS1: STOP_PS1, ORTOO_SETUP_CMD: SETUP_STUB, ORTOO_SETUP_PS1: SETUP_PS1,
+      ORTOO_TEST_PAT_ZIP_SHA256: crypto.createHash('sha256').update(PAT_ZIP).digest('hex'),
       ORTOO_UPDATE_API: API, ORTOO_UPDATE_AS: '0.1.1', ORTOO_UPDATE_TIMEOUT_MS: '1500', ORTOO_UPDATE_CMD: path.join(__dirname, 'update', 'fake-launcher.js') },
     stdio: ['ignore', o, o], windowsHide: true,
   });
@@ -218,12 +226,36 @@ const held = [];
       const a = await evalIn(`(() => { const a = document.querySelector('#dlg-pat a#pat-releases'); return a ? { href: a.href, target: a.target, rel: a.rel } : null; })()`);
       check(a && a.href === RELEASES, `link to Pat's Releases page (${a && a.href})`);
       check(a && a.target === '_blank' && /noopener/.test(a.rel), `in a new tab, noopener (${a && a.target} ${a && a.rel})`);
-      check(await shown('#pat-browse') && /Browse for pat\.exe/.test(await text('#pat-browse')), 'Browse for pat.exe... shown');
+      check(await shown('#pat-get') && (await text('#pat-get')).trim() === 'Get Pat for me' && await evalIn("document.getElementById('pat-get').classList.contains('primary')"), `"Get Pat for me", the main button (${(await text('#pat-get')).trim()})`);
+      check(await shown('#pat-browse') && (await text('#pat-browse')).trim() === 'I already have it: Browse...', `then "I already have it: Browse..." (${(await text('#pat-browse')).trim()})`);
+      check(await evalIn("(() => { const b = [...document.querySelectorAll('#dlg-pat .buttons button')].filter((x) => !x.hidden); return b[0] && b[0].id === 'pat-get' && b[1] && b[1].id === 'pat-browse'; })()"), 'Get first, Browse next');
       check(!(await shown('#pat-open')), 'no Open button yet');
       check(!(await shown('#pat-msg')), `no error line, Ortoo not asked (${await text('#pat-msg')})`);
       check(/internet/i.test(await text('#dlg-pat')), 'says internet only');
       await sleep(500);
       check((await pages()).length === n, 'no tab opened');
+    });
+
+    await scenario('get', 'Get Pat for me: offline: the line; slow: progress and Cancel; then done: pat.exe set', async () => {
+      const keep = gh.download;
+      try {
+        gh.download = { bytes: PAT_ZIP, mode: 'refuse' };
+        await click('#pat-get');
+        check(await becomes(async () => /could not reach GitHub/.test(await text('#pat-msg')) && await shown('#pat-msg'), 8000), `offline: the line (${await text('#pat-msg')})`);
+        check(await shown('#pat-get') && !(await shown('#pat-progress')), 'Get offered again, no progress');
+        gh.download = { bytes: PAT_ZIP, mode: 'ok', chunk: 2 << 20, chunkMs: 250 };
+        await click('#pat-get');
+        check(await becomes(async () => await shown('#pat-progress') && /Downloading Pat: [\d.]+ of [\d.]+ MB/.test(await text('#pat-progress')), 6000), `the progress (${await text('#pat-progress')})`);
+        check(!(await shown('#pat-get')) && !(await shown('#pat-browse')) && !(await shown('#pat-msg')), 'Get and Browse hidden meanwhile, the old line gone');
+        await click('#pat-cancel');
+        check(await becomes(async () => !(await shown('#pat-progress')) && await shown('#pat-get'), 5000), 'Cancel: back as before');
+        check(!(await shown('#pat-path')) && !(await evalIn('settings.patPath')), 'no pat.exe');
+        gh.download = { bytes: PAT_ZIP, mode: 'ok' };
+        await click('#pat-get');
+        check(await becomes(async () => /pat-1\.1\.0\\pat_1\.1\.0_windows_i386\\pat\.exe/.test(await text('#pat-path')), 30000), `done: the unpacked pat.exe shown (${await text('#pat-path')})`);
+        check(await shown('#pat-open') && !(await shown('#pat-get')) && !(await shown('#pat-progress')), 'Open offered, Get hidden');
+        check((await text('#pat-browse')).trim() === 'Browse for pat.exe...', `Browse for pat.exe... now (${(await text('#pat-browse')).trim()})`);
+      } finally { gh.download = keep; }
     });
 
     await scenario('browse', 'Browse: pat.exe shown, Open offered', async () => {
