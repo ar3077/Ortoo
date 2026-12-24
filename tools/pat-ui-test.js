@@ -48,7 +48,7 @@
 //               and Settings > Winlink (Pat)... show the box as on first use (Get Pat
 //               for me, I already have it: Browse...) saying pat.exe is gone; Get puts
 //               it back, Pat's settings kept, no first-open text; a failed Get, a blocked
-//               Browse: only the new message, not the "gone" line; in a 900x330 window a
+//               Browse: only the new message, not the "gone" line; in a 900x220 window a
 //               new message is scrolled into view
 //   (every state of the box: no scrolling at 900x600, every line and button in view;
 //               ORTOO_PATBOX_SHOTS=<folder>: a screenshot of each, 01-first.png ...)
@@ -585,13 +585,13 @@ const held = [];
         check(await oneMessage(), 'Get blocked: only its message');
         await fits('12-get-blocked');
         // A smaller window: a new message is scrolled into view.
-        await VIEW(900, 330);
+        await VIEW(900, 220);
         await sleep(200);
         await evalIn("document.getElementById('dlg-pat').scrollTop = 0, true");
         await click('#pat-browse');
         await sleep(800);
         const sm = await evalIn(MEASURE);
-        check(sm && sm.over > 1 && sm.msgIn, `900x330: the box scrolls, the new message in view (${JSON.stringify(sm)})`);
+        check(sm && sm.over > 1 && sm.msgIn, `900x220: the box scrolls, the new message in view (${JSON.stringify(sm)})`);
         await VIEW(1200, 800);
         await sleep(100);
         gh.download = { bytes: PAT_ZIP, mode: 'ok', chunk: 2 << 20, chunkMs: 250 };
