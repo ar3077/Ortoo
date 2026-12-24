@@ -41,6 +41,9 @@
 //   get-cancel-again  Cancel, then Get at once: the new one completes, nothing left over
 //   get-keep-old  a Get failing after an earlier one: the old pat-1.1.0 kept and still set
 //   get-status also: an HTTP error gets no internet hint, only the by-hand way
+//   get-gone      pat.exe set by Get, then deleted (as Windows security may do): GET /api/pat gone
+//                 (false while it is there or none is set); Get again puts it back, Pat's settings
+//                 and mail as they were, still saved (Open on /ui)
 //   get-refused   from a foreign Origin, not as JSON, or with a foreign Host: refused (as every
 //                 /api/pat call), nothing downloaded
 'use strict';
@@ -215,12 +218,14 @@ let gh = null;
       await fresh(gh, ok);
       const i0 = await patInfo();
       check(i0.path === null && !i0.get && i0.ready === null, `no pat.exe yet, no download, not ready (${JSON.stringify(i0)})`);
+      check(i0.gone === false, `no pat.exe set: not "gone" (${JSON.stringify(i0.gone)})`);
       const r = await api('POST', '/api/pat/get', {});
       check(r.status === 202 && r.json && r.json.get && r.json.get.phase === 'downloading', `202, downloading (${r.status} ${r.txt.slice(0, 200)})`);
       const info = await finished();
       const exe = path.join(PROGRAM, 'pat_1.1.0_windows_i386', 'pat.exe');
       check(info.path === exe && !info.get, `pat.exe set: ${exe} (${JSON.stringify(info).slice(0, 300)})`);
       check(info.ready === '1.1.0', `ready: '1.1.0' (${JSON.stringify(info.ready)})`);
+      check(info.gone === false, `pat.exe there: not "gone" (${JSON.stringify(info.gone)})`);
       check((readJson(SETTINGS) || {}).patPath === exe, 'settings.json has it');
       check(!path.relative(DATA, exe).match(/^[^.]/), "not in Ortoo's data folder");
       check(fs.existsSync(exe) && sha(fs.readFileSync(exe)) === sha(exeBytes), 'pat.exe unpacked as it was');
@@ -452,6 +457,36 @@ let gh = null;
       check(info.path === exe && fs.existsSync(exe) && fs.existsSync(path.join(PROGRAM, 'LICENSE')) && !fs.existsSync(path.join(PROGRAM, 'behaviour.json')), 'the old pat-1.1.0 kept as it was, still set');
       const left = leftovers().filter((f) => !f.startsWith('pat-1.1.0\\'));
       check(left.length === 0, `nothing else left (${left.join(', ')})`);
+    });
+
+    await scenario('get-gone', "pat.exe set by Get, then gone (as Windows security deletes it): GET /api/pat gone; Get again: Pat's settings and mail as they were, saved, Open on /ui", async () => {
+      await fresh(gh, ok);
+      await api('POST', '/api/pat/get', {});
+      const a = await finished();
+      check(a.path && fs.existsSync(a.path) && a.gone === false, `Get: pat.exe set and there (${JSON.stringify(a).slice(0, 200)})`);
+      const o = await api('POST', '/api/pat/open', {});
+      check(o.status === 200, `Open: Pat starts, writes its config.json (${o.status} ${o.txt.slice(0, 160)})`);
+      await endPats();
+      // Save Changes in Pat's page, and a message in Pat's mailbox.
+      const cfg = path.join(PAT_HOME, 'config', 'pat', 'config.json');
+      fs.writeFileSync(cfg, JSON.stringify({ mycall: 'N3LO', locator: 'FN20', secure_login_password: 'secret' }));
+      const mail = path.join(PAT_HOME, 'data', 'pat', 'mailbox', 'N3LO', 'in', 'TEST1.b2f');
+      fs.mkdirSync(path.dirname(mail), { recursive: true });
+      fs.writeFileSync(mail, 'a message');
+      const cfg0 = fs.readFileSync(cfg);
+      check((await patInfo()).saved === true, 'saved once');
+      await becomes(() => { try { fs.rmSync(a.path); return true; } catch { return false; } }, 5000);
+      const g = await patInfo();
+      check(!fs.existsSync(a.path) && g.path === a.path && g.gone === true, `pat.exe deleted: still set, gone (${JSON.stringify(g).slice(0, 200)})`);
+      const r = await api('POST', '/api/pat/get', {});
+      check(r.status === 202, `Get again: 202 (${r.status} ${r.txt.slice(0, 160)})`);
+      const b = await finished();
+      check(b.path === a.path && fs.existsSync(a.path) && !b.get && b.gone === false && b.ready === '1.1.0', `pat.exe back, set, not gone, ready (${JSON.stringify(b).slice(0, 200)})`);
+      check(fs.readFileSync(cfg).equals(cfg0) && fs.readFileSync(mail, 'utf8') === 'a message', "Pat's settings and mail as they were");
+      check(b.saved === true, 'still saved: nothing to enter again');
+      const o2 = await api('POST', '/api/pat/open', {});
+      check(o2.status === 200 && o2.json && /\/ui$/.test(o2.json.url || ''), `Open: Pat's main page .../ui, not its settings page (${o2.json && o2.json.url})`);
+      await endPats();
     });
 
     await scenario('get-refused', 'foreign Origin, not JSON, foreign Host: refused, nothing downloaded', async () => {

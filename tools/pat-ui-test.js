@@ -44,6 +44,10 @@
 //               anyway: Pat ended, Setup started (ORTOO_SETUP_CMD stub)
 //   error       Pat does not start: the dialog with Pat's last line, no tab
 //               left behind; Open in the dialog that said "ready": the reason alone
+//   gone        pat.exe set, then deleted (as Windows security may do): the menu button
+//               and Settings > Winlink (Pat)... show the box as on first use (Get Pat
+//               for me, I already have it: Browse...) saying pat.exe is gone; Get puts
+//               it back, Pat's settings kept, no first-open text
 
 'use strict';
 
@@ -488,6 +492,46 @@ const held = [];
       await click('#pat-open');
       check(await becomes(async () => /panic: fake crash/.test(await text('#pat-msg')) && await shown('#pat-msg'), 8000), `Open: Pat's line again (${await text('#pat-msg')})`);
       check(!(await shown('#pat-ready')), 'Open failed: no "ready" beside the reason');
+    });
+
+    await scenario('gone', "pat.exe set, then gone (as Windows security deletes it): the box says so, offers Get Pat for me and Browse; Get puts it back, nothing to enter again", async () => {
+      await click('#pat-close');
+      const g = fakePat('gonepat');
+      const r = await post('/api/pat/path', { path: g.exe });
+      check(r.status === 200, `pat.exe set (${r.status})`);
+      fs.rmSync(g.exe);
+      const cfg0 = fs.readFileSync(PAT_CFG);
+      const GONE = /^pat\.exe is no longer there \((.*)\)\. Windows security may have blocked it: look in Windows Security > Protection history\. Get Pat for me again, or choose another pat\.exe\. Pat's settings and mail are kept\.$/;
+      const asFirst = async (how) => {
+        const t = (await text('#pat-gone')).trim();
+        check(await shown('#pat-gone') && GONE.test(t) && t.includes(g.exe), `${how}: the box says pat.exe is gone (${t})`);
+        check(await shown('#pat-get') && await evalIn("document.getElementById('pat-get').classList.contains('primary')"), `${how}: "Get Pat for me" offered, the main button`);
+        check(await shown('#pat-browse') && (await text('#pat-browse')).trim() === 'I already have it: Browse...', `${how}: "I already have it: Browse..." (${(await text('#pat-browse')).trim()})`);
+        check(await shown('#pat-about'), `${how}: "Get Pat for me downloads ..." shown`);
+        check(!(await shown('#pat-open')) && !(await shown('#pat-config')) && !(await shown('#pat-first')) && !(await shown('#pat-path')), `${how}: no Open, no Pat's settings, no first-open text, no path line`);
+        check(!(await shown('#pat-msg')), `${how}: said once (no error line as well: ${await text('#pat-msg')})`);
+      };
+      const n = (await pages()).length;
+      await click('#m-pat');
+      check(await becomes(async () => (await dlgOpen()) && await shown('#pat-gone'), 8000), 'the menu button: the dialog');
+      await asFirst('the menu button');
+      await sleep(500);
+      check((await pages()).length === n, `no tab left (${(await pages()).map((t) => t.url).join(', ')})`);
+      await click('#pat-close');
+      await click('#m-settings');
+      await click('#mi-pat');
+      check(await becomes(async () => (await dlgOpen()) && await shown('#pat-gone'), 5000), 'Settings > Winlink (Pat)...: the dialog');
+      await asFirst('Settings > Winlink (Pat)...');
+      const keep = gh.download;
+      try {
+        gh.download = { bytes: PAT_ZIP, mode: 'ok' };
+        await click('#pat-get');
+        check(await becomes(async () => /pat-1\.1\.0\\pat_1\.1\.0_windows_i386\\pat\.exe/.test(await text('#pat-path')), 30000), `Get: the unpacked pat.exe (${await text('#pat-path')})`);
+      } finally { gh.download = keep; }
+      check(!(await shown('#pat-gone')) && await shown('#pat-ready') && await shown('#pat-open'), 'not gone any more: "ready", Open offered');
+      check(!(await shown('#pat-first')), "no first-open text: Pat's settings were saved before");
+      check(fs.readFileSync(PAT_CFG).equals(cfg0), "Pat's settings (config.json) as they were");
+      await click('#pat-close');
     });
   } catch (err) {
     out(`setup failed: ${err.stack || err.message}`);
