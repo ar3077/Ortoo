@@ -941,7 +941,12 @@ function unzipTo(buf, dir) {
     } else throw bad(`method ${f.method}`);
     if (data.length !== f.usize || (zlib.crc32(data) >>> 0) !== f.crc) throw bad(`${f.parts.join('/')}: size or CRC`);
     fs.mkdirSync(path.dirname(target), { recursive: true });
-    fs.writeFileSync(target, data);
+    try { fs.writeFileSync(target, data); } catch (err) {
+      // pat.exe refused as it is written (Windows security may do that): said as for a pat.exe that does not start
+      if (f.parts[f.parts.length - 1].toLowerCase() !== 'pat.exe') throw err;
+      debug(`pat: zip: ${f.parts.join('/')} not written: ${err.code || err.message}`);
+      throw updateFail(`Windows did not let ${APP_NAME} write pat.exe (${err.code || err.message}). ${PAT_BLOCKED_HELP} Nothing was kept.`);
+    }
   }
   return files.some((f) => !f.isDir && f.parts[f.parts.length - 1].toLowerCase() === 'pat.exe'); // it had a pat.exe
 }
