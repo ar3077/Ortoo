@@ -20,7 +20,8 @@
 //               ready." (not after a failure or Cancel), "Get Pat for me downloads
 //               ..." hidden (the first paragraph, the path, the first-open text kept);
 //               closed and opened again: no "ready" any more
-//   browse      Browse: pat.exe shown in the dialog, Open Winlink (Pat) offered, no
+//   browse      a pat.exe Windows does not start: "Windows security may have blocked
+//               it ..." in the box; then Browse: pat.exe shown, Open offered, no
 //               "ready" any more
 //   (again also: Settings > Winlink (Pat)... has "Pat's settings": a new tab on /ui/config)
 //   (first-open text: "Pat needs your grid square ... click Save Changes." in the dialog
@@ -284,6 +285,13 @@ const held = [];
     });
 
     await scenario('browse', 'Browse: pat.exe shown, Open offered', async () => {
+      // A pat.exe Windows does not start (as when Windows security blocks it): the box says so.
+      const blocked = path.join(workdir, 'blocked', 'pat.exe');
+      fs.mkdirSync(path.dirname(blocked), { recursive: true });
+      fs.writeFileSync(blocked, 'not an exe (as a blocked pat.exe)');
+      fs.writeFileSync(PICK, blocked);
+      await click('#pat-browse');
+      check(await becomes(async () => await shown('#pat-msg') && /Windows security may have blocked it\. The rest of Ortoo works\. Look in Windows Security > Protection history\./.test(await text('#pat-msg')), 5000), `blocked pat.exe: the box says Windows security may have blocked it (${await text('#pat-msg')})`);
       // "ready" as right after Get Pat for me (the dialog was opened again since): Browse puts it away.
       await evalIn(`patReadyText = ${JSON.stringify(READY)}, renderPatDialog(''), true`);
       check(await shown('#pat-ready'), '"ready" shown before Browse');

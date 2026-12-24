@@ -141,7 +141,8 @@
 //             backups and uninstall, apart from a Pat already there), Get Pat for me and I already
 //             have it: Browse..., the first-open text and Save Changes, how to send (Compose,
 //             Post, Action > Connect, telnet; notifications from Pat's page: Allow or Block;
-//             mail to a regular address may land in spam), Pat's settings, Stop Ortoo and updates ask
+//             mail to a regular address may land in spam; telnet under "(select alias)"; Windows
+//             security may block pat.exe: Protection history, never an exclusion), Pat's settings, Stop Ortoo and updates ask
 //             first, Station Setup's Change... too (Change anyway), Settings > Winlink (Pat)...
 //             (another pat.exe, used at Pat's next start; Help's Settings entry names it); the
 //             Full Guide: section 13 (in the contents), "Where things are", section 11
@@ -900,7 +901,8 @@ scenario('pat-docs', '(Winlink (Pat)) Help, the Full Guide (13, contents, Where 
     "<em>Get Pat for me</em> downloads Pat 1.1.0 for Windows from <em>Pat's Releases page</em> and sets it up in Pat's own folder; if you already have Pat, <em>I already have it: Browse...</em> and choose its pat.exe.",
     'Internet only: Pat reaches Winlink over the internet, and <span data-app-name>Ortoo</span> keeps the radio.',
     "Pat starts with your call sign (without the -SSID). Until you have saved Pat's settings once, the box says Pat needs your grid square and your Winlink password, and Pat's settings page opens: enter them and click <em>Save Changes</em>.",
-    'To send mail in Pat: <em>Compose</em>, write the message, <em>Post</em> (it goes to the Outbox), then <em>Action</em> &gt; <em>Connect</em>, telnet.',
+    'To send mail in Pat: <em>Compose</em>, write the message, <em>Post</em> (it goes to the Outbox), then <em>Action</em> &gt; <em>Connect</em>, choose telnet under <em>(select alias)</em>, then <em>Connect</em>.',
+    "If Windows security blocks pat.exe (it can take a new program for a threat by mistake), the box says so; the rest of <span data-app-name>Ortoo</span> works. To see what it did, look in <em>Windows Security</em> &gt; <em>Protection history</em>.",
     "<em>Pat's settings</em> there opens Pat's settings page again.",
     "The browser may ask whether Pat's page (127.0.0.1) may show notifications: <em>Allow</em> or <em>Block</em>, mail works either way.",
     "Winlink mail sent to a regular email address may land in that mailbox's spam folder.",
@@ -927,7 +929,8 @@ scenario('pat-docs', '(Winlink (Pat)) Help, the Full Guide (13, contents, Where 
     'Sending mail:',
     '1. In Pat\'s page, click Compose. Fill in To, Subject and the message.',
     '2. Click Post. The message goes to Pat\'s Outbox.',
-    '3. Click Action > Connect. Choose telnet (over the internet) and click Connect. Pat sends what is in the Outbox and fetches new mail.',
+    '3. Click Action > Connect. Under "(select alias)", choose telnet, then click Connect. Pat sends what is in the Outbox and fetches new mail.',
+    'If Windows security blocks pat.exe (it can take a new program for a threat by mistake), the box says so. The rest of Ortoo works. To see what it did, look in Windows Security > Protection history.',
     'The browser may ask whether Pat\'s page (127.0.0.1) may show notifications. Click Allow or Block: mail works either way.',
     'Winlink mail sent to a regular email address may land in that mailbox\'s spam folder: look there if it does not arrive.',
     'Get Pat for me puts Pat itself there too, in pat-1.1.0, with Pat\'s licence.',
@@ -944,6 +947,8 @@ scenario('pat-docs', '(Winlink (Pat)) Help, the Full Guide (13, contents, Where 
     check(s13.includes(w), `Full Guide, 13: "${w}"`);
   }
   check(!/127\.0\.0\.1:1\b/.test(s13), 'Full Guide, 13: not the internal VARA FM address');
+  check(!/Choose telnet \(over the internet\)/.test(s13) && !dd.includes('<em>Connect</em>, telnet.'), 'Help and 13: not the old "Action > Connect, telnet" alone');
+  check(!/exclusion|turn(?:ing)? off|disable|allow (?:it|pat\.exe) (?:in|through)/i.test(dd) && !/exclusion|turn(?:ing)? off|disable|allow (?:it|pat\.exe) (?:in|through)/i.test(s13), 'Help and 13: never advise turning off Windows security or an exclusion');
   const s11 = flat(section(g, 11));
   const u = "Winlink (Pat)'s folder (%LOCALAPPDATA%\\Ortoo-Pat: Pat's settings, mail and password) is never deleted either; the uninstaller's question about your data folder names it. Delete it by hand if you want it gone.";
   check(s11.includes(u), `Full Guide, 11: "${u}"`);

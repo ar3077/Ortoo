@@ -32,6 +32,10 @@
 //   get-slip      a zip with "../evil.txt": refused, nothing written outside, nothing kept
 //   get-nopat     a zip without pat.exe: refused, nothing kept
 //   get-badpat    its pat.exe does not answer "pat version" as Pat: refused, nothing kept
+//   get-blocked   its pat.exe does not start (spawn UNKNOWN, as Windows security blocking it):
+//                 "Windows security may have blocked it ...", nothing kept, no by-hand way
+//   get-removed   its pat.exe gone right after unpacking (ORTOO_TEST_PAT_UNPACK_REMOVES, only
+//                 with the local update API): blocked as well, not "no pat.exe"
 //   get-check-cancel  while pat.exe is checked: Cancel and a new Get refused (409); nothing kept
 //   get-cancel-again  Cancel, then Get at once: the new one completes, nothing left over
 //   get-keep-old  a Get failing after an earlier one: the old pat-1.1.0 kept and still set
@@ -348,6 +352,37 @@ let gh = null;
       const info = await finished();
       check(info.get && info.get.phase === 'failed' && /did not answer as Pat|not Pat|pat version/i.test(info.get.error || '') && /Nothing was kept/.test(info.get.error || ''), `failed with the reason (${JSON.stringify(info.get)})`);
       check(info.path === null && leftovers().length === 0, `nothing set or kept (${leftovers().join(', ')})`);
+    });
+
+    // The download and its SHA-256 are right, then Windows does not let pat.exe run (as Windows
+    // security blocking it): the reason says so, not "The download failed (spawn UNKNOWN)".
+    const BLOCKED = /Windows security may have blocked it\. The rest of Ortoo works\. Look in Windows Security > Protection history\./;
+    await scenario('get-blocked', 'its pat.exe does not start (spawn UNKNOWN): Windows security may have blocked it; nothing kept', async () => {
+      const { z, sha: s } = other([{ name: 'LICENSE', data: LICENSE }, { name: 'pat.exe', data: 'not an exe (as a blocked pat.exe)' }]);
+      await fresh(gh, { bytes: z, mode: 'ok' }, { ORTOO_TEST_PAT_ZIP_SHA256: s });
+      await api('POST', '/api/pat/get', {});
+      const info = await finished();
+      const e = (info.get && info.get.error) || '';
+      check(info.get && info.get.phase === 'failed', `failed (${JSON.stringify(info.get)})`);
+      check(BLOCKED.test(e) && /pat\.exe/.test(e) && /Nothing was kept/.test(e), `the reason: blocked, the rest works, Protection history; nothing kept (${e})`);
+      check(!/download failed|by hand|did not answer/i.test(e), 'not "The download failed", no by-hand way, not "did not answer"');
+      check(info.path === null && leftovers().length === 0, `nothing set or kept (${leftovers().join(', ')})`);
+    });
+
+    await scenario('get-removed', 'its pat.exe gone right after unpacking (as Windows security does; ORTOO_TEST_PAT_UNPACK_REMOVES): blocked, not "no pat.exe"', async () => {
+      const { z, sha: s } = other([{ name: 'LICENSE', data: LICENSE }, { name: 'pat.exe', data: exeBytes }]);
+      await fresh(gh, { bytes: z, mode: 'ok' }, { ORTOO_TEST_PAT_ZIP_SHA256: s, ORTOO_TEST_PAT_UNPACK_REMOVES: '1' });
+      await api('POST', '/api/pat/get', {});
+      const info = await finished();
+      const e = (info.get && info.get.error) || '';
+      check(info.get && info.get.phase === 'failed' && BLOCKED.test(e) && /Nothing was kept/.test(e), `failed: blocked, nothing kept (${e})`);
+      check(!/has no pat\.exe|by hand/i.test(e), 'not "Pat\'s zip has no pat.exe", no by-hand way');
+      check(info.path === null && leftovers().length === 0, `nothing set or kept (${leftovers().join(', ')})`);
+      const { z: z2, sha: s2 } = other([{ name: 'LICENSE', data: LICENSE }]);
+      await fresh(gh, { bytes: z2, mode: 'ok' }, { ORTOO_TEST_PAT_ZIP_SHA256: s2, ORTOO_TEST_PAT_UNPACK_REMOVES: '1' });
+      await api('POST', '/api/pat/get', {});
+      const n = await finished();
+      check(/has no pat\.exe/.test((n.get && n.get.error) || '') && !BLOCKED.test((n.get && n.get.error) || ''), `a zip that never had pat.exe: still "no pat.exe" (${n.get && n.get.error})`);
     });
 
     await scenario('get-check-cancel', "while pat.exe is checked ('checking'): Cancel refused, the check ends it; nothing kept", async () => {
