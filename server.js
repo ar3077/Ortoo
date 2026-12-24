@@ -586,8 +586,9 @@ async function patExeProblem(p) {
 async function setPatPath(p) {
   const why = await patExeProblem(p);
   if (why) return { status: 400, body: { error: why } };
-  settings = { ...settings, patPath: p };
-  try { saveSettings(settings); } catch (err) { return { status: 500, body: { error: `Could not save: ${err.message}` } }; }
+  const next = { ...settings, patPath: p };
+  try { saveSettings(next); } catch (err) { return { status: 500, body: { error: `Could not save: ${err.message}` } }; }
+  settings = next; // only once saved: a Get that fails here leaves nothing pointing at its folder
   broadcast('settings', settings);
   addLog('sys', `Winlink (Pat): pat.exe is ${p}`);
   return { status: 200, body: { path: p, nextStart: patNextStart() } };
@@ -851,8 +852,9 @@ async function patEnd(why) {
 // pinned, downloaded as an update's Setup.exe is (downloadChecked) to <Pat's folder>\pat-download.part,
 // unpacked (unzipTo) into <Pat's folder>\pat-1.1.0 with every file of it (Pat's licence), never into
 // Ortoo's data folder; its pat.exe checked and saved as Browse's (setPatPath). Nothing is kept when
-// it fails or is cancelled. GET /api/pat's get: { phase 'downloading' | 'unpacking' | 'failed',
-// done, total, error } while it runs or after it failed, else null. Tests: ORTOO_UPDATE_API (local)
+// it fails or is cancelled. GET /api/pat's get: { phase 'downloading' | 'unpacking' | 'checking' | 'failed',
+// done, total, error } while it runs ('checking': pat.exe answering "pat version") or after it
+// failed, else null. Tests: ORTOO_UPDATE_API (local)
 // points the download at the fake GitHub, and only then ORTOO_TEST_PAT_ZIP_SHA256 replaces the pin.
 const PAT_ZIP_PATH = '/la5nta/pat/releases/download/v1.1.0/pat_1.1.0_windows_i386.zip';
 const PAT_ZIP_PIN = 'b5854b1bc6dc8341b2ee8d5648e8a5990d1bf6d3a4c729df6ba8ce4145b373e0';
@@ -931,43 +933,86 @@ function findPatExe(dir) {
   }
   return null;
 }
+// Get Pat for me's own temporary names carry its run (n): a cancelled run still cleaning up never
+// touches the next one's. Left over from an Ortoo that ended during a Get: deleted at the next Get;
+// a pat-1.1.0.old-* with no pat-1.1.0 (ended while the old one was set aside) is put back first.
+const patGetLive = new Set();
+let patGetSeq = 0;
+const PAT_GET_TEMP_RE = /^(?:pat-download-([0-9a-z]+)\.part|pat-1\.1\.0\.(?:new|old)-([0-9a-z]+))$/;
+const patRm = (f) => { try { fs.rmSync(f, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }); } catch (err) { debug(`pat: could not delete ${f}: ${err.message}`); } };
+// A rename, again for 3 s while Windows holds a file in it (a virus scan of the new pat.exe).
+async function patRename(from, to) {
+  for (let i = 0; ; i++) {
+    try { fs.renameSync(from, to); return; } catch (err) {
+      if (i >= 15 || !['EPERM', 'EBUSY', 'EACCES'].includes(err.code)) throw savedFail(err);
+      await new Promise((r) => { setTimeout(r, 200); });
+    }
+  }
+}
+async function patGetPrune() {
+  let names = [];
+  try { names = fs.readdirSync(PAT_HOME); } catch { return; }
+  const dir = path.join(PAT_HOME, 'pat-1.1.0');
+  const mine = (m) => patGetLive.has(m[1] || m[2]);
+  const olds = names.filter((x) => /^pat-1\.1\.0\.old-/.test(x) && !mine(PAT_GET_TEMP_RE.exec(x) || [])).sort();
+  if (!fs.existsSync(dir) && olds.length) {
+    try { await patRename(path.join(PAT_HOME, olds[olds.length - 1]), dir); debug(`pat: get: ${olds[olds.length - 1]} put back`); } catch (err) { debug(`pat: get: could not put back ${olds[olds.length - 1]}: ${err.message}`); }
+  }
+  for (const x of names) {
+    const m = PAT_GET_TEMP_RE.exec(x);
+    if (m && !mine(m) && fs.existsSync(path.join(PAT_HOME, x))) patRm(path.join(PAT_HOME, x));
+  }
+}
+// From 'unpacking' on, Cancel is refused (POST /api/pat/get/cancel 409): the old pat-1.1.0 is set
+// aside, the new one put in its place and checked ('checking'), and on any failure the old one comes
+// back, its pat.exe still set.
 async function runPatGet(g) {
   const { job } = g;
-  const part = path.join(PAT_HOME, 'pat-download.part');
+  const n = `${Date.now().toString(36)}${patGetSeq++}`;
+  patGetLive.add(n);
+  const part = path.join(PAT_HOME, `pat-download-${n}.part`);
   const dir = path.join(PAT_HOME, 'pat-1.1.0');
-  const tmp = `${dir}.new`;
-  const rm = (f) => { try { fs.rmSync(f, { recursive: true, force: true }); } catch (err) { debug(`pat: could not delete ${f}: ${err.message}`); } };
+  const tmp = `${dir}.new-${n}`;
+  const old = `${dir}.old-${n}`;
+  let movedOld = false;
   let placed = false;
+  let ok = false;
   try {
     try { fs.mkdirSync(PAT_HOME, { recursive: true }); } catch (err) { throw savedFail(err); }
+    await patGetPrune();
     debug(`pat: get: ${UPDATE_DL}${PAT_ZIP_PATH} (SHA-256 ${patZipSha()})`);
     await downloadChecked(job, { url: `${UPDATE_DL}${PAT_ZIP_PATH}`, part, max: PAT_ZIP_MAX, sha256: patZipSha(), mismatch: PAT_ZIP_MISMATCH,
       onProgress: (done, total) => { if (patGet === g) Object.assign(g, { done, total }); } });
     if (job.cancelled) return;
     g.phase = 'unpacking';
-    rm(tmp);
     try { unzipTo(fs.readFileSync(part), tmp); } catch (err) { throw err.userText ? err : savedFail(err); }
-    rm(part);
+    patRm(part);
     const found = findPatExe(tmp);
     if (!found) throw updateFail(PAT_ZIP_NOPAT);
-    try { fs.rmSync(dir, { recursive: true, force: true }); fs.renameSync(tmp, dir); } catch (err) { throw savedFail(err); }
+    if (fs.existsSync(dir)) { await patRename(dir, old); movedOld = true; }
+    await patRename(tmp, dir);
     placed = true;
-    if (job.cancelled) return;
+    g.phase = 'checking';
     const r = await setPatPath(path.join(dir, path.relative(tmp, found)));
     if (r.status !== 200) throw updateFail(`${r.body.error} Nothing was kept. ${PAT_BY_HAND}`);
+    ok = true;
     if (patGet === g) patGet = null;
     addLog('sys', `Winlink (Pat): Pat 1.1.0 downloaded into ${dir}.`);
   } catch (err) {
     if (err[CANCELLED] || job.cancelled) return;
     let text = err.userText || `The download failed (${err.message}). Nothing was changed.`;
-    if (/^The download (stopped|failed)/.test(text)) text += ` Check the internet connection and try again, or download Pat by hand from Pat's Releases page and use Browse.`;
+    if (/^The download stopped \((?:could not reach GitHub|the connection was lost|no data for)/.test(text)) {
+      text += ` Check the internet connection, or download Pat by hand from Pat's Releases page and use Browse.`;
+    } else if (/^The download (?:stopped|failed)/.test(text)) text += ` Or ${PAT_BY_HAND.charAt(0).toLowerCase()}${PAT_BY_HAND.slice(1)}`;
     debug(`pat: get: ${text}`);
     if (patGet === g) patGet = { ...g, phase: 'failed', error: text };
   } finally {
-    rm(part);
-    rm(tmp);
-    if (placed && job.cancelled) rm(dir);
-    else if (placed && patGet && patGet.job === job && patGet.phase === 'failed') rm(dir);
+    patRm(part);
+    patRm(tmp);
+    if (!ok && placed) patRm(dir);
+    if (!ok && movedOld) { try { await patRename(old, dir); } catch (err) { debug(`pat: get: could not put back ${old}: ${err.message}`); } }
+    if (ok && movedOld) patRm(old);
+    patGetLive.delete(n);
   }
 }
 
@@ -8158,7 +8203,8 @@ const routes = {
     const refused = patRefusal(req);
     if (refused) return sendJson(res, refused[0], { error: refused[1] });
     await readBody(req).catch(() => ({}));
-    if (patGet) {
+    if (patGet && (patGet.phase === 'unpacking' || patGet.phase === 'checking')) return sendJson(res, 409, { error: 'Pat is being set up: a moment.' });
+    if (patGet && patGet.phase === 'downloading') {
       patGet.job.cancelled = true;
       patGet.job.ac.abort();
       debug('pat: get: cancelled');

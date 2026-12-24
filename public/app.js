@@ -1593,6 +1593,7 @@ let patNextStart = false;
 // Get Pat for me (server.js "Get Pat for me"): while it runs, its progress and Cancel instead of
 // Get, Browse and Open; patPoll follows GET /api/pat until it is done (pat.exe set) or failed.
 let patGetBusy = false;
+let patGetPhase = '';
 let patPolling = false;
 // Pat's settings saved once (GET /api/pat saved; null: not known yet). Until then the menu button
 // shows the dialog with the first-open text first, and Open goes to Pat's settings page. Asked again
@@ -1618,7 +1619,7 @@ function renderPatDialog(msg = '') {
   $('pat-get').hidden = !!p || patGetBusy;
   $('pat-browse').hidden = patGetBusy;
   $('pat-browse').textContent = p ? 'Browse for pat.exe...' : 'I already have it: Browse...';
-  $('pat-cancel').hidden = !patGetBusy;
+  $('pat-cancel').hidden = !patGetBusy || patGetPhase !== 'downloading'; // then Ortoo sets Pat up: no Cancel
   $('pat-progress').hidden = !patGetBusy;
   $('pat-open').hidden = !p || patGetBusy;
   $('pat-config').hidden = !p || patGetBusy;
@@ -1642,7 +1643,8 @@ async function patPoll() {
       const g = r.get;
       if (g && g.phase !== 'failed') {
         patGetBusy = true;
-        $('pat-progress').textContent = g.phase === 'unpacking' ? 'Unpacking Pat...'
+        patGetPhase = g.phase;
+        $('pat-progress').textContent = g.phase === 'unpacking' ? 'Unpacking Pat...' : g.phase === 'checking' ? 'Checking Pat...'
           : `Downloading Pat: ${patMB(g.done || 0)}${g.total ? ` of ${patMB(g.total)}` : ''} MB`;
         renderPatDialog('');
       } else {
@@ -1661,9 +1663,11 @@ async function patPoll() {
 }
 $('pat-get').addEventListener('click', async () => {
   patGetBusy = true;
+  patGetPhase = 'downloading';
   $('pat-progress').textContent = 'Downloading Pat...';
   renderPatDialog('');
   try { await api('/api/pat/get', {}); } catch (err) {
+    if (/^Pat is being downloaded already/.test(err.message)) { patPoll(); return; } // from another tab: its progress
     patGetBusy = false;
     renderPatDialog(err.message);
     return;
