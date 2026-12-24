@@ -1417,6 +1417,7 @@ function connectEvents() {
     renderSetupStopped();
     state = data.state;
     settings = data.settings;
+    loadPatInfo().catch(() => {});
     if (data.appName) { appName = data.appName; applyAppName(); }
     applyDisplay();
     ui.screen.replaceChildren();
@@ -1593,6 +1594,18 @@ let patNextStart = false;
 // Get, Browse and Open; patPoll follows GET /api/pat until it is done (pat.exe set) or failed.
 let patGetBusy = false;
 let patPolling = false;
+// Pat's settings saved once (GET /api/pat saved; null: not known yet). Until then the menu button
+// shows the dialog with the first-open text first, and Open goes to Pat's settings page. Asked again
+// when the page loads, when this tab gets the focus back (from Pat's tab) and when the dialog opens.
+let patSaved = null;
+async function loadPatInfo() {
+  const r = await api('/api/pat');
+  settings = { ...settings, patPath: r.path || '' };
+  patNextStart = r.nextStart === true;
+  patSaved = typeof r.saved === 'boolean' ? r.saved : null;
+  return r;
+}
+window.addEventListener('focus', () => { if (serverUp) loadPatInfo().then(() => { if ($('dlg-pat').open && !patGetBusy) renderPatDialog($('pat-msg').textContent); }).catch(() => {}); });
 const patMB = (n) => (n / 1e6).toFixed(1);
 function openPatDialog(msg = '') {
   renderPatDialog(msg);
@@ -1608,6 +1621,7 @@ function renderPatDialog(msg = '') {
   $('pat-cancel').hidden = !patGetBusy;
   $('pat-progress').hidden = !patGetBusy;
   $('pat-open').hidden = !p || patGetBusy;
+  $('pat-first').hidden = !(p && patSaved === false) || patGetBusy;
   $('pat-note').hidden = !(p && patNextStart);
   $('pat-msg').textContent = msg;
   $('pat-msg').hidden = !msg;
@@ -1634,6 +1648,7 @@ async function patPoll() {
         patGetBusy = false;
         settings = { ...settings, patPath: r.path || '' };
         patNextStart = r.nextStart === true;
+        patSaved = typeof r.saved === 'boolean' ? r.saved : null;
         renderPatDialog(g ? g.error : '');
         return;
       }
@@ -1656,8 +1671,8 @@ $('pat-get').addEventListener('click', async () => {
 });
 $('pat-cancel').addEventListener('click', () => { api('/api/pat/get/cancel', {}).catch(() => {}); });
 let patOpening = false;
-async function openPat() {
-  if (!settings.patPath) { openPatDialog(); return; }
+async function openPat(fromDialog = false) {
+  if (!settings.patPath || (patSaved === false && !fromDialog)) { openPatDialog(); return; } // the first-open text first
   if (patOpening) return;
   patOpening = true;
   const tab = window.open('about:blank', '_blank');
@@ -1677,22 +1692,24 @@ $('m-pat').addEventListener('click', () => { closeMenus(); openPat(); });
 $('mi-pat').addEventListener('click', async () => {
   closeMenus();
   try {
-    const r = await api('/api/pat');
-    settings = { ...settings, patPath: r.path || '' };
-    patNextStart = r.nextStart === true;
+    const r = await loadPatInfo();
     if (r.get && r.get.phase !== 'failed') { patGetBusy = true; patPoll(); }
   } catch { patNextStart = false; }
   openPatDialog();
 });
 $('mi-pat').addEventListener('mouseenter', () => closeSubmenus());
-$('pat-open').addEventListener('click', () => openPat());
+$('pat-open').addEventListener('click', () => openPat(true));
 $('pat-browse').addEventListener('click', async () => {
   const b = $('pat-browse');
   b.disabled = true;
   $('pat-msg').hidden = true;
   try {
     const r = await api('/api/pat/browse', {});
-    if (r.path) { settings = { ...settings, patPath: r.path }; patNextStart = r.nextStart === true; }
+    if (r.path) {
+      settings = { ...settings, patPath: r.path };
+      patNextStart = r.nextStart === true;
+      await loadPatInfo().catch(() => {});
+    }
     openPatDialog(r.timedOut ? 'No file was chosen in time.' : '');
   } catch (err) {
     openPatDialog(err.message);
