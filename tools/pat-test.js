@@ -479,6 +479,19 @@ async function run() {
       await endPats(good);
       const r3 = await open();
       check(r3.status === 200 && r3.json && /\/ui$/.test(r3.json.url), `saved, then a new Pat: .../ui (${r3.txt.slice(0, 160)})`);
+      // A Pat that writes no config.json at its start: none there, not saved: .../ui/config.
+      const nocfg = fakePat('nocfg', { writeConfig: false });
+      await endPats(good);
+      await stopServer();
+      fs.rmSync(PAT_HOME, { recursive: true, force: true });
+      await startServer();
+      await api('POST', '/api/pat/path', { path: nocfg.exe });
+      const r4 = await open();
+      check(r4.status === 200 && r4.json && /\/ui\/config$/.test(r4.json.url) && !fs.existsSync(cfgFile), `no config.json at all: .../ui/config (${r4.txt.slice(0, 160)})`);
+      const g4 = await api('GET', '/api/pat');
+      check(g4.json && g4.json.saved === false, `saved false (${g4.txt.slice(0, 160)})`);
+      await endPats(nocfg);
+      await api('POST', '/api/pat/path', { path: good.exe });
     });
 
     await scenario('path-next', 'pat.exe changed while Pat runs: saved, nextStart; the running Pat is kept', async () => {

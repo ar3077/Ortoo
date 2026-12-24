@@ -342,6 +342,16 @@ let gh = null;
       check(a.status === 403 && b.status === 415 && c.status === 403 && d.status === 403, `403, 415, 403, 403 (${a.status}, ${b.status}, ${c.status}, ${d.status})`);
       await sleep(500);
       check(gh.requests.length === 0 && !(await patInfo()).get, 'nothing downloaded');
+      // Cancel refused too: a running download goes on.
+      gh.download = { bytes: zip, mode: 'ok', chunk: 1 << 20, chunkMs: 200 };
+      await api('POST', '/api/pat/get', {});
+      const e = await api('POST', '/api/pat/get/cancel', 'x=1', { raw: true, headers: { 'Content-Type': 'application/x-www-form-urlencoded' } });
+      const f = await api('POST', '/api/pat/get/cancel', {}, { headers: { Host: 'evil.example' } });
+      check(e.status === 415 && f.status === 403, `cancel: 415 (a form), 403 (foreign Host) (${e.status}, ${f.status})`);
+      const g = await patInfo();
+      check(g.get && g.get.phase === 'downloading', `the download goes on (${JSON.stringify(g.get)})`);
+      await api('POST', '/api/pat/get/cancel', {});
+      await becomes(async () => !(await patInfo()).get, 5000);
     });
   } catch (err) {
     out(`setup failed: ${err.stack || err.message}`);

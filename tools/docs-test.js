@@ -920,6 +920,7 @@ scenario('pat-docs', '(Winlink (Pat)) Help, the Full Guide (13, contents, Where 
     '3. The box says "Pat needs your grid square and your Winlink password. Enter them on the next page and click Save Changes." Click "Open Winlink (Pat)". Pat\'s settings page opens in a new tab.',
     'Until you have saved once, Winlink shows the box again and opens Pat\'s settings page. Later, Settings > Winlink (Pat)... > "Pat\'s settings" opens it.',
     'If the download fails, the box says why (no internet connection, or not the expected file). Nothing is kept. Try again, or download Pat by hand from Pat\'s Releases page (the link in the box; the file ending in windows_i386.zip), unzip it and use Browse.',
+    '4. Your call sign is there already (Ortoo fills it in, without the -SSID). Enter your grid square (Maidenhead locator) and your Winlink password. Click Save Changes.',
     'Sending mail:',
     '1. In Pat\'s page, click Compose. Fill in To, Subject and the message.',
     '2. Click Post. The message goes to Pat\'s Outbox.',
