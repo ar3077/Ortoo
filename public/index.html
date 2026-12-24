@@ -329,12 +329,15 @@
     <form method="dialog">
       <h2>Winlink (Pat)</h2>
       <p>Pat is a free Winlink email program, not part of Ortoo. Ortoo starts it and opens its page in a new tab. Over the internet only: Ortoo keeps the radio.</p>
-      <p>Get Pat for Windows from <a id="pat-releases" href="https://github.com/la5nta/pat/releases" target="_blank" rel="noopener noreferrer">Pat's Releases page</a> (the file ending in windows_i386.zip), unzip it, then choose pat.exe.</p>
+      <p><em>Get Pat for me</em> downloads Pat 1.1.0 for Windows from <a id="pat-releases" href="https://github.com/la5nta/pat/releases" target="_blank" rel="noopener noreferrer">Pat's Releases page</a> and sets it up in Pat's own folder. If you already have Pat, choose its pat.exe.</p>
       <p id="pat-path" hidden></p>
       <p id="pat-note" hidden>Winlink (Pat) is running now from the pat.exe chosen before. The new one is used at Pat's next start: Pat stops when Ortoo stops.</p>
+      <p id="pat-progress" hidden></p>
       <p id="pat-msg" class="error" hidden></p>
       <div class="buttons">
+        <button type="button" id="pat-get" class="primary" hidden>Get Pat for me</button>
         <button type="button" id="pat-browse">Browse for pat.exe...</button>
+        <button type="button" id="pat-cancel" hidden>Cancel</button>
         <button type="button" id="pat-open" class="primary" hidden>Open Winlink (Pat)</button>
         <button value="cancel" id="pat-close">Close</button>
       </div>

@@ -1589,16 +1589,72 @@ function stopGone() {
 // Settings > Winlink (Pat)... opens the dialog itself, with the current pat.exe. patNextStart: Pat runs
 // from another pat.exe than the one chosen (server.js patNextStart): the note says when the new one is used.
 let patNextStart = false;
+// Get Pat for me (server.js "Get Pat for me"): while it runs, its progress and Cancel instead of
+// Get, Browse and Open; patPoll follows GET /api/pat until it is done (pat.exe set) or failed.
+let patGetBusy = false;
+let patPolling = false;
+const patMB = (n) => (n / 1e6).toFixed(1);
 function openPatDialog(msg = '') {
+  renderPatDialog(msg);
+  if (!$('dlg-pat').open) $('dlg-pat').showModal();
+}
+function renderPatDialog(msg = '') {
   const p = settings.patPath || '';
   $('pat-path').textContent = p ? `pat.exe: ${p}` : '';
   $('pat-path').hidden = !p;
-  $('pat-open').hidden = !p;
+  $('pat-get').hidden = !!p || patGetBusy;
+  $('pat-browse').hidden = patGetBusy;
+  $('pat-browse').textContent = p ? 'Browse for pat.exe...' : 'I already have it: Browse...';
+  $('pat-cancel').hidden = !patGetBusy;
+  $('pat-progress').hidden = !patGetBusy;
+  $('pat-open').hidden = !p || patGetBusy;
   $('pat-note').hidden = !(p && patNextStart);
   $('pat-msg').textContent = msg;
   $('pat-msg').hidden = !msg;
-  if (!$('dlg-pat').open) $('dlg-pat').showModal();
 }
+async function patPoll() {
+  if (patPolling) return;
+  patPolling = true;
+  let misses = 0;
+  try {
+    for (;;) {
+      let r;
+      try { r = await api('/api/pat'); misses = 0; } catch {
+        if (++misses >= 5) { patGetBusy = false; renderPatDialog('Ortoo does not answer.'); return; }
+        await new Promise((ok) => { setTimeout(ok, 1000); });
+        continue;
+      }
+      const g = r.get;
+      if (g && g.phase !== 'failed') {
+        patGetBusy = true;
+        $('pat-progress').textContent = g.phase === 'unpacking' ? 'Unpacking Pat...'
+          : `Downloading Pat: ${patMB(g.done || 0)}${g.total ? ` of ${patMB(g.total)}` : ''} MB`;
+        renderPatDialog('');
+      } else {
+        patGetBusy = false;
+        settings = { ...settings, patPath: r.path || '' };
+        patNextStart = r.nextStart === true;
+        renderPatDialog(g ? g.error : '');
+        return;
+      }
+      await new Promise((ok) => { setTimeout(ok, 300); });
+    }
+  } finally {
+    patPolling = false;
+  }
+}
+$('pat-get').addEventListener('click', async () => {
+  patGetBusy = true;
+  $('pat-progress').textContent = 'Downloading Pat...';
+  renderPatDialog('');
+  try { await api('/api/pat/get', {}); } catch (err) {
+    patGetBusy = false;
+    renderPatDialog(err.message);
+    return;
+  }
+  patPoll();
+});
+$('pat-cancel').addEventListener('click', () => { api('/api/pat/get/cancel', {}).catch(() => {}); });
 let patOpening = false;
 async function openPat() {
   if (!settings.patPath) { openPatDialog(); return; }
@@ -1624,6 +1680,7 @@ $('mi-pat').addEventListener('click', async () => {
     const r = await api('/api/pat');
     settings = { ...settings, patPath: r.path || '' };
     patNextStart = r.nextStart === true;
+    if (r.get && r.get.phase !== 'failed') { patGetBusy = true; patPoll(); }
   } catch { patNextStart = false; }
   openPatDialog();
 });
