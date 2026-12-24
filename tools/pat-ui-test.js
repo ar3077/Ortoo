@@ -524,13 +524,26 @@ const held = [];
       await asFirst('Settings > Winlink (Pat)...');
       const keep = gh.download;
       try {
-        gh.download = { bytes: PAT_ZIP, mode: 'ok' };
+        gh.download = { bytes: PAT_ZIP, mode: 'ok', chunk: 2 << 20, chunkMs: 250 };
         await click('#pat-get');
+        check(await becomes(async () => await shown('#pat-progress'), 6000) && !(await shown('#pat-gone')), 'while it downloads: the progress, not the "gone" line');
         check(await becomes(async () => /pat-1\.1\.0\\pat_1\.1\.0_windows_i386\\pat\.exe/.test(await text('#pat-path')), 30000), `Get: the unpacked pat.exe (${await text('#pat-path')})`);
       } finally { gh.download = keep; }
       check(!(await shown('#pat-gone')) && await shown('#pat-ready') && await shown('#pat-open'), 'not gone any more: "ready", Open offered');
       check(!(await shown('#pat-first')), "no first-open text: Pat's settings were saved before");
       check(fs.readFileSync(PAT_CFG).equals(cfg0), "Pat's settings (config.json) as they were");
+      await click('#pat-close');
+      // Gone again; this time Browse for one that is there.
+      const g2 = fakePat('gonepat2');
+      check((await post('/api/pat/path', { path: g2.exe })).status === 200, 'another pat.exe set');
+      fs.rmSync(g2.exe);
+      await click('#m-settings');
+      await click('#mi-pat');
+      check(await becomes(async () => (await dlgOpen()) && await shown('#pat-gone'), 5000), 'gone again: the dialog says so');
+      fs.writeFileSync(PICK, good.exe);
+      await click('#pat-browse');
+      check(await becomes(async () => (await text('#pat-path')).includes(good.exe), 5000), `Browse: ${good.exe} shown`);
+      check(!(await shown('#pat-gone')) && await shown('#pat-open') && !(await shown('#pat-get')), 'not gone any more: Open offered, no Get');
       await click('#pat-close');
     });
   } catch (err) {
