@@ -284,6 +284,9 @@ const held = [];
     });
 
     await scenario('browse', 'Browse: pat.exe shown, Open offered', async () => {
+      // "ready" as right after Get Pat for me (the dialog was opened again since): Browse puts it away.
+      await evalIn(`patReadyText = ${JSON.stringify(READY)}, renderPatDialog(''), true`);
+      check(await shown('#pat-ready'), '"ready" shown before Browse');
       fs.writeFileSync(PICK, good.exe);
       await click('#pat-browse');
       check(await becomes(async () => (await text('#pat-path')).includes(good.exe), 5000), `the dialog shows ${good.exe}`);
