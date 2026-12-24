@@ -611,6 +611,13 @@ async function setPatPath(p) {
   addLog('sys', `Winlink (Pat): pat.exe is ${p}`);
   return { status: 200, body: { path: p, nextStart: patNextStart() } };
 }
+// Settings' pat.exe set but no longer there (Windows security may delete it): GET /api/pat gone, and
+// the dialog offers Get Pat for me and Browse again, as on first use. Pat's folder is left as it is.
+function patExeGone() {
+  const p = settings.patPath;
+  if (!p) return false;
+  try { return !fs.statSync(p).isFile(); } catch { return true; }
+}
 // Pat runs from another pat.exe than Settings' (changed while it runs): the new one is used at Pat's
 // next start, the running Pat is kept (GET /api/pat, and the answer of a new path).
 function patNextStart() {
@@ -8221,7 +8228,7 @@ const routes = {
 
   // Winlink (Pat) (see "Winlink (Pat)"): Settings' pat.exe, checked; only from this computer's page.
   // Winlink (Pat): Settings' pat.exe (null: none yet); nextStart: Pat runs from another one.
-  'GET /api/pat': (req, res) => sendJson(res, 200, { path: settings.patPath || null, nextStart: patNextStart(), saved: patSaved(), get: patGetInfo(), ready: patReady }),
+  'GET /api/pat': (req, res) => sendJson(res, 200, { path: settings.patPath || null, nextStart: patNextStart(), saved: patSaved(), get: patGetInfo(), ready: patReady, gone: patExeGone() }),
   // Get Pat for me (see "Get Pat for me"): 202 { get }; 409 while one runs, or while Ortoo stops.
   'POST /api/pat/get': async (req, res) => {
     const refused = patRefusal(req);

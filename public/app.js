@@ -1602,10 +1602,14 @@ let patReadyText = '';
 // shows the dialog with the first-open text first, and Open goes to Pat's settings page. Asked again
 // when the page loads, when this tab gets the focus back (from Pat's tab) and when the dialog opens.
 let patSaved = null;
+// The pat.exe set is no longer there (GET /api/pat gone; Windows security may delete it): the dialog
+// as on first use (Get Pat for me, I already have it: Browse...), saying so. Pat's settings stay.
+let patGone = false;
 async function loadPatInfo() {
   const r = await api('/api/pat');
   settings = { ...settings, patPath: r.path || '' };
   patNextStart = r.nextStart === true;
+  patGone = r.gone === true;
   patSaved = typeof r.saved === 'boolean' ? r.saved : null;
   return r;
 }
@@ -1617,9 +1621,12 @@ function openPatDialog(msg = '') {
   if (!$('dlg-pat').open) $('dlg-pat').showModal();
 }
 function renderPatDialog(msg = '') {
-  const p = settings.patPath || '';
+  const set = settings.patPath || '';
+  const p = patGone ? '' : set; // a pat.exe gone: as none
   $('pat-path').textContent = p ? `pat.exe: ${p}` : '';
   $('pat-path').hidden = !p;
+  $('pat-gone').textContent = set && patGone ? `pat.exe is no longer there (${set}). Windows security may have blocked it: look in Windows Security > Protection history. Get Pat for me again, or choose another pat.exe. Pat's settings and mail are kept.` : '';
+  $('pat-gone').hidden = !(set && patGone) || patGetBusy;
   $('pat-about').hidden = !!p; // Get Pat for me's paragraph: not once pat.exe is set
   $('pat-ready').textContent = patReadyText;
   $('pat-ready').hidden = !patReadyText || patGetBusy;
@@ -1658,6 +1665,7 @@ async function patPoll() {
         patGetBusy = false;
         settings = { ...settings, patPath: r.path || '' };
         patNextStart = r.nextStart === true;
+        patGone = r.gone === true;
         patSaved = typeof r.saved === 'boolean' ? r.saved : null;
         patReadyText = !g && r.ready ? `Pat ${r.ready} is downloaded and ready.` : '';
         renderPatDialog(g ? g.error : '');
@@ -1698,7 +1706,8 @@ async function openPat(fromDialog = false, config = false) {
     if (tab) tab.close();
     patReadyText = ''; // the reason alone
     patNextStart = false; // Pat did not start (a running one would have answered): none runs
-    openPatDialog(err.message);
+    try { await loadPatInfo(); } catch { /* as it was */ }
+    openPatDialog(patGone ? '' : err.message); // gone: the dialog says so itself
   } finally {
     patOpening = false;
   }
@@ -1722,7 +1731,7 @@ $('pat-browse').addEventListener('click', async () => {
   patReadyText = '';
   try {
     const r = await api('/api/pat/browse', {});
-    if (r.path) { settings = { ...settings, patPath: r.path }; patNextStart = r.nextStart === true; }
+    if (r.path) { settings = { ...settings, patPath: r.path }; patNextStart = r.nextStart === true; patGone = false; }
     openPatDialog(r.timedOut ? 'No file was chosen in time.' : '');
   } catch (err) {
     openPatDialog(err.message);
