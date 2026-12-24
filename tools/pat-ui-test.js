@@ -42,7 +42,7 @@
 //               the same (Change anyway / Wait); Wait starts nothing; Change
 //               anyway: Pat ended, Setup started (ORTOO_SETUP_CMD stub)
 //   error       Pat does not start: the dialog with Pat's last line, no tab
-//               left behind
+//               left behind; Open in the dialog that said "ready": the reason alone
 
 'use strict';
 
@@ -474,6 +474,12 @@ const held = [];
       check(!(await shown('#pat-note')), 'no "running now" note: no Pat runs');
       await sleep(500);
       check((await pages()).length === n, `no tab left (${(await pages()).map((t) => t.url).join(', ')})`);
+      // Open in the dialog while it says "ready" (as right after Get Pat for me): the reason alone.
+      await evalIn(`patReadyText = ${JSON.stringify(READY)}, $('pat-msg').textContent = '', renderPatDialog(''), true`);
+      check(await shown('#pat-ready'), '"ready" shown before Open');
+      await click('#pat-open');
+      check(await becomes(async () => /panic: fake crash/.test(await text('#pat-msg')) && await shown('#pat-msg'), 8000), `Open: Pat's line again (${await text('#pat-msg')})`);
+      check(!(await shown('#pat-ready')), 'Open failed: no "ready" beside the reason');
     });
   } catch (err) {
     out(`setup failed: ${err.stack || err.message}`);

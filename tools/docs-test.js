@@ -903,7 +903,7 @@ scenario('pat-docs', '(Winlink (Pat)) Help, the Full Guide (13, contents, Where 
     'To send mail in Pat: <em>Compose</em>, write the message, <em>Post</em> (it goes to the Outbox), then <em>Action</em> &gt; <em>Connect</em>, telnet.',
     "<em>Pat's settings</em> there opens Pat's settings page again.",
     "The browser may ask whether Pat's page (127.0.0.1) may show notifications: <em>Allow</em> or <em>Block</em>, mail works either way.",
-    'Winlink mail sent to a regular email address may land in its spam folder.',
+    "Winlink mail sent to a regular email address may land in that mailbox's spam folder.",
     'Pat keeps its settings, mail and password in its own folder, %LOCALAPPDATA%\\Ortoo-Pat,',
     "<em>Stop Ortoo</em>, an update and Station Setup's <em>Change...</em> end Pat too; while Pat is connected or dialing, they ask first: <em>Wait</em> or <em>Stop anyway</em> (<em>Install anyway</em>, <em>Change anyway</em>).",
     '<em>Winlink (Pat)...</em> in Settings shows the pat.exe in use and lets you choose another; while Pat runs, the new one is used at Pat\'s next start, after <span data-app-name>Ortoo</span> stops.']) {
