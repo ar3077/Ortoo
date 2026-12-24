@@ -18,9 +18,10 @@
 //               and Cancel (back as before); then done: the unpacked pat.exe
 //               shown, Open offered, Get hidden
 //   browse      Browse: pat.exe shown in the dialog, Open Winlink (Pat) offered
-//   open        Open: Pat's page in a new tab, the dialog closes, the chat line
-//   again       the menu button with pat.exe set: a new tab on the same Pat,
-//               no dialog
+//   open        Open, not saved once yet: Pat's settings page (/ui/config) in a
+//               new tab, the dialog closes, the chat line
+//   again       saved once (config.json written again), the menu button: a new
+//               tab on the same Pat's /ui, no dialog
 //   stop-ask    Pat connected: Stop Ortoo asks first (the box: "Winlink (Pat) is
 //               connected to W1AW-10. ...", Stop anyway / Wait); Wait sends
 //               nothing; Stop anyway: Pat ended, Stop runs (ORTOO_STOP_CMD stub)
@@ -64,6 +65,7 @@ const API = `http://127.0.0.1:${GH}`;
 const STUB = path.join(workdir, 'stop-stub.js');
 const STUB_LOG = path.join(workdir, 'stop-stub.log');
 const STOP_PS1 = path.join(workdir, 'ortoo-stop.ps1');
+const PAT_CFG = path.join(workdir, 'data-Pat', 'config', 'pat', 'config.json');
 const SETUP_STUB = path.join(workdir, 'setup-stub.js');
 const SETUP_LOG = path.join(workdir, 'setup-stub.log');
 const SETUP_PS1 = path.join(workdir, 'ortoo-setup.ps1');
@@ -267,18 +269,24 @@ const held = [];
     });
 
     let url = null;
-    await scenario('open', "Open: Pat's page in a new tab, the dialog closes, the chat line", async () => {
+    await scenario('open', "Open, not saved once yet: Pat's settings page in a new tab, the dialog closes, the chat line", async () => {
       const n = (await pages()).length;
       await click('#pat-open');
-      const tab = await waitFor(async () => (await pages()).find((t) => /^http:\/\/127\.0\.0\.1:\d+\/ui$/.test(t.url)), 10000, "Pat's tab").catch(() => null);
-      url = tab && tab.url;
-      check(!!tab, `a tab on Pat's page (${url})`);
+      const tab = await waitFor(async () => (await pages()).find((t) => /^http:\/\/127\.0\.0\.1:\d+\/ui\/config$/.test(t.url)), 10000, "Pat's tab").catch(() => null);
+      url = tab && tab.url.replace(/\/config$/, '');
+      check(!!tab, `a tab on Pat's settings page, .../ui/config (${tab && tab.url})`);
       check((await pages()).length === n + 1, 'one new tab');
       check(!(await dlgOpen()), 'the dialog closed');
       check(await becomes(async () => /Winlink \(Pat\) opened on 127\.0\.0\.1:\d+, internet only\./.test(await text('#screen')), 3000), 'the chat line');
     });
 
-    await scenario('again', 'the menu button with pat.exe set: a new tab on the same Pat, no dialog', async () => {
+    await scenario('again', 'saved once, the menu button: a new tab on the same Pat (.../ui), no dialog', async () => {
+      // Save Changes in Pat's page: Pat writes config.json again. Back in Ortoo's tab (focus).
+      await sleep(50);
+      fs.writeFileSync(PAT_CFG, JSON.stringify({ mycall: 'N3LO', locator: 'FN20' }));
+      await send('Page.bringToFront');
+      await evalIn("window.dispatchEvent(new Event('focus')), true");
+      await sleep(500);
       const n = (await pages()).filter((t) => t.url === url).length;
       await click('#m-pat');
       check(await becomes(async () => (await pages()).filter((t) => t.url === url).length === n + 1, 10000), `another tab on ${url}`);

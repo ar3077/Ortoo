@@ -46,6 +46,11 @@
 // path-next: pat.exe changed while Pat runs (Settings > Winlink (Pat)...): saved, the answer and
 //   GET /api/pat say nextStart (the running Pat keeps going; the new one at Pat's next start);
 //   Open keeps the running Pat; back to its own pat.exe: nextStart false.
+// open-first/open-again also: not saved once yet (Pat wrote its default config.json): the url
+//   is Pat's settings page /ui/config; GET /api/pat saved false.
+// open-saved: config.json changed after Pat wrote it (garbage: never read): saved, /ui.
+// saved-before: a config.json there before Ortoo first started Pat: /ui; a fresh profile:
+//   /ui/config; saved, then a new Pat: /ui.
 // setup-*: Station Setup's Change... (POST /api/station-setup; ORTOO_SETUP_CMD
 //   a stub) as Stop: Pat idle: ended, Setup started; connected: 409 { patBusy }
 //   ("Opening Station Setup ends that connection."), nothing started; with
@@ -348,7 +353,10 @@ async function run() {
       const r = await open();
       check(r.status === 200, `200 (${r.status} ${r.txt.slice(0, 300)})`);
       const port = r.json && r.json.port;
-      check(r.json && r.json.url === `http://127.0.0.1:${port}/ui`, `url http://127.0.0.1:<port>/ui (${r.json && r.json.url})`);
+      // Not saved once yet (Pat wrote its default config.json at this start): Pat's settings page.
+      check(r.json && r.json.url === `http://127.0.0.1:${port}/ui/config`, `url http://127.0.0.1:<port>/ui/config, not saved yet (${r.json && r.json.url})`);
+      const g = await api('GET', '/api/pat');
+      check(g.json && g.json.saved === false, `GET /api/pat: saved false (${g.txt.slice(0, 200)})`);
       const runs = httpRuns(good);
       check(runs.length === 1, `one "pat http" run (${runs.length})`);
       const x = runs[0] || { args: [], env: {} };
@@ -367,6 +375,17 @@ async function run() {
       const r = await open();
       check(r.status === 200 && first && r.json.port === Number(first.args[2].split(':')[1]), `200, the same port (${r.status} ${r.txt.slice(0, 160)})`);
       check(httpRuns(good).length === 1, `still one run (${httpRuns(good).length})`);
+      check(r.json && /\/ui\/config$/.test(r.json.url), `still Pat's settings page: not saved yet (${r.json && r.json.url})`);
+    });
+
+    await scenario('open-saved', "saved once (config.json changed after Pat wrote it; Ortoo never reads it): Pat's main page", async () => {
+      check(fs.existsSync(cfgFile), 'Pat wrote its config.json');
+      await sleep(50);
+      fs.writeFileSync(cfgFile, 'not JSON: Ortoo must not read it, only see that it changed');
+      const g = await api('GET', '/api/pat');
+      check(g.json && g.json.saved === true, `GET /api/pat: saved (${g.txt.slice(0, 200)})`);
+      const r = await open();
+      check(r.status === 200 && r.json && r.json.url === `http://127.0.0.1:${r.json.port}/ui`, `url .../ui (${r.status} ${r.txt.slice(0, 160)})`);
     });
 
     await scenario('open-two', 'Pat gone, two clicks at once: one new Pat', async () => {
@@ -434,6 +453,30 @@ async function run() {
 
     // Sets Settings' pat.exe through the API (it must pass the check).
     const usePat = async (fp) => { await endPats(good, crash, once, taken, hung, stubborn); const r = await api('POST', '/api/pat/path', { path: fp.exe }); if (r.status !== 200) throw new Error(`could not set ${fp.exe}: ${r.txt}`); };
+
+    await scenario('saved-before', "a config.json there before Ortoo ever started Pat (copied from another Pat): saved, Pat's main page", async () => {
+      await endPats(good, crash, once, taken, hung, stubborn);
+      await stopServer();
+      fs.rmSync(PAT_HOME, { recursive: true, force: true });
+      fs.mkdirSync(path.dirname(cfgFile), { recursive: true });
+      fs.writeFileSync(cfgFile, JSON.stringify({ mycall: 'N3LO' }));
+      await startServer();
+      const r = await open();
+      check(r.status === 200 && r.json && /\/ui$/.test(r.json.url), `url .../ui (${r.status} ${r.txt.slice(0, 160)})`);
+      const n = httpRuns(good).length;
+      // And a fresh profile again: Pat writes its default, not saved: .../ui/config.
+      await endPats(good);
+      await stopServer();
+      fs.rmSync(PAT_HOME, { recursive: true, force: true });
+      await startServer();
+      const r2 = await open();
+      check(r2.status === 200 && r2.json && /\/ui\/config$/.test(r2.json.url) && httpRuns(good).length === n + 1, `fresh: .../ui/config (${r2.txt.slice(0, 160)})`);
+      await sleep(50);
+      fs.writeFileSync(cfgFile, JSON.stringify({ mycall: 'N3LO', locator: 'FN20' }));
+      await endPats(good);
+      const r3 = await open();
+      check(r3.status === 200 && r3.json && /\/ui$/.test(r3.json.url), `saved, then a new Pat: .../ui (${r3.txt.slice(0, 160)})`);
+    });
 
     await scenario('path-next', 'pat.exe changed while Pat runs: saved, nextStart; the running Pat is kept', async () => {
       await usePat(good);
