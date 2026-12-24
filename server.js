@@ -8199,13 +8199,13 @@ const routes = {
   'POST /api/pat/open': async (req, res) => {
     const refused = patRefusal(req);
     if (refused) return sendJson(res, refused[0], { error: refused[1] });
-    await readBody(req).catch(() => ({}));
+    const { config } = await readBody(req).catch(() => ({})); // config: Pat's settings page (Settings > Winlink (Pat)...)
     const held = stopHeldText() || stationSetupHeldText() || (updateJob || installPrep ? `An update is starting: ${APP_NAME} stops in a moment.` : '');
     if (held) return sendJson(res, 409, { error: held });
     try {
       if (!patOpening) patOpening = patOpen().finally(() => { patOpening = null; });
       const { port } = await patOpening;
-      sendJson(res, 200, { url: `http://127.0.0.1:${port}/ui${patSaved() ? '' : '/config'}`, port }); // not saved once: Pat's settings page
+      sendJson(res, 200, { url: `http://127.0.0.1:${port}/ui${config !== true && patSaved() ? '' : '/config'}`, port }); // not saved once: Pat's settings page
     } catch (err) {
       if (err.needPath) return sendJson(res, 409, { error: err.message, needPath: true, releases: PAT_RELEASES_URL });
       addLog('sys', err.message);

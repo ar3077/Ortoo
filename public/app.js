@@ -1621,6 +1621,7 @@ function renderPatDialog(msg = '') {
   $('pat-cancel').hidden = !patGetBusy;
   $('pat-progress').hidden = !patGetBusy;
   $('pat-open').hidden = !p || patGetBusy;
+  $('pat-config').hidden = !p || patGetBusy;
   $('pat-first').hidden = !(p && patSaved === false) || patGetBusy;
   $('pat-note').hidden = !(p && patNextStart);
   $('pat-msg').textContent = msg;
@@ -1671,13 +1672,14 @@ $('pat-get').addEventListener('click', async () => {
 });
 $('pat-cancel').addEventListener('click', () => { api('/api/pat/get/cancel', {}).catch(() => {}); });
 let patOpening = false;
-async function openPat(fromDialog = false) {
+// config: Pat's settings page (/ui/config), from the dialog's "Pat's settings".
+async function openPat(fromDialog = false, config = false) {
   if (!settings.patPath || (patSaved === false && !fromDialog)) { openPatDialog(); return; } // the first-open text first
   if (patOpening) return;
   patOpening = true;
   const tab = window.open('about:blank', '_blank');
   try {
-    const r = await api('/api/pat/open', {});
+    const r = await api('/api/pat/open', config ? { config: true } : {});
     if (tab && !tab.closed) { tab.opener = null; tab.location.href = r.url; } else window.open(r.url, '_blank', 'noopener');
     if ($('dlg-pat').open) $('dlg-pat').close();
   } catch (err) {
@@ -1699,6 +1701,7 @@ $('mi-pat').addEventListener('click', async () => {
 });
 $('mi-pat').addEventListener('mouseenter', () => closeSubmenus());
 $('pat-open').addEventListener('click', () => openPat(true));
+$('pat-config').addEventListener('click', () => openPat(true, true));
 $('pat-browse').addEventListener('click', async () => {
   const b = $('pat-browse');
   b.disabled = true;
