@@ -16,8 +16,11 @@
 //   get         Get Pat for me (fake GitHub, a test zip): offline: the plain line,
 //               Get again offered; slow: the progress (Downloading Pat: x of y MB)
 //               and Cancel (back as before); then done: the unpacked pat.exe
-//               shown, Open offered, Get hidden
-//   browse      Browse: pat.exe shown in the dialog, Open Winlink (Pat) offered
+//               shown, Open offered, Get hidden, "Pat 1.1.0 is downloaded and
+//               ready." (not after a failure or Cancel), "Get Pat for me downloads
+//               ..." hidden (the first paragraph, the path, the first-open text kept)
+//   browse      Browse: pat.exe shown in the dialog, Open Winlink (Pat) offered, no
+//               "ready" any more
 //   (again also: Settings > Winlink (Pat)... has "Pat's settings": a new tab on /ui/config)
 //   (first-open text: "Pat needs your grid square ... click Save Changes." in the dialog
 //               while pat.exe is set and Pat's settings were never saved)
@@ -68,6 +71,7 @@ const API = `http://127.0.0.1:${GH}`;
 const STUB = path.join(workdir, 'stop-stub.js');
 const STUB_LOG = path.join(workdir, 'stop-stub.log');
 const STOP_PS1 = path.join(workdir, 'ortoo-stop.ps1');
+const READY = 'Pat 1.1.0 is downloaded and ready.';
 const FIRST = 'Pat needs your grid square and your Winlink password. Enter them on the next page and click Save Changes.';
 const PAT_CFG = path.join(workdir, 'data-Pat', 'config', 'pat', 'config.json');
 const SETUP_STUB = path.join(workdir, 'setup-stub.js');
@@ -236,6 +240,8 @@ const held = [];
       check(await shown('#pat-browse') && (await text('#pat-browse')).trim() === 'I already have it: Browse...', `then "I already have it: Browse..." (${(await text('#pat-browse')).trim()})`);
       check(await evalIn("(() => { const b = [...document.querySelectorAll('#dlg-pat .buttons button')].filter((x) => !x.hidden); return b[0] && b[0].id === 'pat-get' && b[1] && b[1].id === 'pat-browse'; })()"), 'Get first, Browse next');
       check(!(await shown('#pat-open')), 'no Open button yet');
+      check(await shown('#pat-about') && /^Get Pat for me downloads /.test((await text('#pat-about')).trim()), `"Get Pat for me downloads ..." shown (${(await text('#pat-about')).trim().slice(0, 60)})`);
+      check(!(await shown('#pat-ready')), 'not "ready"');
       check(!(await shown('#pat-msg')), `no error line, Ortoo not asked (${await text('#pat-msg')})`);
       check(/internet/i.test(await text('#dlg-pat')), 'says internet only');
       await sleep(500);
@@ -249,6 +255,7 @@ const held = [];
         await click('#pat-get');
         check(await becomes(async () => /could not reach GitHub/.test(await text('#pat-msg')) && await shown('#pat-msg'), 8000), `offline: the line (${await text('#pat-msg')})`);
         check(await shown('#pat-get') && !(await shown('#pat-progress')), 'Get offered again, no progress');
+        check(!(await shown('#pat-ready')), 'failed: not "ready"');
         gh.download = { bytes: PAT_ZIP, mode: 'ok', chunk: 2 << 20, chunkMs: 250 };
         await click('#pat-get');
         check(await becomes(async () => await shown('#pat-progress') && /Downloading Pat: [\d.]+ of [\d.]+ MB/.test(await text('#pat-progress')), 6000), `the progress (${await text('#pat-progress')})`);
@@ -256,12 +263,17 @@ const held = [];
         await click('#pat-cancel');
         check(await becomes(async () => !(await shown('#pat-progress')) && await shown('#pat-get'), 5000), 'Cancel: back as before');
         check(!(await shown('#pat-path')) && !(await evalIn('settings.patPath')), 'no pat.exe');
+        check(!(await shown('#pat-ready')), 'Cancel: not "ready"');
         gh.download = { bytes: PAT_ZIP, mode: 'ok' };
         await click('#pat-get');
         check(await becomes(async () => /pat-1\.1\.0\\pat_1\.1\.0_windows_i386\\pat\.exe/.test(await text('#pat-path')), 30000), `done: the unpacked pat.exe shown (${await text('#pat-path')})`);
         check(await shown('#pat-open') && !(await shown('#pat-get')) && !(await shown('#pat-progress')), 'Open offered, Get hidden');
         check((await text('#pat-browse')).trim() === 'Browse for pat.exe...', `Browse for pat.exe... now (${(await text('#pat-browse')).trim()})`);
         check(await shown('#pat-first') && (await text('#pat-first')).trim() === FIRST, `before the first open: "${FIRST}" (${(await text('#pat-first')).trim()})`);
+        check(await shown('#pat-ready') && (await text('#pat-ready')).trim() === READY, `"${READY}" (${(await text('#pat-ready')).trim()})`);
+        check(!(await shown('#pat-msg')), 'no error line');
+        check(!(await shown('#pat-about')), '"Get Pat for me downloads ..." hidden now, pat.exe set');
+        check(await shown('#pat-path') && await evalIn("!document.querySelector('#dlg-pat > form > p:first-of-type').hidden && /^Pat is a free Winlink email program/.test(document.querySelector('#dlg-pat > form > p:first-of-type').textContent)"), 'the first paragraph and the pat.exe path kept');
       } finally { gh.download = keep; }
     });
 
@@ -271,6 +283,8 @@ const held = [];
       check(await becomes(async () => (await text('#pat-path')).includes(good.exe), 5000), `the dialog shows ${good.exe}`);
       check(await shown('#pat-open'), 'Open Winlink (Pat) shown');
       check(await evalIn('settings.patPath') === good.exe, 'settings.patPath');
+      check(!(await shown('#pat-ready')), 'Browse: not "ready" any more');
+      check(!(await shown('#pat-about')), '"Get Pat for me downloads ..." hidden');
     });
 
     let url = null;
@@ -328,6 +342,7 @@ const held = [];
       check(await shown('#pat-browse') && await shown('#pat-open'), 'Browse and Open');
       check(/^Open/.test((await text('#pat-open')).trim()), `Open (${(await text('#pat-open')).trim()})`);
       check(!(await shown('#pat-note')), 'no note');
+      check(!(await shown('#pat-about')) && !(await shown('#pat-ready')), 'pat.exe set: no "Get Pat for me downloads ...", no "ready"');
       await sleep(300);
       check((await pages()).length === n, 'no tab');
       fs.writeFileSync(PICK, other.exe);

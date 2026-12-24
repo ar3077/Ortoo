@@ -12,12 +12,14 @@
 //   node tools/patget-test.js [workdir] [--only a,b]
 //
 // Scenarios:
-//   get-pin       server.js pins Pat's zip: its link on github.com/la5nta/pat/releases and the
+//   get-pin       server.js pins Pat's zip (its version one constant, PAT_GET_VERSION, also GET
+//                 /api/pat's ready): its link on github.com/la5nta/pat/releases and the
 //                 SHA-256 b5854b1b...
 //   get-ok        the zip from <GitHub>/la5nta/pat/releases/download/v1.1.0/<zip> (User-Agent
 //                 Ortoo); unpacked into <data>-Pat\pat-1.1.0 (the zip's own folder kept), Pat's
 //                 LICENSE (deflated in the zip) kept as it was, the zip deleted; pat.exe checked
-//                 ("pat version") and saved as Settings' pat.exe; Open starts it
+//                 ("pat version") and saved as Settings' pat.exe; Open starts it; GET /api/pat
+//                 ready: '1.1.0' (null before, while a Get runs, after Cancel or a failed Get)
 //   get-progress  GET /api/pat: get { phase 'downloading', done, total } while it comes
 //   get-cancel    Cancel: nothing kept (no zip, no folder), pat.exe unchanged, get back to null
 //   get-twice     a second Get while one runs: 409
@@ -199,18 +201,21 @@ let gh = null;
     await scenario('get-pin', "server.js pins Pat's zip: its link and SHA-256", async () => {
       const src = fs.readFileSync(SERVER_JS, 'utf8');
       check(src.includes(`'${PINNED}'`), 'the SHA-256 b5854b1b...');
-      check(src.includes("'/la5nta/pat/releases/download/v1.1.0/pat_1.1.0_windows_i386.zip'"), "the zip's path on GitHub");
+      check(src.includes("const PAT_GET_VERSION = '1.1.0';"), "Pat's version, one constant (PAT_GET_VERSION)");
+      check(src.includes('`/la5nta/pat/releases/download/v${PAT_GET_VERSION}/pat_${PAT_GET_VERSION}_windows_i386.zip`'), "the zip's path on GitHub, from the version");
+      check(/ready: patReady\b/.test(src) && /patReady = PAT_GET_VERSION\b/.test(src), 'GET /api/pat ready: the version constant');
     });
 
     await scenario('get-ok', 'downloaded, unpacked into <data>-Pat\\pat-1.1.0, LICENSE kept, pat.exe checked and set; Open starts it', async () => {
       await fresh(gh, ok);
       const i0 = await patInfo();
-      check(i0.path === null && !i0.get, `no pat.exe yet, no download (${JSON.stringify(i0)})`);
+      check(i0.path === null && !i0.get && i0.ready === null, `no pat.exe yet, no download, not ready (${JSON.stringify(i0)})`);
       const r = await api('POST', '/api/pat/get', {});
       check(r.status === 202 && r.json && r.json.get && r.json.get.phase === 'downloading', `202, downloading (${r.status} ${r.txt.slice(0, 200)})`);
       const info = await finished();
       const exe = path.join(PROGRAM, 'pat_1.1.0_windows_i386', 'pat.exe');
       check(info.path === exe && !info.get, `pat.exe set: ${exe} (${JSON.stringify(info).slice(0, 300)})`);
+      check(info.ready === '1.1.0', `ready: '1.1.0' (${JSON.stringify(info.ready)})`);
       check((readJson(SETTINGS) || {}).patPath === exe, 'settings.json has it');
       check(!path.relative(DATA, exe).match(/^[^.]/), "not in Ortoo's data folder");
       check(fs.existsSync(exe) && sha(fs.readFileSync(exe)) === sha(exeBytes), 'pat.exe unpacked as it was');
@@ -225,6 +230,10 @@ let gh = null;
       check(runs.length === 1 && JSON.stringify(runs[0].args) === '["version"]', `checked with "pat version" (${JSON.stringify(runs.map((x) => x.args))})`);
       const o = await api('POST', '/api/pat/open', {});
       check(o.status === 200, `Open: 200 (${o.status} ${o.txt.slice(0, 200)})`);
+      gh.download = { bytes: zip, mode: 'refuse' };
+      await api('POST', '/api/pat/get', {});
+      const again = await finished();
+      check(again.get && again.get.phase === 'failed' && again.ready === null, `a new Get that fails: not ready any more (${JSON.stringify(again).slice(0, 300)})`);
     });
 
     await scenario('get-progress', "GET /api/pat: phase 'downloading' with done and total while it comes", async () => {
@@ -247,6 +256,7 @@ let gh = null;
       await sleep(500);
       const info = await patInfo();
       check(info.path === null, `pat.exe unchanged (${info.path})`);
+      check(info.ready === null, `not ready (${JSON.stringify(info.ready)})`);
       check(leftovers().length === 0, `nothing kept (${leftovers().join(', ')})`);
     });
 
@@ -265,6 +275,7 @@ let gh = null;
       const info = await finished();
       const e = (info.get && info.get.error) || '';
       check(info.get && info.get.phase === 'failed', `failed (${JSON.stringify(info.get)})`);
+      check(info.ready === null, `not ready (${JSON.stringify(info.ready)})`);
       check(/could not reach GitHub/.test(e) && /internet connection/.test(e) && /Pat's Releases page/.test(e), `the text (${e})`);
       check((e.match(/by hand/g) || []).length === 1, `the by-hand way once (${e})`);
       check(info.path === null && leftovers().length === 0, `nothing set or kept (${leftovers().join(', ')})`);
@@ -361,9 +372,11 @@ let gh = null;
       gh.download = ok;
       const r = await api('POST', '/api/pat/get', {});
       check(r.status === 202, `Get again: 202 (${r.status} ${r.txt.slice(0, 160)})`);
+      check((await patInfo()).ready === null, 'not ready while it runs');
       const info = await finished();
       const exe = path.join(PROGRAM, 'pat_1.1.0_windows_i386', 'pat.exe');
       check(info.path === exe && !info.get && fs.existsSync(exe), `done (${JSON.stringify(info).slice(0, 300)})`);
+      check(info.ready === '1.1.0', `ready (${JSON.stringify(info.ready)})`);
       const left = leftovers().filter((f) => !f.startsWith('pat-1.1.0\\'));
       check(left.length === 0, `no part or temp folder left (${left.join(', ')})`);
     });

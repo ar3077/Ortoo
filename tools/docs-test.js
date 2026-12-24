@@ -140,7 +140,8 @@
 //             password on Pat's page, its own folder %LOCALAPPDATA%\Ortoo-Pat (never read, left by
 //             backups and uninstall, apart from a Pat already there), Get Pat for me and I already
 //             have it: Browse..., the first-open text and Save Changes, how to send (Compose,
-//             Post, Action > Connect, telnet), Pat's settings, Stop Ortoo and updates ask
+//             Post, Action > Connect, telnet; notifications from Pat's page: Allow or Block;
+//             mail to a regular address may land in spam), Pat's settings, Stop Ortoo and updates ask
 //             first, Station Setup's Change... too (Change anyway), Settings > Winlink (Pat)...
 //             (another pat.exe, used at Pat's next start; Help's Settings entry names it); the
 //             Full Guide: section 13 (in the contents), "Where things are", section 11
@@ -901,6 +902,8 @@ scenario('pat-docs', '(Winlink (Pat)) Help, the Full Guide (13, contents, Where 
     "Pat starts with your call sign (without the -SSID). Until you have saved Pat's settings once, the box says Pat needs your grid square and your Winlink password, and Pat's settings page opens: enter them and click <em>Save Changes</em>.",
     'To send mail in Pat: <em>Compose</em>, write the message, <em>Post</em> (it goes to the Outbox), then <em>Action</em> &gt; <em>Connect</em>, telnet.',
     "<em>Pat's settings</em> there opens Pat's settings page again.",
+    "The browser may ask whether Pat's page (127.0.0.1) may show notifications: <em>Allow</em> or <em>Block</em>, mail works either way.",
+    'Winlink mail sent to a regular email address may land in its spam folder.',
     'Pat keeps its settings, mail and password in its own folder, %LOCALAPPDATA%\\Ortoo-Pat,',
     "<em>Stop Ortoo</em>, an update and Station Setup's <em>Change...</em> end Pat too; while Pat is connected or dialing, they ask first: <em>Wait</em> or <em>Stop anyway</em> (<em>Install anyway</em>, <em>Change anyway</em>).",
     '<em>Winlink (Pat)...</em> in Settings shows the pat.exe in use and lets you choose another; while Pat runs, the new one is used at Pat\'s next start, after <span data-app-name>Ortoo</span> stops.']) {
@@ -925,6 +928,8 @@ scenario('pat-docs', '(Winlink (Pat)) Help, the Full Guide (13, contents, Where 
     '1. In Pat\'s page, click Compose. Fill in To, Subject and the message.',
     '2. Click Post. The message goes to Pat\'s Outbox.',
     '3. Click Action > Connect. Choose telnet (over the internet) and click Connect. Pat sends what is in the Outbox and fetches new mail.',
+    'The browser may ask whether Pat\'s page (127.0.0.1) may show notifications. Click Allow or Block: mail works either way.',
+    'Winlink mail sent to a regular email address may land in that mailbox\'s spam folder: look there if it does not arrive.',
     'Get Pat for me puts Pat itself there too, in pat-1.1.0, with Pat\'s licence.',
     'Pat reaches Winlink over the internet, and Ortoo keeps the radio and the modem.',
     'Ortoo accepts only a file named pat.exe that answers as Pat.',
