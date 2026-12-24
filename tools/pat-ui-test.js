@@ -20,8 +20,8 @@
 //               ready." (not after a failure or Cancel), "Get Pat for me downloads
 //               ..." hidden (the first paragraph, the path, the first-open text kept);
 //               closed and opened again: no "ready" any more
-//   browse      a pat.exe Windows does not start: "Windows security may have blocked
-//               it ..." in the box; then Browse: pat.exe shown, Open offered, no
+//   browse      a pat.exe Windows does not start: "Windows did not start this pat.exe.
+//               ..." (no path) in the box, alone; then Browse: pat.exe shown, Open offered, no
 //               "ready" any more
 //   (again also: Settings > Winlink (Pat)... has "Pat's settings": a new tab on /ui/config)
 //   (first-open text: "Pat needs your grid square ... click Save Changes." in the dialog
@@ -47,7 +47,11 @@
 //   gone        pat.exe set, then deleted (as Windows security may do): the menu button
 //               and Settings > Winlink (Pat)... show the box as on first use (Get Pat
 //               for me, I already have it: Browse...) saying pat.exe is gone; Get puts
-//               it back, Pat's settings kept, no first-open text
+//               it back, Pat's settings kept, no first-open text; a failed Get, a blocked
+//               Browse: only the new message, not the "gone" line; in a 900x330 window a
+//               new message is scrolled into view
+//   (every state of the box: no scrolling at 900x600, every line and button in view;
+//               ORTOO_PATBOX_SHOTS=<folder>: a screenshot of each, 01-first.png ...)
 
 'use strict';
 
@@ -78,6 +82,35 @@ const STUB = path.join(workdir, 'stop-stub.js');
 const STUB_LOG = path.join(workdir, 'stop-stub.log');
 const STOP_PS1 = path.join(workdir, 'ortoo-stop.ps1');
 const READY = 'Pat 1.1.0 is downloaded and ready.';
+// Short texts, no path (server.js PAT_BLOCKED_HELP, app.js PAT_GONE_TEXT).
+const HELP_B = 'Windows security may have blocked it: see Windows Security > Protection history. The rest of Ortoo works.';
+const PATH_START = `Windows did not start this pat.exe. ${HELP_B}`;
+const GOT_START = `Pat was downloaded, but Windows did not start it. ${HELP_B}`;
+const GONE_TEXT = 'Pat is missing. Windows security may have removed it: see Windows Security > Protection history. Get Pat again, or choose another pat.exe. Your Pat settings and mail are safe.';
+// The dialog at 900x600 (100 %): no scrolling, every shown line and button inside it; a
+// screenshot of the state in ORTOO_PATBOX_SHOTS (a folder) when given. Back to 1200x800 after.
+const SHOTS = process.env.ORTOO_PATBOX_SHOTS || '';
+const VIEW = (width, height) => send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false });
+const MEASURE = `(() => { const d = document.getElementById('dlg-pat'); const db = d.getBoundingClientRect();
+  const inView = (e) => { const b = e.getBoundingClientRect(); return b.top >= Math.max(0, db.top) - 0.5 && b.bottom <= Math.min(innerHeight, db.bottom) + 0.5 && b.left >= 0 && b.right <= innerWidth; };
+  const btns = [...d.querySelectorAll('.buttons button')].filter((b) => !b.hidden);
+  const lines = [...d.querySelectorAll('form > p')].filter((e) => !e.hidden && e.textContent.trim());
+  return { open: d.open, over: d.scrollHeight - d.clientHeight, top: Math.round(db.top), bottom: Math.round(db.bottom), buttons: btns.length, buttonsIn: btns.every(inView), lines: lines.length, linesIn: lines.every(inView), msgIn: document.getElementById('pat-msg').hidden || inView(document.getElementById('pat-msg')) }; })()`;
+async function fits(name) {
+  await VIEW(900, 600);
+  await sleep(200);
+  const m = await evalIn(MEASURE);
+  check(m && m.open && m.over <= 1 && m.top >= 0 && m.bottom <= 600 && m.buttonsIn && m.linesIn, `${name}, 900x600: no scrolling, every line and button in view (${JSON.stringify(m)})`);
+  if (SHOTS) {
+    const r = await send('Page.captureScreenshot', { format: 'png' });
+    fs.mkdirSync(SHOTS, { recursive: true });
+    fs.writeFileSync(path.join(SHOTS, `${name}.png`), Buffer.from(r.data, 'base64'));
+  }
+  await VIEW(1200, 800);
+  await sleep(100);
+}
+// One message at a time: after a failed Get, Browse or Open, only the new message.
+const oneMessage = async () => await shown('#pat-msg') && !(await shown('#pat-gone')) && !(await shown('#pat-first')) && !(await shown('#pat-note')) && !(await shown('#pat-ready'));
 const FIRST = 'Pat needs your grid square and your Winlink password. Enter them on the next page and click Save Changes.';
 const PAT_CFG = path.join(workdir, 'data-Pat', 'config', 'pat', 'config.json');
 const SETUP_STUB = path.join(workdir, 'setup-stub.js');
@@ -248,6 +281,7 @@ const held = [];
       check(!(await shown('#pat-open')), 'no Open button yet');
       check(await shown('#pat-about') && /^Get Pat for me downloads /.test((await text('#pat-about')).trim()), `"Get Pat for me downloads ..." shown (${(await text('#pat-about')).trim().slice(0, 60)})`);
       check(!(await shown('#pat-ready')), 'not "ready"');
+      await fits('01-first');
       check(!(await shown('#pat-msg')), `no error line, Ortoo not asked (${await text('#pat-msg')})`);
       check(/internet/i.test(await text('#dlg-pat')), 'says internet only');
       await sleep(500);
@@ -262,10 +296,12 @@ const held = [];
         check(await becomes(async () => /could not reach GitHub/.test(await text('#pat-msg')) && await shown('#pat-msg'), 8000), `offline: the line (${await text('#pat-msg')})`);
         check(await shown('#pat-get') && !(await shown('#pat-progress')), 'Get offered again, no progress');
         check(!(await shown('#pat-ready')), 'failed: not "ready"');
+        await fits('02-get-failed');
         gh.download = { bytes: PAT_ZIP, mode: 'ok', chunk: 2 << 20, chunkMs: 250 };
         await click('#pat-get');
         check(await becomes(async () => await shown('#pat-progress') && /Downloading Pat: [\d.]+ of [\d.]+ MB/.test(await text('#pat-progress')), 6000), `the progress (${await text('#pat-progress')})`);
         check(!(await shown('#pat-get')) && !(await shown('#pat-browse')) && !(await shown('#pat-msg')), 'Get and Browse hidden meanwhile, the old line gone');
+        await fits('03-downloading');
         await click('#pat-cancel');
         check(await becomes(async () => !(await shown('#pat-progress')) && await shown('#pat-get'), 5000), 'Cancel: back as before');
         check(!(await shown('#pat-path')) && !(await evalIn('settings.patPath')), 'no pat.exe');
@@ -279,6 +315,7 @@ const held = [];
         check(await shown('#pat-ready') && (await text('#pat-ready')).trim() === READY, `"${READY}" (${(await text('#pat-ready')).trim()})`);
         check(!(await shown('#pat-msg')), 'no error line');
         check(!(await shown('#pat-about')), '"Get Pat for me downloads ..." hidden now, pat.exe set');
+        await fits('04-ready');
         check(await shown('#pat-path') && await evalIn("!document.querySelector('#dlg-pat > form > p:first-of-type').hidden && /^Pat is a free Winlink email program/.test(document.querySelector('#dlg-pat > form > p:first-of-type').textContent)"), 'the first paragraph and the pat.exe path kept');
         await click('#pat-close');
         await click('#m-settings');
@@ -295,7 +332,10 @@ const held = [];
       fs.writeFileSync(blocked, 'not an exe (as a blocked pat.exe)');
       fs.writeFileSync(PICK, blocked);
       await click('#pat-browse');
-      check(await becomes(async () => await shown('#pat-msg') && /Windows security may have blocked it\. The rest of Ortoo works\. Look in Windows Security > Protection history\./.test(await text('#pat-msg')), 5000), `blocked pat.exe: the box says Windows security may have blocked it (${await text('#pat-msg')})`);
+      check(await becomes(async () => await shown('#pat-msg') && (await text('#pat-msg')).trim() === PATH_START, 5000), `blocked pat.exe: "${PATH_START}" (${await text('#pat-msg')})`);
+      check(!(await text('#pat-msg')).includes(blocked), 'no path in it');
+      check(await oneMessage(), 'only that message ("ready" and the first-open text hidden)');
+      await fits('05-browse-blocked');
       // "ready" as right after Get Pat for me (the dialog was opened again since): Browse puts it away.
       await evalIn(`patReadyText = ${JSON.stringify(READY)}, renderPatDialog(''), true`);
       check(await shown('#pat-ready'), '"ready" shown before Browse');
@@ -316,6 +356,7 @@ const held = [];
       check(await becomes(dlgOpen, 3000), 'the menu button: the dialog, not a tab');
       check(await shown('#pat-first') && (await text('#pat-first')).trim() === FIRST, `the first-open text (${(await text('#pat-first')).trim()})`);
       check(await shown('#pat-open'), 'Open offered');
+      await fits('06-first-open');
       await sleep(300);
       check((await pages()).length === n, 'no tab yet');
       await click('#pat-open');
@@ -370,6 +411,7 @@ const held = [];
       await click('#pat-browse');
       check(await becomes(async () => (await text('#pat-path')).includes(other.exe), 5000), `the new pat.exe shown (${await text('#pat-path')})`);
       check(await becomes(() => shown('#pat-note'), 3000) && /next start/i.test(await text('#pat-note')), `the note (${await text('#pat-note')})`);
+      await fits('07-settings-note');
       await click('#pat-close');
       // The page reloaded (it remembers nothing): the note comes from Ortoo (GET /api/pat).
       await send('Page.reload');
@@ -484,6 +526,7 @@ const held = [];
       await click('#m-pat');
       check(await becomes(async () => (await dlgOpen()) && /panic: fake crash/.test(await text('#pat-msg')), 8000), `the dialog with Pat's line (${await text('#pat-msg')})`);
       check(!(await shown('#pat-note')), 'no "running now" note: no Pat runs');
+      await fits('08-open-failed');
       await sleep(500);
       check((await pages()).length === n, `no tab left (${(await pages()).map((t) => t.url).join(', ')})`);
       // Open in the dialog while it says "ready" (as right after Get Pat for me): the reason alone.
@@ -501,10 +544,9 @@ const held = [];
       check(r.status === 200, `pat.exe set (${r.status})`);
       fs.rmSync(g.exe);
       const cfg0 = fs.readFileSync(PAT_CFG);
-      const GONE = /^pat\.exe is no longer there \((.*)\)\. Windows security may have blocked it\. The rest of Ortoo works\. Look in Windows Security > Protection history\. Get Pat for me again, or choose another pat\.exe\. Pat's settings and mail are kept\.$/;
       const asFirst = async (how) => {
         const t = (await text('#pat-gone')).trim();
-        check(await shown('#pat-gone') && GONE.test(t) && t.includes(g.exe), `${how}: the box says pat.exe is gone (${t})`);
+        check(await shown('#pat-gone') && t === GONE_TEXT, `${how}: "${GONE_TEXT}" (${t})`);
         check(await shown('#pat-get') && await evalIn("document.getElementById('pat-get').classList.contains('primary')"), `${how}: "Get Pat for me" offered, the main button`);
         check(await shown('#pat-browse') && (await text('#pat-browse')).trim() === 'I already have it: Browse...', `${how}: "I already have it: Browse..." (${(await text('#pat-browse')).trim()})`);
         check(await shown('#pat-about'), `${how}: "Get Pat for me downloads ..." shown`);
@@ -515,6 +557,7 @@ const held = [];
       await click('#m-pat');
       check(await becomes(async () => (await dlgOpen()) && await shown('#pat-gone'), 8000), 'the menu button: the dialog');
       await asFirst('the menu button');
+      await fits('09-gone');
       await sleep(500);
       check((await pages()).length === n, `no tab left (${(await pages()).map((t) => t.url).join(', ')})`);
       await click('#pat-close');
@@ -524,6 +567,33 @@ const held = [];
       await asFirst('Settings > Winlink (Pat)...');
       const keep = gh.download;
       try {
+        // A failed Get, then a blocked Browse: only the new message, not the "gone" line too.
+        gh.download = { bytes: PAT_ZIP, mode: 'refuse' };
+        await click('#pat-get');
+        check(await becomes(async () => /could not reach GitHub/.test(await text('#pat-msg')), 8000) && await oneMessage(), `gone, Get failed: only its message (${await text('#pat-msg')})`);
+        check(await shown('#pat-get') && await shown('#pat-browse'), 'Get and Browse still offered');
+        await fits('10-gone-get-failed');
+        const blocked = path.join(workdir, 'blocked2', 'pat.exe');
+        fs.mkdirSync(path.dirname(blocked), { recursive: true });
+        fs.writeFileSync(blocked, 'not an exe (as a blocked pat.exe)');
+        fs.writeFileSync(PICK, blocked);
+        await click('#pat-browse');
+        check(await becomes(async () => (await text('#pat-msg')).trim() === PATH_START, 5000) && await oneMessage(), `gone, Browse blocked: only "${PATH_START}" (${await text('#pat-msg')})`);
+        await fits('11-gone-browse-blocked');
+        // As after a Get whose pat.exe Windows did not start (its text: patget-test get-blocked).
+        await evalIn(`renderPatDialog(${JSON.stringify(GOT_START)}), true`);
+        check(await oneMessage(), 'Get blocked: only its message');
+        await fits('12-get-blocked');
+        // A smaller window: a new message is scrolled into view.
+        await VIEW(900, 330);
+        await sleep(200);
+        await evalIn("document.getElementById('dlg-pat').scrollTop = 0, true");
+        await click('#pat-browse');
+        await sleep(800);
+        const sm = await evalIn(MEASURE);
+        check(sm && sm.over > 1 && sm.msgIn, `900x330: the box scrolls, the new message in view (${JSON.stringify(sm)})`);
+        await VIEW(1200, 800);
+        await sleep(100);
         gh.download = { bytes: PAT_ZIP, mode: 'ok', chunk: 2 << 20, chunkMs: 250 };
         await click('#pat-get');
         check(await becomes(async () => await shown('#pat-progress'), 6000) && !(await shown('#pat-gone')), 'while it downloads: the progress, not the "gone" line');
@@ -531,6 +601,7 @@ const held = [];
       } finally { gh.download = keep; }
       check(!(await shown('#pat-gone')) && await shown('#pat-ready') && await shown('#pat-open'), 'not gone any more: "ready", Open offered');
       check(!(await shown('#pat-first')), "no first-open text: Pat's settings were saved before");
+      await fits('13-gone-got-again');
       check(fs.readFileSync(PAT_CFG).equals(cfg0), "Pat's settings (config.json) as they were");
       await click('#pat-close');
       // Gone again; this time Browse for one that is there.

@@ -33,7 +33,8 @@
 //   get-nopat     a zip without pat.exe: refused, nothing kept
 //   get-badpat    its pat.exe does not answer "pat version" as Pat: refused, nothing kept
 //   get-blocked   its pat.exe does not start (spawn UNKNOWN, as Windows security blocking it):
-//                 "Windows security may have blocked it ...", nothing kept, no by-hand way
+//                 "Pat was downloaded, but Windows did not start it. Windows security may have
+//                 blocked it: see ...", no path (that and the code in the debug log), no by-hand way
 //   get-write-blocked  writing its pat.exe fails while unpacking: blocked as well
 //   get-removed   its pat.exe gone right after unpacking (ORTOO_TEST_PAT_UNPACK_REMOVES, only
 //                 with the local update API): blocked as well, not "no pat.exe"
@@ -362,7 +363,13 @@ let gh = null;
 
     // The download and its SHA-256 are right, then Windows does not let pat.exe run (as Windows
     // security blocking it): the reason says so, not "The download failed (spawn UNKNOWN)".
-    const BLOCKED = /Windows security may have blocked it\. The rest of Ortoo works\. Look in Windows Security > Protection history\./;
+    const BLOCKED = /Windows security may have (?:blocked|removed) it: see Windows Security > Protection history\./;
+    const HELP_B = 'Windows security may have blocked it: see Windows Security > Protection history. The rest of Ortoo works.';
+    const HELP_R = 'Windows security may have removed it: see Windows Security > Protection history. The rest of Ortoo works.';
+    const GOT_START = `Pat was downloaded, but Windows did not start it. ${HELP_B}`;
+    const GOT_GONE = `Pat was downloaded, but Windows removed it. ${HELP_R}`;
+    const GOT_WRITE = `Pat was downloaded, but Windows did not let Ortoo save it. ${HELP_B}`;
+    const debugHas = (...words) => { const t = fs.readFileSync(path.join(DATA, 'ortoo-debug.log'), 'utf8'); return t.split('\n').some((l) => words.every((w) => l.includes(w))); };
     await scenario('get-blocked', 'its pat.exe does not start (spawn UNKNOWN): Windows security may have blocked it; nothing kept', async () => {
       const { z, sha: s } = other([{ name: 'LICENSE', data: LICENSE }, { name: 'pat.exe', data: 'not an exe (as a blocked pat.exe)' }]);
       await fresh(gh, { bytes: z, mode: 'ok' }, { ORTOO_TEST_PAT_ZIP_SHA256: s });
@@ -370,7 +377,8 @@ let gh = null;
       const info = await finished();
       const e = (info.get && info.get.error) || '';
       check(info.get && info.get.phase === 'failed', `failed (${JSON.stringify(info.get)})`);
-      check(BLOCKED.test(e) && /pat\.exe/.test(e) && /Nothing was kept/.test(e), `the reason: blocked, the rest works, Protection history; nothing kept (${e})`);
+      check(e === GOT_START, `"${GOT_START}" (${e})`);
+      check(debugHas('pat.exe', 'UNKNOWN'), "pat.exe's path and the error code in the debug log");
       check(!/download failed|by hand|did not answer/i.test(e), 'not "The download failed", no by-hand way, not "did not answer"');
       check(info.path === null && leftovers().length === 0, `nothing set or kept (${leftovers().join(', ')})`);
     });
@@ -381,7 +389,7 @@ let gh = null;
       await api('POST', '/api/pat/get', {});
       const info = await finished();
       const e = (info.get && info.get.error) || '';
-      check(info.get && info.get.phase === 'failed' && BLOCKED.test(e) && /Nothing was kept/.test(e), `failed: blocked, nothing kept (${e})`);
+      check(info.get && info.get.phase === 'failed' && e === GOT_GONE, `failed: "${GOT_GONE}" (${e})`);
       check(!/has no pat\.exe|by hand/i.test(e), 'not "Pat\'s zip has no pat.exe", no by-hand way');
       check(info.path === null && leftovers().length === 0, `nothing set or kept (${leftovers().join(', ')})`);
       const { z: z2, sha: s2 } = other([{ name: 'LICENSE', data: LICENSE }]);
@@ -399,7 +407,8 @@ let gh = null;
       await api('POST', '/api/pat/get', {});
       const info = await finished();
       const e = (info.get && info.get.error) || '';
-      check(info.get && info.get.phase === 'failed' && BLOCKED.test(e) && /pat\.exe/.test(e) && /Nothing was kept/.test(e), `failed: blocked, nothing kept (${e})`);
+      check(info.get && info.get.phase === 'failed' && e === GOT_WRITE, `failed: "${GOT_WRITE}" (${e})`);
+      check(debugHas('pat.exe', 'EISDIR'), "pat.exe's path and the error code in the debug log");
       check(!/could not be saved|by hand/i.test(e), 'not "The download could not be saved", no by-hand way');
       const o = other([{ name: 'LICENSE/x', data: 'x' }, { name: 'LICENSE', data: LICENSE }, { name: 'pat.exe', data: exeBytes }]);
       await fresh(gh, { bytes: o.z, mode: 'ok' }, { ORTOO_TEST_PAT_ZIP_SHA256: o.sha });

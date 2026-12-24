@@ -13,11 +13,15 @@
 //   site's page, a Host that is not this computer, another computer
 //   (ORTOO_TEST_LOCAL_ADDRESS, see path-remote), or not as JSON. POST
 //   /api/settings can't set it. A pat.exe Windows does not start (spawn
-//   UNKNOWN), run or read (EPERM), or no longer there: "Windows security may
-//   have blocked it. The rest of Ortoo works. Look in Windows Security >
-//   Protection history." (path-blocked, path-denied, path-gone; the same for
-//   Open: open-blocked, open-gone; and Browse: browse-blocked); a pat.exe that
-//   runs but answers wrongly, or crashes, keeps its own reason.
+//   UNKNOWN), run or read (EPERM), or no longer there: a short text without
+//   the path ("Windows did not start this pat.exe." / "This pat.exe is
+//   missing.", then "Windows security may have blocked (removed) it: see
+//   Windows Security > Protection history. The rest of Ortoo works."); the
+//   path and the error code go to the debug log (path-blocked, path-denied,
+//   path-gone). Open: "Windows did not start Pat. ..." (open-blocked); gone:
+//   "Pat is missing. ... Your Pat settings and mail are safe." (open-gone).
+//   Browse as the path (browse-blocked). A pat.exe that runs but answers
+//   wrongly, or crashes, keeps its own reason.
 // profile: Pat runs in its own profile outside the data folder (<data>-Pat:
 //   XDG_CONFIG_HOME, XDG_DATA_HOME, XDG_STATE_HOME, XDG_CACHE_HOME there), even
 //   for "pat version"; <profile>\config\pat exists before Pat first runs (else
@@ -209,7 +213,15 @@ const logTexts = async () => (((await api('GET', '/api/state')).json || {}).log 
 const httpRuns = (fp) => fp.runs().filter((r) => r.args && r.args[0] === 'http');
 const open = () => api('POST', '/api/pat/open', {});
 // pat.exe that Windows will not start or read (as when Windows security blocks it): the reason says so.
-const BLOCKED = /Windows security may have blocked it\. The rest of Ortoo works\. Look in Windows Security > Protection history\./;
+// Short texts, no path: the path and the error code go to the debug log (debugHas).
+const BLOCKED = /Windows security may have (?:blocked|removed) it: see Windows Security > Protection history\./;
+const HELP_B = 'Windows security may have blocked it: see Windows Security > Protection history. The rest of Ortoo works.';
+const HELP_R = 'Windows security may have removed it: see Windows Security > Protection history. The rest of Ortoo works.';
+const PATH_START = `Windows did not start this pat.exe. ${HELP_B}`;
+const PATH_GONE = `This pat.exe is missing. ${HELP_R}`;
+const OPEN_START = `Windows did not start Pat. ${HELP_B}`;
+const GONE = 'Pat is missing. Windows security may have removed it: see Windows Security > Protection history. Get Pat again, or choose another pat.exe. Your Pat settings and mail are safe.';
+const debugHas = (...words) => { const t = readText(path.join(DATA, 'ortoo-debug.log')) || ''; return t.split('\n').some((l) => words.every((w) => l.includes(w))); };
 const NOT_EXE = 'not an exe (as a blocked or damaged pat.exe)';
 function unrunnable(folder) {
   const dir = path.join(workdir, folder);
@@ -311,7 +323,8 @@ async function run() {
       const r = await api('POST', '/api/pat/path', { path: exe });
       const e = (r.json && r.json.error) || '';
       check(r.status === 400, `400 (${r.status} ${r.txt.slice(0, 200)})`);
-      check(e.includes(exe) && BLOCKED.test(e), `the reason: blocked, the rest works, Protection history (${e})`);
+      check(e === PATH_START, `"${PATH_START}" (${e})`);
+      check(debugHas(exe, 'UNKNOWN'), 'the path and the error code in the debug log');
       check(!/did not answer/.test(e), 'not "did not answer"');
       check((await settingsNow()).patPath === good.exe, 'patPath unchanged');
     });
@@ -324,7 +337,8 @@ async function run() {
         check(a.status === 0, `run and read denied (icacls ${a.status} ${(a.stdout || '').trim().slice(0, 80)})`);
         const r = await api('POST', '/api/pat/path', { path: d.exe });
         const e = (r.json && r.json.error) || '';
-        check(r.status === 400 && e.includes(d.exe) && BLOCKED.test(e), `400, blocked (${r.status} ${e})`);
+        check(r.status === 400 && e === PATH_START, `400, "${PATH_START}" (${r.status} ${e})`);
+        check(debugHas(d.exe, 'EPERM'), 'the path and EPERM in the debug log');
       } finally { icacls(d.exe, '/remove:d', u); }
       check(d.runs().length === 0, 'it never ran');
       check((await settingsNow()).patPath === good.exe, 'patPath unchanged');
@@ -334,7 +348,8 @@ async function run() {
       const exe = path.join(workdir, 'none', 'pat.exe');
       const r = await api('POST', '/api/pat/path', { path: exe });
       const e = (r.json && r.json.error) || '';
-      check(r.status === 400 && e.includes(exe) && /no longer there/.test(e) && BLOCKED.test(e), `400, no longer there, blocked (${r.status} ${e})`);
+      check(r.status === 400 && e === PATH_GONE, `400, "${PATH_GONE}" (${r.status} ${e})`);
+      check(debugHas(exe), 'the path in the debug log');
       const g = await api('POST', '/api/pat/path', { path: garbage.exe });
       check(!BLOCKED.test((g.json && g.json.error) || ''), `a pat.exe that runs but answers something else: its own reason, not "blocked" (${g.json && g.json.error})`);
     });
@@ -627,8 +642,8 @@ async function run() {
       fs.rmSync(once.exe);
       const r = await open();
       check(r.status === 409 && r.json && r.json.needPath === true, `409 needPath (${r.status} ${r.txt.slice(0, 200)})`);
-      check(r.json && /not there|no longer/i.test(r.json.error || ''), `the reason (${r.json && r.json.error})`);
-      check(r.json && BLOCKED.test(r.json.error || '') && /choose it again/i.test(r.json.error || ''), `Windows security may have blocked it; or choose it again (${r.json && r.json.error})`);
+      check(r.json && r.json.error === GONE, `"${GONE}" (${r.json && r.json.error})`);
+      check(debugHas(once.exe), 'the path in the debug log');
     });
 
     await scenario('open-blocked', 'pat.exe set, then Windows does not start it (spawn UNKNOWN): 500, Windows security may have blocked it', async () => {
@@ -639,8 +654,9 @@ async function run() {
       const r = await open();
       const e = (r.json && r.json.error) || '';
       check(r.status === 500 && !(r.json && r.json.needPath), `500 (${r.status} ${r.txt.slice(0, 200)})`);
-      check(e.includes(b.exe) && BLOCKED.test(e), `the reason: blocked, the rest works, Protection history (${e})`);
-      check((await logTexts()).some((t) => BLOCKED.test(t)), 'and in the chat');
+      check(e === OPEN_START, `"${OPEN_START}" (${e})`);
+      check(debugHas(b.exe, 'UNKNOWN'), 'the path and the error code in the debug log');
+      check((await logTexts()).some((t) => t === OPEN_START), 'and in the chat');
       const c = await (async () => { await usePat(crash); return open(); })();
       check(c.status === 500 && !BLOCKED.test((c.json && c.json.error) || ''), `a Pat that starts and crashes: its own line, not "blocked" (${c.json && c.json.error})`);
     });
@@ -678,7 +694,7 @@ async function run() {
       const r = await api('POST', '/api/pat/browse', {});
       const e = (r.json && r.json.error) || '';
       check(r.status === 400, `400 (${r.status} ${r.txt.slice(0, 200)})`);
-      check(e.includes(exe) && BLOCKED.test(e) && !/picker/.test(e), `the reason (${e})`);
+      check(e === PATH_START, `"${PATH_START}" (${e})`);
       check((await settingsNow()).patPath === other.exe, 'patPath unchanged');
     });
 
