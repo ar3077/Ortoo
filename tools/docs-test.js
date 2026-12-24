@@ -138,7 +138,9 @@
 //             a separate program, Pat's Releases page and the windows_i386.zip, Browse for pat.exe...,
 //             internet only (Ortoo keeps the radio), the call without the SSID, the grid square and
 //             password on Pat's page, its own folder %LOCALAPPDATA%\Ortoo-Pat (never read, left by
-//             backups and uninstall, apart from a Pat already there), Stop Ortoo and updates ask
+//             backups and uninstall, apart from a Pat already there), Get Pat for me and I already
+//             have it: Browse..., the first-open text and Save Changes, how to send (Compose,
+//             Post, Action > Connect, telnet), Pat's settings, Stop Ortoo and updates ask
 //             first, Station Setup's Change... too (Change anyway), Settings > Winlink (Pat)...
 //             (another pat.exe, used at Pat's next start; Help's Settings entry names it); the
 //             Full Guide: section 13 (in the contents), "Where things are", section 11
@@ -894,9 +896,11 @@ scenario('pat-docs', '(Winlink (Pat)) Help, the Full Guide (13, contents, Where 
   check(/<dt>Winlink \(Pat\)<\/dt><dd>(?:(?!<dt>).)*<\/dd>\s*<\/dl>/.test(html), 'Help: Winlink (Pat) is the last entry');
   for (const w of ['<em>Winlink</em> in the top bar opens Pat, a free Winlink email program, in a new tab.',
     'Pat is not part of <span data-app-name>Ortoo</span>: the first time, the button asks for it.',
-    "Download Pat for Windows from <em>Pat's Releases page</em> (the file ending in windows_i386.zip), unzip it, then <em>Browse for pat.exe...</em>",
+    "<em>Get Pat for me</em> downloads Pat 1.1.0 for Windows from <em>Pat's Releases page</em> and sets it up in Pat's own folder; if you already have Pat, <em>I already have it: Browse...</em> and choose its pat.exe.",
     'Internet only: Pat reaches Winlink over the internet, and <span data-app-name>Ortoo</span> keeps the radio.',
-    "Pat starts with your call sign (without the -SSID); Pat's own page asks for your grid square, and your Winlink password goes in Pat's settings.",
+    "Pat starts with your call sign (without the -SSID). Until you have saved Pat's settings once, the box says Pat needs your grid square and your Winlink password, and Pat's settings page opens: enter them and click <em>Save Changes</em>.",
+    'To send mail in Pat: <em>Compose</em>, write the message, <em>Post</em> (it goes to the Outbox), then <em>Action</em> &gt; <em>Connect</em>, telnet.',
+    "<em>Pat's settings</em> there opens Pat's settings page again.",
     'Pat keeps its settings, mail and password in its own folder, %LOCALAPPDATA%\\Ortoo-Pat,',
     "<em>Stop Ortoo</em>, an update and Station Setup's <em>Change...</em> end Pat too; while Pat is connected or dialing, they ask first: <em>Wait</em> or <em>Stop anyway</em> (<em>Install anyway</em>, <em>Change anyway</em>).",
     '<em>Winlink (Pat)...</em> in Settings shows the pat.exe in use and lets you choose another; while Pat runs, the new one is used at Pat\'s next start, after <span data-app-name>Ortoo</span> stops.']) {
@@ -910,10 +914,19 @@ scenario('pat-docs', '(Winlink (Pat)) Help, the Full Guide (13, contents, Where 
   check(/^  Winlink \(Pat\):  %LOCALAPPDATA%\\Ortoo-Pat \(only if you use Winlink\)$/m.test(g), 'Full Guide, Where things are: Winlink (Pat)');
   const s13 = flat(section(g, 13));
   for (const w of ['The Winlink button in Ortoo\'s top bar opens Pat, a free Winlink email program, in a new browser tab.',
-    'Pat is a separate program: it is not part of Ortoo, and Ortoo does not install it.',
+    'Pat is a separate program, not part of Ortoo; Ortoo can download it for you.',
+    '2. Click "Get Pat for me". Ortoo downloads Pat 1.1.0 for Windows from Pat\'s Releases page on GitHub and sets it up in Pat\'s folder. The box shows how far it is; Cancel stops it.',
+    'If you already have Pat, click "I already have it: Browse..." instead and choose its pat.exe.',
+    '3. The box says "Pat needs your grid square and your Winlink password. Enter them on the next page and click Save Changes." Click "Open Winlink (Pat)". Pat\'s settings page opens in a new tab.',
+    'Until you have saved once, Winlink shows the box again and opens Pat\'s settings page. Later, Settings > Winlink (Pat)... > "Pat\'s settings" opens it.',
+    'If the download fails, the box says why (no internet connection, or not the expected file). Nothing is kept. Try again, or download Pat by hand from Pat\'s Releases page (the link in the box; the file ending in windows_i386.zip), unzip it and use Browse.',
+    'Sending mail:',
+    '1. In Pat\'s page, click Compose. Fill in To, Subject and the message.',
+    '2. Click Post. The message goes to Pat\'s Outbox.',
+    '3. Click Action > Connect. Choose telnet (over the internet) and click Connect. Pat sends what is in the Outbox and fetches new mail.',
+    'Get Pat for me puts Pat itself there too, in pat-1.1.0, with Pat\'s licence.',
     'Pat reaches Winlink over the internet, and Ortoo keeps the radio and the modem.',
-    '2. Click "Pat\'s Releases page". Download the file ending in windows_i386.zip',
-    '3. In the box, click "Browse for pat.exe..." and choose pat.exe. Ortoo accepts only a file named pat.exe that answers as Pat.',
+    'Ortoo accepts only a file named pat.exe that answers as Pat.',
     '(Ortoo fills it in, without the -SSID)',
     '"Winlink (Pat) opened on 127.0.0.1:[port], internet only. Ortoo keeps the modem."',
     "Pat's folder: %LOCALAPPDATA%\\Ortoo-Pat. Pat keeps its settings, mail and password there. Ortoo never reads them, and Ortoo's backups and uninstall leave this folder alone.",
