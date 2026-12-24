@@ -396,6 +396,11 @@ let gh = null;
       const e = (info.get && info.get.error) || '';
       check(info.get && info.get.phase === 'failed' && BLOCKED.test(e) && /pat\.exe/.test(e) && /Nothing was kept/.test(e), `failed: blocked, nothing kept (${e})`);
       check(!/could not be saved|by hand/i.test(e), 'not "The download could not be saved", no by-hand way');
+      const o = other([{ name: 'LICENSE/x', data: 'x' }, { name: 'LICENSE', data: LICENSE }, { name: 'pat.exe', data: exeBytes }]);
+      await fresh(gh, { bytes: o.z, mode: 'ok' }, { ORTOO_TEST_PAT_ZIP_SHA256: o.sha });
+      await api('POST', '/api/pat/get', {});
+      const oe = ((await finished()).get || {}).error || '';
+      check(/could not be saved/.test(oe) && !BLOCKED.test(oe), `another file not written: still "could not be saved" (${oe})`);
       check(info.path === null && leftovers().length === 0, `nothing set or kept (${leftovers().join(', ')})`);
     });
 
