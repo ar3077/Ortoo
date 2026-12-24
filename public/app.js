@@ -1596,7 +1596,7 @@ let patGetBusy = false;
 let patGetPhase = '';
 let patPolling = false;
 // "Pat 1.1.0 is downloaded and ready." (GET /api/pat ready) once this tab saw a Get complete; gone at
-// the next Get, at Browse and when the dialog closes.
+// Browse and when the dialog opens again (Get is offered only before pat.exe is set: no "ready" then).
 let patReadyText = '';
 // Pat's settings saved once (GET /api/pat saved; null: not known yet). Until then the menu button
 // shows the dialog with the first-open text first, and Open goes to Pat's settings page. Asked again
@@ -1612,6 +1612,7 @@ async function loadPatInfo() {
 window.addEventListener('focus', () => { if (serverUp) loadPatInfo().then(() => { if ($('dlg-pat').open && !patGetBusy) renderPatDialog($('pat-msg').textContent); }).catch(() => {}); });
 const patMB = (n) => (n / 1e6).toFixed(1);
 function openPatDialog(msg = '') {
+  if (!$('dlg-pat').open) patReadyText = ''; // opened again: no "ready" from before
   renderPatDialog(msg);
   if (!$('dlg-pat').open) $('dlg-pat').showModal();
 }
@@ -1669,7 +1670,6 @@ async function patPoll() {
   }
 }
 $('pat-get').addEventListener('click', async () => {
-  patReadyText = '';
   patGetBusy = true;
   patGetPhase = 'downloading';
   $('pat-progress').textContent = 'Downloading Pat...';
@@ -1682,7 +1682,6 @@ $('pat-get').addEventListener('click', async () => {
   }
   patPoll();
 });
-$('dlg-pat').addEventListener('close', () => { patReadyText = ''; });
 $('pat-cancel').addEventListener('click', () => { api('/api/pat/get/cancel', {}).catch(() => {}); });
 let patOpening = false;
 // config: Pat's settings page (/ui/config), from the dialog's "Pat's settings".
