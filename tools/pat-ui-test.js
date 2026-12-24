@@ -412,6 +412,11 @@ const held = [];
       check(await becomes(async () => (await text('#pat-path')).includes(other.exe), 5000), `the new pat.exe shown (${await text('#pat-path')})`);
       check(await becomes(() => shown('#pat-note'), 3000) && /next start/i.test(await text('#pat-note')), `the note (${await text('#pat-note')})`);
       await fits('07-settings-note');
+      // A message beside the note and "ready" (as a failed action would bring): the message alone.
+      await evalIn(`patReadyText = ${JSON.stringify(READY)}, renderPatDialog('A message.'), true`);
+      check(await oneMessage(), 'with a message: no note, no "ready"');
+      await evalIn("patReadyText = '', renderPatDialog(''), true");
+      check(await shown('#pat-note'), 'the note again without it');
       await click('#pat-close');
       // The page reloaded (it remembers nothing): the note comes from Ortoo (GET /api/pat).
       await send('Page.reload');
