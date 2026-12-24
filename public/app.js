@@ -1625,7 +1625,7 @@ function renderPatDialog(msg = '') {
   const p = patGone ? '' : set; // a pat.exe gone: as none
   $('pat-path').textContent = p ? `pat.exe: ${p}` : '';
   $('pat-path').hidden = !p;
-  $('pat-gone').textContent = set && patGone ? `pat.exe is no longer there (${set}). Windows security may have blocked it: look in Windows Security > Protection history. Get Pat for me again, or choose another pat.exe. Pat's settings and mail are kept.` : '';
+  $('pat-gone').textContent = set && patGone ? `pat.exe is no longer there (${set}). Windows security may have blocked it. The rest of ${appName} works. Look in Windows Security > Protection history. Get Pat for me again, or choose another pat.exe. Pat's settings and mail are kept.` : '';
   $('pat-gone').hidden = !(set && patGone) || patGetBusy;
   $('pat-about').hidden = !!p; // Get Pat for me's paragraph: not once pat.exe is set
   $('pat-ready').textContent = patReadyText;
@@ -1705,8 +1705,8 @@ async function openPat(fromDialog = false, config = false) {
   } catch (err) {
     if (tab) tab.close();
     patReadyText = ''; // the reason alone
-    patNextStart = false; // Pat did not start (a running one would have answered): none runs
     try { await loadPatInfo(); } catch { /* as it was */ }
+    patNextStart = false; // Pat did not start (a running one would have answered): none runs
     openPatDialog(patGone ? '' : err.message); // gone: the dialog says so itself
   } finally {
     patOpening = false;
