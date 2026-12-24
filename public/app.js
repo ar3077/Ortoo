@@ -1708,11 +1708,7 @@ $('pat-browse').addEventListener('click', async () => {
   $('pat-msg').hidden = true;
   try {
     const r = await api('/api/pat/browse', {});
-    if (r.path) {
-      settings = { ...settings, patPath: r.path };
-      patNextStart = r.nextStart === true;
-      await loadPatInfo().catch(() => {});
-    }
+    if (r.path) { settings = { ...settings, patPath: r.path }; patNextStart = r.nextStart === true; }
     openPatDialog(r.timedOut ? 'No file was chosen in time.' : '');
   } catch (err) {
     openPatDialog(err.message);
