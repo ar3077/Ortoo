@@ -18,6 +18,7 @@
 //               and Cancel (back as before); then done: the unpacked pat.exe
 //               shown, Open offered, Get hidden
 //   browse      Browse: pat.exe shown in the dialog, Open Winlink (Pat) offered
+//   (again also: Settings > Winlink (Pat)... has "Pat's settings": a new tab on /ui/config)
 //   (first-open text: "Pat needs your grid square ... click Save Changes." in the dialog
 //               while pat.exe is set and Pat's settings were never saved)
 //   open        Open, not saved once yet: Pat's settings page (/ui/config) in a
@@ -306,7 +307,13 @@ const held = [];
       await click('#m-settings');
       await click('#mi-pat');
       check(await becomes(dlgOpen, 3000) && !(await shown('#pat-first')), 'saved: Settings > Winlink (Pat)... without the first-open text');
-      await click('#pat-close');
+      check(await shown('#pat-config') && (await text('#pat-config')).trim() === "Pat's settings", `"Pat's settings" (${(await text('#pat-config')).trim()})`);
+      const cfgUrl = `${url}/config`;
+      const m = (await pages()).filter((t) => t.url === cfgUrl).length;
+      await click('#pat-config');
+      check(await becomes(async () => (await pages()).filter((t) => t.url === cfgUrl).length === m + 1, 10000), `Pat's settings: a new tab on ${cfgUrl}`);
+      check(!(await dlgOpen()), 'the dialog closed');
+      await send('Page.bringToFront');
     });
 
     await scenario('settings', 'Settings > Winlink (Pat)...: the dialog, current pat.exe; changed while Pat runs: the next-start note', async () => {

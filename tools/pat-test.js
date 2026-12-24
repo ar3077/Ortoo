@@ -48,7 +48,8 @@
 //   Open keeps the running Pat; back to its own pat.exe: nextStart false.
 // open-first/open-again also: not saved once yet (Pat wrote its default config.json): the url
 //   is Pat's settings page /ui/config; GET /api/pat saved false.
-// open-saved: config.json changed after Pat wrote it (garbage: never read): saved, /ui.
+// open-saved: config.json changed after Pat wrote it (garbage: never read): saved, /ui;
+//   { config: true } (Settings > Winlink (Pat)... > Pat's settings): /ui/config all the same.
 // saved-before: a config.json there before Ortoo first started Pat: /ui; a fresh profile:
 //   /ui/config; saved, then a new Pat: /ui.
 // setup-*: Station Setup's Change... (POST /api/station-setup; ORTOO_SETUP_CMD
@@ -386,6 +387,8 @@ async function run() {
       check(g.json && g.json.saved === true, `GET /api/pat: saved (${g.txt.slice(0, 200)})`);
       const r = await open();
       check(r.status === 200 && r.json && r.json.url === `http://127.0.0.1:${r.json.port}/ui`, `url .../ui (${r.status} ${r.txt.slice(0, 160)})`);
+      const c = await api('POST', '/api/pat/open', { config: true });
+      check(c.status === 200 && c.json && c.json.url === `http://127.0.0.1:${r.json.port}/ui/config`, `{ config: true } (Pat's settings): .../ui/config, the same Pat (${c.status} ${c.txt.slice(0, 160)})`);
     });
 
     await scenario('open-two', 'Pat gone, two clicks at once: one new Pat', async () => {
