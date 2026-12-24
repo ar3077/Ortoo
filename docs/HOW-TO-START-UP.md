@@ -668,6 +668,12 @@ Sending mail:
 3. Click Action > Connect. Choose telnet (over the internet) and click
    Connect. Pat sends what is in the Outbox and fetches new mail.
 
+The browser may ask whether Pat's page (127.0.0.1) may show
+notifications. Click Allow or Block: mail works either way.
+
+Winlink mail sent to a regular email address may land in that mailbox's
+spam folder: look there if it does not arrive.
+
 Pat's folder: %LOCALAPPDATA%\Ortoo-Pat. Pat keeps its settings, mail and
 password there. Ortoo never reads them, and Ortoo's backups and uninstall
 leave this folder alone. Get Pat for me puts Pat itself there too, in

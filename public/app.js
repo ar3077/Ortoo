@@ -1595,6 +1595,9 @@ let patNextStart = false;
 let patGetBusy = false;
 let patGetPhase = '';
 let patPolling = false;
+// "Pat 1.1.0 is downloaded and ready." (GET /api/pat ready) once this tab saw a Get complete; gone at
+// the next Get, at Browse and when the dialog closes.
+let patReadyText = '';
 // Pat's settings saved once (GET /api/pat saved; null: not known yet). Until then the menu button
 // shows the dialog with the first-open text first, and Open goes to Pat's settings page. Asked again
 // when the page loads, when this tab gets the focus back (from Pat's tab) and when the dialog opens.
@@ -1616,6 +1619,9 @@ function renderPatDialog(msg = '') {
   const p = settings.patPath || '';
   $('pat-path').textContent = p ? `pat.exe: ${p}` : '';
   $('pat-path').hidden = !p;
+  $('pat-about').hidden = !!p; // Get Pat for me's paragraph: not once pat.exe is set
+  $('pat-ready').textContent = patReadyText;
+  $('pat-ready').hidden = !patReadyText || patGetBusy;
   $('pat-get').hidden = !!p || patGetBusy;
   $('pat-browse').hidden = patGetBusy;
   $('pat-browse').textContent = p ? 'Browse for pat.exe...' : 'I already have it: Browse...';
@@ -1652,6 +1658,7 @@ async function patPoll() {
         settings = { ...settings, patPath: r.path || '' };
         patNextStart = r.nextStart === true;
         patSaved = typeof r.saved === 'boolean' ? r.saved : null;
+        patReadyText = !g && r.ready ? `Pat ${r.ready} is downloaded and ready.` : '';
         renderPatDialog(g ? g.error : '');
         return;
       }
@@ -1662,6 +1669,7 @@ async function patPoll() {
   }
 }
 $('pat-get').addEventListener('click', async () => {
+  patReadyText = '';
   patGetBusy = true;
   patGetPhase = 'downloading';
   $('pat-progress').textContent = 'Downloading Pat...';
@@ -1674,6 +1682,7 @@ $('pat-get').addEventListener('click', async () => {
   }
   patPoll();
 });
+$('dlg-pat').addEventListener('close', () => { patReadyText = ''; });
 $('pat-cancel').addEventListener('click', () => { api('/api/pat/get/cancel', {}).catch(() => {}); });
 let patOpening = false;
 // config: Pat's settings page (/ui/config), from the dialog's "Pat's settings".
@@ -1710,6 +1719,7 @@ $('pat-browse').addEventListener('click', async () => {
   const b = $('pat-browse');
   b.disabled = true;
   $('pat-msg').hidden = true;
+  patReadyText = '';
   try {
     const r = await api('/api/pat/browse', {});
     if (r.path) { settings = { ...settings, patPath: r.path }; patNextStart = r.nextStart === true; }

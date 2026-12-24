@@ -854,18 +854,23 @@ async function patEnd(why) {
 // Ortoo's data folder; its pat.exe checked and saved as Browse's (setPatPath). Nothing is kept when
 // it fails or is cancelled. GET /api/pat's get: { phase 'downloading' | 'unpacking' | 'checking' | 'failed',
 // done, total, error } while it runs ('checking': pat.exe answering "pat version") or after it
-// failed, else null. Tests: ORTOO_UPDATE_API (local)
+// failed, else null; ready: PAT_GET_VERSION once a Get completed, null again when the next one starts
+// (the dialog's "Pat 1.1.0 is downloaded and ready."). Tests: ORTOO_UPDATE_API (local)
 // points the download at the fake GitHub, and only then ORTOO_TEST_PAT_ZIP_SHA256 replaces the pin.
-const PAT_ZIP_PATH = '/la5nta/pat/releases/download/v1.1.0/pat_1.1.0_windows_i386.zip';
+const PAT_GET_VERSION = '1.1.0';
+const PAT_ZIP_PATH = `/la5nta/pat/releases/download/v${PAT_GET_VERSION}/pat_${PAT_GET_VERSION}_windows_i386.zip`;
+const PAT_GET_DIR = `pat-${PAT_GET_VERSION}`; // in Pat's folder
+const PAT_GET_DIR_RE = PAT_GET_DIR.replace(/\./g, '\\.');
 const PAT_ZIP_PIN = 'b5854b1bc6dc8341b2ee8d5648e8a5990d1bf6d3a4c729df6ba8ce4145b373e0';
 const PAT_ZIP_MAX = 150000000;   // the zip
 const PAT_UNZIP_MAX = 400000000; // all its files unpacked
 const PAT_BY_HAND = "Download Pat by hand from Pat's Releases page and use Browse.";
-const PAT_ZIP_MISMATCH = `The download does not match Pat 1.1.0 (its SHA-256); it was deleted. Nothing was changed. ${PAT_BY_HAND}`;
+const PAT_ZIP_MISMATCH = `The download does not match Pat ${PAT_GET_VERSION} (its SHA-256); it was deleted. Nothing was changed. ${PAT_BY_HAND}`;
 const PAT_ZIP_BAD = `Pat's zip was not understood; nothing was kept. ${PAT_BY_HAND}`;
 const PAT_ZIP_NOPAT = `Pat's zip has no pat.exe; nothing was kept. ${PAT_BY_HAND}`;
 const patZipSha = () => (UPDATE_API_ENV && UPDATE_API_LOCAL && process.env.ORTOO_TEST_PAT_ZIP_SHA256) || PAT_ZIP_PIN;
 let patGet = null; // { job, phase, done, total, error }
+let patReady = null; // GET /api/pat ready
 const patGetInfo = () => (patGet ? { phase: patGet.phase, done: patGet.done, total: patGet.total, error: patGet.error } : null);
 const patGetting = () => !!patGet && patGet.phase !== 'failed';
 
@@ -938,7 +943,7 @@ function findPatExe(dir) {
 // a pat-1.1.0.old-* with no pat-1.1.0 (ended while the old one was set aside) is put back first.
 const patGetLive = new Set();
 let patGetSeq = 0;
-const PAT_GET_TEMP_RE = /^(?:pat-download-([0-9a-z]+)\.part|pat-1\.1\.0\.(?:new|old)-([0-9a-z]+))$/;
+const PAT_GET_TEMP_RE = new RegExp(`^(?:pat-download-([0-9a-z]+)\\.part|${PAT_GET_DIR_RE}\\.(?:new|old)-([0-9a-z]+))$`);
 const patRm = (f) => { try { fs.rmSync(f, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }); } catch (err) { debug(`pat: could not delete ${f}: ${err.message}`); } };
 // A rename, again for 3 s while Windows holds a file in it (a virus scan of the new pat.exe).
 async function patRename(from, to) {
@@ -952,9 +957,9 @@ async function patRename(from, to) {
 async function patGetPrune() {
   let names = [];
   try { names = fs.readdirSync(PAT_HOME); } catch { return; }
-  const dir = path.join(PAT_HOME, 'pat-1.1.0');
+  const dir = path.join(PAT_HOME, PAT_GET_DIR);
   const mine = (m) => patGetLive.has(m[1] || m[2]);
-  const olds = names.filter((x) => /^pat-1\.1\.0\.old-/.test(x) && !mine(PAT_GET_TEMP_RE.exec(x) || [])).sort();
+  const olds = names.filter((x) => new RegExp(`^${PAT_GET_DIR_RE}\\.old-`).test(x) && !mine(PAT_GET_TEMP_RE.exec(x) || [])).sort();
   if (!fs.existsSync(dir) && olds.length) {
     try { await patRename(path.join(PAT_HOME, olds[olds.length - 1]), dir); debug(`pat: get: ${olds[olds.length - 1]} put back`); } catch (err) { debug(`pat: get: could not put back ${olds[olds.length - 1]}: ${err.message}`); }
   }
@@ -971,7 +976,7 @@ async function runPatGet(g) {
   const n = `${Date.now().toString(36)}${patGetSeq++}`;
   patGetLive.add(n);
   const part = path.join(PAT_HOME, `pat-download-${n}.part`);
-  const dir = path.join(PAT_HOME, 'pat-1.1.0');
+  const dir = path.join(PAT_HOME, PAT_GET_DIR);
   const tmp = `${dir}.new-${n}`;
   const old = `${dir}.old-${n}`;
   let movedOld = false;
@@ -996,8 +1001,8 @@ async function runPatGet(g) {
     const r = await setPatPath(path.join(dir, path.relative(tmp, found)));
     if (r.status !== 200) throw updateFail(`${r.body.error} Nothing was kept. ${PAT_BY_HAND}`);
     ok = true;
-    if (patGet === g) patGet = null;
-    addLog('sys', `Winlink (Pat): Pat 1.1.0 downloaded into ${dir}.`);
+    if (patGet === g) { patGet = null; patReady = PAT_GET_VERSION; }
+    addLog('sys', `Winlink (Pat): Pat ${PAT_GET_VERSION} downloaded into ${dir}.`);
   } catch (err) {
     if (err[CANCELLED] || job.cancelled) return;
     let text = err.userText || `The download failed (${err.message}). Nothing was changed.`;
@@ -8184,7 +8189,7 @@ const routes = {
 
   // Winlink (Pat) (see "Winlink (Pat)"): Settings' pat.exe, checked; only from this computer's page.
   // Winlink (Pat): Settings' pat.exe (null: none yet); nextStart: Pat runs from another one.
-  'GET /api/pat': (req, res) => sendJson(res, 200, { path: settings.patPath || null, nextStart: patNextStart(), saved: patSaved(), get: patGetInfo() }),
+  'GET /api/pat': (req, res) => sendJson(res, 200, { path: settings.patPath || null, nextStart: patNextStart(), saved: patSaved(), get: patGetInfo(), ready: patReady }),
   // Get Pat for me (see "Get Pat for me"): 202 { get }; 409 while one runs, or while Ortoo stops.
   'POST /api/pat/get': async (req, res) => {
     const refused = patRefusal(req);
@@ -8195,6 +8200,7 @@ const routes = {
     if (patGetting()) return sendJson(res, 409, { error: 'Pat is being downloaded already.' });
     const g = { job: { ac: new AbortController(), cancelled: false, stalled: false }, phase: 'downloading', done: 0, total: null, error: null };
     patGet = g;
+    patReady = null;
     runPatGet(g);
     sendJson(res, 202, { get: patGetInfo() });
   },
