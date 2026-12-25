@@ -901,6 +901,13 @@ const t = setInterval(() => {
     const clearAnswer = () => { try { fs.rmSync(STILL_ANSWER); } catch { /* none */ } };
     // The page opened in Ortoo's own window (as Start opens it, /?window=app): only then a box.
     const announce = () => request('POST', '/api/own-window', {});
+    // No queued delivery left by an earlier scenario (relay.bin to W2XYZ keeps retrying): one going
+    // refuses Stop. Emptied while Ortoo is down.
+    async function noQueue() {
+      await stopOrtoo();
+      const qf = path.join(dataDir, 'relay-queue.json');
+      try { const db = JSON.parse(fs.readFileSync(qf, 'utf8')); db.items = []; fs.writeFileSync(qf, JSON.stringify(db, null, 1)); } catch { /* none */ }
+    }
 
     // (review 1) The server's real PowerShell path (ORTOO_STILL_BOX_CMD unset), with a stand-in script that
     // answers at once and exits: the answer is never lost (read when its output has closed).
@@ -1083,6 +1090,7 @@ const t = setInterval(() => {
 
     await scenario('still-stop', '(p018 step 1) Stop Ortoo in the box: Stop runs as from the page\'s button', async () => {
       clearAnswer();
+      await noQueue();
       await startOrtoo();
       await announce();
       const before = stubCalls().length;
@@ -1120,6 +1128,7 @@ const t = setInterval(() => {
 
     await scenario('still-repeat', '(p018 step 1) Stop Ortoo in the box while repeating: the page\'s question, Wait / Stop anyway', async () => {
       clearAnswer();
+      await noQueue();
       writeStation({ digi: true });
       newModemLog();
       await startOrtoo();
