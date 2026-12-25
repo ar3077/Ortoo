@@ -69,8 +69,9 @@
 //               <Ortoo's pid>; the page back within 1.5 s (a reload): none; no second box while it is
 //               open; the page back: the box closes (its process ended); unanswered: Ortoo runs on
 //   still-none  no box: "my browser" (openIn browser), "Don't show this again" (stillRunningBox false),
-//               not started by Start, during Stop, while Station Setup opens, another page still
-//               open, no page since Ortoo started
+//               not started by Start, during Stop, while Station Setup opens (and the box once its
+//               hold is over, Ortoo still running), another page still open, no page since Ortoo
+//               started, a plain page only (none opened in Ortoo's own window)
 //   still-leave Leave it running with "Don't show this again": settings.json stillRunningBox false, no
 //               box next time; turned on again: a box; Leave it running alone (and the box's X):
 //               nothing changes, Ortoo runs on
@@ -981,9 +982,15 @@ const t = setInterval(() => {
         await pageBack();
         await sleep(300);
       }
+      const stAt = Date.now();
       const st = await request('POST', '/api/station-setup', {});
       check(st.status < 300, `Station Setup opening (${st.status})`);
       check(await noBoxAfterClose(), 'while Station Setup opens: no box');
+      // (review 4) Setup never stopped Ortoo (the stub): its hold (60 s) lapses, and the box comes then.
+      const nh = stillCalls().length;
+      const came = await becomes(() => stillCalls().length > nh, 60000 - (Date.now() - stAt) + STILL_MS + 5000);
+      const boxAt = came ? stillCalls()[nh].at : 0;
+      check(came && boxAt >= stAt + 60000, `Station Setup's hold over (Ortoo still running): the box then (${came ? `${boxAt - stAt} ms after Change...` : 'none'})`);
       await startOrtoo();
       await announce();
       const sp = await postStop();
