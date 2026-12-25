@@ -7236,14 +7236,21 @@ async function stopRequest({ force, patForce } = {}) {
 // back on). Unanswered: Ortoo keeps running. Never two boxes; a page coming back closes it. None in
 // "my browser", while Ortoo stops, updates or Station Setup opens, when Ortoo shuts down (the box
 // itself shows none while Windows shuts down), for an Ortoo not started by Start (Stop could not
-// stop it), or with no page since Ortoo started. ORTOO_STILL_BOX_CMD (tests): a node script run in
-// PowerShell's place; ORTOO_STILL_BOX_PS1: the script; ORTOO_STILL_BOX_MS: the wait.
+// stop it), or when no page was opened in Ortoo's own window since Ortoo started (POST
+// /api/own-window: a plain browser tab, or a test's Ortoo, shows none). While an update or Station
+// Setup is only starting, it looks again after STILL_BOX_MS (either may still be refused).
+// ORTOO_STILL_BOX_CMD (tests): a node script run in PowerShell's place; ORTOO_STILL_BOX_PS1: the
+// script; ORTOO_STILL_BOX_MS: the wait.
 const OPEN_IN = ['window', 'browser'];
 const OWN_WINDOW_TEXT = `Closing this window does not stop ${APP_NAME}: the station stays on the air. Use Stop ${APP_NAME}.`;
 const STILL_BOX_MS = Number(process.env.ORTOO_STILL_BOX_MS) || 5000;
 let stillTimer = null;
 let stillBox = null;   // { proc, mode } while a box is open
 let shuttingDown = false;
+let ownWindowSeen = false; // a page opened in Ortoo's own window since this Ortoo started
+// Ortoo's start time (ms since 1970), for the box: a pid Windows gives to another program later is
+// not taken for Ortoo.
+const STARTED_AT = Math.round(Date.now() - process.uptime() * 1000);
 function stillScript() {
   const own = process.env.ORTOO_STILL_BOX_PS1;
   const list = own ? [own] : [path.join(__dirname, 'bin', 'ortoo-still-running.ps1'), path.join(__dirname, '..', 'bin', 'ortoo-still-running.ps1')];
@@ -7254,22 +7261,29 @@ function stillWhyNot() {
   if (clients.size) return 'a page is open';
   if (shuttingDown) return `${APP_NAME} is shutting down`;
   if (settings.openIn === 'browser') return 'Open Ortoo in: my browser';
+  if (!ownWindowSeen) return `not opened in ${APP_NAME}'s own window`;
   if (settings.stillRunningBox === false) return "Don't show this again";
   if (stopHeldText()) return `${APP_NAME} is stopping`;
-  if (updateJob || installPrep) return 'an update is starting';
-  if (stationSetupHeldText()) return 'Station Setup is opening';
+  if (updateJob || installPrep) return STILL_UPDATE;
+  if (stationSetupHeldText()) return STILL_SETUP;
   if (!startedByStart()) return `not started by Start ${APP_NAME}`;
   if (!stillScript()) return 'no bin\\ortoo-still-running.ps1';
   if (stillBox) return 'a box is open already';
   return '';
 }
+const STILL_UPDATE = 'an update is starting';
+const STILL_SETUP = 'Station Setup is opening';
 // A page came or went (clients changed).
 function stillPagesChanged() {
   if (stillTimer) { clearTimeout(stillTimer); stillTimer = null; }
   if (clients.size) { stillClose('a page is open again'); return; }
+  stillArm();
+}
+function stillArm() {
   stillTimer = setTimeout(() => {
     stillTimer = null;
     const why = stillWhyNot();
+    if (why === STILL_UPDATE || why === STILL_SETUP) { debug(`still running box: not yet (${why})`); stillArm(); return; }
     if (why) { debug(`still running box: not shown (${why})`); return; }
     stillShow('ask', '', stillAsked);
   }, STILL_BOX_MS);
@@ -7279,7 +7293,7 @@ function stillShow(mode, text, then) {
   const ps1 = stillScript();
   if (!ps1 || stillBox) return;
   const addr = server.address();
-  const args = ['-Mode', mode, '-Port', String(addr ? addr.port : HTTP_PORT), '-ParentPid', String(process.pid), ...(text ? ['-Text', text] : [])];
+  const args = ['-Mode', mode, '-Port', String(addr ? addr.port : HTTP_PORT), '-ParentPid', String(process.pid), '-ParentStart', String(STARTED_AT), ...(text ? ['-Text', text] : [])];
   const cmd = process.env.ORTOO_STILL_BOX_CMD;
   const psExe = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
   const exe = cmd ? process.execPath : psExe;
@@ -7294,7 +7308,8 @@ function stillShow(mode, text, then) {
   let out = '';
   proc.stdout.on('data', (x) => { out += x; });
   proc.once('error', (err) => debug(`still running box: ${err.message}`));
-  proc.once('exit', (code) => {
+  // 'close', not 'exit': the answer may still be in the pipe when the process has ended.
+  proc.once('close', (code) => {
     if (stillBox === box) stillBox = null;
     const m = /^answer=([a-z]+) dontshow=([01])\s*$/m.exec(out);
     if (box.closing || !m) { debug(`still running box: ${mode} closed${box.closing ? '' : ` without an answer (exit ${code})`}`); return; }
@@ -7317,7 +7332,7 @@ function stillAsked(answer, dontShow) {
     try { saveSettings(settings); } catch (err) { debug(`still running box: could not save: ${err.message}`); }
     broadcast('settings', settings);
   }
-  if (answer === 'stop') stillStop({});
+  if (answer === 'stop') stillStop({}).catch((err) => debug(`still running box: Stop: ${err.message}`));
 }
 // Stop Ortoo from the box: the page's refusals in a message box, its questions (repeating, Pat) as
 // Wait / Stop anyway; none once a page is back (the page can be used then).
@@ -7327,7 +7342,7 @@ async function stillStop(flags) {
   const b = r.body || {};
   if (r.status === 409 && (b.repeating || b.patBusy)) {
     stillShow('question', b.error, (a) => {
-      if (a === 'force') stillStop({ ...flags, ...(b.repeating ? { force: true } : {}), ...(b.patBusy ? { patForce: true } : {}) });
+      if (a === 'force') stillStop({ ...flags, ...(b.repeating ? { force: true } : {}), ...(b.patBusy ? { patForce: true } : {}) }).catch((err) => debug(`still running box: Stop: ${err.message}`));
     });
     return;
   }
@@ -7776,6 +7791,7 @@ const routes = {
   // (p018 step 1) The page opened in Ortoo's own window (/?window=app): its one line.
   'POST /api/own-window': (req, res) => {
     if (!isJsonPost(req)) return sendJson(res, 415, { error: UPDATE_JSON });
+    ownWindowSeen = true;
     addLog('sys', OWN_WINDOW_TEXT);
     sendJson(res, 200, { ok: true });
   },

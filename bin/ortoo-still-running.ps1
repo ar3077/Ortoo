@@ -8,17 +8,19 @@
 #
 #   -Mode ask       "Ortoo is still running, and your station is still on the air.": Open Ortoo
 #                   (the default button), Stop Ortoo, Leave it running, and a "Don't show this
-#                   again" tick box. The X or Esc: close (as Leave it running).
+#                   again" tick box. The X or Esc: close (as Leave it running; the tick
+#                   box still counts).
 #   -Mode question  -Text (Stop's question, as the page asks it): Wait (default) or Stop anyway.
 #   -Mode message   -Text (why Stop cannot run now): OK.
-# -Port: Ortoo's HTTP port (for Open Ortoo). -ParentPid: Ortoo's process; gone before or while the
-# box is open: the box closes, "answer=close". Windows shutting down: no box, "answer=shutdown".
+# -Port: Ortoo's HTTP port (for Open Ortoo). -ParentPid: Ortoo's process, -ParentStart: its start
+# time (ms since 1970, 0 = not checked); gone before or while the box is open (or that pid now
+# another program's, started at another time): the box closes, "answer=close". Windows shutting down: no box, "answer=shutdown".
 # Never waits for anything else: unanswered, the box stays until a page comes back or Ortoo ends.
 # Tests: -Answer <answer> [-DontShow] answers without a window; ORTOO_TEST_SHUTTING_DOWN=1 acts as
 # a shutdown; ORTOO_TEST_OPEN_LOG / ORTOO_TEST_EDGE as for Start (Open-OrtooPage).
 # Exit code: 0; 2 for a wrong -Mode or -Answer.
 
-param([string]$Mode = 'ask', [int]$Port = 0, [int]$ParentPid = 0, [string]$Text = '', [string]$Answer, [switch]$DontShow)
+param([string]$Mode = 'ask', [int]$Port = 0, [int]$ParentPid = 0, [double]$ParentStart = 0, [string]$Text = '', [string]$Answer, [switch]$DontShow)
 
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'ortoo-common.ps1')
@@ -33,7 +35,15 @@ function Write-Answer([string]$A, [bool]$Dont) { [Console]::Out.WriteLine("answe
 
 function Test-ParentGone {
     if ($ParentPid -le 0) { return $false }
-    try { return (Get-Process -Id $ParentPid -ErrorAction Stop).HasExited } catch { return $true }
+    try {
+        $p = Get-Process -Id $ParentPid -ErrorAction Stop
+        if ($p.HasExited) { return $true }
+        if ($ParentStart -gt 0) {
+            $ms = ($p.StartTime.ToUniversalTime() - [datetime]'1970-01-01').TotalMilliseconds
+            if ([Math]::Abs($ms - $ParentStart) -gt 2000) { return $true }   # the pid is another program's now
+        }
+        return $false
+    } catch { return $true }
 }
 
 function Test-ShuttingDown {
@@ -113,7 +123,7 @@ switch ($Mode) {
 }
 $stack.Controls.Add($row)
 $form.Controls.Add($stack)
-# Esc in the ask box: as its X (Leave it running, nothing saved).
+# Esc in the ask box: as its X (Leave it running; a ticked "Don't show this again" is saved).
 $form.Add_KeyDown({ param($s, $e) if ($e.KeyCode -eq 'Escape' -and $Mode -eq 'ask') { $script:result = 'close'; $form.Close() } })
 $form.Add_Shown({ $form.Activate(); $first.Focus() })
 # Windows shutting down: the box closes (never holds the shutdown up).
