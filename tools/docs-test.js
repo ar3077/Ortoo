@@ -889,7 +889,8 @@ scenario('stop-docs', '(0.1.3 item 8) Settings > Stop Ortoo...: Help (Settings),
     'Only for an Ortoo started with Start Ortoo; one run by hand stops with Ctrl+C in its window.']) {
     check(s6.includes(w), `Full Guide, 6: "${w}"`);
   }
-  check(s6.indexOf("From Ortoo's page: Settings > Stop Ortoo") > s6.indexOf('4. The browser tab stays open.'), 'Full Guide, 6: after the Start menu steps');
+  const step4 = s6.indexOf("4. Ortoo's window (or browser tab) stays open. Close it.");
+  check(step4 !== -1 && s6.indexOf("From Ortoo's page: Settings > Stop Ortoo") > step4, `Full Guide, 6: "4. Ortoo's window (or browser tab) stays open. Close it.", and after the Start menu steps`);
 });
 
 scenario('pat-docs', '(Winlink (Pat)) Help, the Full Guide (13, contents, Where things are, 11) and README.md', () => {
@@ -955,6 +956,40 @@ scenario('pat-docs', '(Winlink (Pat)) Help, the Full Guide (13, contents, Where 
   const readme = flat(readText(path.join(REPO, 'README.md')));
   const r = (readme.match(/## Winlink \(Pat\) (.*?)(?: ## |$)/) || ['', ''])[1];
   for (const w of ['https://github.com/la5nta/pat', 'over the internet only', 'Pat is not included', 'Full Guide, section 13']) check(r.includes(w), `README.md, ## Winlink (Pat): "${w}"`);
+});
+
+scenario('own-window-docs', '(p018 step 1) Ortoo in its own window: Quick Start 3 and 6, the Full Guide 6, Help (Settings): the window, Open Ortoo in, the closing sentence, the still running box', () => {
+  const CLOSING = 'Closing this window does not stop Ortoo: the station stays on the air. Use Stop Ortoo.';
+  const q = flat(readText(QS));
+  const qs3 = (q.match(/3\. START(.*?)4\. SET THE RECEIVE LEVEL/) || ['', ''])[1];
+  for (const w of ['Ortoo opens in its own window.', 'no second window opens.', 'To use your browser instead: Settings > Chat Setup..., Open Ortoo in: my browser.', CLOSING]) {
+    check(qs3.includes(w), `Quick Start, 3: "${w}"`);
+  }
+  check(!/Ortoo opens in your browser\./.test(qs3), 'Quick Start, 3: not the old "Ortoo opens in your browser."');
+  const qs6 = (q.match(/6\. STOP(.*?)GOOD TO KNOW/) || ['', ''])[1];
+  const q6 = "Closed Ortoo's window? After a few seconds a box asks: Open Ortoo, Stop Ortoo or Leave it running.";
+  check(qs6.includes(q6), `Quick Start, 6: "${q6}"`);
+  const s6 = flat(section(readText(GUIDE), 6));
+  for (const w of ['3. Ortoo opens in its own window (Microsoft Edge, without tabs or an address bar).',
+    'If Ortoo\'s page is already open, Start does not open another one.',
+    'To use your browser instead: Settings > Chat Setup..., "Open Ortoo in: my browser". It is used the next time Start opens Ortoo. Without Edge, Ortoo opens in your browser.',
+    CLOSING,
+    'If you close Ortoo\'s window while Ortoo keeps running, after about 5 seconds a box says "Ortoo is still running, and your station is still on the air."',
+    'Click Open Ortoo (the window opens again), Stop Ortoo (it stops, with the same questions as the Stop Ortoo button) or Leave it running.',
+    'Tick "Don\'t show this again" to stop the box; turn it back on in Settings > Chat Setup..., "When the last Ortoo window closes, ask what to do".',
+    'No box when you reload the page, while Ortoo stops or updates, while Station Setup restarts it, when Windows shuts down, or with "Open Ortoo in: my browser".',
+    'If you do not answer, Ortoo keeps running. The box closes by itself when Ortoo\'s window opens again.']) {
+    check(s6.includes(w), `Full Guide, 6: "${w}"`);
+  }
+  check(!/Your browser opens Ortoo\./.test(s6), 'Full Guide, 6: not the old "Your browser opens Ortoo."');
+  const html = flat(readText(path.join(REPO, 'public', 'index.html')));
+  const dd = (html.match(/<dt>Settings<\/dt><dd>(.*?)<\/dd>/) || [])[1] || '';
+  for (const w of ['whether <span data-app-name>Ortoo</span> opens in its own window or in your browser (<em>Open Ortoo in</em>, used the next time Start opens it)',
+    'Closing <span data-app-name>Ortoo</span>\'s own window does not stop it: the station stays on the air.',
+    'After about 5 seconds a box asks: <em>Open Ortoo</em>, <em>Stop Ortoo</em> (the same questions as the <em>Stop Ortoo</em> button) or <em>Leave it running</em>.',
+    '<em>Don\'t show this again</em> turns it off; <em>Chat Setup</em> turns it back on (<em>When the last Ortoo window closes, ask what to do</em>).']) {
+    check(dd.includes(w), `Help, Settings: "${w}"`);
+  }
 });
 
 console.log('');

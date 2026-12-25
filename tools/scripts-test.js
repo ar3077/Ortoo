@@ -115,6 +115,18 @@
 // start-hidden-page (p014 f review) a hidden -NoBrowser Start (Station Setup without Save, the updater,
 //                  the installer) in its page wait, and then the operator's Start: the operator's still
 //                  decides about the tab ("No page is open ... opening the browser"), it does not skip.
+// open-window      (p018 step 1) no "Open Ortoo in" setting, Edge found (ORTOO_TEST_EDGE, a stand-in
+//                  path; ORTOO_TEST_OPEN_LOG: Start writes what it would open, nothing opens): Ortoo
+//                  opens in its own window: msedge --app=http://localhost:<port>/?window=app, the
+//                  normal profile (no --user-data-dir). A page open: nothing opened. -NoBrowser:
+//                  nothing opened.
+// open-noedge      (p018 step 1) own window, but no Edge: the default browser, and Start says why.
+// open-browser     (p018 step 1) settings.json "openIn": "browser": the default browser, as before.
+// still-helper     (p018 step 1) bin\ortoo-still-running.ps1, the box Ortoo shows when its last page
+//                  closes, with -Answer (tests: no window): "answer=<a> dontshow=<0|1>"; Open Ortoo
+//                  opens it as Start does (Edge --app); a wrong answer for the box: exit 2; Windows
+//                  shutting down (ORTOO_TEST_SHUTTING_DOWN=1): "answer=shutdown", nothing opened;
+//                  Ortoo (-ParentPid) gone: "answer=close" at once, no window.
 // refuse-bundle    the USB-stick bundle's Ortoo running: refused, left alone.
 // start-timeout    -Timeout 0 (Start gives up on the console at once): no program left
 //                  running that run.json does not name.
@@ -647,7 +659,8 @@ async function endStarted(dir) {
 // onRunning: called once, the moment Start prints "Ortoo is running:" (its page wait starts there);
 // r.runningAt is that time.
 // answer: null runs it without -Answer (its real boxes); env: more environment; killAfterMs: ended then (a box that never closes).
-function runStart(dir, { answer = 'no', timeout = 30, ps32 = false, ignoreCtrlC = false, onRunning = null, extra = [], env = {}, killAfterMs = 0 } = {}) {
+// noBrowser false: without -NoBrowser (only with ORTOO_TEST_OPEN_LOG in env: nothing really opens).
+function runStart(dir, { answer = 'no', timeout = 30, ps32 = false, ignoreCtrlC = false, onRunning = null, extra = [], env = {}, killAfterMs = 0, noBrowser = true } = {}) {
   if (!startedConsoles.has(dir)) {
     startedConsoles.set(dir, new Set());
     cleanups.push(() => endStarted(dir));
@@ -656,7 +669,8 @@ function runStart(dir, { answer = 'no', timeout = 30, ps32 = false, ignoreCtrlC 
     const at = Date.now();
     const exe = ps32 ? PS32 : 'powershell.exe';
     let argv = ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', START_PS1,
-      '-NoBrowser', ...(answer === null ? [] : ['-Answer', answer]), '-Timeout', String(timeout), ...extra];
+      ...(noBrowser ? ['-NoBrowser'] : []), ...(answer === null ? [] : ['-Answer', answer]), '-Timeout', String(timeout), ...extra];
+    if (!noBrowser && !env.ORTOO_TEST_OPEN_LOG) throw new Error('runStart without -NoBrowser needs ORTOO_TEST_OPEN_LOG');
     if (ignoreCtrlC) {
       const q = (s) => `'${String(s).replace(/'/g, "''")}'`;
       const script = `Add-Type -Name H -Namespace OrtooTestIgn -MemberDefinition '[DllImport("kernel32.dll")] public static extern bool SetConsoleCtrlHandler(System.IntPtr h, bool add);'
@@ -1710,6 +1724,104 @@ $o.closedMs = $w.ElapsedMilliseconds
     check(hidden.code === 0 && /\(-NoBrowser: the browser was not opened\)/.test(hidden.text), `the hidden Start: exit 0, no browser (exit ${hidden.code})`);
     check(mine && mine.code === 0 && /^(No page is open \(waited 6 s\): opening the browser\.|A page is already open: no new tab\.)$/m.test(mine.text) && !/Another Start is opening the page/.test(mine.text),
       `the operator's Start, while the hidden one waits for a page: it decides about the tab itself, no skip (exit ${mine && mine.code})`);
+  });
+
+  // (p018 step 1) What Start opens: ORTOO_TEST_OPEN_LOG gets one line per open, "edge|<exe>|<args>" or
+  // "browser|<url>"; nothing really opens. ORTOO_TEST_EDGE names the Edge Start finds (a stand-in file;
+  // a missing path: no Edge).
+  const openLines = (f) => { try { return fs.readFileSync(f, 'utf8').split(/\r?\n/).filter(Boolean); } catch { return []; } };
+  const portOf = (dir) => Number(String(readText(path.join(dir, 'port.txt'))).trim());
+  function openEnv(dir, edge) {
+    const log = path.join(dir, 'open.log');
+    return { log, env: { ORTOO_TEST_OPEN_LOG: log, ORTOO_TEST_EDGE: edge } };
+  }
+
+  await scenario('open-window', '(p018 step 1) no Open Ortoo in setting, Edge found: its own window (Edge --app, normal profile); a page open or -NoBrowser: nothing opened', async () => {
+    const { dir } = scratchStation('open-window');
+    const edge = path.join(dir, 'Edge', 'msedge.exe');
+    fs.mkdirSync(path.dirname(edge), { recursive: true });
+    fs.writeFileSync(edge, '');
+    const { log, env } = openEnv(dir, edge);
+    const r = await runStart(dir, { noBrowser: false, env });
+    const port = portOf(dir);
+    const lines = openLines(log);
+    check(r.code === 0 && /^Opening Ortoo in its own window \(Edge\)\.$/m.test(r.text), `exit 0, "Opening Ortoo in its own window (Edge)." (exit ${r.code})`);
+    check(lines.length === 1 && lines[0] === `edge|${edge}|--app=http://localhost:${port}/?window=app`, `Edge --app, this port, ?window=app (${JSON.stringify(lines)})`);
+    check(lines.length === 1 && !/user-data-dir|profile-directory/i.test(lines[0]), 'the normal profile: no --user-data-dir, no --profile-directory');
+    const page = sseClient(port);
+    try {
+      const again = await runStart(dir, { noBrowser: false, env });
+      check(again.code === 0 && /A page is already open: no new tab\./.test(again.text) && openLines(log).length === 1, `a page open: nothing opened (exit ${again.code}, ${openLines(log).length} line(s))`);
+    } finally { page.close(); }
+    const hidden = await runStart(dir, { env });
+    check(hidden.code === 0 && /\(-NoBrowser: the browser was not opened\)/.test(hidden.text) && openLines(log).length === 1, `-NoBrowser: nothing opened (exit ${hidden.code}, ${openLines(log).length} line(s))`);
+  });
+
+  await scenario('open-noedge', '(p018 step 1) own window, no Edge found: the default browser, and Start says why', async () => {
+    const { dir } = scratchStation('open-noedge');
+    const { log, env } = openEnv(dir, path.join(dir, 'no-such-edge', 'msedge.exe'));
+    const r = await runStart(dir, { noBrowser: false, env });
+    const lines = openLines(log);
+    check(r.code === 0 && /^Edge was not found: opening Ortoo in the browser\.$/m.test(r.text), `exit 0, "Edge was not found: opening Ortoo in the browser." (exit ${r.code})`);
+    check(lines.length === 1 && lines[0] === `browser|http://localhost:${portOf(dir)}/`, `the default browser, the plain address (${JSON.stringify(lines)})`);
+  });
+
+  await scenario('open-browser', '(p018 step 1) "openIn": "browser" in settings.json: the default browser, as before', async () => {
+    const { dir } = scratchStation('open-browser');
+    const sp = path.join(dir, 'settings.json');
+    fs.writeFileSync(sp, JSON.stringify({ ...JSON.parse(readText(sp)), openIn: 'browser' }, null, 2));
+    const edge = path.join(dir, 'Edge', 'msedge.exe');
+    fs.mkdirSync(path.dirname(edge), { recursive: true });
+    fs.writeFileSync(edge, '');
+    const { log, env } = openEnv(dir, edge);
+    const r = await runStart(dir, { noBrowser: false, env });
+    const lines = openLines(log);
+    check(r.code === 0 && /^Opening Ortoo in the browser \(Settings: my browser\)\.$/m.test(r.text), `exit 0, "Opening Ortoo in the browser (Settings: my browser)." (exit ${r.code})`);
+    check(lines.length === 1 && lines[0] === `browser|http://localhost:${portOf(dir)}/`, `the default browser, not Edge (${JSON.stringify(lines)})`);
+  });
+
+  await scenario('still-helper', '(p018 step 1) the still running box helper: answers, Open Ortoo as Start opens it, a wrong answer, Windows shutting down, Ortoo gone', async () => {
+    const dir = freshDataDir('still-helper');
+    writeSettings(dir);
+    const edge = path.join(dir, 'Edge', 'msedge.exe');
+    fs.mkdirSync(path.dirname(edge), { recursive: true });
+    fs.writeFileSync(edge, '');
+    const log = path.join(dir, 'open.log');
+    const HELPER = path.join(REPO, 'bin', 'ortoo-still-running.ps1');
+    const helper = (argv, env = {}) => new Promise((resolve) => {
+      const p = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', HELPER, ...argv], {
+        env: { ...process.env, ORTOO_SETTINGS: path.join(dir, 'settings.json'), ORTOO_TEST_OPEN_LOG: log, ORTOO_TEST_EDGE: edge, ...env },
+        stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true,
+      });
+      let text = '';
+      p.stdout.on('data', (x) => { text += x; });
+      p.stderr.on('data', (x) => { text += x; });
+      const killer = setTimeout(() => { try { p.kill(); } catch { /* gone */ } }, 30000);
+      p.on('exit', (code) => { clearTimeout(killer); resolve({ code, text, last: text.trim().split(/\r?\n/).pop() }); });
+    });
+    const me = String(process.pid);
+    let r = await helper(['-Mode', 'ask', '-Port', '3541', '-ParentPid', me, '-Answer', 'open']);
+    check(r.code === 0 && r.last === 'answer=open dontshow=0', `ask, Open Ortoo: "${r.last}" (exit ${r.code})`);
+    check(JSON.stringify(openLines(log)) === JSON.stringify([`edge|${edge}|--app=http://localhost:3541/?window=app`]), `Open Ortoo opens it as Start does: Edge --app, ?window=app (${JSON.stringify(openLines(log))})`);
+    r = await helper(['-Mode', 'ask', '-Port', '3541', '-ParentPid', me, '-Answer', 'leave', '-DontShow']);
+    check(r.code === 0 && r.last === 'answer=leave dontshow=1' && openLines(log).length === 1, `ask, Leave it running + Don't show this again: "${r.last}", nothing opened`);
+    r = await helper(['-Mode', 'ask', '-Port', '3541', '-ParentPid', me, '-Answer', 'stop']);
+    check(r.code === 0 && r.last === 'answer=stop dontshow=0' && openLines(log).length === 1, `ask, Stop Ortoo: "${r.last}" (the server stops it), nothing opened`);
+    r = await helper(['-Mode', 'question', '-Port', '3541', '-ParentPid', me, '-Text', 'Your station is repeating.', '-Answer', 'force']);
+    check(r.code === 0 && r.last === 'answer=force dontshow=0', `question, Stop anyway: "${r.last}"`);
+    r = await helper(['-Mode', 'question', '-Port', '3541', '-ParentPid', me, '-Text', 'Your station is repeating.', '-Answer', 'wait']);
+    check(r.code === 0 && r.last === 'answer=wait dontshow=0', `question, Wait: "${r.last}"`);
+    r = await helper(['-Mode', 'message', '-Port', '3541', '-ParentPid', me, '-Text', 'Ortoo is calling W1AW: Cancel call first.', '-Answer', 'ok']);
+    check(r.code === 0 && r.last === 'answer=ok dontshow=0', `message, OK: "${r.last}"`);
+    r = await helper(['-Mode', 'ask', '-Port', '3541', '-ParentPid', me, '-Answer', 'force']);
+    check(r.code === 2 && !/answer=/.test(r.text), `a wrong answer for the box: exit 2, no answer (exit ${r.code})`);
+    r = await helper(['-Mode', 'ask', '-Port', '3541', '-ParentPid', me, '-Answer', 'open'], { ORTOO_TEST_SHUTTING_DOWN: '1' });
+    check(r.code === 0 && r.last === 'answer=shutdown dontshow=0' && openLines(log).length === 1, `Windows shutting down: "${r.last}", nothing opened`);
+    const gone = spawn(process.execPath, ['-e', '0']);
+    await new Promise((res) => gone.on('exit', res));
+    const t = Date.now();
+    r = await helper(['-Mode', 'ask', '-Port', '3541', '-ParentPid', String(gone.pid)]);
+    check(r.code === 0 && r.last === 'answer=close dontshow=0' && Date.now() - t < 15000, `Ortoo gone (no -Answer): "${r.last}" in ${Date.now() - t} ms, no window`);
   });
 
   await scenario('refuse-bundle', 'the USB-stick bundle\'s Ortoo running (its own data folder, no port of this station): refused, nothing started, it left alone', async () => {
