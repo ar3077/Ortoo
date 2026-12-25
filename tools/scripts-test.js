@@ -1824,7 +1824,7 @@ $o.closedMs = $w.ElapsedMilliseconds
     await new Promise((res) => gone.on('exit', res));
     const t = Date.now();
     r = await helper(['-Mode', 'ask', '-Port', '3541', '-ParentPid', String(gone.pid)]);
-    check(r.code === 0 && r.last === 'answer=close dontshow=0' && Date.now() - t < 15000, `Ortoo gone (no -Answer): "${r.last}" in ${Date.now() - t} ms, no window`);
+    check(r.code === 0 && r.last === 'answer=close dontshow=0' && Date.now() - t < 15000 && !/box: shown/.test(r.text), `Ortoo gone (no -Answer): "${r.last}" in ${Date.now() - t} ms, no window (no "box: shown")`);
   });
 
   await scenario('refuse-bundle', 'the USB-stick bundle\'s Ortoo running (its own data folder, no port of this station): refused, nothing started, it left alone', async () => {
