@@ -129,6 +129,7 @@ $owner = New-Object System.Windows.Forms.Form -Property @{
     StartPosition = 'Manual'; Size = New-Object System.Drawing.Size(1, 1); Location = New-Object System.Drawing.Point(0, 0)
 }
 $owner.Show()
+[Console]::Out.WriteLine('box: shown')   # (tests: a window was shown)
 [void]$form.ShowDialog($owner)
 $owner.Close()
 $timer.Stop()
