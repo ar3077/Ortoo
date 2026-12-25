@@ -1022,6 +1022,12 @@ const t = setInterval(() => {
       const W_LINE = 'Closing this window does not stop Ortoo: the station stays on the air. Use Stop Ortoo.';
       const lineCount = () => evalIn(`[...document.querySelectorAll('#screen > *')].filter((e) => e.textContent.trim().endsWith(${JSON.stringify(W_LINE)})).length`);
       check(await becomes(async () => (await lineCount()) === 1, 4000), `opened as its own window: the line (${await lineCount()})`);
+      // A reload first (as after an update): the address is plain now; the tab remembers.
+      await send('Page.reload');
+      await sleep(300);
+      await waitFor(() => evalIn("typeof renderState === 'function' && serverUp === true"), 20000, 'page');
+      await sleep(800);
+      check((await evalIn('location.search')) === '' && (await lineCount()) === 1, `a reload: plain address, still one line (${await lineCount()})`);
       // Ortoo goes and comes back (a new run); the window stays and reconnects by itself.
       await startOrtoo({ navigate: false });
       await waitFor(() => evalIn('serverUp === true'), 20000, 'the window back on the new Ortoo');
