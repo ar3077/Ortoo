@@ -199,6 +199,7 @@ const argOf = (c, k) => { const i = c.argv.indexOf(k); return i >= 0 ? c.argv[i 
 const stubCalls = () => { try { return fs.readFileSync(STUB_LOG, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)); } catch { return []; } };
 
 let ortoo = null;
+let ortooStartedAt = 0;
 // env: extra variables; null drops one. run: write run.json naming this Ortoo (default).
 async function startOrtoo({ env: extra = {}, run = true, navigate = true } = {}) {
   await stopOrtoo();
@@ -208,6 +209,7 @@ async function startOrtoo({ env: extra = {}, run = true, navigate = true } = {})
   for (const [k, v] of Object.entries(extra)) { if (v === null) delete env[k]; else env[k] = v; }
   const o = fs.openSync(path.join(dataDir, 'server.out'), 'a');
   ortoo = spawn(process.execPath, [path.join(REPO, 'server.js')], { env, stdio: ['ignore', o, o], windowsHide: true });
+  ortooStartedAt = Date.now();
   fs.closeSync(o);
   if (run) writeRun(ortoo.pid); else removeRun();
   await waitFor(async () => { const s = (await (await fetch(`http://127.0.0.1:${HTTP}/api/state`)).json()).state; return s.vara === 'online' && s.modem && s.kiss === 'online'; }, 30000, 'Ortoo online on the fake modem and KISS');
@@ -893,10 +895,41 @@ const t = setInterval(() => {
       return stillCalls().length === n;
     }
     const clearAnswer = () => { try { fs.rmSync(STILL_ANSWER); } catch { /* none */ } };
+    // The page opened in Ortoo's own window (as Start opens it, /?window=app): only then a box.
+    const announce = () => request('POST', '/api/own-window', {});
+
+    // (review 1) The server's real PowerShell path (ORTOO_STILL_BOX_CMD unset), with a stand-in script that
+    // answers at once and exits: the answer is never lost (read when its output has closed).
+    await scenario('still-real', '(p018 step 1 review) the real PowerShell path: a box that answers and exits at once, five times: every answer taken', async () => {
+      clearAnswer();
+      const real = path.join(fakeBin, 'still-real.ps1');
+      const realLog = path.join(workdir, 'still-real-calls.txt');
+      fs.writeFileSync(real, ['param([string]$Mode, [int]$Port, [int]$ParentPid, [string]$ParentStart, [string]$Text)',
+        `[IO.File]::AppendAllText('${realLog.replace(/'/g, "''")}', "$Mode $Port $ParentPid $ParentStart" + [Environment]::NewLine)`,
+        // About 1 MB first, the answer last: still in the pipe when the process has gone.
+        "$line = ('x' * 1023) + [Environment]::NewLine; $o = [Console]::Out; for ($i = 0; $i -lt 1024; $i++) { $o.Write($line) }",
+        "$o.Write('answer=leave dontshow=1' + [Environment]::NewLine); $o.Flush()", 'exit 0', ''].join('\r\n'));
+      await startOrtoo({ env: { ORTOO_STILL_BOX_CMD: null, ORTOO_STILL_BOX_PS1: real } });
+      await announce();
+      let taken = 0;
+      for (let i = 0; i < 5; i++) {
+        check((await request('POST', '/api/settings', { stillRunningBox: true })).status === 200, `round ${i + 1}: the box on`);
+        await closePage();
+        const got = await becomes(() => JSON.parse(fs.readFileSync(settingsPath, 'utf8')).stillRunningBox === false, STILL_MS + 8000);
+        if (got) taken++;
+        await pageBack();
+      }
+      const calls = (() => { try { return fs.readFileSync(realLog, 'utf8').split(/\r?\n/).filter(Boolean); } catch { return []; } })();
+      check(calls.length === 5 && calls.every((l) => l.startsWith(`ask ${HTTP} ${ortoo.pid} `)), `powershell ran the script five times: -Mode ask -Port ${HTTP} -ParentPid <Ortoo> (${JSON.stringify(calls)})`);
+      check(taken === 5, `every answer taken ("Don't show this again" saved ${taken} of 5)`);
+      check((await request('POST', '/api/settings', { stillRunningBox: true })).status === 200, 'the box on again (for the next scenarios)');
+      await startOrtoo();
+    });
 
     await scenario('still-box', '(p018 step 1) the last page closes: one box after 1.5 s; a reload none; never two; the page back closes it; unanswered: Ortoo runs on', async () => {
       clearAnswer();
       await startOrtoo();
+      await announce();
       const n0 = stillCalls().length;
       await closePage();
       const closedAt = Date.now();
@@ -912,6 +945,9 @@ const t = setInterval(() => {
       check(c.argv[0] === '-File' && c.argv[1] === STILL_PS1 && argOf(c, '-Mode') === 'ask' && argOf(c, '-Port') === String(HTTP) && argOf(c, '-ParentPid') === String(ortoo.pid),
         `-File <ortoo-still-running.ps1> -Mode ask -Port ${HTTP} -ParentPid <Ortoo> (${J(c.argv)})`);
       check(!c.argv.includes('-Text'), 'the ask box: no -Text (the helper has the words)');
+      // (review 5) Ortoo's start time too, so a pid Windows gives to another program is not taken for it.
+      const started = Number(argOf(c, '-ParentStart'));
+      check(Number.isFinite(started) && Math.abs(started - ortooStartedAt) < 5000, `-ParentStart: Ortoo's start time (${argOf(c, '-ParentStart')}, started about ${ortooStartedAt})`);
       check(alivePid(c.pid), 'the box is open (its process runs)');
       await sleep(2 * STILL_MS);
       check(stillCalls().length === n0 + 1, `no second box while it is open (${stillCalls().length - n0})`);
@@ -928,6 +964,10 @@ const t = setInterval(() => {
       await sleep(STILL_MS + 2000);
       check(stillCalls().length === n, 'no page since Ortoo started: no box');
       await pageBack();
+      // (review 2) never opened in its own window (Edge not found: the browser; or opened by hand): no box
+      check(await noBoxAfterClose(), 'a plain page only (never opened in its own window): no box');
+      await pageBack();
+      await announce();
       const cases = [
         { name: '"my browser" (openIn browser)', go: async () => request('POST', '/api/settings', { openIn: 'browser' }), undo: async () => request('POST', '/api/settings', { openIn: 'window' }) },
         { name: 'Don\'t show this again (stillRunningBox false)', go: async () => request('POST', '/api/settings', { stillRunningBox: false }), undo: async () => request('POST', '/api/settings', { stillRunningBox: true }) },
@@ -945,15 +985,18 @@ const t = setInterval(() => {
       check(st.status < 300, `Station Setup opening (${st.status})`);
       check(await noBoxAfterClose(), 'while Station Setup opens: no box');
       await startOrtoo();
+      await announce();
       const sp = await postStop();
       check(sp.status === 202, `Stop Ortoo (the stub): 202 (${sp.status})`);
       check(await noBoxAfterClose(), 'during Stop: no box');
       await startOrtoo();
+      await announce();
     });
 
     await scenario('still-leave', '(p018 step 1) Leave it running + Don\'t show this again: saved, no box next time; turned on: a box; Leave it running alone and the X: nothing changes', async () => {
       clearAnswer();
       await startOrtoo();
+      await announce();
       const stops = stubCalls().length;
       await boxAfterClose();
       stillAnswer('answer=leave dontshow=1');
@@ -979,6 +1022,7 @@ const t = setInterval(() => {
     await scenario('still-open', '(p018 step 1) Open Ortoo: the box opens the window itself; nothing else happens', async () => {
       clearAnswer();
       await startOrtoo();
+      await announce();
       const stops = stubCalls().length;
       const n = stillCalls().length;
       await boxAfterClose();
@@ -993,6 +1037,7 @@ const t = setInterval(() => {
     await scenario('still-stop', '(p018 step 1) Stop Ortoo in the box: Stop runs as from the page\'s button', async () => {
       clearAnswer();
       await startOrtoo();
+      await announce();
       const before = stubCalls().length;
       await boxAfterClose();
       stillAnswer('answer=stop dontshow=0');
@@ -1002,11 +1047,13 @@ const t = setInterval(() => {
       const lines = (await logOf()).map((e) => e.text);
       check(lines.includes('Stop Ortoo: Ortoo and the modem stop now.'), 'the line "Stop Ortoo: Ortoo and the modem stop now."');
       await startOrtoo();
+      await announce();
     });
 
     await scenario('still-refuse', '(p018 step 1) Stop Ortoo in the box while Ortoo is calling: the page\'s reason in a message box, nothing run', async () => {
       clearAnswer();
       await startOrtoo();
+      await announce();
       const before = stubCalls().length;
       await request('POST', '/api/connect', { callsign: 'W1AW' });
       await waitFor(async () => (await stateOf()).session === 'connecting', 5000, 'calling');
@@ -1029,6 +1076,7 @@ const t = setInterval(() => {
       writeStation({ digi: true });
       newModemLog();
       await startOrtoo();
+      await announce();
       writeRun(ortoo.pid, { mode: 'narrow', txDelay: 0.25, digi: true, digiCall: CALL });
       let repeating = true;
       const pump = (async () => { while (repeating) { await burst(fv); await sleep(550); } })();
@@ -1058,6 +1106,7 @@ const t = setInterval(() => {
         writeStation();
       }
       await startOrtoo();
+      await announce();
     });
   } catch (err) {
     out(`setup failed: ${err.stack || err.message}`);

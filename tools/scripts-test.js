@@ -1825,6 +1825,9 @@ $o.closedMs = $w.ElapsedMilliseconds
     const t = Date.now();
     r = await helper(['-Mode', 'ask', '-Port', '3541', '-ParentPid', String(gone.pid)]);
     check(r.code === 0 && r.last === 'answer=close dontshow=0' && Date.now() - t < 15000 && !/box: shown/.test(r.text), `Ortoo gone (no -Answer): "${r.last}" in ${Date.now() - t} ms, no window (no "box: shown")`);
+    // (review 5) Ortoo's pid now another program's (its start time differs): gone too, no window.
+    r = await helper(['-Mode', 'ask', '-Port', '3541', '-ParentPid', me, '-ParentStart', '1000']);
+    check(r.code === 0 && r.last === 'answer=close dontshow=0' && !/box: shown/.test(r.text), `the pid now another program's (-ParentStart differs): "${r.last}", no window`);
   });
 
   await scenario('refuse-bundle', 'the USB-stick bundle\'s Ortoo running (its own data folder, no port of this station): refused, nothing started, it left alone', async () => {
