@@ -1828,6 +1828,14 @@ $o.closedMs = $w.ElapsedMilliseconds
     // (review 5) Ortoo's pid now another program's (its start time differs): gone too, no window.
     r = await helper(['-Mode', 'ask', '-Port', '3541', '-ParentPid', me, '-ParentStart', '1000']);
     check(r.code === 0 && r.last === 'answer=close dontshow=0' && !/box: shown/.test(r.text), `the pid now another program's (-ParentStart differs): "${r.last}", no window`);
+    // (review 2, risk 2) -ParentStart is Node's (a little after Windows started the process): a start
+    // up to seconds EARLIER is still Ortoo; only a later one is another program. ORTOO_TEST_PARENT_ONLY:
+    // the parent check alone, no box.
+    const mine = Math.round(Date.now() - process.uptime() * 1000);
+    r = await helper(['-Mode', 'ask', '-Port', '3541', '-ParentPid', me, '-ParentStart', String(mine + 3000)], { ORTOO_TEST_PARENT_ONLY: '1' });
+    check(r.code === 0 && r.last === 'parent=alive' && !/box: shown/.test(r.text), `Node's start 3 s after Windows': still Ortoo ("${r.last}")`);
+    r = await helper(['-Mode', 'ask', '-Port', '3541', '-ParentPid', me, '-ParentStart', String(mine - 5000)], { ORTOO_TEST_PARENT_ONLY: '1' });
+    check(r.code === 0 && r.last === 'parent=gone' && !/box: shown/.test(r.text), `the process started 5 s after Ortoo's start: another program ("${r.last}")`);
   });
 
   await scenario('refuse-bundle', 'the USB-stick bundle\'s Ortoo running (its own data folder, no port of this station): refused, nothing started, it left alone', async () => {

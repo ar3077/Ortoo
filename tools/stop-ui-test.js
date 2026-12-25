@@ -69,9 +69,12 @@
 //               <Ortoo's pid>; the page back within 1.5 s (a reload): none; no second box while it is
 //               open; the page back: the box closes (its process ended); unanswered: Ortoo runs on
 //   still-none  no box: "my browser" (openIn browser), "Don't show this again" (stillRunningBox false),
-//               not started by Start, during Stop, while Station Setup opens (and the box once its
-//               hold is over, Ortoo still running), another page still open, no page since Ortoo
-//               started, a plain page only (none opened in Ortoo's own window)
+//               not started by Start, during Stop and while Station Setup opens (and the box once
+//               either hold is over, Ortoo still running; "not yet" in the debug log once), another
+//               page still open, no page since Ortoo started, a plain page only (none opened in
+//               Ortoo's own window)
+//   still-restart Ortoo restarted under its open own window: the box when it closes later; the
+//               closing line not written again
 //   still-leave Leave it running with "Don't show this again": settings.json stillRunningBox false, no
 //               box next time; turned on again: a box; Leave it running alone (and the box's X):
 //               nothing changes, Ortoo runs on
@@ -921,7 +924,7 @@ const t = setInterval(() => {
         await pageBack();
       }
       const calls = (() => { try { return fs.readFileSync(realLog, 'utf8').split(/\r?\n/).filter(Boolean); } catch { return []; } })();
-      check(calls.length === 5 && calls.every((l) => l.startsWith(`ask ${HTTP} ${ortoo.pid} `)), `powershell ran the script five times: -Mode ask -Port ${HTTP} -ParentPid <Ortoo> (${JSON.stringify(calls)})`);
+      check(calls.length === 5 && calls.every((l) => l.startsWith(`ask ${HTTP} ${ortoo.pid} `) && /^ask \d+ \d+ \d{13}$/.test(l)), `powershell ran the script five times: -Mode ask -Port ${HTTP} -ParentPid <Ortoo> -ParentStart <ms> (${JSON.stringify(calls)})`);
       check(taken === 5, `every answer taken ("Don't show this again" saved ${taken} of 5)`);
       check((await request('POST', '/api/settings', { stillRunningBox: true })).status === 200, 'the box on again (for the next scenarios)');
       await startOrtoo();
@@ -982,6 +985,9 @@ const t = setInterval(() => {
         await pageBack();
         await sleep(300);
       }
+      const notYet = (re) => { try { return (fs.readFileSync(path.join(dataDir, 'ortoo-debug.log'), 'utf8').match(re) || []).length; } catch { return 0; } };
+      const NOT_YET_SETUP = /still running box: not yet \(Station Setup is opening\)/g;
+      const ny0 = notYet(NOT_YET_SETUP);
       const stAt = Date.now();
       const st = await request('POST', '/api/station-setup', {});
       check(st.status < 300, `Station Setup opening (${st.status})`);
@@ -991,13 +997,41 @@ const t = setInterval(() => {
       const came = await becomes(() => stillCalls().length > nh, 60000 - (Date.now() - stAt) + STILL_MS + 5000);
       const boxAt = came ? stillCalls()[nh].at : 0;
       check(came && boxAt >= stAt + 60000, `Station Setup's hold over (Ortoo still running): the box then (${came ? `${boxAt - stAt} ms after Change...` : 'none'})`);
+      // (review 2, risk 3) the debug log says "not yet" once for the hold, not every STILL_MS
+      check(notYet(NOT_YET_SETUP) - ny0 === 1, `the debug log: "not yet (Station Setup is opening)" once (${notYet(NOT_YET_SETUP) - ny0})`);
       await startOrtoo();
       await announce();
+      const spAt = Date.now();
       const sp = await postStop();
       check(sp.status === 202, `Stop Ortoo (the stub): 202 (${sp.status})`);
       check(await noBoxAfterClose(), 'during Stop: no box');
+      // (review 2, nit 4) Stop did not stop Ortoo (the stub): its hold (60 s) lapses, and the box comes then.
+      const ns = stillCalls().length;
+      const cameS = await becomes(() => stillCalls().length > ns, 60000 - (Date.now() - spAt) + STILL_MS + 5000);
+      const boxS = cameS ? stillCalls()[ns].at : 0;
+      check(cameS && boxS >= spAt + 60000, `Stop's hold over (Ortoo still running): the box then (${cameS ? `${boxS - spAt} ms after Stop` : 'none'})`);
       await startOrtoo();
       await announce();
+    });
+
+    await scenario('still-restart', '(p018 step 1 review 2) Ortoo restarted under its open window (Station Setup, an update): the window still its own; the line not written again', async () => {
+      clearAnswer();
+      await startOrtoo({ navigate: false });
+      await send('Page.navigate', { url: `${pageUrl}?window=app` });
+      await waitFor(() => evalIn("typeof renderState === 'function' && serverUp === true"), 20000, 'page');
+      const W_LINE = 'Closing this window does not stop Ortoo: the station stays on the air. Use Stop Ortoo.';
+      const lineCount = () => evalIn(`[...document.querySelectorAll('#screen > *')].filter((e) => e.textContent.trim().endsWith(${JSON.stringify(W_LINE)})).length`);
+      check(await becomes(async () => (await lineCount()) === 1, 4000), `opened as its own window: the line (${await lineCount()})`);
+      // Ortoo goes and comes back (a new run); the window stays and reconnects by itself.
+      await startOrtoo({ navigate: false });
+      await waitFor(() => evalIn('serverUp === true'), 20000, 'the window back on the new Ortoo');
+      await sleep(1000);
+      check((await lineCount()) === 0, `the new run: the line not written again (${await lineCount()})`);
+      const c = await boxAfterClose('the box after the restart').catch(() => null);
+      check(!!c, 'the window closes after the restart: the box');
+      await pageBack();
+      await evalIn('sessionStorage.clear(), true'); // the test's tab is a plain page again
+      await startOrtoo();
     });
 
     await scenario('still-leave', '(p018 step 1) Leave it running + Don\'t show this again: saved, no box next time; turned on: a box; Leave it running alone and the X: nothing changes', async () => {
