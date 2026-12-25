@@ -671,6 +671,9 @@ function runStart(dir, { answer = 'no', timeout = 30, ps32 = false, ignoreCtrlC 
     let argv = ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', START_PS1,
       ...(noBrowser ? ['-NoBrowser'] : []), ...(answer === null ? [] : ['-Answer', answer]), '-Timeout', String(timeout), ...extra];
     if (!noBrowser && !env.ORTOO_TEST_OPEN_LOG) throw new Error('runStart without -NoBrowser needs ORTOO_TEST_OPEN_LOG');
+    // A launcher without the switch would open a real browser (as the failing-tests run of p018 step 1
+    // did once): not run then.
+    if (!noBrowser && !/ORTOO_TEST_OPEN_LOG/.test(fs.readFileSync(COMMON_PS1, 'utf8'))) throw new Error('bin\\ortoo-common.ps1 has no ORTOO_TEST_OPEN_LOG: Start without -NoBrowser would open a real browser, not run');
     if (ignoreCtrlC) {
       const q = (s) => `'${String(s).replace(/'/g, "''")}'`;
       const script = `Add-Type -Name H -Namespace OrtooTestIgn -MemberDefinition '[DllImport("kernel32.dll")] public static extern bool SetConsoleCtrlHandler(System.IntPtr h, bool add);'
@@ -1730,7 +1733,7 @@ $o.closedMs = $w.ElapsedMilliseconds
   // "browser|<url>"; nothing really opens. ORTOO_TEST_EDGE names the Edge Start finds (a stand-in file;
   // a missing path: no Edge).
   const openLines = (f) => { try { return fs.readFileSync(f, 'utf8').split(/\r?\n/).filter(Boolean); } catch { return []; } };
-  const portOf = (dir) => Number(String(readText(path.join(dir, 'port.txt'))).trim());
+  const portOf = (dir) => Number(String(readText(path.join(dir, 'port.txt'))).trim().split(/\s+/)[0]); // "<port> <pid>"
   function openEnv(dir, edge) {
     const log = path.join(dir, 'open.log');
     return { log, env: { ORTOO_TEST_OPEN_LOG: log, ORTOO_TEST_EDGE: edge } };

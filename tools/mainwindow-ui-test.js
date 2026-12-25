@@ -155,6 +155,9 @@ let edge;
       check(m.shown && /^Open Ortoo in: its own window my browser Used the next time Start Ortoo opens Ortoo\.$/.test(m.text), `shown: "${m.text}"`);
       check(JSON.stringify(m.values) === JSON.stringify(['window', 'browser']), `two choices, window and browser (${JSON.stringify(m.values)})`);
       check(m.checked === 'window', `its own window when settings.json has none (${m.checked})`);
+      // (the tick box of stillbox-setting, before any Save writes it)
+      check(!('stillRunningBox' in readSettings()) && (await evalIn(`document.querySelector('#form-settings input[name="stillRunningBox"]').checked`)) === true,
+        'settings.json has no stillRunningBox: "When the last Ortoo window closes, ask what to do" ticked');
       await evalIn(`(() => { document.querySelector('#form-settings input[name="openIn"][value="browser"]').checked = true; document.getElementById('form-settings').requestSubmit(); return true; })()`);
       check(await becomes(() => readSettings().openIn === 'browser', 3000), `Save: settings.json openIn "browser" (${readSettings().openIn})`);
       check(await becomes(() => evalIn("!document.getElementById('dlg-settings').open && settings.openIn === 'browser'"), 2000), 'the dialog closed, the page has it');
@@ -187,12 +190,12 @@ let edge;
     });
 
     await scenario('stillbox-setting', 'Chat Setup: "When the last Ortoo window closes, ask what to do": ticked when not set; saved both ways', async () => {
-      check(!('stillRunningBox' in readSettings()), 'settings.json has no stillRunningBox');
+      // (not set: ticked, checked in openin before its Save writes both)
       const BOX = `(() => { const i = document.querySelector('#form-settings input[name="stillRunningBox"]'); return i ? { checked: i.checked, type: i.type, label: i.closest('label').textContent.replace(/\\s+/g, ' ').trim(), shown: i.offsetParent !== null } : null; })()`;
       await evalIn('openChatSetup(), true');
       let b = await evalIn(BOX);
       check(b && b.shown && b.type === 'checkbox' && b.label === 'When the last Ortoo window closes, ask what to do', `shown: ${JSON.stringify(b)}`);
-      check(b && b.checked, 'ticked when settings.json has none');
+      check(b && b.checked, `ticked (settings.json: ${readSettings().stillRunningBox})`);
       await evalIn(`(() => { document.querySelector('#form-settings input[name="stillRunningBox"]').checked = false; document.getElementById('form-settings').requestSubmit(); return true; })()`);
       check(await becomes(() => readSettings().stillRunningBox === false, 3000), `unticked, Save: stillRunningBox false (${readSettings().stillRunningBox})`);
       await becomes(() => evalIn("!document.getElementById('dlg-settings').open"), 2000);
