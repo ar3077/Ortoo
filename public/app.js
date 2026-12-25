@@ -1387,9 +1387,16 @@ $('update-reload').addEventListener('click', () => location.reload());
 let events = null; // the page's one EventSource; null while the page is hidden
 // (p018 step 1) Opened in Ortoo's own window (Start: /?window=app): the server writes its one line
 // "Closing this window does not stop Ortoo..." after the first init; the address is made plain at
-// once, so a reload does not write it again.
+// once. The tab remembers it (sessionStorage) and tells every init after it ({ again: true }, no
+// second line): after a reload, or Ortoo restarted under the window, it is still Ortoo's own window
+// (the still running box).
+const OWN_WINDOW_KEY = 'ortooOwnWindow';
 let ownWindowPending = new URLSearchParams(location.search).get('window') === 'app';
-if (ownWindowPending) history.replaceState(null, '', location.pathname);
+if (ownWindowPending) {
+  try { sessionStorage.setItem(OWN_WINDOW_KEY, '1'); } catch { /* not kept: this load only */ }
+  history.replaceState(null, '', location.pathname);
+}
+const ownWindow = ownWindowPending || (() => { try { return sessionStorage.getItem(OWN_WINDOW_KEY) === '1'; } catch { return false; } })();
 // After Change... + Yes, Ortoo gone (p014 d): the page cannot see Setup's answer, so the text covers
 // both; the event stream keeps trying, and the next init clears it. Stop's own banner wins.
 const setupStoppedText = () => `${appName} stopped (Station Setup). After Cancel, or Save and "Start ${appName} now?" Yes, this page comes back by itself. After No: Start ${appName} (Start menu or desktop).`;
@@ -1434,7 +1441,7 @@ function connectEvents() {
     renderState();
     ui.screen.scrollTop = ui.screen.scrollHeight;
     loadHeard(); // (re)sync after a reconnect: 'heard' events may have been missed
-    if (ownWindowPending) { ownWindowPending = false; api('/api/own-window', {}).catch(() => { /* only the line */ }); }
+    if (ownWindow) { const again = !ownWindowPending; ownWindowPending = false; api('/api/own-window', again ? { again: true } : {}).catch(() => { /* only the line and the box */ }); }
     loadAbout().catch((err) => applyAboutInfo(err.message)); // this server's copy of Ortoo (another may have started)
     loadUpdateInfo().catch(() => { /* the dialog asks again */ });
     renderUpdateItem();

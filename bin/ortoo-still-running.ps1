@@ -13,11 +13,13 @@
 #   -Mode question  -Text (Stop's question, as the page asks it): Wait (default) or Stop anyway.
 #   -Mode message   -Text (why Stop cannot run now): OK.
 # -Port: Ortoo's HTTP port (for Open Ortoo). -ParentPid: Ortoo's process, -ParentStart: its start
-# time (ms since 1970, 0 = not checked); gone before or while the box is open (or that pid now
-# another program's, started at another time): the box closes, "answer=close". Windows shutting down: no box, "answer=shutdown".
+# time as Node has it (ms since 1970, 0 = not checked: a little after Windows started it); gone
+# before or while the box is open (or that pid now another program's, started more than 2 s after
+# it): the box closes, "answer=close". Windows shutting down: no box, "answer=shutdown".
 # Never waits for anything else: unanswered, the box stays until a page comes back or Ortoo ends.
 # Tests: -Answer <answer> [-DontShow] answers without a window; ORTOO_TEST_SHUTTING_DOWN=1 acts as
-# a shutdown; ORTOO_TEST_OPEN_LOG / ORTOO_TEST_EDGE as for Start (Open-OrtooPage).
+# a shutdown; ORTOO_TEST_OPEN_LOG / ORTOO_TEST_EDGE as for Start (Open-OrtooPage);
+# ORTOO_TEST_PARENT_ONLY=1: only the check for Ortoo gone, "parent=gone" or "parent=alive", no box.
 # Exit code: 0; 2 for a wrong -Mode or -Answer.
 
 param([string]$Mode = 'ask', [int]$Port = 0, [int]$ParentPid = 0, [double]$ParentStart = 0, [string]$Text = '', [string]$Answer, [switch]$DontShow)
@@ -40,7 +42,7 @@ function Test-ParentGone {
         if ($p.HasExited) { return $true }
         if ($ParentStart -gt 0) {
             $ms = ($p.StartTime.ToUniversalTime() - [datetime]'1970-01-01').TotalMilliseconds
-            if ([Math]::Abs($ms - $ParentStart) -gt 2000) { return $true }   # the pid is another program's now
+            if ($ms - $ParentStart -gt 2000) { return $true }   # started after Ortoo: the pid is another program's now
         }
         return $false
     } catch { return $true }
@@ -69,6 +71,7 @@ if ($given) {
     Write-Answer $Answer ([bool]$DontShow)
     exit 0
 }
+if ($env:ORTOO_TEST_PARENT_ONLY -eq '1') { [Console]::Out.WriteLine("parent=$(if (Test-ParentGone) { 'gone' } else { 'alive' })"); exit 0 }
 if (Test-ParentGone) { Write-Answer 'close' $false; exit 0 }
 
 Add-Type -AssemblyName System.Windows.Forms

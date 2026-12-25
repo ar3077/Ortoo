@@ -7237,8 +7237,9 @@ async function stopRequest({ force, patForce } = {}) {
 // "my browser", while Ortoo stops, updates or Station Setup opens, when Ortoo shuts down (the box
 // itself shows none while Windows shuts down), for an Ortoo not started by Start (Stop could not
 // stop it), or when no page was opened in Ortoo's own window since Ortoo started (POST
-// /api/own-window: a plain browser tab, or a test's Ortoo, shows none). While an update or Station
-// Setup is only starting, it looks again after STILL_BOX_MS (either may still be refused).
+// /api/own-window, sent again by that window after Ortoo restarted under it: a plain browser tab,
+// or a test's Ortoo, shows none). While Stop, an update or Station Setup holds Ortoo, it looks again
+// every STILL_BOX_MS (each may fail and leave Ortoo running); the debug log says so once.
 // ORTOO_STILL_BOX_CMD (tests): a node script run in PowerShell's place; ORTOO_STILL_BOX_PS1: the
 // script; ORTOO_STILL_BOX_MS: the wait.
 const OPEN_IN = ['window', 'browser'];
@@ -7263,7 +7264,7 @@ function stillWhyNot() {
   if (settings.openIn === 'browser') return 'Open Ortoo in: my browser';
   if (!ownWindowSeen) return `not opened in ${APP_NAME}'s own window`;
   if (settings.stillRunningBox === false) return "Don't show this again";
-  if (stopHeldText()) return `${APP_NAME} is stopping`;
+  if (stopHeldText()) return STILL_STOP;
   if (updateJob || installPrep) return STILL_UPDATE;
   if (stationSetupHeldText()) return STILL_SETUP;
   if (!startedByStart()) return `not started by Start ${APP_NAME}`;
@@ -7271,11 +7272,14 @@ function stillWhyNot() {
   if (stillBox) return 'a box is open already';
   return '';
 }
+const STILL_STOP = `${APP_NAME} is stopping`;
 const STILL_UPDATE = 'an update is starting';
 const STILL_SETUP = 'Station Setup is opening';
+let stillNotYet = ''; // the hold the debug log has named already
 // A page came or went (clients changed).
 function stillPagesChanged() {
   if (stillTimer) { clearTimeout(stillTimer); stillTimer = null; }
+  stillNotYet = '';
   if (clients.size) { stillClose('a page is open again'); return; }
   stillArm();
 }
@@ -7283,7 +7287,13 @@ function stillArm() {
   stillTimer = setTimeout(() => {
     stillTimer = null;
     const why = stillWhyNot();
-    if (why === STILL_UPDATE || why === STILL_SETUP) { debug(`still running box: not yet (${why})`); stillArm(); return; }
+    if (why === STILL_STOP || why === STILL_UPDATE || why === STILL_SETUP) {
+      if (why !== stillNotYet) debug(`still running box: not yet (${why})`);
+      stillNotYet = why;
+      stillArm();
+      return;
+    }
+    stillNotYet = '';
     if (why) { debug(`still running box: not shown (${why})`); return; }
     stillShow('ask', '', stillAsked);
   }, STILL_BOX_MS);
@@ -7789,10 +7799,12 @@ const routes = {
     sendJson(res, r.status, r.body);
   },
   // (p018 step 1) The page opened in Ortoo's own window (/?window=app): its one line.
-  'POST /api/own-window': (req, res) => {
+  // { again: true }: the same window again (a reload, or Ortoo restarted under it): no second line.
+  'POST /api/own-window': async (req, res) => {
     if (!isJsonPost(req)) return sendJson(res, 415, { error: UPDATE_JSON });
+    const { again } = await readBody(req).catch(() => ({}));
     ownWindowSeen = true;
-    addLog('sys', OWN_WINDOW_TEXT);
+    if (again !== true) addLog('sys', OWN_WINDOW_TEXT);
     sendJson(res, 200, { ok: true });
   },
 
