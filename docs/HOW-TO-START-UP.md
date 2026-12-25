@@ -262,10 +262,27 @@ Tips:
 Start:
 1. Click Start Ortoo (Start menu or desktop).
 2. Two small windows open, minimized: the modem and Ortoo. Leave them open.
-3. Your browser opens Ortoo. If Ortoo's page is already open, Start does not
-   open another tab. A box says "Ortoo is running. Its page is already open
-   in your browser." (Start waits up to 6 seconds for an open page to
-   reconnect, so the browser may take that long to open.)
+3. Ortoo opens in its own window (Microsoft Edge, without tabs or an
+   address bar). If Ortoo's page is already open, Start does not open
+   another one. A box says "Ortoo is running. Its page is already open in
+   your browser." (Start waits up to 6 seconds for an open page to
+   reconnect, so the window may take that long to open.)
+   To use your browser instead: Settings > Chat Setup..., "Open Ortoo in:
+   my browser". It is used the next time Start opens Ortoo. Without Edge,
+   Ortoo opens in your browser.
+   Closing this window does not stop Ortoo: the station stays on the air.
+   Use Stop Ortoo.
+
+If you close Ortoo's window while Ortoo keeps running, after about 5
+seconds a box says "Ortoo is still running, and your station is still on
+the air." Click Open Ortoo (the window opens again), Stop Ortoo (it stops,
+with the same questions as the Stop Ortoo button) or Leave it running.
+Tick "Don't show this again" to stop the box; turn it back on in Settings >
+Chat Setup..., "When the last Ortoo window closes, ask what to do". No box
+when you reload the page, while Ortoo stops or updates, while Station Setup
+restarts it, when Windows shuts down, or with "Open Ortoo in: my browser".
+If you do not answer, Ortoo keeps running. The box closes by itself when
+Ortoo's window opens again.
 
 A digipeater (section 4): the modem window says "repeating for [your call]",
 and each repeat is an "rpt" line. Ortoo's status bar ends with "Digipeater".
@@ -281,7 +298,7 @@ Stop:
 3. A box says what happened, e.g. "Ortoo stopped. The modem stopped and
    released PTT." If something went wrong, the box also shows the details.
    Each Stop is written to %LOCALAPPDATA%\Ortoo\stop.log.
-4. The browser tab stays open. Close it.
+4. Ortoo's window (or browser tab) stays open. Close it.
 
 From Ortoo's page: Settings > Stop Ortoo... Ortoo asks first. Or the Stop
 Ortoo button at the right end of the top bar, before Help: the same. The page

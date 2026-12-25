@@ -173,7 +173,7 @@ const sameVias = (a, b) => a.length === b.length && a.every((v, i) => sameCall(v
 // First entry wins (the lists are newest first).
 const dedupe = (list, same) => list.filter((x, i) => list.findIndex((y) => same(x, y)) === i);
 // Settings saved without touching the modem (no MYCALL/LISTEN resend, no "Settings saved" line).
-const QUIET_KEYS = [...DISPLAY_KEYS, 'broadcastVias', 'showDeliveries', 'deliveriesWidthPct', 'relayFiles', 'relayBroadcasts'];
+const QUIET_KEYS = [...DISPLAY_KEYS, 'broadcastVias', 'showDeliveries', 'deliveriesWidthPct', 'relayFiles', 'relayBroadcasts', 'openIn', 'stillRunningBox'];
 const DELIVERIES_WIDTH_PCT = { min: 15, max: 70 };
 const MAX_BROADCAST_VIAS = 2;
 
@@ -7197,6 +7197,144 @@ function startedByStart() {
   const run = readDataJson('run.json');
   return !!(run && run.ortoo && Number(run.ortoo.pid) === process.pid);
 }
+// Stop Ortoo as POST /api/stop does it ({ force, patForce }: the operator's answers to the
+// digipeater and Winlink (Pat) questions): { status, body }. The page's button and the still
+// running box both go through here, with the same refusals and questions.
+async function stopRequest({ force, patForce } = {}) {
+  const why = stopBlock();
+  if (why) return { status: 409, body: { error: why } };
+  const patBusy = patForce === true ? null : await patBusyRefusal(`Stopping ${APP_NAME}`);
+  if (patBusy) return { status: 409, body: patBusy };
+  const why2 = stopBlock(); // again: Pat's answer took time (another Stop or an Install meanwhile)
+  if (why2) return { status: 409, body: { error: why2 } };
+  const repeating = repeatingRefusal(force === true, `Stop ${APP_NAME}`, `Stopping ${APP_NAME}`);
+  if (repeating) return { status: 409, body: repeating };
+  stopAt = Date.now();
+  stillClose('Stop'); // a box still open (a question about Stop): Stop runs now
+  await patEnd(`Stop ${APP_NAME}`); // Winlink (Pat): asked above if it was in a session
+  let failed;
+  try { failed = await launchOutside(stopScript(), ['-BoxUnlessClean'], process.env.ORTOO_STOP_CMD, 'stop'); } catch (err) { failed = err.message; }
+  if (failed) {
+    stopAt = 0;
+    const text = `Stop ${APP_NAME} did not start: ${failed}`;
+    addLog('sys', text);
+    return { status: 500, body: { error: text } };
+  }
+  addLog('sys', `Stop ${APP_NAME}: ${APP_NAME} and the modem stop now.`);
+  return { status: 202, body: { ok: true, waitMs: STOP_WAIT_MS, log: path.join(path.dirname(path.resolve(SETTINGS_PATH)), 'stop.log') } };
+}
+
+// ---------------------------------------------------- the still running box --
+//
+// (p018 step 1) Ortoo in its own window (settings.openIn, missing = window): closing the window
+// does not stop Ortoo. When the LAST page goes (/api/events closed) and none is back within
+// STILL_BOX_MS (so a reload shows nothing), a top-most box (bin\ortoo-still-running.ps1, run
+// hidden as a child process; it never blocks: its answer comes back on its output) says "Ortoo is
+// still running, and your station is still on the air.": Open Ortoo (the box opens it, as Start
+// does), Stop Ortoo (stopRequest: the page's refusals and questions, shown in the same kind of box),
+// Leave it running; "Don't show this again" sets settings.stillRunningBox false (Chat Setup turns it
+// back on). Unanswered: Ortoo keeps running. Never two boxes; a page coming back closes it. None in
+// "my browser", while Ortoo stops, updates or Station Setup opens, when Ortoo shuts down (the box
+// itself shows none while Windows shuts down), for an Ortoo not started by Start (Stop could not
+// stop it), or with no page since Ortoo started. ORTOO_STILL_BOX_CMD (tests): a node script run in
+// PowerShell's place; ORTOO_STILL_BOX_PS1: the script; ORTOO_STILL_BOX_MS: the wait.
+const OPEN_IN = ['window', 'browser'];
+const OWN_WINDOW_TEXT = `Closing this window does not stop ${APP_NAME}: the station stays on the air. Use Stop ${APP_NAME}.`;
+const STILL_BOX_MS = Number(process.env.ORTOO_STILL_BOX_MS) || 5000;
+let stillTimer = null;
+let stillBox = null;   // { proc, mode } while a box is open
+let shuttingDown = false;
+function stillScript() {
+  const own = process.env.ORTOO_STILL_BOX_PS1;
+  const list = own ? [own] : [path.join(__dirname, 'bin', 'ortoo-still-running.ps1'), path.join(__dirname, '..', 'bin', 'ortoo-still-running.ps1')];
+  return list.find((f) => { try { return fs.statSync(f).isFile(); } catch { return false; } }) || null;
+}
+// Why no box now ('' if one may show).
+function stillWhyNot() {
+  if (clients.size) return 'a page is open';
+  if (shuttingDown) return `${APP_NAME} is shutting down`;
+  if (settings.openIn === 'browser') return 'Open Ortoo in: my browser';
+  if (settings.stillRunningBox === false) return "Don't show this again";
+  if (stopHeldText()) return `${APP_NAME} is stopping`;
+  if (updateJob || installPrep) return 'an update is starting';
+  if (stationSetupHeldText()) return 'Station Setup is opening';
+  if (!startedByStart()) return `not started by Start ${APP_NAME}`;
+  if (!stillScript()) return 'no bin\\ortoo-still-running.ps1';
+  if (stillBox) return 'a box is open already';
+  return '';
+}
+// A page came or went (clients changed).
+function stillPagesChanged() {
+  if (stillTimer) { clearTimeout(stillTimer); stillTimer = null; }
+  if (clients.size) { stillClose('a page is open again'); return; }
+  stillTimer = setTimeout(() => {
+    stillTimer = null;
+    const why = stillWhyNot();
+    if (why) { debug(`still running box: not shown (${why})`); return; }
+    stillShow('ask', '', stillAsked);
+  }, STILL_BOX_MS);
+  stillTimer.unref();
+}
+function stillShow(mode, text, then) {
+  const ps1 = stillScript();
+  if (!ps1 || stillBox) return;
+  const addr = server.address();
+  const args = ['-Mode', mode, '-Port', String(addr ? addr.port : HTTP_PORT), '-ParentPid', String(process.pid), ...(text ? ['-Text', text] : [])];
+  const cmd = process.env.ORTOO_STILL_BOX_CMD;
+  const psExe = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+  const exe = cmd ? process.execPath : psExe;
+  const argv = cmd ? [cmd, '-File', ps1, ...args] : ['-NoProfile', '-NonInteractive', '-STA', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', ps1, ...args];
+  let proc;
+  try {
+    proc = spawn(exe, argv, { env: { ...process.env, ORTOO_SETTINGS: path.resolve(SETTINGS_PATH) }, stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true });
+  } catch (err) { debug(`still running box: could not start: ${err.message}`); return; }
+  const box = { proc, mode, closing: false };
+  stillBox = box;
+  debug(`still running box: ${mode} shown (pid ${proc.pid})`);
+  let out = '';
+  proc.stdout.on('data', (x) => { out += x; });
+  proc.once('error', (err) => debug(`still running box: ${err.message}`));
+  proc.once('exit', (code) => {
+    if (stillBox === box) stillBox = null;
+    const m = /^answer=([a-z]+) dontshow=([01])\s*$/m.exec(out);
+    if (box.closing || !m) { debug(`still running box: ${mode} closed${box.closing ? '' : ` without an answer (exit ${code})`}`); return; }
+    debug(`still running box: ${mode}: ${m[1]}${m[2] === '1' ? ", don't show this again" : ''}`);
+    try { then(m[1], m[2] === '1'); } catch (err) { debug(`still running box: ${err.message}`); }
+  });
+}
+function stillClose(why) {
+  if (!stillBox) return;
+  const box = stillBox;
+  stillBox = null;
+  box.closing = true;
+  debug(`still running box: closed (${why})`);
+  try { box.proc.kill(); } catch { /* gone */ }
+}
+// The ask box's answer.
+function stillAsked(answer, dontShow) {
+  if (dontShow && answer !== 'shutdown') {
+    settings = { ...settings, stillRunningBox: false };
+    try { saveSettings(settings); } catch (err) { debug(`still running box: could not save: ${err.message}`); }
+    broadcast('settings', settings);
+  }
+  if (answer === 'stop') stillStop({});
+}
+// Stop Ortoo from the box: the page's refusals in a message box, its questions (repeating, Pat) as
+// Wait / Stop anyway; none once a page is back (the page can be used then).
+async function stillStop(flags) {
+  const r = await stopRequest(flags);
+  if (r.status === 202 || clients.size) return;
+  const b = r.body || {};
+  if (r.status === 409 && (b.repeating || b.patBusy)) {
+    stillShow('question', b.error, (a) => {
+      if (a === 'force') stillStop({ ...flags, ...(b.repeating ? { force: true } : {}), ...(b.patBusy ? { patForce: true } : {}) });
+    });
+    return;
+  }
+  stillShow('message', b.error || `Stop ${APP_NAME} did not start.`, () => {});
+}
+process.on('exit', () => { if (stillBox) { try { stillBox.proc.kill(); } catch { /* gone */ } } });
+
 // Why Stop can't run now ('' if it can), in updateBlock's order (a ping's call is a ping, not a
 // call). The digipeater question comes after (POST only).
 function stopBlock() {
@@ -7632,27 +7770,14 @@ const routes = {
   'GET /api/stop': (req, res) => { const why = stopBlock(); sendJson(res, 200, { ok: !why, why }); },
   'POST /api/stop': async (req, res) => {
     if (!isJsonPost(req)) return sendJson(res, 415, { error: UPDATE_JSON });
-    const { force, patForce } = await readBody(req).catch(() => ({}));
-    const why = stopBlock();
-    if (why) return sendJson(res, 409, { error: why });
-    const patBusy = patForce === true ? null : await patBusyRefusal(`Stopping ${APP_NAME}`);
-    if (patBusy) return sendJson(res, 409, patBusy);
-    const why2 = stopBlock(); // again: Pat's answer took time (another Stop or an Install meanwhile)
-    if (why2) return sendJson(res, 409, { error: why2 });
-    const repeating = repeatingRefusal(force === true, `Stop ${APP_NAME}`, `Stopping ${APP_NAME}`);
-    if (repeating) return sendJson(res, 409, repeating);
-    stopAt = Date.now();
-    await patEnd(`Stop ${APP_NAME}`); // Winlink (Pat): asked above if it was in a session
-    let failed;
-    try { failed = await launchOutside(stopScript(), ['-BoxUnlessClean'], process.env.ORTOO_STOP_CMD, 'stop'); } catch (err) { failed = err.message; }
-    if (failed) {
-      stopAt = 0;
-      const text = `Stop ${APP_NAME} did not start: ${failed}`;
-      addLog('sys', text);
-      return sendJson(res, 500, { error: text });
-    }
-    addLog('sys', `Stop ${APP_NAME}: ${APP_NAME} and the modem stop now.`);
-    sendJson(res, 202, { ok: true, waitMs: STOP_WAIT_MS, log: path.join(path.dirname(path.resolve(SETTINGS_PATH)), 'stop.log') });
+    const r = await stopRequest(await readBody(req).catch(() => ({})));
+    sendJson(res, r.status, r.body);
+  },
+  // (p018 step 1) The page opened in Ortoo's own window (/?window=app): its one line.
+  'POST /api/own-window': (req, res) => {
+    if (!isJsonPost(req)) return sendJson(res, 415, { error: UPDATE_JSON });
+    addLog('sys', OWN_WINDOW_TEXT);
+    sendJson(res, 200, { ok: true });
   },
 
   // Help > About Ortoo..., and the guides (see "about, the guides").
@@ -7733,10 +7858,12 @@ const routes = {
     });
     res.write(`event: init\ndata: ${JSON.stringify({ state, log, settings, appName: APP_NAME, deliveries: deliveries.list(), pageId: PAGE_ID })}\n\n`);
     clients.add(res);
+    stillPagesChanged();
     const ping = setInterval(() => res.write(': ping\n\n'), 25000);
     req.on('close', () => {
       clearInterval(ping);
       clients.delete(res);
+      if (!clients.size) stillPagesChanged();
       // No page left to have the level dialog open (closed without its beacon).
       if (!clients.size && levelHolders.size) { levelHolders.clear(); levelsUpdate('no page open'); }
     });
@@ -8202,6 +8329,17 @@ const routes = {
     }
     if (body.broadcastVias !== undefined) next.broadcastVias = cleanVias(body.broadcastVias);
     if (body.showDeliveries !== undefined) next.showDeliveries = Boolean(body.showDeliveries);
+    // (p018 step 1) How Start Ortoo opens Ortoo: 'window' (its own, Edge's app mode) or 'browser';
+    // missing = window (Start reads it from settings.json). stillRunningBox: the box when the last
+    // window closes (missing = on).
+    if (body.openIn !== undefined) {
+      if (!OPEN_IN.includes(body.openIn)) return sendJson(res, 400, { error: 'Invalid Open Ortoo in' });
+      next.openIn = body.openIn;
+    }
+    if (body.stillRunningBox !== undefined) {
+      if (typeof body.stillRunningBox !== 'boolean') return sendJson(res, 400, { error: 'Invalid stillRunningBox' });
+      next.stillRunningBox = body.stillRunningBox;
+    }
     if (body.deliveriesWidthPct !== undefined) {
       const n = Math.round(Number(body.deliveriesWidthPct) * 10) / 10;
       if (!Number.isFinite(n)) return sendJson(res, 400, { error: 'Invalid Deliveries width' });
@@ -8568,6 +8706,9 @@ listenFrom(HTTP_PORT, MAX_PORT_TRIES);
 
 function shutdown(why) {
   debug(`shutdown (${why})`);
+  shuttingDown = true;
+  if (stillTimer) { clearTimeout(stillTimer); stillTimer = null; }
+  stillClose('shutdown');
   removePortFile();
   if (reconnectTimer) clearTimeout(reconnectTimer);
   if (state.session !== 'idle') varaSend('DISCONNECT');

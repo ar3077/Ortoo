@@ -1270,3 +1270,62 @@ function Stop-OrtooTone($Run) {
     $sent = if ($why) { "the Ctrl+C could not be sent ($why)" } else { 'it did not stop after Ctrl+C' }
     "The test was ended by force ($sent). Check the radio is NOT transmitting; a CM108 / AIOC interface: unplug its USB plug to release PTT."
 }
+
+# Opening Ortoo (p018 step 1): settings.json's "openIn" ("browser", or "window": missing = window).
+# Its own window is Microsoft Edge's app mode (--app=, no tabs, no address bar, the normal Edge
+# profile), with ?window=app so the page writes its one line "Closing this window does not stop
+# Ortoo..."; without Edge, or with "my browser", the default browser as before.
+# Tests: ORTOO_TEST_EDGE names the Edge to find (a missing path: none); ORTOO_TEST_OPEN_LOG: each
+# open is a line "edge|<exe>|<args>" or "browser|<url>" there instead, and nothing opens.
+function Find-OrtooEdge {
+    if ($null -ne $env:ORTOO_TEST_EDGE) {
+        if ($env:ORTOO_TEST_EDGE -and (Test-Path -LiteralPath $env:ORTOO_TEST_EDGE -PathType Leaf)) { return $env:ORTOO_TEST_EDGE }
+        return $null
+    }
+    foreach ($k in @('HKCU:\Software\Microsoft\Windows\CurrentVersion\App Paths\msedge.exe',
+            'HKLM:\Software\Microsoft\Windows\CurrentVersion\App Paths\msedge.exe',
+            'HKLM:\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\App Paths\msedge.exe')) {
+        try {
+            $v = [string](Get-ItemProperty -LiteralPath $k -ErrorAction Stop).'(default)'
+            $v = $v.Trim('"')
+            if ($v -and (Test-Path -LiteralPath $v -PathType Leaf)) { return $v }
+        } catch { }
+    }
+    foreach ($d in @(${env:ProgramFiles(x86)}, $env:ProgramFiles, $env:LOCALAPPDATA)) {
+        if (-not $d) { continue }
+        $f = Join-Path $d 'Microsoft\Edge\Application\msedge.exe'
+        if (Test-Path -LiteralPath $f -PathType Leaf) { return $f }
+    }
+    $null
+}
+
+function Get-OrtooOpenIn($Paths) {
+    try {
+        $s = ([IO.File]::ReadAllText($Paths.Settings) -replace '^\uFEFF', '') | ConvertFrom-Json
+        if ([string]$s.openIn -eq 'browser') { return 'browser' }
+    } catch { }
+    'window'
+}
+
+function Invoke-OrtooOpen([string]$Kind, [string]$Target, [string]$Arguments = '') {
+    if ($env:ORTOO_TEST_OPEN_LOG) {
+        $line = if ($Kind -eq 'edge') { "edge|$Target|$Arguments" } else { "browser|$Target" }
+        [IO.File]::AppendAllText($env:ORTOO_TEST_OPEN_LOG, "$line`r`n")
+        return
+    }
+    if ($Kind -eq 'edge') { Start-Process -FilePath $Target -ArgumentList $Arguments } else { Start-Process $Target }
+}
+
+# Opens Ortoo on this port as settings.json says; returns the line saying how.
+function Open-OrtooPage($Paths, [int]$Port) {
+    $url = "http://localhost:$Port/"
+    $how = Get-OrtooOpenIn $Paths
+    $edge = if ($how -eq 'window') { Find-OrtooEdge } else { $null }
+    if ($edge) {
+        Invoke-OrtooOpen 'edge' $edge "--app=$($url)?window=app"
+        return 'Opening Ortoo in its own window (Edge).'
+    }
+    Invoke-OrtooOpen 'browser' $url
+    if ($how -eq 'browser') { return 'Opening Ortoo in the browser (Settings: my browser).' }
+    'Edge was not found: opening Ortoo in the browser.'
+}

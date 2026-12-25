@@ -1,6 +1,6 @@
 # ortoo-start.ps1 - "Start Ortoo": starts the modem and Ortoo for this station, each in a console
-# window of its own (conhost.exe, minimized; run-modem.ps1 / run-ortoo.ps1), then opens Ortoo in
-# the browser, unless a page of Ortoo's is open already (GET /api/pages; an old tab gets 6 s to
+# window of its own (conhost.exe, minimized; run-modem.ps1 / run-ortoo.ps1), then opens Ortoo (its
+# own window, or the browser: settings.json openIn, Open-OrtooPage), unless a page of Ortoo's is open already (GET /api/pages; an old tab gets 6 s to
 # reconnect): then a box says so (one at a time; it closes by itself after 15 s), and no second tab
 # opens. Two Starts at once (a double click): only one of them decides about the tab. The shortcut:
 #
@@ -297,7 +297,7 @@ try {
             else {
                 if ($page -eq 'no-answer') { Say "Ortoo did not answer $($url)api/pages (6 s): opening the browser." }
                 else { Say 'No page is open (waited 6 s): opening the browser.' }
-                if ($NoBrowser) { Say '(-NoBrowser: the browser was not opened)' } else { Start-Process $url }
+                if ($NoBrowser) { Say '(-NoBrowser: the browser was not opened)' } else { Say (Open-OrtooPage $Paths $port) }
             }
         } finally {
             if ($pageMine) { try { $pageLock.ReleaseMutex() } catch { } }

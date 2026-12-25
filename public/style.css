@@ -613,3 +613,7 @@ kbd { font-family: var(--mono); padding: 0 4px; border: 1px solid var(--border);
   border-radius: 4px;
   box-shadow: 0 4px 14px rgb(0 0 0 / .5);
 }
+
+/* p018 step 1: Chat Setup > Window, "Open Ortoo in:" and its two choices on one line */
+dialog .openin { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 16px; }
+dialog .openin .hint { flex-basis: 100%; margin: 0; }

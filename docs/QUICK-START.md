@@ -46,8 +46,11 @@ windows). Setup refuses while it runs.
    - Start Ortoo: double-click it on the desktop, or click it in the
      Start menu.
    - Two small windows open minimized. Leave them alone.
-   - Ortoo opens in your browser. (Its page already open? Then a box
-     says so, and no second tab opens.)
+   - Ortoo opens in its own window. (Its page already open? Then a box
+     says so, and no second window opens.) To use your browser instead:
+     Settings > Chat Setup..., Open Ortoo in: my browser.
+   - Closing this window does not stop Ortoo: the station stays on the
+     air. Use Stop Ortoo.
 
 4. SET THE RECEIVE LEVEL (once)
    - Ask another station to send level test bursts (Settings > Audio Level
@@ -69,6 +72,8 @@ windows). Setup refuses while it runs.
      double-click Stop Ortoo on the desktop, or click it in the Start
      menu.
    - Never close the modem window with its X.
+   - Closed Ortoo's window? After a few seconds a box asks: Open Ortoo,
+     Stop Ortoo or Leave it running.
 
 GOOD TO KNOW
    - Turn on your radio's time-out timer (about 3 minutes).
