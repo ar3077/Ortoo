@@ -102,6 +102,11 @@ const DEFAULT_SETTINGS = {
   // pixel width deliveriesWidth that older versions saved, if 30% or more).
   showDeliveries: true,
   deliveriesWidthPct: null,
+  // (p018 round 2) The Comms monitor (under the chat; the top bar's toggle), and the heights of it
+  // and On frequency, % of the window's. null = the page's default (25 / 22).
+  showMonitor: false,
+  onFreqHeightPct: null,
+  monitorHeightPct: null,
   // Store-and-forward: accept files addressed onward to other stations (a FWD
   // envelope naming us as the next relay) and deliver them later. Default
   // from settings.default.json.
@@ -173,10 +178,12 @@ const sameVias = (a, b) => a.length === b.length && a.every((v, i) => sameCall(v
 // First entry wins (the lists are newest first).
 const dedupe = (list, same) => list.filter((x, i) => list.findIndex((y) => same(x, y)) === i);
 // Settings saved without touching the modem (no MYCALL/LISTEN resend, no "Settings saved" line).
-const QUIET_KEYS = [...DISPLAY_KEYS, 'broadcastVias', 'showDeliveries', 'deliveriesWidthPct', 'deliveriesHeightPct', 'relayFiles', 'relayBroadcasts', 'openIn', 'stillRunningBox'];
+const QUIET_KEYS = [...DISPLAY_KEYS, 'broadcastVias', 'showDeliveries', 'deliveriesWidthPct', 'deliveriesHeightPct', 'showMonitor', 'onFreqHeightPct', 'monitorHeightPct', 'relayFiles', 'relayBroadcasts', 'openIn', 'stillRunningBox'];
 const DELIVERIES_WIDTH_PCT = { min: 15, max: 70 };
 // (p018 step 3) Deliveries under the chat (a narrow window): its height, % of the window's; missing = 30.
 const DELIVERIES_HEIGHT_PCT = { min: 15, max: 70 }; // app.js DL_PCT keeps the page inside both
+// (p018 round 2) On frequency's and the Comms monitor's heights, % of the window's (app.js PANEL_PCT).
+const PANEL_HEIGHT_PCT = { min: 5, max: 60 };
 const MAX_BROADCAST_VIAS = 2;
 
 // ------------------------------------------------------- data-link framing --
@@ -1975,7 +1982,7 @@ function onConnected(tokens) {
   // Outgoing: the digis are the path we called through, already usable to call
   // back. Incoming: they are the caller's path to us, so the return path is reversed.
   // A VardeFM routed peer was not heard here at all (only the digipeater was).
-  if (peer !== 'UNKNOWN' && !routedVarde) recordHeard(peer, outgoing ? digis : [...digis].reverse(), null);
+  if (peer !== 'UNKNOWN' && !routedVarde) recordHeard(peer, outgoing ? digis : [...digis].reverse(), null, asked && asked.ping ? 'Ping' : 'Connection');
   if (asked && !asked.queued && !asked.ping) rememberPath(asked); // Connect dialog only, not a queued call nor a ping
   pendingConnect = null;
   if (routedVarde) {
@@ -3672,6 +3679,7 @@ function creditUnprotoSn(f, db, crc, how) {
   const by = repeatedBy(f);
   debug(`S/N: ${fmtDb(db)} dB (${how}, frame ${crcHex(crc)}) ${uiSummary(f)} -> ${by || f.src}${by ? ` (repeated ${f.src}'s frame)` : ''}`);
   heardSnr(by || f.src, db, { kind: 'broadcast', repeatedFrom: by ? f.src : null });
+  monitorSn(f, db);
   levelFoldSn(f, db);
   return undefined;
 }
@@ -5715,6 +5723,66 @@ function logCq(src, digis = [], text = '') {
     { peer: call, via: 'cqframe' });
 }
 
+// ------------------------------------------------------- Comms monitor --
+//
+// (p018 round 2) What goes over the air unconnected, for the page's Comms monitor: the UI frames
+// heard on the KISS port to CQ ('CQ') or to ALL / us ('BCST'), after the dedupe (a copy by
+// another path is not a new line), and every UI frame we write to it ('TX': CQ, Broadcast, level
+// test bursts, repeats for other stations). Link traffic is not listed. A line:
+//   { id, ts, kind: 'BCST'|'CQ'|'TX', db, text }   db: the frame's S/N (UNPROTO SN), null until
+//   it is known (and for ours); text: "SRC[ via D1,D2][ to DEST]: <text>" ("SRC: CQ" for a CQ).
+// The last MONITOR_MAX lines, in memory only; GET /api/monitor; events 'monitor' (a line) and
+// 'monitor-sn' ({ id, db }: a reading that came after its line).
+const MONITOR_MAX = 500;
+const monitor = [];
+let monitorSeq = 0;
+
+function monitorText(f) {
+  const via = f.digis.length ? ` via ${f.digis.map(upperCall).join(',')}` : '';
+  const body = f.info.toString('utf8').replace(/[\x00-\x1f\x7f]+/g, ' ').trim();
+  if (sameCall(f.dest, 'CQ')) return `${upperCall(f.src)}${via}: CQ${body ? ` ${body}` : ''}`;
+  return `${upperCall(f.src)}${via}${sameCall(f.dest, 'ALL') ? '' : ` to ${upperCall(f.dest)}`}: ${body}`;
+}
+
+function monitorAdd(kind, f) {
+  const e = { id: ++monitorSeq, ts: Date.now(), kind, db: f.snDb ?? null, text: monitorText(f) };
+  monitor.push(e);
+  if (monitor.length > MONITOR_MAX) monitor.shift();
+  f.mon = e;
+  broadcast('monitor', e);
+}
+
+// A frame's S/N (creditUnprotoSn): onto its line, or kept on the frame for the line to come
+// (the reading can come just before the frame is shown).
+function monitorSn(f, db) {
+  const v = Number(fmtDb(db));
+  if (!f.mon) { f.snDb = v; return; }
+  if (f.mon.db !== null) return;
+  f.mon.db = v;
+  broadcast('monitor-sn', { id: f.mon.id, db: v });
+}
+
+// Our KISS write (one or more FEND-delimited frames): a TX line per UI frame. Never in the way of
+// the write itself.
+function monitorTx(buf) {
+  try {
+    let start = buf.indexOf(FEND);
+    while (start !== -1) {
+      const end = buf.indexOf(FEND, start + 1);
+      if (end === -1) break;
+      const raw = buf.subarray(start + 1, end);
+      start = end;
+      if (raw.length < 2) continue;
+      const frame = kissUnescape(raw);
+      const type = frame[0] & 0x0f;
+      const f = type === 0 || type === 1 ? decodeAX25(frame.subarray(1), type === 1 ? 7 : 6) : null;
+      if (f && f.ui) monitorAdd('TX', f);
+    }
+  } catch (err) {
+    debug(`monitor: our KISS write not listed (${err.message})`);
+  }
+}
+
 // Heard stations: every source callsign decoded on the KISS port, plus the
 // peer of each connected link. In memory only; at most HEARD_MAX entries, the
 // least recently heard is dropped when full. `path` is the return path (the
@@ -5727,7 +5795,9 @@ const HEARD_INFO_MAX = 60;
 //               (digipeating) a frame of that station; null = its own frame
 //   theyHearMe  { db, at }: the last \x01SNR report from this (Ortoo) peer
 // A station heard only as a digipeater has count 0.
-const heard = new Map(); // callsign → { callsign, firstHeard, lastHeard, count, lastInfo, path, snr, theyHearMe }
+// (p018 round 2) lastOn: what it was last heard on, for On frequency's "Last heard on": 'Connection',
+// 'Ping', 'Broadcast', 'CQ', 'Digipeater' (heard repeating another station's frame) or 'Other'.
+const heard = new Map(); // callsign → { callsign, firstHeard, lastHeard, count, lastInfo, lastOn, path, snr, theyHearMe }
 
 function heardList() {
   return [...heard.values()].sort((a, b) => (a.lastHeard < b.lastHeard ? 1 : a.lastHeard > b.lastHeard ? -1 : 0));
@@ -5745,7 +5815,7 @@ function heardEntry(call, now) {
       for (const x of heard.values()) if (!oldest || x.lastHeard < oldest.lastHeard) oldest = x;
       heard.delete(oldest.callsign);
     }
-    e = { callsign: call, firstHeard: now, lastHeard: now, count: 0, lastInfo: '', path: [], snr: null, theyHearMe: null };
+    e = { callsign: call, firstHeard: now, lastHeard: now, count: 0, lastInfo: '', lastOn: 'Other', path: [], snr: null, theyHearMe: null };
     heard.set(call, e);
   }
   return e;
@@ -5796,15 +5866,18 @@ function heardSnr(src, db, { kind, repeatedFrom = null }) {
   if (!e) return;
   e.lastHeard = now;
   e.snr = { db: Number(fmtDb(db)), at: now, kind, repeatedFrom };
+  if (repeatedFrom) e.lastOn = 'Digipeater';
   heardChanged();
 }
 
 // info: text of the frame, or null to keep the previous text (e.g. a CONNECTED report).
-function recordHeard(src, path, info) {
+// on: what it was heard on (see lastOn).
+function recordHeard(src, path, info, on) {
   const now = new Date().toISOString();
   const e = heardEntry(heardCall(src), now);
   if (!e) return;
   e.lastHeard = now;
+  e.lastOn = on;
   e.count++;
   e.path = path.map((d) => String(d).toUpperCase());
   if (info !== null) {
@@ -6165,8 +6238,11 @@ function onKissData(chunk) {
       if (uiDuplicate(type, f)) continue;
     }
     // Return path = the digis that repeated it (H bit set), in reverse order.
-    recordHeard(f.src, [...f.repeated].reverse(), f.ui ? f.info.toString('utf8') : '');
+    const on = !f.ui ? 'Other' : sameCall(f.dest, 'CQ') ? 'CQ'
+      : sameCall(f.dest, 'ALL') || callBase(f.dest) === callBase(settings.callsign) ? 'Broadcast' : 'Other';
+    recordHeard(f.src, [...f.repeated].reverse(), f.ui ? f.info.toString('utf8') : '', on);
     if (!f.ui) continue;
+    if (on !== 'Other') monitorAdd(on === 'CQ' ? 'CQ' : 'BCST', f); // (p018 round 2) the Comms monitor
 
     // Accepted destinations:
     //   CQ                  a CQ call (VarAC-style, KISS type 1, usually no text)
@@ -7549,6 +7625,7 @@ const utcIso = (t) => `${new Date(t).toISOString().slice(11, 23)}Z`;
 function kissTx(buf) {
   lastKissTxAt = Date.now();
   kissSock.write(buf);
+  monitorTx(buf);
 }
 // Something of ours that keys the modem: a link, a call, our ABORT's hold, a recent KISS write.
 const ownTxGoing = () => state.session !== 'idle' || !!call || inAbortHold() || Date.now() - lastKissTxAt < DIGI_OWN_KISS_MS;
@@ -7870,6 +7947,7 @@ const routes = {
   'GET /help/guide': (req, res) => serveGuide('guide', res),
 
   'GET /api/heard': (req, res) => sendJson(res, 200, heardList()),
+  'GET /api/monitor': (req, res) => sendJson(res, 200, monitor),
   // S/N of the current session: the last 60 s of readings both ways (see "S/N reports").
   'GET /api/snr': (req, res) => {
     const s = snrSess;
@@ -8379,6 +8457,18 @@ const routes = {
       const n = Math.round(Number(body.deliveriesHeightPct) * 10) / 10; // as deliveriesWidthPct
       if (!Number.isFinite(n)) return sendJson(res, 400, { error: 'Invalid Deliveries height' });
       next.deliveriesHeightPct = Math.min(DELIVERIES_HEIGHT_PCT.max, Math.max(DELIVERIES_HEIGHT_PCT.min, n));
+    }
+    // (p018 round 2) the Comms monitor shown; its and On frequency's heights (null: the usual size)
+    if (body.showMonitor !== undefined) {
+      if (typeof body.showMonitor !== 'boolean') return sendJson(res, 400, { error: 'Invalid showMonitor' });
+      next.showMonitor = body.showMonitor;
+    }
+    for (const [k, what] of [['onFreqHeightPct', 'On frequency height'], ['monitorHeightPct', 'Comms monitor height']]) {
+      if (body[k] === undefined) continue;
+      if (body[k] === null) { next[k] = null; continue; }
+      const n = Math.round(Number(body[k]) * 10) / 10;
+      if (!Number.isFinite(n) || n < PANEL_HEIGHT_PCT.min || n > PANEL_HEIGHT_PCT.max) return sendJson(res, 400, { error: `Invalid ${what}` });
+      next[k] = n;
     }
 
     // Font size / colour / Broadcast Vias don't affect the modem: save, but leave it alone.

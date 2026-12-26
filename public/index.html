@@ -48,6 +48,8 @@
         <button role="menuitem" id="mi-report" disabled title="Opens GitHub Issues (needs internet). Paste About Ortoo's text (Copy) into the report."><span class="check"></span><span class="label">Report a problem</span></button>
       </div>
     </div>
+    <!-- (p018 round 2) the Comms monitor under the chat: shown / hidden, remembered (app.js setMonitorShown) -->
+    <button type="button" id="m-monitor" class="tb-toggle" aria-pressed="false" aria-controls="monitor" title="Show the Comms Monitor"><span class="dot"></span>Comms Monitor</button>
     <span class="spacer"></span>
     <!-- The time, UTC and this PC's local (app.js renderClock) -->
     <span class="clock" id="clock" title="The time now: UTC, then this PC's local time"></span>
@@ -65,12 +67,31 @@
     <button type="button" id="m-sendfile" title="Send a file to the connected station">Send File</button>
     <!-- Winlink (Pat), internet only: for everyone; the first click asks for pat.exe (app.js openPat) -->
     <button type="button" id="m-pat" title="Winlink (Pat): Winlink email with Pat, a separate program, over the internet. Opens in a new tab."><svg class="tb-icon" viewBox="0 0 20 16" aria-hidden="true"><rect x="1.5" y="1.5" width="17" height="13" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M2.2 3 10 9l7.8-6" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/></svg>Winlink</button>
-    <button type="button" id="m-heard" title="Stations heard recently">Heard</button>
     <button type="button" id="m-deliveries" aria-pressed="true" aria-controls="deliveries" title="Show or hide Deliveries">Deliveries</button>
   </div>
 
   <div class="workarea">
-    <div class="chat">
+    <!-- (p018 round 2) On frequency: the stations heard in the last 30 min (app.js renderOnFreq) -->
+    <section class="panel onfreq" id="onfreq" aria-label="On frequency">
+      <header class="panel-head">
+        <h2 class="panel-title">On frequency</h2>
+        <span class="panel-sub">heard in the last 30 min</span>
+      </header>
+      <div class="of-scroll">
+        <table class="of-table" id="of-table">
+          <thead>
+            <tr><th>Station</th><th>Last</th><th>Last heard on</th><th>Path</th><th title="S/N of their signal here, last reading">I hear them</th><th title="S/N of my signal there, as their Ortoo last reported it">They hear me</th><th aria-label="Actions"></th></tr>
+          </thead>
+          <tbody id="of-body"></tbody>
+        </table>
+        <p class="of-empty" id="of-empty">No stations heard in the last 30 min.</p>
+        <button type="button" class="of-older" id="of-older" hidden></button>
+      </div>
+    </section>
+    <div class="splitter h" id="of-splitter" role="separator" tabindex="0" aria-orientation="horizontal" aria-label="Resize On frequency" aria-controls="onfreq" title="Drag to resize (or the arrow keys); double-click: the usual size"></div>
+    <div class="work-main">
+    <div class="chat-col">
+    <div class="chat" id="chat">
       <!-- (p018 look) the bar above the messages: the link (Not connected / Calling X... / Connected to X),
            how long, S/N both ways, Clear (app.js renderChatBar, renderSnr) -->
       <header class="chat-head" id="chat-head" data-link="idle">
@@ -85,6 +106,25 @@
         <input id="message" autocomplete="off" spellcheck="false" placeholder="" disabled aria-label="Message">
         <button type="submit" id="send-btn" class="send" disabled>Send</button>
       </form>
+    </div>
+    <div class="splitter h" id="mon-splitter" role="separator" tabindex="0" aria-orientation="horizontal" aria-label="Resize the Comms Monitor" aria-controls="monitor" title="Drag to resize (or the arrow keys); double-click: the usual size" hidden></div>
+    <!-- (p018 round 2) the Comms monitor: what goes over the air unconnected (app.js monitorIn) -->
+    <section class="panel monitor" id="monitor" aria-label="Comms Monitor" hidden>
+      <header class="panel-head">
+        <h2 class="panel-title">Comms Monitor</h2>
+        <span class="spacer"></span>
+        <select id="mon-filter" aria-label="Show">
+          <option value="all">Everything</option>
+          <option value="BCST">Broadcasts</option>
+          <option value="CQ">CQ</option>
+          <option value="TX">Our TX</option>
+        </select>
+        <button type="button" id="mon-copy" title="Copy the lines shown">Copy</button>
+        <button type="button" id="mon-close" aria-label="Close the Comms Monitor" title="Hide the Comms Monitor">×</button>
+      </header>
+      <div class="mon-list" id="mon-list" role="log" aria-label="Comms Monitor lines"></div>
+      <p class="mon-empty" id="mon-empty">Nothing on the air yet.</p>
+    </section>
     </div>
     <!-- (p018 step 3) the shared splitter (app.js makeSplitter): drag, arrow keys, double-click to reset -->
     <div class="splitter" id="dl-splitter" role="separator" tabindex="0" aria-orientation="vertical" aria-label="Resize Deliveries" aria-controls="deliveries" title="Drag to resize (or the arrow keys); double-click: the usual size"></div>
@@ -101,6 +141,7 @@
         <p class="dl-empty" id="dl-empty">No files sent or received today.</p>
       </div>
     </aside>
+    </div>
   </div>
 
   <!-- Status bar (p018 step 2): the modem dot and line, BUSY, TX, Narrow/Wide; the transfer bar,
@@ -164,25 +205,6 @@
         <button type="submit" id="btn-connect" class="primary">Connect</button>
       </div>
     </form>
-  </dialog>
-
-  <!-- Heard stations -->
-  <dialog id="dlg-heard" class="wide">
-    <div class="heard">
-      <h2>Heard</h2>
-      <div class="heard-scroll">
-        <table class="heard-table">
-          <thead>
-            <tr><th>Callsign</th><th>Last heard</th><th>Heard via</th><th class="num">Count</th><th title="S/N of their signal here, last reading">I hear them</th><th title="S/N of my signal there, as their Ortoo last reported it">They hear me</th><th class="act"></th></tr>
-          </thead>
-          <tbody id="heard-body"></tbody>
-        </table>
-      </div>
-      <p class="error" id="heard-error" hidden></p>
-      <p class="note" id="heard-empty">No stations heard yet.</p>
-      <p class="note" id="heard-hint" hidden>Click a station to fill in the Connect dialog.</p>
-      <div class="buttons"><button type="button" class="primary" data-close>Close</button></div>
-    </div>
   </dialog>
 
   <!-- Settings -->
@@ -434,14 +456,16 @@
       <h2 data-app-name>Ortoo</h2>
       <p>Chat and file transfer between stations, over FM radio with the VardeFM modem. <em>Start Ortoo</em> starts the modem and <span data-app-name>Ortoo</span> together; the first dot in the status bar, before the modem line, shows the link to the modem. The call sign, sound card and PTT are set in <em>Ortoo Station Setup</em> (Start menu).</p>
       <p>Getting started: Help &rarr; <em>Quick Start</em>. Everything else (install, levels, updates, troubleshooting): Help &rarr; <em>Full Guide</em>. Both are also in the Start menu.</p>
-      <p><em>Top bar</em>: Settings, Help, the time (UTC and local), your call sign and <em>Stop Ortoo</em>. <em>Toolbar</em>: Connect, CQ, Broadcast, Send File, Winlink, Heard and Deliveries.</p>
+      <p><em>Top bar</em>: Settings, Help, <em>Comms Monitor</em>, the time (UTC and local), your call sign and <em>Stop Ortoo</em>. <em>Toolbar</em>: Connect, CQ, Broadcast, Send File, Winlink and Deliveries.</p>
       <dl>
         <dt>Settings</dt><dd><em>Chat Setup</em> (<kbd>Ctrl+S</kbd>): your call sign (Station Setup sets it too), incoming connections, relaying for other stations, where received files go, the log, and whether <span data-app-name>Ortoo</span> opens in its own window or in your browser (<em>Open Ortoo in</em>, used the next time Start opens it). Closing <span data-app-name>Ortoo</span>'s own window does not stop it: the station stays on the air. After about 5 seconds a box asks: <em>Open Ortoo</em>, <em>Stop Ortoo</em> (the same questions as the <em>Stop Ortoo</em> button) or <em>Leave it running</em>. <em>Don't show this again</em> turns it off; <em>Chat Setup</em> turns it back on (<em>When the last Ortoo window closes, ask what to do</em>). Leave the modem and KISS ports as they are. <em>Font Size</em> and <em>Colour</em>: how the message display looks. <em>Stop Ortoo...</em>: stops <span data-app-name>Ortoo</span> and the modem, as <em>Stop Ortoo</em> in the Start menu does. The same <em>Stop Ortoo</em> button is at the right end of the top bar. Not while a call, a link, a file, a queued delivery, a ping, a level test or an update is going. While your station is repeating for other stations, it asks first: <em>Wait</em> or <em>Stop anyway</em>. Only for an <span data-app-name>Ortoo</span> started with <em>Start Ortoo</em>; one run by hand stops with Ctrl+C in its window. <em>Winlink (Pat)...</em>: which pat.exe the Winlink button uses (see Winlink (Pat)).</dd>
         <dt>Check for updates</dt><dd>Help &rarr; <em>Check for updates...</em> asks GitHub whether a newer <span data-app-name>Ortoo</span> is out: its version, the first line of its release notes (<em>Update: Optional</em> or <em>Update: All stations together</em>) and a link to the release page. <em>Install</em> downloads its Setup.exe, checks it against the SHA-256 GitHub gives for it, and runs it: <span data-app-name>Ortoo</span> stops for less than a minute, updates and starts again; your settings and messages are kept. Nothing is installed without your click. <em>Check for updates when Ortoo starts</em> (Chat Setup, on by default) asks once at each start and once a day while it runs, and writes one line in the messages only when a newer version is out. Click that line (or Tab to it and press Enter) to open this window. During a call, a link or a level test, that line waits until it ends. It sends GitHub nothing but the request and, for Install, the download: no call sign, no settings. Only an installed release checks.</dd>
-        <dt>Audio Level Check</dt><dd>Settings → <em>Audio Level Check...</em>: set the receive audio level for VardeFM. <em>Send level test bursts</em> sends a short broadcast at once and then every 10 s, for 15 s, 30 s or 1 minute, direct (no Vias), for the OTHER station: it sets its receive level from them, or reads your S/N while you change your transmit level (on the Level test line, or in Heard). Stop sends no more bursts; so does closing the dialog. Not while a link is up. Ask another station to send level test bursts (or a chat line, CQ or broadcast), then move the Windows recording slider until the arrow, the level of the last signal decoded, sits in the green band: -10 to -6 dBFS. Trust the arrow, not the bar: on a radio with the squelch open the bar may only be showing hiss. Turn off Microphone Boost, AGC and sound enhancements in Windows. Plug the radio interface (Digirig, SignaLink, AIOC) into the same USB port every time: Windows treats a different port as a new device, with its own default recording level. After any re-plug, open the Audio Level Check again.</dd>
+        <dt>Audio Level Check</dt><dd>Settings → <em>Audio Level Check...</em>: set the receive audio level for VardeFM. <em>Send level test bursts</em> sends a short broadcast at once and then every 10 s, for 15 s, 30 s or 1 minute, direct (no Vias), for the OTHER station: it sets its receive level from them, or reads your S/N while you change your transmit level (on the Level test line, or in On frequency). Stop sends no more bursts; so does closing the dialog. Not while a link is up. Ask another station to send level test bursts (or a chat line, CQ or broadcast), then move the Windows recording slider until the arrow, the level of the last signal decoded, sits in the green band: -10 to -6 dBFS. Trust the arrow, not the bar: on a radio with the squelch open the bar may only be showing hiss. Turn off Microphone Boost, AGC and sound enhancements in Windows. Plug the radio interface (Digirig, SignaLink, AIOC) into the same USB port every time: Windows treats a different port as a new device, with its own default recording level. After any re-plug, open the Audio Level Check again.</dd>
         <dt>Connect</dt><dd>Call a station. The same button cancels the call while it's going (<em>Cancel call</em>) and closes the link while you're connected (<em>Disconnect</em>): polite, anything you typed still goes first. If the other station doesn't answer, it turns into <em>Force disconnect</em>; press it to close the link at the next clear channel. Once your call is on the air, <em>Cancel call</em> waits a few seconds (<em>Cancelling…</em>) and closes the link at once if the station answers, so it is not left waiting; press it again to stop at once. <em>Via 1</em> / <em>Via 2</em>: a live link through up to 2 stations with <em>Digipeater</em> ticked in Station Setup. To relay a file through Ortoo stations, use Send File → <em>Via</em>. Picking a <em>Recent</em> path fills the Vias (where the modem has Via); typing another call clears them again (Vias you typed yourself stay). The line under them shows the path the call takes. While your station is repeating for other stations (<em>Digipeater: repeating now</em> in the status bar), Connect, Ping, Send File, CQ, Broadcast and level test bursts ask first: <em>Wait</em> or <em>Send anyway</em>.</dd>
-        <dt>Ping</dt><dd>Checks the path to a station: a short call, an S/N report each way, a polite hang-up, and one line in the messages, e.g. <em>Ping K1ABC: I hear them 18.2 dB good, they hear me 12.0 dB fair (direct)</em>. Click <em>Ping</em> in the Connect dialog (between Cancel and Connect, with <em>Via 1</em> / <em>Via 2</em>) or in a Heard row (always direct). The status bar says <em>Pinging K1ABC…</em> while it runs. Once linked, it waits up to 10 s for their report, 8 s more for each Via. Through Vias, each end measures only the hop next to it (<em>last hop only</em>): how well you hear Via 1, and how well the far station hears the last Via. With two Vias, the hop from Via 1 to Via 2 is not measured. <em>They hear me</em> needs Ortoo there. The far station needs nothing new: it sees a short link. Disconnect stops a ping at once: the link closes on the next clear channel, and anything still going is cut; queued files wait until it is over.</dd>
-        <dt>Heard</dt><dd>Stations heard recently, newest first, with the digipeaters they came through. Click one to fill in the Connect dialog. <em>Send file…</em> in its row opens Send File with that station as <em>To</em>. <em>Ping</em> in its row pings it, direct. It also shows the S/N: <em>I hear them</em> is how strong their signal was here (for a repeated frame, the station that repeated it), <em>They hear me</em> is how strong yours was there, as reported by their Ortoo during a session. Each S/N shows signal bars, the number and a word: <em>good</em> (green, 16 dB or more: the fastest speeds; 3 bars, 4 from 19 dB), <em>fair</em> (yellow, 8 to under 16 dB: 2 bars), <em>poor</em> (red, below 8 dB: 1 bar), or <em>not known</em> (dashed bars) when there is no reading. The bar above the messages shows both while connected (<em>I hear them</em> / <em>They hear me</em>).</dd>
+        <dt>Ping</dt><dd>Checks the path to a station: a short call, an S/N report each way, a polite hang-up, and one line in the messages, e.g. <em>Ping K1ABC: I hear them 18.2 dB good, they hear me 12.0 dB fair (direct)</em>. Click <em>Ping</em> in the Connect dialog (between Cancel and Connect, with <em>Via 1</em> / <em>Via 2</em>) or in an On frequency row (always direct, at once). The status bar says <em>Pinging K1ABC…</em> while it runs. Once linked, it waits up to 10 s for their report, 8 s more for each Via. Through Vias, each end measures only the hop next to it (<em>last hop only</em>): how well you hear Via 1, and how well the far station hears the last Via. With two Vias, the hop from Via 1 to Via 2 is not measured. <em>They hear me</em> needs Ortoo there. The far station needs nothing new: it sees a short link. Disconnect stops a ping at once: the link closes on the next clear channel, and anything still going is cut; queued files wait until it is over.</dd>
+        <dt>On frequency</dt><dd>The panel above the messages: the stations heard in the last 30 minutes, newest first; <em>Show older</em> lists the rest. Each row shows the station, when it was last heard, what on (<em>Connection</em>, <em>Ping</em>, <em>Broadcast</em>, <em>CQ</em>, <em>Digipeater</em> for a station heard repeating others, or <em>Other</em>), the path its signal came by (<em>Direct</em>, or the stations that relayed it), and both S/N (dashed bars and — when there is no reading). Point at a row to see how often it was heard. <em>Ping</em> in its row pings it at once, direct. <em>Connect</em> opens the Connect dialog with the station filled in (the station only: a path heard here is Ortoo relays, not digipeaters). <em>Send file</em> opens Send File with the station as <em>To</em>. <em>I hear them</em> is how strong their signal was here (for a repeated frame, the station that repeated it), <em>They hear me</em> is how strong yours was there, as reported by their Ortoo during a session. Each S/N shows signal bars, the number and a word (here, when you point at it): <em>good</em> (green, 16 dB or more: the fastest speeds; 3 bars, 4 from 19 dB), <em>fair</em> (yellow, 8 to under 16 dB: 2 bars), <em>poor</em> (red, below 8 dB: 1 bar), or <em>not known</em> (dashed bars) when there is no reading. The bar above the messages shows both while connected (<em>I hear them</em> / <em>They hear me</em>).</dd>
+        <dt>Comms Monitor</dt><dd>What goes over the air unconnected, under the messages. <em>Comms Monitor</em> in the top bar shows or hides it; Ortoo remembers. Each line: the time with seconds, the kind (<em>BCST</em>: a broadcast heard; <em>CQ</em>: a CQ heard; <em>TX</em>: what your station sent, such as CQ, broadcasts, level test bursts and repeats for other stations), the S/N (— until it is known, and for your own) and the text as it came. Link traffic is not listed. Choose <em>Everything</em>, <em>Broadcasts</em>, <em>CQ</em> or <em>Our TX</em> to show only those. <em>Copy</em> copies the lines shown. Ortoo keeps the last 500 lines while it runs. × hides the monitor.</dd>
+        <dt>Panel sizes</dt><dd>Drag the bar under On frequency, or above the Comms Monitor, to resize it, or press Tab to reach the bar and use the arrow keys; double-click the bar for the usual size. Ortoo remembers the sizes. In a small window the Comms Monitor gets smaller first, then On frequency: the messages keep 6 lines and the message box.</dd>
         <dt>CQ</dt><dd>With no link: transmits an unconnected CQ frame carrying your callsign, which any listening station can decode. With no link, CQ opens a small box first: <em>Via 1</em> / <em>Via 2</em>, the same as Broadcast's (empty = direct). What you send is kept for both. While connected: sends <code>CQ DE &lt;your call&gt; K</code> to that station.</dd>
         <dt>Broadcast</dt><dd>Each line you type is sent as its own packet (empty lines are ignored). With no link: sent to ALL as unconnected packets through the modem's KISS port (up to 77 bytes each; a longer line is split between words; no delivery confirmation). While connected: sent to that station over the data link. Broadcasts from other stations show as <em>Broadcast from &lt;call&gt;</em>. With no link, <em>Via 1</em> / <em>Via 2</em> have those stations repeat it (they need <em>Relay broadcasts for other stations</em> on); you see <em>Broadcast repeated by &lt;call&gt;: n of m packets</em>. CQ shows and uses the same Vias: change or clear them in either.</dd>
         <dt>Files</dt><dd>Each file being sent or received has a Stop button, in Deliveries and by the progress bar. Stopping a file ends the link, since the modem can't drop one file. A file of yours stopped this way is marked Cancelled; <em>Retry now</em> sends it again.</dd>

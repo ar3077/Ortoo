@@ -210,11 +210,11 @@ Set the transmit level
   1. Start Ortoo. Agree with another station. You open Settings > Audio Level
      Check..., choose 1 min and click "Send level test bursts": Ortoo sends a
      short Broadcast every 10 s. They read your S/N.
-  2. The OTHER station opens Heard in Ortoo. Your S/N is in the "I hear
-     them" column, on your call sign's line.
+  2. The OTHER station looks at On frequency in Ortoo. Your S/N is in the
+     "I hear them" column, on your call sign's line.
   3. Raise your transmit level one step. Wait for your next burst. They read
-     your S/N again: on the Level test line, or in Heard. (After 1 minute,
-     click the button again.)
+     your S/N again: on the Level test line, or in On frequency. (After 1
+     minute, click the button again.)
   4. Repeat. The S/N rises, then stops rising.
   5. Set the level at the START of that flat part. Going higher only
      over-deviates: the S/N drops and decodes fail.
@@ -284,9 +284,25 @@ restarts it, when Windows shuts down, or with "Open Ortoo in: my browser".
 If you do not answer, Ortoo keeps running. The box closes by itself when
 Ortoo's window opens again.
 
-Ortoo's window: the top bar has Settings, Help, the time (UTC and local),
-your call sign and Stop Ortoo. The toolbar under it has Connect, CQ,
-Broadcast, Send File, Winlink, Heard and Deliveries.
+Ortoo's window: the top bar has Settings, Help, Comms Monitor, the time
+(UTC and local), your call sign and Stop Ortoo. The toolbar under it has
+Connect, CQ, Broadcast, Send File, Winlink and Deliveries.
+On frequency, above the messages, lists the stations heard in the last 30
+minutes, newest first ("Show older" lists the rest): when each was last
+heard, on what (a connection, a ping, a broadcast, a CQ, or repeating for
+others as a digipeater), the path its signal came by, and the S/N both
+ways. Point at a row to see how often it was heard. Ping in a row pings
+that station at once, direct; Connect and Send file open their dialogs with
+the station filled in.
+The Comms Monitor, under the messages, lists what goes over the air
+unconnected: the time with seconds, the kind (BCST a broadcast heard, CQ a
+CQ heard, TX what your station sent), the S/N and the text as it came. Link
+traffic is not listed. Comms Monitor in the top bar shows or hides it. The
+menu shows Everything, Broadcasts, CQ or Our TX; Copy copies the lines
+shown. Ortoo keeps the last 500 lines while it runs.
+Drag the bar under On frequency, or above the Comms Monitor, to resize it.
+In a small window the Comms Monitor gets smaller first, then On frequency,
+so the messages keep 6 lines and the message box.
 Deliveries, beside the messages (under them in a window under 900 pixels
 wide), lists the files sent and received today. Drag the border between
 them to resize it, or press Tab to reach the border and use the arrow keys;
@@ -304,8 +320,8 @@ The status bar shows the modem line, BUSY, TX, Narrow or Wide, and at its
 right end Digipeater, Relay files and Relay broadcasts, on or off.
 
 A digipeater (section 4): the modem window says "repeating for [your call]",
-and each repeat is an "rpt" line. Ortoo's modem line in the status bar ends
-with "Digipeater". TX lights while the modem repeats for other stations.
+and each repeat is an "rpt" line. Ortoo's status bar says "Digipeater: on"
+at its right end. TX lights while the modem repeats for other stations.
 While it repeats, the status bar says "Digipeater: repeating now", and the
 messages say "Repeating for other stations (digipeater)" and, 30 seconds
 after the last repeat, "Repeating ended: [n] repeats over [time]". Section 9
@@ -402,8 +418,8 @@ Ping: check a path first
   they hear me 12.0 dB fair (direct)". Good (16 dB or more) gives the
   fastest speeds, fair (8 to under 16) works, poor (below 8) is slow.
   1. Connect: Call station, and Via 1 / Via 2 if needed. Click Ping
-     (between Cancel and Connect). Or click Ping in a Heard row (always
-     direct).
+     (between Cancel and Connect). Or click Ping in an On frequency row
+     (always direct).
   2. The status bar says "Pinging K1ABC..." until it is done. Once
      linked, it waits up to 10 seconds for their report, 8 more for each
      Via.

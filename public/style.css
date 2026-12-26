@@ -162,7 +162,7 @@ button, input { font: inherit; color: inherit; }
 /* A file name (display lines and the Deliveries panel): opens the quick view.
    Its own colour per theme (--scr-link, set in app.js paintScreen), upright
    even inside italic system lines. */
-.file-link { color: var(--scr-link); font-style: normal; text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
+.file-link { color: var(--scr-link); font-style: normal; text-decoration: underline; text-underline-offset: 0.3em; cursor: pointer; } /* (p018 round 2) below the underscores */
 .file-link:hover, .file-link:focus-visible { color: var(--scr-link-hover); }
 /* A line that opens something (app.js actionLink: the update-available line opens Check for
    updates): the whole sentence, as a file name looks. */
@@ -186,8 +186,13 @@ button, input { font: inherit; color: inherit; }
 /* The work area (p018 step 3): a grid of the chat, the splitter and Deliveries, side by side; in a
    window under 900 px (app.js adds .stacked; p018 look), Deliveries under the chat. app.js sizes
    Deliveries. (p018 look) A margin around rounded panels; the splitter is the gap between them. */
-.workarea { flex: 1; display: grid; grid-template-columns: minmax(0, 1fr) auto auto; grid-template-rows: minmax(0, 1fr); min-height: 0; padding: 16px 20px; }
-.workarea.stacked { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) auto auto; }
+.workarea { flex: 1; display: flex; flex-direction: column; min-height: 0; padding: 16px 20px; }
+/* (p018 round 2) On frequency on top, its splitter, then .work-main: the chat column (the chat, and
+   the Comms monitor under it) | the splitter | Deliveries; app.js sizes the panels. */
+.work-main { flex: 1; display: grid; grid-template-columns: minmax(0, 1fr) auto auto; grid-template-rows: minmax(0, 1fr); min-height: 0; }
+.workarea.stacked .work-main { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) auto auto; }
+.chat-col { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+.chat-col > .chat { flex: 1 1 auto; }
 /* The chat panel: the bar above the messages, the messages, the input row with Send. */
 .chat { display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--chrome); border: 1px solid var(--border); border-radius: 8px; overflow: hidden; }
 .chat .screen { min-width: 0; min-height: 0; }
@@ -200,8 +205,10 @@ button, input { font: inherit; color: inherit; }
 .chat-snr > span { overflow: hidden; text-overflow: ellipsis; }
 .chat-snr .snr-lbl { font: 13px var(--sans); color: var(--muted); }
 .chat-snr .snr-val { font: 14px var(--mono); }
-.chat-snr .snr-bars { width: 20px; height: 16px; margin: 0 6px 0 7px; vertical-align: -3px; }
-@container chatbar (max-width: 700px) { .chat-snr { gap: 12px; } .chat-snr .snr-bars { margin: 0 4px 0 5px; } }
+.chat-snr .snr-bars { width: 20px; height: 16px; margin: 0 9px 0 7px; vertical-align: -3px; } /* (p018 round 2) clear of the number */
+@container chatbar (max-width: 700px) { .chat-snr { gap: 10px; } .chat-snr .snr-bars { margin: 0 8px 0 3px; } }
+/* (p018 round 2) about 640 px (a 1035 px window): the title and both readings still whole */
+@container chatbar (max-width: 660px) { .chat-head { gap: 8px; padding-left: 12px; } .chat-snr { gap: 8px; } .chat-snr .snr-lbl { font-size: 12px; } }
 /* A narrower bar: first the words (good / fair / poor), then the labels go (their tooltips stay) */
 @container chatbar (max-width: 760px) { .chat-snr .snr-word { display: none; } }
 @container chatbar (max-width: 590px) { .chat-snr .snr-lbl { display: none; } .chat-snr .snr-bars { margin-left: 0; } }
@@ -215,8 +222,70 @@ button, input { font: inherit; color: inherit; }
 .splitter { touch-action: none; } /* a finger or pen drags it, not the page (app.js makeSplitter) */
 .splitter:focus-visible { outline: none; }
 .splitter:focus-visible::after { background: var(--accent); box-shadow: 0 0 0 2px rgb(95 208 219 / .35); }
-.workarea.stacked .splitter { width: auto; height: 16px; cursor: row-resize; }
-.workarea.stacked .splitter::after { width: 40px; height: 4px; margin: -2px 0 0 -20px; }
+.workarea.stacked .splitter, .splitter.h { width: auto; height: 16px; cursor: row-resize; }
+.workarea.stacked .splitter::after, .splitter.h::after { width: 40px; height: 4px; margin: -2px 0 0 -20px; }
+.splitter[hidden] { display: none; }
+
+/* (p018 round 2) The panels On frequency and Comms Monitor: rounded, as the chat; a header line. */
+.panel { flex: none; display: flex; flex-direction: column; min-height: 0; overflow: hidden; background: var(--chrome); border: 1px solid var(--border); border-radius: 8px; }
+.panel[hidden] { display: none; }
+.panel-head { flex: none; display: flex; align-items: center; gap: 10px; min-height: 30px; padding: 6px 12px 0 14px; }
+.panel-title { margin: 0; font: 600 12px var(--sans); letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
+.panel-sub { font: 12px var(--sans); color: var(--muted); }
+.panel-head .spacer { flex: 1; }
+.panel-head select, .panel-head button { background: var(--field); border: 1px solid var(--ctl); border-radius: 6px; color: var(--text); font: 13px var(--sans); padding: 3px 8px; cursor: pointer; }
+.panel-head button:hover, .panel-head select:hover { border-color: #4a5868; }
+.panel-head button:focus-visible, .panel-head select:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.monitor .panel-head { min-height: 42px; padding: 6px 10px 6px 14px; border-bottom: 1px solid var(--border); }
+#mon-close { width: 30px; padding: 3px 0; font-size: 15px; line-height: 1; }
+/* On frequency: a table, its rows 32 px; calls, times and paths in the monospace font */
+.of-scroll { flex: 1; min-height: 0; overflow: auto; padding: 0 12px 6px 14px; }
+.of-table { width: 100%; border-collapse: collapse; font: 14px var(--sans); color: var(--text2); white-space: nowrap; }
+.of-table[hidden] { display: none; }
+.of-table thead th { position: sticky; top: 0; z-index: 1; background: var(--chrome); text-align: left; font: 12.5px var(--sans); color: var(--muted); padding: 6px 12px 4px 0; }
+.of-table td { height: 32px; padding: 0 12px 0 0; }
+/* (p018 round 2) as the target: fixed columns; Path takes what is left, so the S/N sit to the right */
+.of-table th:nth-child(1) { width: 84px; }
+.of-table th:nth-child(2) { width: 52px; }
+.of-table th:nth-child(3) { width: 104px; }
+.of-table th:nth-child(5) { width: 118px; }
+.of-table th:nth-child(6) { width: 140px; }
+.of-table th:nth-child(7) { width: 1px; }
+.of-table .of-call { font: 500 14px var(--mono); color: var(--text); }
+.of-table .of-last { font: 14px var(--mono); color: var(--text2); }
+.of-table .of-path { font: 13px var(--mono); color: var(--muted); }
+.of-table .of-path.routed { color: var(--accent); }
+.of-table td.snr .snr-val { font: 14px var(--mono); }
+.of-table td.snr .snr-bars { width: 20px; height: 16px; margin: 0 9px 0 0; vertical-align: -3px; }
+.of-table td.snr .snr-word { display: none; } /* the word on hover (the cell's title) */
+.of-table td.of-act { padding-right: 0; text-align: right; }
+.of-act button { margin-left: 6px; background: var(--field); border: 1px solid var(--ctl); border-radius: 6px; color: var(--text); font: 13px var(--sans); padding: 4px 10px; cursor: pointer; }
+.of-act button:hover:not(:disabled) { border-color: #4a5868; background: var(--chrome-hi); }
+.of-act button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.of-act button:disabled { opacity: .45; cursor: default; }
+.of-empty { margin: 6px 0; font: 13px var(--sans); color: var(--muted); }
+.of-empty[hidden], .of-older[hidden] { display: none; }
+.of-older { margin: 4px 0 2px; background: transparent; border: 1px solid var(--ctl); border-radius: 6px; color: var(--text2); font: 13px var(--sans); padding: 3px 10px; cursor: pointer; }
+.of-older:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+@container onfreq (max-width: 820px) { .of-table th:nth-child(3), .of-table td:nth-child(3) { display: none; } }
+@container onfreq (max-width: 700px) { .of-table th:nth-child(4), .of-table td:nth-child(4) { display: none; } }
+.onfreq { container: onfreq / inline-size; }
+/* The Comms monitor: one line per frame, monospace; the kind in its colour */
+.mon-list { flex: 1; min-height: 0; overflow: auto; padding: 6px 14px; background: var(--bar); font: 13px/1.5 var(--mono); color: var(--text); user-select: text; } /* selectable, as the messages (review: Copy refused selects them) */
+.mon-line { white-space: pre-wrap; overflow-wrap: anywhere; }
+.mon-line[hidden] { display: none; }
+.mon-line > span { margin-right: 1.2ch; }
+.mon-time { color: var(--muted); }
+.mon-kind { display: inline-block; width: 4ch; color: var(--text2); }
+.mon-line[data-kind="BCST"] .mon-kind { color: var(--amber); }
+.mon-line[data-kind="CQ"] .mon-kind { color: var(--accent); }
+.mon-snr { display: inline-block; width: 7ch; text-align: right; color: var(--text2); }
+.mon-empty { margin: 0; padding: 6px 14px; background: var(--bar); font: 13px var(--sans); color: var(--muted); }
+.mon-empty[hidden] { display: none; }
+/* The top bar's Comms Monitor: a dot, hollow when off, green when on */
+.menubar .tb-toggle { display: inline-flex; align-items: center; gap: 8px; }
+.tb-toggle .dot { width: 9px; height: 9px; border-radius: 50%; border: 1.5px solid var(--off); background: transparent; box-sizing: border-box; }
+.tb-toggle[aria-pressed="true"] .dot { border-color: var(--rx); background: var(--rx); }
 /* Same theme as the message display (app.js paints the --scr-* variables on
    it too), so the status colours are exactly those of the display lines. */
 .deliveries {
@@ -661,30 +730,6 @@ code { font-family: var(--mono); color: var(--text); }
 .note { color: var(--muted); margin: 0; }
 .note strong { color: var(--text); }
 
-.heard { display: flex; flex-direction: column; gap: 12px; }
-.heard-scroll { max-height: min(420px, calc(100vh - 200px)); overflow-y: auto; }
-.heard-table { width: 100%; border-collapse: collapse; }
-.heard-table th {
-  position: sticky; top: 0;
-  background: var(--chrome);
-  text-align: left; font-weight: 600; color: var(--muted);
-  padding: 4px 8px; border-bottom: 1px solid var(--border);
-}
-.heard-table td { padding: 5px 8px; border-bottom: 1px solid var(--chrome-hi); }
-.heard-table .num { text-align: right; }
-.heard-table td.call { font-family: var(--mono); color: var(--text); }
-.heard-table td.via { font-family: var(--mono); color: var(--muted); }
-.heard-table td.snr { font-family: var(--mono); } /* ", 2 min ago" may wrap; the reading itself (.snr-val) never */
-/* Wider than dialog.wide: both S/N columns carry bars + number + word (snrView). */
-#dlg-heard.wide { width: min(760px, calc(100vw - 32px)); }
-.heard-table td.act { padding: 2px 8px; text-align: right; white-space: nowrap; }
-/* Send file… and Ping: the same size, apart, dimmed when disabled (button { color: inherit } hides the browser's grey). */
-.heard-table td.act button { padding: 2px 8px; font-size: 0.9em; }
-.heard-table td.act button + button { margin-left: 6px; }
-.heard-table td.act button:disabled { opacity: .5; cursor: default; }
-.heard-table tbody tr { cursor: pointer; }
-.heard-table tbody tr:hover, .heard-table tbody tr:focus { background: var(--chrome-hi); outline: none; }
-.heard-table tbody tr:focus-visible { box-shadow: inset 0 0 0 1px var(--accent); }
 
 .help p { margin: 0; }
 .help dl { margin: 0; display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; }

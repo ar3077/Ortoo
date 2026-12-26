@@ -305,11 +305,9 @@ function statusText() {
   if (state.vara !== 'online') return state.varaError
     ? `Modem offline: ${state.varaError}`
     : 'Modem offline. Is VardeFM running? Retrying every 5 s.';
-  // The modem was started as a digipeater (run.json): its repeats light TX too; while it repeats
-  // for other stations (server.js "Digipeater repeats"): "Digipeater: repeating now".
-  const t = onlineStatusText();
-  if (!state.digi) return t;
-  return `${t}  ·  ${state.digiActive && serverUp && state.vara === 'online' ? 'Digipeater: repeating now' : 'Digipeater'}`;
+  // (p018 round 2) The digipeater is said only at the status bar's right end ("Digipeater: on" /
+  // "repeating now", renderState), not here too.
+  return onlineStatusText();
 }
 // The status bar's tooltip while repeating: since when (local time), how many.
 function repeatingTip() {
@@ -503,7 +501,7 @@ function renderState() {
   // modem line that also says it may be cut short (review)
   const digi = online && state.digi ? (state.digiActive ? 'repeating now' : 'on') : 'off';
   $('st-flags').textContent = `Digipeater: ${digi} · Relay files: ${onOff(settings.relayFiles !== false)} · Relay broadcasts: ${onOff(settings.relayBroadcasts !== false)}`;
-  $('st-flags').title = `${$('st-flags').textContent}\nDigipeater (Station Setup); Relay files and Relay broadcasts for other stations (Chat Setup)`;
+  $('st-flags').title = [`${$('st-flags').textContent}\nDigipeater (Station Setup); Relay files and Relay broadcasts for other stations (Chat Setup)`, repeatingTip()].filter(Boolean).join('\n');
 
   // TCP dot: modem link health
   const tcp = !serverUp ? 'bad' : state.vara === 'online' ? 'ok' : state.vara === 'connecting' ? 'warn' : 'bad';
@@ -512,7 +510,7 @@ function renderState() {
     + (state.modem ? ` (${state.modem.label})` : '');
 
   ui.status.textContent = statusText();
-  ui.status.title = [ui.status.textContent, repeatingTip()].filter(Boolean).join('\n'); // full text on hover when it's cut off
+  ui.status.title = ui.status.textContent; // full text on hover when it's cut off
   ui.buffer.textContent = connected && state.buffer > 0 && !state.transfer ? `${state.buffer} B queued` : '';
   renderSnr(connected);
   $('relayq').hidden = !state.relayQueue;
@@ -567,7 +565,7 @@ function renderState() {
   $('mycall').hidden = !me;
 
   if (ui.dlgConnect.open) syncConnectDialog();
-  if (dlgHeard.open) syncHeardPing();
+  syncOnFreqPing();
   // By the row, not storeForward(): a modem that drops out still has to re-enable the Vias.
   if ($('dlg-sendfile').open && !$('sf-route').hidden) updateRouteNote();
 }
@@ -1540,6 +1538,7 @@ function connectEvents() {
     renderState();
     ui.screen.scrollTop = ui.screen.scrollHeight;
     loadHeard(); // (re)sync after a reconnect: 'heard' events may have been missed
+    loadMonitor(); // and 'monitor' ones (p018 round 2)
     if (ownWindow) { const again = !ownWindowPending; ownWindowPending = false; api('/api/own-window', again ? { again: true } : {}).catch(() => { /* only the line and the box */ }); }
     loadAbout().catch((err) => applyAboutInfo(err.message)); // this server's copy of Ortoo (another may have started)
     loadStationMode().catch(() => { /* Narrow/Wide stays hidden */ });
@@ -1579,7 +1578,9 @@ function connectEvents() {
     renderDelivery(d);
   });
   es.addEventListener('clear', () => ui.screen.replaceChildren());
-  es.addEventListener('heard', (e) => { heard = JSON.parse(e.data); if (dlgHeard.open) renderHeard(); });
+  es.addEventListener('heard', (e) => { heard = JSON.parse(e.data); renderOnFreq(); });
+  es.addEventListener('monitor', (e) => monitorIn(JSON.parse(e.data)));
+  es.addEventListener('monitor-sn', (e) => monitorSn(JSON.parse(e.data)));
   es.addEventListener('level', (e) => onLevel(JSON.parse(e.data)));
   es.addEventListener('rxpeak', (e) => onRxPeak(JSON.parse(e.data)));
   es.onerror = () => {
@@ -2055,10 +2056,21 @@ function sfFieldInput(e) {
 }
 for (const id of ['sf-to', 'sf-via1', 'sf-via2']) $(id).addEventListener('input', sfFieldInput);
 
-// Heard stations (server keeps the list; live updates via the 'heard' event)
+// ------------------------------------------------- On frequency (p018 round 2) --
+//
+// The stations heard (server.js heardList, live through the 'heard' event; the Heard dialog before):
+// those of the last OF_RECENT_MIN minutes, newest first; "Show older (n)" adds the rest. A row: the
+// station, Last (HH:MM), Last heard on (h.lastOn), the path its frame came by ("Direct", or "W6ABC →
+// N3LO-7 → N3LO"), both S/N (bars and number; the word and how long ago on hover), Ping (at once,
+// direct), Connect and Send file (their dialogs, filled in). How often it was heard: on hover.
 let heard = [];
-let heardTimer = null;
-const dlgHeard = $('dlg-heard');
+let ofOlder = false; // "Show older" pressed
+let ofKey = '';      // what the last render showed: redrawn by the clock only when that changes
+const OF_RECENT_MIN = 30;
+// The list comes again with every reading: while the mouse is down on a row's button the redraw
+// waits until just after the click (a new button under the pointer would lose it; review).
+let ofHold = false;
+let ofPending = false;
 
 function ago(iso) {
   const s = Math.max(0, Math.round((Date.now() - Date.parse(iso)) / 1000));
@@ -2071,121 +2083,217 @@ function ago(iso) {
   return `${d} day${d === 1 ? '' : 's'} ago`;
 }
 
-// "[bars] 14.2 dB fair, 2 min ago", like the status bar (snrView); never
-// measured: "[dashed bars] not known", with noneTitle as its tooltip.
-function snrCell(r, title, noneTitle) {
+// "[bars] 14.2 dB" (the word and how long ago on hover); never measured: dashed bars and "—", with
+// noneTitle as its tooltip.
+function ofSnrCell(r, title, noneTitle) {
   const cell = document.createElement('td');
   cell.className = 'snr';
   if (!r) {
-    cell.append(snrView(null));
+    const v = snrView(null);
+    v.lastChild.textContent = '—';
+    cell.append(v);
     cell.title = noneTitle;
     return cell;
   }
-  cell.append(snrView(r.db), ', ', Object.assign(document.createElement('span'), { className: 'snr-ago', textContent: ago(r.at) }));
-  cell.title = `${title}, ${new Date(r.at).toLocaleString()}`;
+  cell.append(snrView(r.db));
+  cell.title = `${snrBand(r.db).word}, ${ago(r.at)}: ${title} (${new Date(r.at).toLocaleString()})`;
   return cell;
 }
 
-function renderHeard() {
-  const td = (text, className) => Object.assign(document.createElement('td'), { textContent: text, className });
-  $('heard-body').replaceChildren(...heard.map((h) => {
-    const tr = document.createElement('tr');
-    tr.tabIndex = 0;
-    tr.title = [h.lastInfo, `First heard ${new Date(h.firstHeard).toLocaleString()}`].filter(Boolean).join('\n');
-    tr.append(
-      td(h.callsign, 'call'),
-      td(ago(h.lastHeard), 'when'),
-      // h.path is the return path; show it in the order the frame arrived.
-      td(h.path.length ? [...h.path].reverse().join(' → ') : 'direct', 'via'),
-      td(h.count ? String(h.count) : '-', 'num'), // 0: heard only repeating others' frames
-      snrCell(h.snr, h.snr && (h.snr.repeatedFrom
-        ? `Reading of ${h.callsign} repeating ${h.snr.repeatedFrom}'s ${h.snr.kind === 'session' ? 'session (digipeated, last hop)' : 'frame'}`
-        : `Reading of ${h.callsign}'s ${h.snr.kind === 'session' ? 'session' : 'broadcast'} signal`),
-        `No S/N reading of ${h.callsign} yet`),
-      snrCell(h.theyHearMe, h.theyHearMe && `${h.callsign} (Ortoo) reported hearing you at this S/N`,
-        `${h.callsign} has not reported how well it hears you (only Ortoo stations report it, during a session)`),
-    );
-    // "Send file…" (only where Send File has a To field): its own action, so a
-    // click on the row still fills Connect.
-    const act = td('', 'act');
-    if (storeForward()) {
-      const b = Object.assign(document.createElement('button'), { type: 'button', className: 'heard-sendfile', textContent: 'Send file…', title: `Send a file to ${h.callsign}` });
-      b.setAttribute('aria-label', `Send file to ${h.callsign}`);
-      b.dataset.call = h.callsign;
-      b.addEventListener('click', (e) => { e.stopPropagation(); dlgHeard.close(); openSendFile({ to: h.callsign }); });
-      b.addEventListener('keydown', (e) => e.stopPropagation()); // Enter / Space: the button's own click, not the row's
-      act.append(b);
-    }
-    // Ping: always direct (a Heard path is Ortoo relays, not digipeaters). syncHeardPing() enables it.
-    const pb = Object.assign(document.createElement('button'), { type: 'button', className: 'heard-ping', textContent: 'Ping' });
-    pb.dataset.call = h.callsign;
-    pb.setAttribute('aria-label', `Ping ${h.callsign}`);
-    pb.addEventListener('click', async (e) => {
-      e.stopPropagation();
-      if (pingSending) return;
-      $('heard-error').hidden = true;
-      try {
-        if (await startPing(h.callsign) !== null) dlgHeard.close();
-      } catch (err) { // in Heard itself: a toast would sit behind its backdrop
-        $('heard-error').textContent = err.message;
-        $('heard-error').hidden = false;
-      }
-    });
-    pb.addEventListener('keydown', (e) => e.stopPropagation()); // Enter / Space: the button's own click, not the row's
-    act.append(pb);
-    tr.append(act);
-    // A Heard path is the Ortoo stations that relayed a broadcast ("Relay
-    // broadcasts"), not necessarily --digi modems: the target only.
-    const pick = () => {
-      dlgHeard.close();
-      openConnect({ callsign: h.callsign });
-    };
-    tr.addEventListener('click', pick);
-    tr.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); pick(); } });
-    return tr;
-  }));
-  $('heard-empty').hidden = heard.length > 0;
-  $('heard-hint').hidden = heard.length === 0;
-  $('heard-hint').textContent = storeForward()
-    ? 'Click a station to fill in the Connect dialog (target only: paths heard here are Ortoo relays, not digipeaters), Send file… to send it a file, or Ping to measure the S/N both ways.'
-    : 'Click a station to fill in the Connect dialog, or Ping to measure the S/N both ways.';
-  $('heard-body').closest('table').hidden = heard.length === 0;
-  syncHeardPing();
+function ofButton(cls, text, aria, onClick) {
+  const b = Object.assign(document.createElement('button'), { type: 'button', className: cls, textContent: text });
+  b.setAttribute('aria-label', aria);
+  b.addEventListener('click', onClick);
+  return b;
 }
 
-// Heard's Ping buttons: only while idle and online, never during a ping (state.ping), a level test
-// (the server refuses it) or while a Ping request is on its way (pingSending).
-function syncHeardPing() {
+const ofList = () => [...heard].sort((x, y) => Date.parse(y.lastHeard) - Date.parse(x.lastHeard));
+const ofRecent = (list) => list.filter((h) => Date.parse(h.lastHeard) >= Date.now() - OF_RECENT_MIN * 60000);
+
+function renderOnFreq() {
+  if (ofHold) { ofPending = true; return; }
+  const me = String(settings.callsign || '').toUpperCase();
+  const list = ofList();
+  const recent = ofRecent(list);
+  const older = list.length - recent.length;
+  const rows = ofOlder ? list : recent;
+  ofKey = `${recent.length}/${older}`;
+  // A redraw keeps the keyboard where it was (the list comes again with every S/N reading).
+  const fa = document.activeElement;
+  const keep = fa && fa.closest && fa.closest('#of-body tr') ? { call: fa.closest('tr').dataset.call, cls: fa.className } : null;
+  const td = (text, className) => Object.assign(document.createElement('td'), { textContent: text, className });
+  $('of-body').replaceChildren(...rows.map((h) => {
+    const tr = document.createElement('tr');
+    tr.dataset.call = h.callsign;
+    tr.title = [h.count ? `Heard ${h.count} time${h.count === 1 ? '' : 's'}` : 'Heard only repeating other stations',
+      `First heard ${new Date(h.firstHeard).toLocaleString()}`, h.lastInfo].filter(Boolean).join('\n');
+    // h.path is the return path; shown in the order the frame came, from the station to us.
+    const routed = Array.isArray(h.path) && h.path.length > 0;
+    const path = routed ? [h.callsign, ...[...h.path].reverse(), me].join(' → ') : 'Direct';
+    const last = td(fmtHM(Date.parse(h.lastHeard)), 'of-last');
+    last.title = new Date(h.lastHeard).toLocaleString();
+    tr.append(td(h.callsign, 'of-call'), last, td(h.lastOn || '', 'of-on'), td(path, `of-path${routed ? ' routed' : ''}`),
+      ofSnrCell(h.snr, h.snr && (h.snr.repeatedFrom
+        ? `Reading of ${h.callsign} repeating ${h.snr.repeatedFrom}'s ${h.snr.kind === 'session' ? 'session (digipeated, last hop)' : 'frame'}`
+        : `Reading of ${h.callsign}'s ${h.snr.kind === 'session' ? 'session' : 'broadcast'} signal`),
+      `No S/N reading of ${h.callsign} yet`),
+      ofSnrCell(h.theyHearMe, h.theyHearMe && `${h.callsign} (Ortoo) reported hearing you at this S/N`,
+        `${h.callsign} has not reported how well it hears you (only Ortoo stations report it, during a session)`));
+    const act = td('', 'of-act');
+    // Ping: at once, always direct (a path heard here is Ortoo relays, not digipeaters). syncOnFreqPing() enables it.
+    const ping = ofButton('of-ping', 'Ping', `Ping ${h.callsign}`, async () => {
+      if (pingSending) return;
+      try { await startPing(h.callsign); } catch (err) { toast(err.message); }
+    });
+    ping.dataset.call = h.callsign;
+    const conn = ofButton('of-connect', 'Connect', `Connect to ${h.callsign}`, () => openConnect({ callsign: h.callsign }));
+    conn.title = routed ? `Connect to ${h.callsign} (target only: paths heard here are Ortoo relays, not digipeaters)` : `Connect to ${h.callsign}`;
+    act.append(ping, conn);
+    // Send file (only where Send File has a To field)
+    if (storeForward()) {
+      const sf = ofButton('of-sendfile', 'Send file', `Send file to ${h.callsign}`, () => openSendFile({ to: h.callsign }));
+      sf.dataset.call = h.callsign;
+      act.append(sf);
+    }
+    tr.append(act);
+    return tr;
+  }));
+  const ob = $('of-older');
+  ob.hidden = older === 0;
+  ob.textContent = ofOlder ? `Show only the last ${OF_RECENT_MIN} min` : `Show older (${older})`;
+  $('of-table').hidden = rows.length === 0;
+  $('of-empty').hidden = rows.length > 0;
+  syncOnFreqPing();
+  if (keep) {
+    const tr = [...$('of-body').children].find((r) => r.dataset.call === keep.call);
+    const b = tr && [...tr.querySelectorAll('button')].find((x) => x.className === keep.cls);
+    const to = b && !b.disabled ? b : tr && tr.querySelector('button:not(:disabled)'); // (Ping disabled by its own ping)
+    if (to) to.focus();
+  }
+}
+$('of-older').addEventListener('click', () => { ofOlder = !ofOlder; renderOnFreq(); });
+$('of-body').addEventListener('pointerdown', (e) => { if (e.target.closest('button')) ofHold = true; });
+function ofRelease() {
+  if (!ofHold) return;
+  setTimeout(() => { ofHold = false; if (ofPending) { ofPending = false; renderOnFreq(); } }, 0); // after the click
+}
+window.addEventListener('pointerup', ofRelease);
+window.addEventListener('pointercancel', ofRelease);
+// A station leaves the last 30 min as time passes: redrawn when what it shows would change.
+setInterval(() => { const l = ofList(); const r = ofRecent(l); if (`${r.length}/${l.length - r.length}` !== ofKey) renderOnFreq(); }, 30000);
+
+// On frequency's Ping buttons: only while idle and online, never during a ping (state.ping), a level
+// test (the server refuses it) or while a Ping request is on its way (pingSending).
+function syncOnFreqPing() {
   const online = serverUp && state.vara === 'online';
   const why = !online ? 'Modem not connected'
     : state.ping ? `Not while pinging ${state.ping.target}`
       : state.levelTest ? 'Not during a level test'
         : state.session !== 'idle' ? 'Not while a link is up or being made'
           : pingSending ? 'A ping is on its way' : '';
-  // Send file…: not during a ping either (server.js refuses it, R1).
-  for (const b of document.querySelectorAll('#heard-body .heard-sendfile')) {
+  // Send file: not during a ping either (server.js refuses it, R1).
+  for (const b of document.querySelectorAll('#of-body .of-sendfile')) {
     b.disabled = !!state.ping;
     b.title = state.ping ? `Not while pinging ${state.ping.target}` : `Send a file to ${b.dataset.call}`;
   }
-  for (const b of document.querySelectorAll('#heard-body .heard-ping')) {
+  for (const b of document.querySelectorAll('#of-body .of-ping')) {
     b.disabled = !!why;
     b.title = why || `Ping ${b.dataset.call}: a short call that measures the S/N both ways, then hangs up (direct)`;
   }
 }
 
 function loadHeard() {
-  return api('/api/heard').then((list) => { heard = list; renderHeard(); }).catch(() => {});
+  return api('/api/heard').then((list) => { heard = list; renderOnFreq(); }).catch(() => {});
 }
 
-$('m-heard').addEventListener('click', () => {
-  $('heard-error').hidden = true;
-  renderHeard();
-  loadHeard();
-  dlgHeard.showModal();
-  clearInterval(heardTimer);
-  heardTimer = setInterval(renderHeard, 30000); // keep "x min ago" current
+// ------------------------------------------------- Comms monitor (p018 round 2) --
+//
+// What goes over the air unconnected (server.js "Comms monitor": GET /api/monitor, the 'monitor' and
+// 'monitor-sn' events), under the chat; the top bar's Comms Monitor or × shows / hides it
+// (settings.showMonitor). A line: HH:MM:SS, the kind (BCST, CQ, TX), the S/N ("—" until it is known),
+// the text as it came. The filter shows one kind; Copy copies the lines shown. The last MON_MAX.
+const MON_MAX = 500;
+let monLines = [];
+let monFollow = true; // the newest line kept in view (false once scrolled back to read; review)
+let monSeen = 0;      // lines received by event, for loadMonitor
+const monFilter = () => $('mon-filter').value;
+const monShows = (kind) => monFilter() === 'all' || monFilter() === kind;
+const monSnrText = (db) => (db === null || db === undefined ? '—' : `${snrText(db)} dB`);
+function monLineEl(l) {
+  const el = document.createElement('div');
+  el.className = 'mon-line';
+  el.dataset.kind = l.kind;
+  el.dataset.id = String(l.id);
+  const s = (cls, text) => Object.assign(document.createElement('span'), { className: cls, textContent: text });
+  el.append(s('mon-time', fmtTime(l.ts)), s('mon-kind', l.kind), s('mon-snr', monSnrText(l.db)), s('mon-text', l.text));
+  el.hidden = !monShows(l.kind);
+  return el;
+}
+const monAtEnd = (list) => list.scrollHeight - list.scrollTop - list.clientHeight < 8;
+function monitorIn(l) {
+  const list = $('mon-list');
+  monSeen += 1;
+  monLines.push(l);
+  if (monLines.length > MON_MAX) monLines.splice(0, monLines.length - MON_MAX);
+  list.append(monLineEl(l));
+  while (list.childElementCount > monLines.length) list.firstElementChild.remove();
+  $('mon-empty').hidden = true;
+  if (monFollow) list.scrollTop = list.scrollHeight; // the newest in view, unless scrolled back to read
+}
+function monitorSn({ id, db }) {
+  const l = monLines.find((x) => x.id === id);
+  if (!l) return;
+  l.db = db;
+  const el = $('mon-list').querySelector(`.mon-line[data-id="${id}"] .mon-snr`);
+  if (el) el.textContent = monSnrText(db);
+}
+function renderMonitor() {
+  const list = $('mon-list');
+  list.replaceChildren(...monLines.map(monLineEl));
+  $('mon-empty').hidden = monLines.length > 0;
+  monFollow = true;
+  list.scrollTop = list.scrollHeight;
+}
+// Scrolled by the user: follow again once back at the end. (Not while hidden: nothing to measure.)
+$('mon-list').addEventListener('scroll', () => { const l = $('mon-list'); if (l.clientHeight > 0) monFollow = monAtEnd(l); });
+// A line that comes by event while the answer is on its way is kept (review).
+function loadMonitor() {
+  const seen0 = monSeen;
+  return api('/api/monitor').then((l) => {
+    if (!Array.isArray(l)) return;
+    const last = l.length ? l[l.length - 1].id : 0;
+    const came = monLines.slice(monLines.length - Math.min(monLines.length, monSeen - seen0)).filter((x) => x.id > last);
+    monLines = [...l, ...came].slice(-MON_MAX);
+    renderMonitor();
+  }).catch(() => {});
+}
+$('mon-filter').addEventListener('change', () => {
+  for (const el of $('mon-list').children) el.hidden = !monShows(el.dataset.kind);
+  monFollow = true;
+  $('mon-list').scrollTop = $('mon-list').scrollHeight;
 });
-dlgHeard.addEventListener('close', () => { clearInterval(heardTimer); heardTimer = null; });
+$('mon-copy').addEventListener('click', async () => {
+  const shown = monLines.filter((l) => monShows(l.kind));
+  const text = shown.map((l) => `${fmtTime(l.ts)}  ${l.kind.padEnd(4)}  ${monSnrText(l.db).padStart(7)}  ${l.text}`).join('\n');
+  try {
+    await navigator.clipboard.writeText(text);
+    toast(`Copied ${shown.length} line${shown.length === 1 ? '' : 's'}`);
+  } catch { // (a page on plain http from another PC, or not focused) selected instead, for Ctrl+C (review)
+    const r = document.createRange();
+    r.selectNodeContents($('mon-list'));
+    const s = getSelection();
+    s.removeAllRanges();
+    s.addRange(r);
+    toast('Could not copy (the browser did not allow it): the lines are selected, press Ctrl+C');
+  }
+});
+function setMonitorShown(show) {
+  settings = { ...settings, showMonitor: show };
+  applyDeliveriesLayout();
+  api('/api/settings', { showMonitor: show }).catch((err) => toast(`Could not save: ${err.message}`));
+}
+$('m-monitor').addEventListener('click', () => setMonitorShown(!settings.showMonitor));
+$('mon-close').addEventListener('click', () => setMonitorShown(false));
 
 $('form-connect').addEventListener('submit', async (e) => {
   e.preventDefault();
@@ -2218,13 +2326,13 @@ let pingSending = false;
 async function startPing(target, via1 = '', via2 = '') {
   pingSending = true;
   syncConnectDialog();
-  syncHeardPing();
+  syncOnFreqPing();
   try {
     return await askIfRepeating((force) => api('/api/ping', { target, via1, via2, ...(force ? { force } : {}) }));
   } finally {
     pingSending = false;
     syncConnectDialog();
-    syncHeardPing();
+    syncOnFreqPing();
   }
 }
 // The Connect dialog's Ping: its call sign and Vias, its errors in the dialog; it closes like Connect.
@@ -2889,7 +2997,10 @@ const STACK_PX = 900;      // (p018 look) on the right from 900 px up; 1100 befo
 const DL_MIN_W = 340;      // (p018 look) its rows' status fits; 240 before
 const CHAT_MIN_W = 360;
 const DL_MIN_H = 80;
-const workarea = document.querySelector('.workarea');
+// (p018 round 2) The work area holds On frequency, its splitter and .work-main (the chat column, with
+// the Comms monitor under the chat, and Deliveries); Deliveries is sized inside .work-main.
+const workOuter = document.querySelector('.workarea');
+const workarea = document.querySelector('.work-main');
 const dlButton = $('m-deliveries');
 const dlStacked = () => window.innerWidth < STACK_PX;
 // The chat's least height: its bar, 6 message lines, the display's padding, the input row (in the
@@ -2914,8 +3025,8 @@ function dlLimits() {
   const win = dlWindowPx();
   const room = workRoom();
   const chat = document.querySelector('.chat'); // the messages keep CHAT_MIN_W inside the panel's border
-  const chatRoom = dlStacked()
-    ? room.h - chatMinHeight() - dlSplitter.offsetHeight
+  const chatRoom = dlStacked() // under the chat: of the whole work area (On frequency and the monitor give way, p018 round 2)
+    ? outerRoom() - chatMinHeight() - dlSplitter.offsetHeight
     : room.w - CHAT_MIN_W - (chat.offsetWidth - chat.clientWidth) - dlSplitter.offsetWidth;
   const max = Math.max(0, Math.min(chatRoom, (DL_PCT.max / 100) * win));
   const min = Math.max(dlStacked() ? DL_MIN_H : DL_MIN_W, Math.ceil((DL_PCT.min / 100) * win));
@@ -2937,10 +3048,11 @@ function setDlSize(px) {
   dlSplitter.setAttribute('aria-valuemax', String(pct(max)));
   dlSplitter.setAttribute('aria-valuetext', `Deliveries ${pct(v)} % of the window ${dlStacked() ? 'height' : 'width'}`);
 }
+// The whole layout (the name kept from p018 step 3): On frequency and the Comms monitor, then Deliveries.
 function applyDeliveriesLayout() {
   const open = !!settings.showDeliveries;
   const stacked = dlStacked();
-  workarea.classList.toggle('stacked', stacked);
+  workOuter.classList.toggle('stacked', stacked);
   dlPanel.hidden = !open;
   dlSplitter.hidden = !open;
   dlSplitter.setAttribute('aria-orientation', stacked ? 'horizontal' : 'vertical');
@@ -2949,15 +3061,104 @@ function applyDeliveriesLayout() {
   // (not while a drag or a key press is still to be saved: the server's answer to an earlier one must
   // not put the panel back, review)
   if (!open) { dlPanel.style.width = ''; dlPanel.style.height = ''; } else if (!dlSplitter.classList.contains('dragging') && !dlSplitter.classList.contains('held')) setDlSize((dlSavedPct() / 100) * dlWindowPx());
+  applyPanels(); // after Deliveries: under the chat, it is part of what they must leave
   fitAllNames();
 }
 window.addEventListener('resize', () => applyDeliveriesLayout());
 // The work area can change without the window (a bar grows): size again (review).
 let dlWorkSize = '';
 new ResizeObserver(() => {
-  const s = `${workarea.clientWidth}x${workarea.clientHeight}`;
+  const s = `${workOuter.clientWidth}x${workOuter.clientHeight}`;
   if (s !== dlWorkSize) { dlWorkSize = s; applyDeliveriesLayout(); }
-}).observe(workarea);
+}).observe(workOuter);
+
+// (p018 round 2) On frequency (above) and the Comms monitor (under the chat): their heights are % of
+// the window's (settings.onFreqHeightPct / monitorHeightPct; null: OF_DEFAULT_PCT / MON_DEFAULT_PCT),
+// so they follow window resizes. A window too small for all takes from the Comms monitor first,
+// then from On frequency, down to their headers: the chat keeps chatMinHeight() (6 lines and its
+// input row). Deliveries under the chat keeps its size until then, and then goes down to its least;
+// a window smaller still folds the Comms monitor away, then On frequency (the chat always wins).
+const OF_DEFAULT_PCT = 25;
+const MON_DEFAULT_PCT = 22;
+const PANEL_PCT = { min: 5, max: 60 }; // server.js PANEL_HEIGHT_PCT
+const PANEL_MIN = 90;                  // a drag stops here: the header and a few lines
+const ofPanel = $('onfreq');
+const ofSplitter = $('of-splitter');
+const monPanel = $('monitor');
+const monSplitter = $('mon-splitter');
+const monShown = () => !!settings.showMonitor;
+const panelFloor = (p) => p.querySelector('.panel-head').offsetHeight + 2; // its header and border
+const panelWant = (pct, def) => ((Number(pct) || def) / 100) * window.innerHeight;
+const splitBusy = (s) => s.classList.contains('dragging') || s.classList.contains('held');
+function outerRoom() {
+  const cs = getComputedStyle(workOuter);
+  return workOuter.clientHeight - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom);
+}
+// What the two panels must leave: the chat's least height, the splitters, Deliveries under the chat.
+function panelsNeed() {
+  let n = chatMinHeight() + ofSplitter.offsetHeight + (monShown() ? monSplitter.offsetHeight : 0);
+  if (dlStacked() && settings.showDeliveries) n += Math.max(DL_MIN_H, dlPanel.offsetHeight) + dlSplitter.offsetHeight;
+  return n;
+}
+// For a screen reader: the panel's % of the window height, and the range it can reach now (review).
+const ofMaxPx = () => Math.min((PANEL_PCT.max / 100) * window.innerHeight, Math.max(PANEL_MIN, outerRoom() - panelsNeed() - (monShown() ? panelFloor(monPanel) : 0)));
+const monMaxPx = () => Math.min((PANEL_PCT.max / 100) * window.innerHeight, Math.max(PANEL_MIN, outerRoom() - panelsNeed() - ofPanel.offsetHeight));
+function panelAria(el, name, px, maxPx) {
+  const pct = (v) => Math.round((v / window.innerHeight) * 100);
+  el.setAttribute('aria-valuenow', String(pct(px)));
+  el.setAttribute('aria-valuemin', String(PANEL_PCT.min));
+  el.setAttribute('aria-valuemax', String(Math.min(PANEL_PCT.max, Math.max(pct(px), pct(maxPx)))));
+  el.setAttribute('aria-valuetext', `${name} ${pct(px)} % of the window height`);
+}
+function applyPanels() {
+  const mon = monShown();
+  monPanel.hidden = !mon; // shown first (a fold below may hide them again): their sizes are needed
+  monSplitter.hidden = !mon;
+  ofPanel.hidden = false;
+  ofSplitter.hidden = false;
+  $('m-monitor').setAttribute('aria-pressed', String(mon));
+  $('m-monitor').title = mon ? 'Hide the Comms Monitor' : 'Show the Comms Monitor';
+  const room = outerRoom();
+  const dl = dlStacked() && !dlPanel.hidden;
+  let of = splitBusy(ofSplitter) ? ofPanel.offsetHeight : panelWant(settings.onFreqHeightPct, OF_DEFAULT_PCT);
+  let m = !mon ? 0 : splitBusy(monSplitter) ? monPanel.offsetHeight : panelWant(settings.monitorHeightPct, MON_DEFAULT_PCT);
+  let dlH = dl ? dlPanel.offsetHeight : 0;
+  const fixed = chatMinHeight() + ofSplitter.offsetHeight + (mon ? monSplitter.offsetHeight : 0) + (dl ? dlSplitter.offsetHeight : 0);
+  let over = of + m + dlH - (room - fixed);
+  const take = (have, least) => { const cut = Math.min(over, Math.max(0, have - least)); over -= cut; return have - cut; };
+  if (over > 0 && mon) m = take(m, panelFloor(monPanel));
+  if (over > 0) of = take(of, panelFloor(ofPanel));
+  if (over > 0 && dl && !splitBusy(dlSplitter)) { dlH = take(dlH, dlLimits()[0]); setDlSize(dlH); }
+  const monFold = over > 0 && mon;
+  if (monFold) over -= m + monSplitter.offsetHeight;
+  const ofFold = over > 0;
+  monPanel.hidden = !mon || monFold;
+  monSplitter.hidden = !mon || monFold;
+  ofPanel.hidden = ofFold;
+  ofSplitter.hidden = ofFold;
+  ofPanel.style.height = `${Math.round(of)}px`;
+  monPanel.style.height = mon ? `${Math.round(m)}px` : '';
+  panelAria(ofSplitter, 'On frequency', of, ofMaxPx());
+  if (mon) panelAria(monSplitter, 'Comms Monitor', m, monMaxPx());
+  if (!monPanel.hidden && monFollow) { const l = $('mon-list'); l.scrollTop = l.scrollHeight; } // shown again: the newest in view
+}
+// A drag or arrow key: On frequency may take from the Comms monitor (down to its header), never from the chat.
+function setOfHeight(px) {
+  const max = ofMaxPx(); // (at most PANEL_PCT.max: else it would jump back when saved; review)
+  ofPanel.style.height = `${Math.round(Math.min(max, Math.max(PANEL_MIN, px)))}px`;
+  applyPanels();
+}
+function setMonHeight(px) {
+  const max = monMaxPx();
+  monPanel.style.height = `${Math.round(Math.min(max, Math.max(PANEL_MIN, px)))}px`;
+  panelAria(monSplitter, 'Comms Monitor', monPanel.offsetHeight, max);
+}
+function savePanelPct(key, px) {
+  const pct = px === null ? null : Math.min(PANEL_PCT.max, Math.max(PANEL_PCT.min, Math.round((px / window.innerHeight) * 1000) / 10));
+  settings = { ...settings, [key]: pct };
+  applyDeliveriesLayout();
+  api('/api/settings', { [key]: pct }).catch((err) => toast(`Could not save: ${err.message}`));
+}
 
 // Once: no percentage saved yet. Older versions saved a pixel width; keep it
 // if it is at least 30% of the window, else start at DL_DEFAULT_PCT (30%).
@@ -2978,14 +3179,16 @@ dlButton.addEventListener('click', () => setDeliveriesShown(!settings.showDelive
 
 // A splitter between two panels (p018 step 3), shared so later panels use it too: drag it with the
 // mouse, or focus it (Tab) and use the arrow keys, 20 px a press; a double-click resets. The panel it
-// sizes is after it (to its right, or below it): moving the splitter left or up makes the panel bigger.
+// sizes is after it (to its right, or below it): moving the splitter left or up makes the panel bigger;
+// with before: true (p018 round 2: On frequency) the panel is before it, and down makes it bigger.
 //   axis(): 'x' (a vertical splitter) or 'y'; size(): the panel's px; set(px): size it (limits are
 //   set's job); save(): keep the size; reset(): the usual size.
 // While dragging it has class "dragging", and "held" while key presses wait to be saved (one save,
 // SPLIT_SAVE_MS after the last press): the panel's own layout leaves the size alone meanwhile.
 const SPLIT_STEP = 20;
 const SPLIT_SAVE_MS = 300;
-function makeSplitter({ el, axis, size, set, save, reset }) {
+function makeSplitter({ el, axis, size, set, save, reset, before = false }) {
+  const sign = before ? -1 : 1;
   el.addEventListener('pointerdown', (e) => {
     if (e.button !== 0) return;
     e.preventDefault();
@@ -2996,7 +3199,7 @@ function makeSplitter({ el, axis, size, set, save, reset }) {
     const s0 = size();
     let moved = false;
     let done = false;
-    const move = (ev) => { moved = true; set(s0 + (start - (x ? ev.clientX : ev.clientY))); };
+    const move = (ev) => { moved = true; set(s0 + sign * (start - (x ? ev.clientX : ev.clientY))); };
     // Released, or cancelled by the browser (a touch or pen pans): let go either way (review).
     const up = () => {
       if (done) return;
@@ -3016,7 +3219,7 @@ function makeSplitter({ el, axis, size, set, save, reset }) {
     if (!step) return;
     e.preventDefault();
     el.classList.add('held');
-    set(size() + step);
+    set(size() + sign * step);
     clearTimeout(keyTimer);
     keyTimer = setTimeout(() => { keyTimer = null; el.classList.remove('held'); save(); }, SPLIT_SAVE_MS);
   });
@@ -3030,10 +3233,27 @@ function saveDlPct(pct) {
   api('/api/settings', { [k]: pct }).catch((err) => toast(`Could not save: ${err.message}`));
 }
 makeSplitter({
+  el: ofSplitter,
+  axis: () => 'y',
+  before: true, // On frequency is above it: down makes it bigger
+  size: () => ofPanel.offsetHeight,
+  set: setOfHeight,
+  save: () => savePanelPct('onFreqHeightPct', ofPanel.offsetHeight),
+  reset: () => savePanelPct('onFreqHeightPct', null),
+});
+makeSplitter({
+  el: monSplitter,
+  axis: () => 'y',
+  size: () => monPanel.offsetHeight,
+  set: setMonHeight,
+  save: () => savePanelPct('monitorHeightPct', monPanel.offsetHeight),
+  reset: () => savePanelPct('monitorHeightPct', null),
+});
+makeSplitter({
   el: dlSplitter,
   axis: () => (dlStacked() ? 'y' : 'x'),
   size: dlSize,
-  set: setDlSize,
+  set: (px) => { setDlSize(px); if (dlStacked()) applyPanels(); }, // under the chat: the panels above give way
   save: () => saveDlPct(Math.round((dlSize() / dlWindowPx()) * 1000) / 10),
   reset: () => saveDlPct(dlStacked() ? DL_DEFAULT_HEIGHT_PCT : DL_DEFAULT_PCT),
 });
