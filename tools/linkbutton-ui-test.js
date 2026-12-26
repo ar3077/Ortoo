@@ -335,7 +335,8 @@ let edge; let fv;
           [{ session: 'disconnecting', peer: 'W6ABC', closing: cl('fallback', { timedOut: true }) }, /^No reply from W6ABC; closing the link when the channel is clear…$/],
           [{ session: 'disconnecting', peer: 'W6ABC', closing: cl('force') }, /^Closing the link to W6ABC when the channel is clear…$/],
           [{ session: 'disconnecting', peer: 'W6ABC', closing: cl('drain', { by: 'peer' }) }, /^Disconnected; reading the last data…$/],
-          [{ session: 'connected', peer: 'W6ABC', closing: null }, /^Connected {2}V0LBT|^Connected {2}N0LBT/],
+          // (p018 look) as when idle, "Connected" for "Listening" (the bar above the messages names the station)
+          [{ session: 'connected', peer: 'W6ABC', closing: null }, /^\S.* {2}· {2}[VN]0LBT {2}· {2}Connected(?: {2}·|$)/],
         ];
         for (const [patch, re] of cases) {
           const r = await evalIn(`(() => { __set(${JSON.stringify(patch)}); return __read(); })()`);
