@@ -1283,6 +1283,37 @@ let edge;
       await becomes(() => evalIn('settings.showMonitor === false'), 2000);
     });
 
+    await scenario('events', '(p018 round 2, mutations) the server\'s events reach the page: heard redraws On frequency, monitor adds a line, monitor-sn fills its S/N; a redraw keeps the keyboard on the row\'s button', async () => {
+      await VIEW(1440, 900);
+      await postSettings({ showMonitor: true });
+      await becomes(() => evalIn('settings.showMonitor === true'), 2000);
+      // the page's EventSource, kept where the test can reach it (only for this reload)
+      const { identifier } = await send('Page.addScriptToEvaluateOnNewDocument', { source: 'window.__es = []; { const E = window.EventSource; window.EventSource = class extends E { constructor(...a) { super(...a); window.__es.push(this); } }; }' });
+      try {
+        await reloadPage();
+        await becomes(() => evalIn('window.__es.length > 0 && window.__es[window.__es.length - 1].readyState === 1'), 5000);
+        const fire = (type, data) => evalIn(`(() => { const es = window.__es[window.__es.length - 1]; es.dispatchEvent(new MessageEvent(${JSON.stringify(type)}, { data: ${JSON.stringify(JSON.stringify(data))} })); return true; })()`);
+        const at = new Date(Date.now() - 60000).toISOString();
+        await fire('heard', [{ callsign: 'K7EVT', firstHeard: at, lastHeard: at, count: 1, lastInfo: '', lastOn: 'CQ', path: [], snr: null, theyHearMe: null }]);
+        check(await becomes(() => evalIn("[...document.querySelectorAll('#of-body .of-call')].some((c) => c.textContent === 'K7EVT')"), 2000), "'heard': K7EVT in On frequency");
+        await fire('monitor', { id: 9001, ts: Date.now(), kind: 'CQ', db: null, text: 'K7EVT: CQ' });
+        const ln = "document.querySelector('#mon-list .mon-line[data-id=\"9001\"]')";
+        check(await becomes(() => evalIn(`!!${ln}`), 2000), "'monitor': the line shown");
+        await fire('monitor-sn', { id: 9001, db: 12.3 });
+        check(await becomes(() => evalIn(`(${ln}.querySelector('.mon-snr') || {}).textContent === '12.3 dB'`), 2000), `'monitor-sn': its S/N filled in ("${await evalIn(`(${ln}.querySelector('.mon-snr') || {}).textContent`)}")`);
+        // the keyboard stays on the row's button through a redraw (the list comes again with every reading)
+        await evalIn("document.querySelector('#of-body tr[data-call=\"K7EVT\"] .of-connect').focus(), true");
+        await fire('heard', [{ callsign: 'K7EVT', firstHeard: at, lastHeard: at, count: 2, lastInfo: '', lastOn: 'CQ', path: [], snr: null, theyHearMe: null }]);
+        await sleep(200);
+        const f = await evalIn("(() => { const a = document.activeElement; return a && a.closest('#of-body tr') ? `${a.closest('tr').dataset.call} ${a.className}` : (a && (a.id || a.tagName)); })()");
+        check(f === 'K7EVT of-connect', `a redraw: the focus still on K7EVT's Connect (${f})`);
+      } finally {
+        await send('Page.removeScriptToEvaluateOnNewDocument', { identifier });
+        await postSettings({ showMonitor: false });
+        await reloadPage();
+      }
+    });
+
     if (SHOTS) {
       await scenario('shots', 'screenshots: the window, Chat Setup and the Clear box at 900x600, 1280x720 and 1440x900', async () => {
         for (const [w, h] of [[900, 600], [1280, 720], [1440, 900]]) {
