@@ -848,4 +848,4 @@ dialog .openin .hint { flex-basis: 100%; margin: 0; }
 .of-scroll::-webkit-scrollbar-track, .of-scroll::-webkit-scrollbar-corner,
 .mon-list::-webkit-scrollbar-track, .mon-list::-webkit-scrollbar-corner { background: transparent; }
 /* the thumb as the chat's (3 px of the panel's own colour round it, whatever that colour is) */
-.of-scroll::-webkit-scrollbar-thumb, .mon-list::-webkit-scrollbar-thumb { background: var(--scr-faint); background-clip: padding-box; border: 3px solid transparent; border-radius: 6px; }
+.of-scroll::-webkit-scrollbar-thumb, .mon-list::-webkit-scrollbar-thumb { background-color: var(--scr-faint); background-clip: padding-box; border: 3px solid transparent; border-radius: 6px; }
