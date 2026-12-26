@@ -481,6 +481,9 @@ let edge;
 
     await scenario('splitter-reset', 'the splitter: a double-click puts Deliveries back to 35 % (saved)', async () => {
       await VIEW(1280, 720);
+      check((await postSettings({ deliveriesWidthPct: 50 })) === 200, 'Deliveries at 50 % first');
+      await becomes(() => evalIn('settings.deliveriesWidthPct === 50'), 2000);
+      await sleep(200);
       const s = await R('dl-splitter');
       await send('Input.dispatchMouseEvent', { type: 'mousePressed', x: s.l + 2, y: s.t + 50, button: 'left', buttons: 1, clickCount: 1 });
       await send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: s.l + 2, y: s.t + 50, button: 'left', buttons: 0, clickCount: 1 });
@@ -499,12 +502,14 @@ let edge;
       await drag('dl-splitter', 1200, 0);
       const d2 = await R('deliveries');
       check(d2.w >= 240 - 1 && d2.w <= 250, `dragged to the far right: Deliveries ${Math.round(d2.w)} px`);
-      await VIEW(900, 600); // a saved width too wide for a small window: the chat keeps its minimum
+      // A saved width too wide for a smaller window (still side by side): the chat keeps its minimum
+      // (70 % of 1150 px would leave it 340 px).
+      await VIEW(1150, 700);
       check((await postSettings({ deliveriesWidthPct: 70 })) === 200, 'deliveriesWidthPct 70');
       await becomes(() => evalIn('settings.deliveriesWidthPct === 70'), 2000);
       await sleep(200);
       const c3 = await R('screen');
-      check(c3 && c3.w >= 360 - 1 && (await evalIn('document.documentElement.scrollWidth')) <= 900, `at 900 px with 70 %: the chat ${c3 && Math.round(c3.w)} px, no sideways scroll`);
+      check(c3 && c3.w >= 360 - 1 && (await evalIn('document.documentElement.scrollWidth')) <= 1150, `at 1150 px with 70 %: the chat ${c3 && Math.round(c3.w)} px, no sideways scroll`);
       await VIEW(1280, 720);
       await postSettings({ deliveriesWidthPct: 35 });
       await becomes(() => evalIn('settings.deliveriesWidthPct === 35'), 2000);
@@ -532,6 +537,12 @@ let edge;
     });
 
     await scenario('narrow', 'under 1100 px: Deliveries under the chat at deliveriesHeightPct; the splitter is horizontal (Up/Down keys); the chat keeps 6 lines and the input row', async () => {
+      // none saved yet: 30 % of the window's height
+      check(readSettings().deliveriesHeightPct === undefined, `no deliveriesHeightPct saved yet (${readSettings().deliveriesHeightPct})`);
+      await VIEW(1000, 700);
+      await sleep(300);
+      const d0 = await R('deliveries');
+      check(d0 && near(d0.h, 700 * 0.30, 3), `none saved: 30 % (${d0 && Math.round(d0.h)} px)`);
       check((await postSettings({ deliveriesHeightPct: 5 })) === 200 && readSettings().deliveriesHeightPct === 15, `deliveriesHeightPct 5 -> ${readSettings().deliveriesHeightPct} (15 at least)`);
       check((await postSettings({ deliveriesHeightPct: 99 })) === 200 && readSettings().deliveriesHeightPct === 70, `99 -> ${readSettings().deliveriesHeightPct} (70 at most)`);
       check((await postSettings({ deliveriesHeightPct: 'tall' })) === 400 && readSettings().deliveriesHeightPct === 70, 'not a number: 400, nothing changed');
