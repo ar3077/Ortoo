@@ -256,14 +256,14 @@ let edge;
     // The visible children of a bar, each by its id (a menu wrapper: its button's).
     const barIds = (sel) => evalIn(`[...document.querySelectorAll(${JSON.stringify(sel)} + ' > *')].filter((k) => k.offsetParent !== null && !k.classList.contains('spacer')).map((k) => k.id || (k.querySelector('button') || {}).id || k.className)`);
 
-    await scenario('topbar', 'the top bar: Ortoo + version, Settings, Help, the clock, the call, Stop Ortoo; no File menu', async () => {
+    await scenario('topbar', 'the top bar: Ortoo + version, Settings, Help, Comms Monitor (p018 round 2), the clock, the call, Stop Ortoo; no File menu', async () => {
       const about = await (await fetch(`http://127.0.0.1:${HTTP}/api/about`)).json();
       check(await becomes(async () => (await evalIn("(document.getElementById('app-version') || {}).textContent || ''")) === about.version, 4000),
         `the version beside "Ortoo": "${await evalIn("(document.getElementById('app-version') || {}).textContent || ''")}" (/api/about ${about.version})`);
       const brand = await evalIn("(() => { const b = document.getElementById('brand'); return b ? b.textContent.replace(/\\s+/g, ' ').trim() : null; })()");
       check(brand === `Ortoo ${about.version}`, `brand "${brand}"`);
       const ids = await barIds('.topbar');
-      check(JSON.stringify(ids) === JSON.stringify(['brand', 'm-settings', 'm-help', 'clock', 'mycall', 'm-stop-ortoo']), `in order: ${ids.join(', ')}`);
+      check(JSON.stringify(ids) === JSON.stringify(['brand', 'm-settings', 'm-help', 'm-monitor', 'clock', 'mycall', 'm-stop-ortoo']), `in order: ${ids.join(', ')}`);
       const file = await evalIn("[...document.querySelectorAll('.topbar button, .toolbar button')].filter((b) => /^File\\b/.test(b.textContent.trim())).length");
       check(file === 0, `no File menu (${file})`);
       // Help's dropdown opens inside the window, under Help.
@@ -478,7 +478,7 @@ let edge;
       check((await postSettings({ showDeliveries: true, deliveriesWidthPct: 35 })) === 200, 'Deliveries expanded, 35 %');
       await becomes(() => evalIn('settings.deliveriesWidthPct === 35 && settings.showDeliveries === true'), 2000);
       await sleep(200);
-      check((await evalIn("getComputedStyle(document.querySelector('.workarea')).display")) === 'grid', 'the work area is a grid');
+      check((await evalIn("getComputedStyle(document.querySelector('.work-main')).display")) === 'grid', 'the work area under On frequency (.work-main, p018 round 2) is a grid');
       const c = await R('screen'); const s = await R('dl-splitter'); const d = await R('deliveries');
       check(c && s && d && c.r <= s.l + 0.5 && s.r <= d.l + 0.5, `chat | splitter | Deliveries, left to right (${JSON.stringify({ c, s, d })})`);
       check(d && near(d.w, 1280 * 0.35, 3), `Deliveries 35 % of the window (${d && Math.round(d.w)} px)`);
@@ -1177,9 +1177,10 @@ let edge;
       check(await becomes(() => near(readSettings().onFreqHeightPct, (o1 / 900) * 100, 0.3), 3000), `saved: onFreqHeightPct ${readSettings().onFreqHeightPct}`);
       await drag('of-splitter', 0, -60);
       const m0 = await monH();
-      await drag('mon-splitter', 0, -30);
+      // (at 1440x900 the chat is at its 6 lines already: the monitor can only give room)
+      await drag('mon-splitter', 0, 30);
       const m1 = await monH();
-      check(near(m1, m0 + 30, 3), `the monitor dragged 30 px up: ${m0} -> ${m1} px`);
+      check(near(m1, m0 - 30, 3), `the monitor dragged 30 px down: ${m0} -> ${m1} px`);
       check(await becomes(() => near(readSettings().monitorHeightPct, (m1 / 900) * 100, 0.3), 3000), `saved: monitorHeightPct ${readSettings().monitorHeightPct}`);
       await reloadPage();
       check(near(await monH(), m1, 2) && near(await ofH(), o0, 2), `after a reload: the same sizes (${await ofH()}, ${await monH()})`);
