@@ -66,6 +66,7 @@ windows). Setup refuses while it runs.
    - Ping (in Connect, or in an On frequency row): checks the S/N both ways.
    - Type in the box under the messages; press Enter or click Send.
    - Send File: choose the file (max 1 MB), check To, click Send.
+   - Forms: pick one, fill it in, click its Save JSON, then Send... in Ortoo.
 
 6. STOP
    - Stop Ortoo: in Ortoo's page, Settings > Stop Ortoo...; or

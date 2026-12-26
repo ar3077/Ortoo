@@ -286,28 +286,35 @@ Ortoo's window opens again.
 
 Ortoo's window: the top bar has Settings, Help, Comms Monitor, the time
 (UTC and local), your call sign and Stop Ortoo. The toolbar under it has
-Connect, CQ, Broadcast, Send File, Winlink and Deliveries.
+Connect, CQ, Broadcast, Send File, Forms, Winlink and Deliveries.
 On frequency, above the messages, lists the stations heard in the last 30
 minutes, newest first ("Show older" lists the rest): when each was last
 heard, on what (a connection, a ping, a broadcast, a CQ, or repeating for
 others as a digipeater), the path its signal came by, and the S/N both
 ways. Point at a row to see how often it was heard. Ping in a row pings
 that station at once, direct; Connect and Send file open their dialogs with
-the station filled in.
+the station filled in. Connect is greyed while you are linked or calling.
 The Comms Monitor, under the messages, lists what goes over the air
 unconnected: the time with seconds, the kind (BCST a broadcast heard, CQ a
-CQ heard, TX what your station sent), the S/N and the text as it came. Link
-traffic is not listed. Comms Monitor in the top bar shows or hides it. The
+CQ heard, TX what your station sent), the S/N and the text as it came. Every
+copy heard is its own line, also a repeat by another path, each with its
+path (* marks the stations that had repeated it); the messages show it once.
+Link traffic is not listed. Comms Monitor in the top bar shows or hides it. The
 menu shows Everything, Broadcasts, CQ or Our TX; Copy copies the lines
 shown. Ortoo keeps the last 500 lines while it runs.
 Drag the bar under On frequency, or above the Comms Monitor, to resize it.
 In a small window the Comms Monitor gets smaller first, then On frequency,
-so the messages keep 6 lines and the message box.
+so the messages keep 6 lines and the message box. When the messages get
+smaller, they stay on the newest line, unless you scrolled back to read.
 Deliveries, beside the messages (under them in a window under 900 pixels
 wide), lists the files sent and received today. Drag the border between
 them to resize it, or press Tab to reach the border and use the arrow keys;
 double-click the border for the usual size. The Deliveries button on the
 toolbar shows or hides it.
+The search at the top of Deliveries finds files of every day: words in any
+order (part of a file name, a call sign, or a form's name such as "ics
+213"), a station, Both ways / Received / Sent, and Today / Last 7 days / All
+days. Reset search goes back to today's list.
 The bar above the messages shows the station you are linked with, how
 long, and the S/N both ways ("I hear them", "They hear me"); otherwise "Not
 connected" or "Calling K1ABC...". Type in the box under the messages and
@@ -374,6 +381,15 @@ Windows SmartScreen on Setup.exe: see section 2, step 2.
 Ortoo comes with the LAXNORTHEAST forms V10, by Oliver K6OLI (MIT licence):
 ICS 213, ICS 214, HAvBED, Resource Request, ED Capacity Poll and SitRep.
 Source: https://github.com/K6OLI/LAXNORTHEAST-FORMS
+
+To fill in a form: Forms on the toolbar, then the form. It opens blank in
+its own window or tab. Fill it in and click the form's own Save JSON. Ortoo
+saves the file in Documents\Ortoo\Filled forms and shows "saved" with
+Send... (Send File with the file in it) and Show folder.
+If Ortoo's window was closed or reloaded after the form opened, the file
+goes to Downloads instead: send it with Send File.
+Closing a form with entries not saved asks first. Print Form prints it. A
+form opened from Ortoo cannot reach the internet (no HamDB lookup).
 
 A form file (.json) you send or receive opens in its form, read-only: click its
 name in Deliveries.

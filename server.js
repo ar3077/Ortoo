@@ -5726,19 +5726,27 @@ function logCq(src, digis = [], text = '') {
 // ------------------------------------------------------- Comms monitor --
 //
 // (p018 round 2) What goes over the air unconnected, for the page's Comms monitor: the UI frames
-// heard on the KISS port to CQ ('CQ') or to ALL / us ('BCST'), after the dedupe (a copy by
-// another path is not a new line), and every UI frame we write to it ('TX': CQ, Broadcast, level
-// test bursts, repeats for other stations). Link traffic is not listed. A line:
+// heard on the KISS port to CQ ('CQ') or to ALL / us ('BCST'), and every UI frame we write to it
+// ('TX': CQ, Broadcast, level test bursts, repeats for other stations). (p018 round 3) Every copy
+// heard is a line, before the receiver dedupe: a repeat by another path too, and our own frames
+// heard back through a digipeater; the chat still shows one. Link traffic is not listed. A line:
 //   { id, ts, kind: 'BCST'|'CQ'|'TX', db, text }   db: the frame's S/N (UNPROTO SN), null until
-//   it is known (and for ours); text: "SRC[ via D1,D2][ to DEST]: <text>" ("SRC: CQ" for a CQ).
+//   it is known (and for ours); text: "SRC[ via D1,D2*][ to DEST]: <text>" ("SRC: CQ" for a CQ),
+//   "*" on each digipeater that had repeated this copy (its H bit).
 // The last MONITOR_MAX lines, in memory only; GET /api/monitor; events 'monitor' (a line) and
 // 'monitor-sn' ({ id, db }: a reading that came after its line).
 const MONITOR_MAX = 500;
 const monitor = [];
 let monitorSeq = 0;
 
+// The kind of a heard UI frame's line, or null (not to CQ, ALL or us: not listed).
+function monitorKind(f) {
+  if (sameCall(f.dest, 'CQ')) return 'CQ';
+  return sameCall(f.dest, 'ALL') || callBase(f.dest) === callBase(settings.callsign) ? 'BCST' : null;
+}
+
 function monitorText(f) {
-  const via = f.digis.length ? ` via ${f.digis.map(upperCall).join(',')}` : '';
+  const via = f.digis.length ? ` via ${f.digis.map((d, k) => `${upperCall(d)}${f.digiH && f.digiH[k] ? '*' : ''}`).join(',')}` : '';
   const body = f.info.toString('utf8').replace(/[\x00-\x1f\x7f]+/g, ' ').trim();
   if (sameCall(f.dest, 'CQ')) return `${upperCall(f.src)}${via}: CQ${body ? ` ${body}` : ''}`;
   return `${upperCall(f.src)}${via}${sameCall(f.dest, 'ALL') ? '' : ` to ${upperCall(f.dest)}`}: ${body}`;
@@ -6233,6 +6241,8 @@ function onKissData(chunk) {
     unprotoSnFrame(frame, f); // every copy, own and duplicate ones too: each was its own burst
     if (!f) continue;
     if (f.ui) {
+      const mk = monitorKind(f);
+      if (mk) monitorAdd(mk, f); // (p018 round 3) the Comms monitor: every copy, ours heard back too
       if (sameCall(f.src, myCall())) { ownFrameHeard(type, f); continue; }
       considerRelay(type, frame, f);
       if (uiDuplicate(type, f)) continue;
@@ -6242,7 +6252,6 @@ function onKissData(chunk) {
       : sameCall(f.dest, 'ALL') || callBase(f.dest) === callBase(settings.callsign) ? 'Broadcast' : 'Other';
     recordHeard(f.src, [...f.repeated].reverse(), f.ui ? f.info.toString('utf8') : '', on);
     if (!f.ui) continue;
-    if (on !== 'Other') monitorAdd(on === 'CQ' ? 'CQ' : 'BCST', f); // (p018 round 2) the Comms monitor
 
     // Accepted destinations:
     //   CQ                  a CQ call (VarAC-style, KISS type 1, usually no text)
@@ -7117,6 +7126,15 @@ function serveGuide(which, res) {
 // code but reach nothing (no fetch, no images from anywhere, no form posts).
 // The page runs in <iframe sandbox="allow-scripts allow-modals">; the CSP
 // sandbox makes it sandboxed even if opened directly.
+//
+// (p018 round 3, P4) A blank form in its own window or tab, from the toolbar's Forms: GET
+// /forms/new/<file>, the form unchanged with public/form-fill.js added the same way, under
+// FORM_NEW_CSP: its own inline code only, no network, no form posts; sandboxed (an opaque origin,
+// so it cannot use Ortoo's API: foreignOrigin refuses its posts), with modals (alert, Print, the
+// question before closing), downloads (its own Save JSON when Ortoo's page is gone) and popups out
+// of the sandbox (ICS 214 opens other forms; Verify on Map opens OpenStreetMap). form-fill.js hands
+// the form's Save JSON to the Ortoo window that opened it (public/app.js "Forms"), which saves it
+// with POST /api/forms/save in Documents\Ortoo\Filled forms.
 
 const FORMS_DIRS = [...new Set([path.join(path.dirname(SETTINGS_PATH), 'forms'), path.join(__dirname, 'forms')].map((d) => path.resolve(d)))];
 const FORM_LOADER_PATH = path.join(__dirname, 'form-loader.js');
@@ -7131,6 +7149,19 @@ const FORM_CSP = [
   "base-uri 'none'",
   "frame-ancestors 'self'",
   'sandbox allow-scripts allow-modals',
+].join('; ');
+const FORM_FILL_PATH = path.join(__dirname, 'public', 'form-fill.js');
+const FORM_NEW_CSP = [
+  "default-src 'none'",
+  "script-src 'unsafe-inline'",
+  "style-src 'unsafe-inline'",
+  'img-src data:',
+  'font-src data:',
+  "connect-src 'none'",
+  "form-action 'none'",
+  "base-uri 'none'",
+  "frame-ancestors 'none'",
+  'sandbox allow-scripts allow-modals allow-downloads allow-popups allow-popups-to-escape-sandbox',
 ].join('; ');
 
 // Read on every use, so a new or updated form needs no restart. Each entry
@@ -7167,8 +7198,8 @@ function formsRegistry() {
 }
 
 // /forms/view/<file>?form=<form value>: the form value picks the entry when two
-// folders each have a different form with the same file name.
-function serveForm(file, form, res) {
+// folders each have a different form with the same file name. blank: /forms/new/ (form-fill.js).
+function serveForm(file, form, res, blank = false) {
   let name;
   try { name = decodeURIComponent(file); } catch { name = ''; }
   // only registered files, so no path tricks
@@ -7178,7 +7209,7 @@ function serveForm(file, form, res) {
   let loader;
   try {
     html = fs.readFileSync(path.join(entry.dir, entry.file), 'utf8');
-    loader = fs.readFileSync(FORM_LOADER_PATH, 'utf8');
+    loader = fs.readFileSync(blank ? FORM_FILL_PATH : FORM_LOADER_PATH, 'utf8');
   } catch (err) {
     res.writeHead(500); return res.end(`Form not available: ${err.message}`);
   }
@@ -7189,7 +7220,7 @@ function serveForm(file, form, res) {
   html = at === -1 ? html + tag : html.slice(0, at) + tag + html.slice(at);
   res.writeHead(200, {
     'Content-Type': 'text/html; charset=utf-8',
-    'Content-Security-Policy': FORM_CSP,
+    'Content-Security-Policy': blank ? FORM_NEW_CSP : FORM_CSP,
     'Cache-Control': 'no-store',
     'X-Content-Type-Options': 'nosniff',
   });
@@ -8612,6 +8643,17 @@ const routes = {
 
   'GET /api/deliveries': (req, res) => sendJson(res, 200, deliveries.list()),
 
+  // (p018 round 3, P6) The Deliveries search: today's list and the older day files (deliveries.js
+  // search). q: words; station: a call (exact); dir: both | rx | tx; days: today | 7 | all.
+  'GET /api/deliveries/search': (req, res) => {
+    const p = new URL(req.url, 'http://x').searchParams;
+    const dir = p.get('dir') || 'both';
+    const days = p.get('days') || 'today';
+    if (!['both', 'rx', 'tx'].includes(dir)) return sendJson(res, 400, { error: 'dir: both, rx or tx' });
+    if (!['today', '7', 'all'].includes(days)) return sendJson(res, 400, { error: 'days: today, 7 or all' });
+    return sendJson(res, 200, deliveries.search({ q: String(p.get('q') || '').slice(0, 200), station: String(p.get('station') || '').slice(0, 20), dir, days, forms: formsRegistry() }));
+  },
+
   // Store-and-forward queue: what is waiting (ours and relayed), and Cancel.
   'GET /api/relay': (req, res) => sendJson(res, 200, {
     items: relay.items().map(({ id, kind, own, msgid, origin, dest, nextHop, prevHop, name, size, attempts, nextAt, status, deliveryId, lastError }) => (
@@ -8636,6 +8678,42 @@ const routes = {
   // Forms viewer registry (the data folder's and the app's forms.json): which form shows which JSON.
   'GET /api/forms': (req, res) => sendJson(res, 200, formsRegistry().map(({ form, name, file, version, token }) => ({ form, name, file, version, token }))),
 
+  // (p018 round 3, P4) A filled form's JSON, from Ortoo's own page (foreignOrigin refuses the form's
+  // sandboxed window and other sites), into Documents\Ortoo\Filled forms: the form's own file name
+  // made safe, never over a file there (" (1)", as received files), the text as it came.
+  'POST /api/forms/save': async (req, res) => {
+    const { name, text } = await readBody(req);
+    if (typeof text !== 'string' || !text) return sendJson(res, 400, { error: 'No form data' });
+    if (Buffer.byteLength(text) > FILLED_FORM_MAX) return sendJson(res, 400, { error: `The form is over ${FILLED_FORM_MAX / 1024} kB` });
+    try { JSON.parse(text); } catch { return sendJson(res, 400, { error: 'The form data is not JSON' }); }
+    let fname = safeFilename(String(name || 'form'));
+    if (!/\.json$/i.test(fname)) fname += '.json';
+    const dir = filledFormsDir();
+    try {
+      fs.mkdirSync(dir, { recursive: true });
+      for (;;) {
+        const p = uniquePath(dir, fname);
+        try {
+          fs.writeFileSync(p, text, { flag: 'wx' });
+          debug(`forms: filled form saved: ${p} (${Buffer.byteLength(text)} bytes)`);
+          return sendJson(res, 200, { ok: true, name: path.basename(p), path: p, folder: dir });
+        } catch (err) { if (err.code !== 'EEXIST') throw err; }
+      }
+    } catch (err) {
+      debug(`forms: could not save the filled form in ${dir}: ${err.message}`);
+      return sendJson(res, 500, { error: `Could not save it in ${dir}: ${err.message}` });
+    }
+  },
+  // Explorer with a saved form selected: only a file in Filled forms.
+  'POST /api/forms/show-folder': async (req, res) => {
+    const { name } = await readBody(req);
+    const n = String(name || '');
+    const p = path.join(filledFormsDir(), n);
+    if (!n || path.basename(n) !== n || !fs.existsSync(p)) return sendJson(res, 404, { error: `Not in Filled forms: ${n}` });
+    showInExplorer(p, 'forms');
+    return sendJson(res, 200, { ok: true });
+  },
+
   // alert() from a form frame: debug log only. The text comes from the
   // (untrusted) received file's page, so it is never shown in the UI.
   'POST /api/forms/alert': async (req, res) => {
@@ -8650,23 +8728,18 @@ const routes = {
   // variable, like the folder picker, so it can't inject code.
   'POST /api/deliveries/open-folder': async (req, res) => {
     const { id } = await readBody(req);
-    const e = deliveries.get(String(id || ''));
+    const e = deliveries.find(String(id || '')); // (p018 round 3) an older day's row too (the search)
     if (!e || !e.path) return sendJson(res, 404, { error: 'No saved file for this entry' });
     if (!fs.existsSync(e.path)) return sendJson(res, 404, { error: `File not found: ${e.path}` });
     debug(`deliveries: open folder for ${e.path}`);
-    execFile(
-      'powershell.exe',
-      ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', SELECT_IN_EXPLORER_PS],
-      { env: { ...process.env, ORTOO_SELECT: e.path }, windowsHide: true },
-      (err) => { if (err) debug(`deliveries: open folder failed: ${err.message}`); },
-    );
+    showInExplorer(e.path, 'deliveries');
     sendJson(res, 200, { ok: true });
   },
 
   // Quick view: the file's text (JSON pretty-printed by the page), read from
   // the path recorded for this entry only.
   'GET /api/deliveries/view': (req, res) => {
-    const e = deliveries.get(new URL(req.url, 'http://x').searchParams.get('id') || '');
+    const e = deliveries.find(new URL(req.url, 'http://x').searchParams.get('id') || ''); // an older day's row too
     if (!e || !e.path) return sendJson(res, 404, { error: 'The file\'s location is not known' });
     let buf;
     try {
@@ -8694,6 +8767,20 @@ const routes = {
 
 const VIEW_MAX_BYTES = 2 * 1024 * 1024;
 const SELECT_IN_EXPLORER_PS = 'Start-Process -FilePath explorer.exe -ArgumentList (\'/select,"\' + $env:ORTOO_SELECT + \'"\')';
+// Explorer with this file selected (Deliveries' Open folder, a saved form's Show folder). The path
+// reaches PowerShell in an environment variable, so it can't inject code. ORTOO_EXPLORER_CMD (tests
+// only): a node script run with the path in Explorer's place.
+function showInExplorer(p, what) {
+  const fake = process.env.ORTOO_EXPLORER_CMD;
+  const [cmd, argv, env] = fake
+    ? [process.execPath, [fake, p], process.env]
+    : ['powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', SELECT_IN_EXPLORER_PS], { ...process.env, ORTOO_SELECT: p }];
+  execFile(cmd, argv, { env, windowsHide: true }, (err) => { if (err) debug(`${what}: open folder failed: ${err.message}`); });
+}
+// (p018 round 3) Filled forms: Documents\Ortoo\Filled forms, the real Documents as for Received's
+// default (ORTOO_DOCUMENTS from the launcher, wherever Documents was moved). At most 256 kB a form.
+const FILLED_FORM_MAX = 256 * 1024;
+const filledFormsDir = () => path.join(process.env.ORTOO_DOCUMENTS || path.join(os.homedir(), 'Documents'), 'Ortoo', 'Filled forms');
 
 function serveStatic(req, res) {
   let rel = decodeURIComponent(new URL(req.url, 'http://x').pathname);
@@ -8728,6 +8815,7 @@ const server = http.createServer(async (req, res) => {
     return sendJson(res, 403, { error: 'Forbidden' });
   }
   if (req.method === 'GET' && pathname.startsWith('/forms/view/')) return serveForm(pathname.slice('/forms/view/'.length), url.searchParams.get('form'), res);
+  if (req.method === 'GET' && pathname.startsWith('/forms/new/')) return serveForm(pathname.slice('/forms/new/'.length), url.searchParams.get('form'), res, true);
   const handler = routes[key];
   if (!handler) {
     if (req.method === 'GET') return serveStatic(req, res);

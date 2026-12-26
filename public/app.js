@@ -634,6 +634,12 @@ function appendLine(entry) {
   if (nearBottom || (el.classList.contains('line') && entry.kind === 'tx')) ui.screen.scrollTop = ui.screen.scrollHeight;
 }
 
+// (p018 round 3) When the messages get smaller (the Comms Monitor shown, a splitter dragged, the window
+// resized), they stay on the newest line, unless scrolled back to read: the place is kept then.
+let chatAtEnd = true;
+ui.screen.addEventListener('scroll', () => { chatAtEnd = ui.screen.scrollHeight - ui.screen.scrollTop - ui.screen.clientHeight < 40; }, { passive: true });
+new ResizeObserver(() => { if (chatAtEnd) ui.screen.scrollTop = ui.screen.scrollHeight; }).observe(ui.screen);
+
 // A line changed in place by server.js (e.g. "Broadcast repeated by W6ABC: 3 of 5 packets").
 function updateLine(entry) {
   const old = ui.screen.querySelector(`[data-log-id="${Number(entry.id)}"]`);
@@ -856,6 +862,7 @@ function saveDisplay(patch) {
 
 const settingsMenu = $('settings-menu');
 const helpMenu = $('help-menu'); // the Help menu (help menu section below)
+const formsMenu = $('forms-menu'); // (p018 round 3) the toolbar's Forms (Forms section below)
 
 function menuItem(label, { checked = false, swatch = null, onClick }) {
   const b = document.createElement('button');
@@ -918,6 +925,8 @@ function closeMenus() {
   $('m-settings').setAttribute('aria-expanded', 'false');
   helpMenu.hidden = true;
   $('m-help').setAttribute('aria-expanded', 'false');
+  formsMenu.hidden = true; // (p018 round 3) the toolbar's Forms
+  $('m-forms').setAttribute('aria-expanded', 'false');
 }
 
 $('m-settings').addEventListener('click', () => (settingsMenu.hidden ? openMenu() : closeMenus()));
@@ -1431,7 +1440,7 @@ $('about-copy').addEventListener('click', async () => {
 
 // A click anywhere else, or leaving the window, closes the menu.
 document.addEventListener('pointerdown', (e) => {
-  if ((!settingsMenu.hidden || !helpMenu.hidden) && !e.target.closest('.menu')) closeMenus();
+  if ((!settingsMenu.hidden || !helpMenu.hidden || !formsMenu.hidden) && !e.target.closest('.menu')) closeMenus();
 });
 window.addEventListener('blur', closeMenus);
 
@@ -1539,6 +1548,8 @@ function connectEvents() {
     ui.screen.scrollTop = ui.screen.scrollHeight;
     loadHeard(); // (re)sync after a reconnect: 'heard' events may have been missed
     loadMonitor(); // and 'monitor' ones (p018 round 2)
+    loadForms(); // (p018 round 3) the Forms menu
+    runDlSearch(); // the older days' count and the stations of the Deliveries search
     if (ownWindow) { const again = !ownWindowPending; ownWindowPending = false; api('/api/own-window', again ? { again: true } : {}).catch(() => { /* only the line and the box */ }); }
     loadAbout().catch((err) => applyAboutInfo(err.message)); // this server's copy of Ortoo (another may have started)
     loadStationMode().catch(() => { /* Narrow/Wide stays hidden */ });
@@ -1575,7 +1586,11 @@ function connectEvents() {
   es.addEventListener('delivery', (e) => {
     const d = JSON.parse(e.data);
     deliveries.set(d.id, d);
-    renderDelivery(d);
+    // (p018 round 3) While a search is on, its rows are shown: a row there changes in place, and the
+    // search runs again (the change may bring a row in or take one out).
+    if (!dlView) renderDelivery(d);
+    else if (dlView.has(d.id)) { dlView.set(d.id, d); renderDelivery(d); }
+    scheduleDlSearch(dlView ? 400 : 2000);
   });
   es.addEventListener('clear', () => ui.screen.replaceChildren());
   es.addEventListener('heard', (e) => { heard = JSON.parse(e.data); renderOnFreq(); });
@@ -2147,7 +2162,8 @@ function renderOnFreq() {
     });
     ping.dataset.call = h.callsign;
     const conn = ofButton('of-connect', 'Connect', `Connect to ${h.callsign}`, () => openConnect({ callsign: h.callsign }));
-    conn.title = routed ? `Connect to ${h.callsign} (target only: paths heard here are Ortoo relays, not digipeaters)` : `Connect to ${h.callsign}`;
+    conn.dataset.tip = routed ? `Connect to ${h.callsign} (target only: paths heard here are Ortoo relays, not digipeaters)` : `Connect to ${h.callsign}`;
+    conn.title = conn.dataset.tip; // syncOnFreqPing() greys it while linked or calling
     act.append(ping, conn);
     // Send file (only where Send File has a To field)
     if (storeForward()) {
@@ -2199,6 +2215,14 @@ function syncOnFreqPing() {
   for (const b of document.querySelectorAll('#of-body .of-ping')) {
     b.disabled = !!why;
     b.title = why || `Ping ${b.dataset.call}: a short call that measures the S/N both ways, then hangs up (direct)`;
+  }
+  // (p018 round 3) Connect: greyed while linked or calling, as the server would refuse it.
+  const linkWhy = state.session === 'connecting' ? `Not while calling ${state.peer} (Cancel call first)`
+    : state.session === 'connected' ? `Not while linked with ${state.peer} (Disconnect first)`
+      : state.session === 'disconnecting' ? `Not while the link with ${state.peer} is closing` : '';
+  for (const b of document.querySelectorAll('#of-body .of-connect')) {
+    b.disabled = !!linkWhy;
+    b.title = linkWhy || b.dataset.tip || '';
   }
 }
 
@@ -2781,6 +2805,126 @@ $('clear-yes').addEventListener('click', () => {
   api('/api/clear', {}).catch((err) => toast(err.message));
 });
 
+// -------------------------------------------------------------- Forms --
+//
+// (p018 round 3, P4) The toolbar's Forms: the forms of /api/forms (forms.json), each opened blank in
+// its own window or tab (GET /forms/new/<file>, with public/form-fill.js). A form's own Save JSON
+// comes here as a message, taken only from a window this tab opened (or one such a window opened:
+// ICS 214 opens other forms; also when this page was reloaded since: the form's opener is still this
+// tab), as valid JSON of at most FORM_MAX; POST /api/forms/save writes it in
+// Documents\Ortoo\Filled forms and the answer goes back to the form (its bar says where it went).
+// Then #form-saved: "<form> saved: <file>", with Send... (Send File with the file in it) and Show
+// folder. Anything else gets no answer. With this tab closed, the form downloads the file itself.
+const FORM_MAX = 256 * 1024;
+const FORMS_REPO = 'https://github.com/K6OLI/LAXNORTHEAST-FORMS';
+let formList = [];
+const formWindows = new Map(); // a window opened here → its forms.json entry
+let formSaved = null; // the last form saved: { name, text }
+
+function buildFormsMenu() {
+  const items = formList.map((f) => {
+    const b = Object.assign(document.createElement('button'), { type: 'button', className: 'mi-form', textContent: f.name });
+    b.setAttribute('role', 'menuitem');
+    b.dataset.file = f.file;
+    b.dataset.form = f.form;
+    b.title = `${f.form}${f.version ? ` (${f.version})` : ''}: opens blank in its own window or tab`;
+    b.addEventListener('click', () => { closeMenus(); openBlankForm(f); });
+    return b;
+  });
+  if (!items.length) {
+    const none = Object.assign(document.createElement('button'), { type: 'button', textContent: 'No forms installed', disabled: true });
+    none.setAttribute('role', 'menuitem');
+    items.push(none);
+  }
+  const note = Object.assign(document.createElement('p'), { className: 'forms-note', textContent: 'Forms by Oliver K6OLI. Each form opens in its own window or tab.' });
+  const link = Object.assign(document.createElement('a'), { id: 'forms-github', href: FORMS_REPO, target: '_blank', rel: 'noopener', textContent: 'github.com/K6OLI/LAXNORTHEAST-FORMS' });
+  link.setAttribute('role', 'menuitem');
+  link.addEventListener('click', () => closeMenus());
+  formsMenu.replaceChildren(...items, document.createElement('hr'), note, link);
+}
+function loadForms() {
+  return api('/api/forms').then((l) => { formList = Array.isArray(l) ? l : []; buildFormsMenu(); }).catch(() => {});
+}
+function openFormsMenu() {
+  closeMenus();
+  formsMenu.hidden = false;
+  $('m-forms').setAttribute('aria-expanded', 'true');
+}
+$('m-forms').addEventListener('click', () => (formsMenu.hidden ? openFormsMenu() : closeMenus()));
+$('m-forms').addEventListener('keydown', (e) => {
+  if (e.key === 'ArrowDown') { e.preventDefault(); openFormsMenu(); const b = formsMenu.querySelector('button:not(:disabled), a'); if (b) b.focus(); }
+});
+formsMenu.addEventListener('keydown', (e) => {
+  const items = [...formsMenu.querySelectorAll('button:not(:disabled), a')];
+  const i = items.indexOf(e.target);
+  if (i < 0) return;
+  if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+    e.preventDefault();
+    items[(i + (e.key === 'ArrowDown' ? 1 : items.length - 1)) % items.length].focus();
+  } else if (e.key === 'Escape') {
+    e.preventDefault();
+    closeMenus();
+    $('m-forms').focus();
+  }
+});
+function openBlankForm(f) {
+  const w = window.open(`/forms/new/${encodeURIComponent(f.file)}?form=${encodeURIComponent(f.form)}`, '_blank');
+  if (!w) { toast(`The browser did not open ${f.name}: allow pop-ups for ${appName}.`); return; }
+  formWindows.set(w, f);
+}
+// A form window of this tab: opened by it, or by a form it opened (up to 5 steps); its forms.json
+// entry (the one this page opened, when known). Never this page itself (a message it posts to itself).
+function formWindowEntry(w) {
+  if (!w || w === window) return null;
+  let first = null;
+  try {
+    for (let i = 0; w && i < 6; i++, w = w.opener) {
+      if (!first && formWindows.has(w)) first = formWindows.get(w);
+      if (w.opener === window) return first || formWindows.get(w) || { name: 'Form' };
+    }
+  } catch { /* gone */ }
+  return null;
+}
+window.addEventListener('message', async (e) => {
+  const d = e.data;
+  if (!d || d.type !== 'ortoo-form-save' || !e.source) return;
+  const opened = formWindowEntry(e.source);
+  if (!opened) return; // not a window of ours: no answer (a form downloads the file itself)
+  const src = e.source;
+  const reply = (r) => { try { src.postMessage({ type: 'ortoo-form-saved', id: d.id, ...r }, '*'); } catch { /* closed */ } };
+  const name = typeof d.name === 'string' ? d.name.slice(0, 200) : '';
+  const text = typeof d.text === 'string' ? d.text : null;
+  if (text === null || new Blob([text]).size > FORM_MAX) return reply({ ok: false, error: `the form is over ${FORM_MAX / 1024} kB` });
+  try { JSON.parse(text); } catch { return reply({ ok: false, error: 'the form data is not JSON' }); }
+  try {
+    const r = await api('/api/forms/save', { name, text });
+    reply({ ok: true, name: r.name });
+    const own = formList.find((f) => f.file === d.file) || opened; // a form opened by a form: its own name
+    showFormSaved(own.name, r.name, text);
+  } catch (err) {
+    reply({ ok: false, error: err.message });
+  }
+});
+function showFormSaved(label, name, text) {
+  formSaved = { name, text };
+  $('fs-text').textContent = `${label} saved: ${name}`;
+  $('fs-text').title = `Documents\\Ortoo\\Filled forms\\${name}`;
+  $('form-saved').hidden = false;
+}
+$('fs-close').addEventListener('click', () => { $('form-saved').hidden = true; });
+$('fs-folder').addEventListener('click', () => {
+  if (formSaved) api('/api/forms/show-folder', { name: formSaved.name }).catch((err) => toast(err.message));
+});
+// Send...: Send File with the saved file in it (the same bytes as on disk).
+$('fs-send').addEventListener('click', () => {
+  if (!formSaved) return;
+  openSendFile();
+  const dt = new DataTransfer();
+  dt.items.add(new File([formSaved.text], formSaved.name, { type: 'application/json' }));
+  $('sf-file').files = dt.files;
+  $('sf-file').dispatchEvent(new Event('change'));
+});
+
 // --------------------------------------------------------- Deliveries --
 //
 // Every file sent and received today with its confirmation status
@@ -2788,6 +2932,13 @@ $('clear-yes').addEventListener('click', () => {
 // event updates its row in place. Status text and tone come from the server.
 
 let deliveries = new Map(); // id → entry
+// (p018 round 3) The search's rows while a search is on (any of its fields not as Reset search
+// leaves them), else null: today's list (deliveries) is shown.
+let dlView = null;
+const dlRows = () => dlView || deliveries;
+const DL_FILTER = { q: '', station: '', dir: 'both', days: 'today' };
+let dlFilter = { ...DL_FILTER }; // the search's fields (Deliveries search, below)
+let dlOlder = 0; // files the days choice hides
 const dlPanel = $('deliveries');
 const dlSplitter = $('dl-splitter');
 const dlBody = $('dl-body');
@@ -2888,7 +3039,7 @@ function renderDelivery(d) {
     li.className = 'dl-row';
     li.dataset.id = d.id;
     // Newest first: insert before the first row that is older.
-    const next = [...dlBody.children].find((r) => (deliveries.get(r.dataset.id) || {}).ts < d.ts);
+    const next = [...dlBody.children].find((r) => (dlRows().get(r.dataset.id) || {}).ts < d.ts);
     dlBody.insertBefore(li, next || null);
   }
   const span = (cls, text) => Object.assign(document.createElement('span'), { className: cls, textContent: text ?? '' });
@@ -2899,8 +3050,11 @@ function renderDelivery(d) {
   const via = Array.isArray(d.via) && d.via.length ? ` via ${d.via.join(', ')}` : '';
   const peer = span('peer', d.dir === 'relay' ? `${d.peer} → ${d.to}` : `${d.peer || ''}${via}`);
   peer.title = peer.textContent;
+  // (p018 round 3) a row of another day (the search, or one still going from yesterday): its date too
+  const past = !!d.day && d.day !== localDayOf(Date.now());
+  const when = past ? `${new Date(d.ts).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })} ${fmtHM(d.ts)}` : fmtHM(d.ts);
   l1.append(
-    Object.assign(span('time', fmtHM(d.ts)), { title: fmtClock(d.ts) }),
+    Object.assign(span('time', when), { title: past ? new Date(d.ts).toLocaleString() : fmtClock(d.ts) }),
     span('dir', d.dir === 'tx' ? '↑ To' : d.dir === 'relay' ? '↔ Relaying' : '↓ From'),
     peer,
     Object.assign(span(`status tone-${DL_TONES.has(d.tone) ? d.tone : 'pending'}`, rowText(d)), { title: d.tip || '' }),
@@ -2914,14 +3068,14 @@ function renderDelivery(d) {
   name.title = d.path ? `${d.name}\n${d.path}\nClick to view`
     : d.dir === 'tx' ? `${d.name}\nNo saved copy (sent before this version)` : d.name;
   const act = span('act', '');
-  const fs = fileStop(state, d, { pressed: fileStopPressed });
+  const fs = !dlView || deliveries.has(d.id) ? fileStop(state, d, { pressed: fileStopPressed }) : null; // not on an older day's row
   if (fs) {
     const b = Object.assign(document.createElement('button'), { type: 'button', textContent: fs.label, className: 'dl-stop', disabled: fs.disabled, title: fs.title });
     b.addEventListener('click', () => stopFile(d.id));
     act.append(b);
     fileStopShown.set(d.id, JSON.stringify(fs));
   }
-  if (cancellableRow(d) || retryableRow(d)) {
+  if ((cancellableRow(d) || retryableRow(d)) && deliveries.has(d.id)) { // today's list only (an older day's row is history)
     const linked = !d.parked && linkedWithHop(d);
     const calling = !retryableRow(d);
     const retry = Object.assign(document.createElement('button'), {
@@ -2961,7 +3115,7 @@ new ResizeObserver(fitAllNames).observe(dlPanel);
 
 function renderDeliveries() {
   dlBody.replaceChildren();
-  [...deliveries.values()].sort((a, b) => b.ts - a.ts).forEach(renderDelivery);
+  [...dlRows().values()].sort((a, b) => b.ts - a.ts).forEach(renderDelivery);
   renderDeliverySummary();
 }
 
@@ -2969,7 +3123,7 @@ function renderDeliveries() {
 // Cancelled is the operator's choice and Stopped (by the receiving station, on
 // VardeFM) the other operator's, not failures: each counted on its own (shown when any).
 function renderDeliverySummary() {
-  const all = [...deliveries.values()];
+  const all = [...dlRows().values()];
   const sent = all.filter((d) => d.dir === 'tx');
   const relayed = all.filter((d) => d.dir === 'relay').length;
   const cancelled = sent.filter((d) => d.status === 'cancelled').length;
@@ -2983,8 +3137,65 @@ function renderDeliverySummary() {
   // (p018 look) "DELIVERIES  5 files"; the counts above on hover (and for a screen reader: #dl-summary)
   $('dl-count').textContent = `${all.length} file${all.length === 1 ? '' : 's'}`;
   $('dl-head').title = $('dl-summary').textContent;
+  // (p018 round 3) nothing shown: why, and the older days' files when there are some
+  const olderHint = !all.length && dlOlder > 0 && dlFilter.days !== 'all';
+  $('dl-empty').textContent = all.length ? '' : olderHint
+    ? (dlFilter.days === 'today' ? `None today, ${dlOlder} in older days` : `None in the last 7 days, ${dlOlder} in older days`)
+    : dlSearching() ? 'Nothing found.' : 'No files sent or received today.';
   $('dl-empty').hidden = all.length > 0;
+  $('dl-older').hidden = !olderHint;
 }
+
+// --------------------------------------------------------- Deliveries search --
+// (p018 round 3, P6) The box, the station, Both ways / Received / Sent, Today / Last 7 days / All
+// days, Reset search (server.js GET /api/deliveries/search, deliveries.js search). As Reset search
+// leaves them, today's list shows as before (live); anything else shows the search's rows. The
+// search also runs then, for the stations of every day and how many files older days have.
+let dlStations = [];
+let dlSeq = 0;
+let dlTimer = 0;
+const dlSearching = () => dlFilter.q.trim() !== '' || dlFilter.station !== '' || dlFilter.dir !== 'both' || dlFilter.days !== 'today';
+const localDayOf = (ts) => { const d = new Date(ts); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
+function scheduleDlSearch(ms = 250) {
+  clearTimeout(dlTimer);
+  dlTimer = setTimeout(runDlSearch, ms);
+}
+async function runDlSearch() {
+  clearTimeout(dlTimer);
+  const seq = ++dlSeq;
+  const f = { ...dlFilter };
+  let r;
+  try { r = await api(`/api/deliveries/search?${new URLSearchParams(f)}`); } catch { return; }
+  if (seq !== dlSeq) return; // a newer search is on its way
+  dlStations = Array.isArray(r.stations) ? r.stations : [];
+  buildStationPicker();
+  dlOlder = Number(r.older) || 0;
+  dlView = dlSearching() ? new Map((r.items || []).map((d) => [d.id, d])) : null;
+  renderDeliveries();
+}
+function buildStationPicker() {
+  const sel = $('dl-station');
+  const keep = dlFilter.station;
+  const list = [...new Set([...dlStations, ...(keep ? [keep] : [])])].sort();
+  sel.replaceChildren(new Option('All stations', ''), ...list.map((c) => new Option(c, c)));
+  sel.value = keep;
+}
+function readDlFilter() {
+  dlFilter = { q: $('dl-q').value, station: $('dl-station').value, dir: $('dl-dir').value, days: $('dl-days').value };
+}
+$('dl-q').addEventListener('input', () => { readDlFilter(); scheduleDlSearch(250); });
+for (const id of ['dl-station', 'dl-dir', 'dl-days']) $(id).addEventListener('change', () => { readDlFilter(); runDlSearch(); });
+$('dl-reset').addEventListener('click', () => {
+  dlFilter = { ...DL_FILTER };
+  $('dl-q').value = '';
+  $('dl-dir').value = 'both';
+  $('dl-days').value = 'today';
+  buildStationPicker();
+  dlView = null;
+  renderDeliveries();
+  runDlSearch();
+});
+$('dl-older').addEventListener('click', () => { $('dl-days').value = 'all'; readDlFilter(); runDlSearch(); });
 
 // Deliveries (p018 step 3): a panel beside the chat or, in a window under STACK_PX wide, under it.
 // (p018 look) The toolbar's Deliveries shows or hides it (settings.showDeliveries; no strip). Its size is a

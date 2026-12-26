@@ -57,6 +57,20 @@ isn't valid, or has no `"forms"` list, is ignored (debug log).
 
 3. No restart needed: `forms.json` and the HTML are read on each view.
 
+## Filling in a form (Forms on the toolbar)
+
+Forms on Ortoo's toolbar lists the forms of `forms.json` (both folders, as
+above). Each opens blank in its own window or tab, from `/forms/new/<file>`:
+the HTML unchanged on disk, with `public/form-fill.js` added on the fly, in a
+sandbox with no network (no fetch, no form posts; HamDB lookups do not work).
+
+- The form's own **Save JSON** is handed to the Ortoo window that opened it,
+  which saves the file in `Documents\Ortoo\Filled forms` (never over a file
+  there) and offers Send... and Show folder. With that window closed, it is a
+  normal browser download.
+- Closing the form with entries not saved asks first.
+- Print Form works as usual; Ortoo's bar at the bottom is not printed.
+
 ## What the viewer changes (in the browser only, never on disk)
 
 - Clears the date/time values the form fills in at startup, so a blank field in

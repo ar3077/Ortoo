@@ -6,6 +6,8 @@
 //   const e = dl.add({ dir: 'tx', peer, name, size, path, status: 'sending' });
 //   dl.update(e.id, { status: 'delivered', at: '17:31' });
 //   dl.list()   // newest first
+//   dl.search({ q, station, dir, days, forms })   // (p018 round 3) every day: { items, total, older, stations }
+//   dl.find(id) // a row of today's list or of an older day's file, or null
 //
 // dir: 'tx' sent, 'rx' received, 'relay' passed on for other stations
 // (store-and-forward, see server.js). Relayed and queued entries carry hop
@@ -103,6 +105,61 @@ function localDay(ts) {
   return `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())}`;
 }
 
+// ------------------------------------------------------------ search --
+// (p018 round 3, P6) The Deliveries search, over today's list (in memory) and the older day files.
+//   q        words in any order; each must match somewhere in the row: the file name, the stations
+//            (peer, to, dest, hop, via), the status text, and the form's names from forms.json
+//            (name, token, "form") when its token is a word of the file name.
+//            A word with letters and digits is a call sign (or a form token such as ICS213): it
+//            matches a word there by its start ("n3lo" N3LO-5; "n3lo-5" not N3LO-7), never inside a
+//            word and never misspelled. Any other word: anywhere, with case and separators
+//            ignored ("ics 213" in ICS213); and, from 4 letters, a word there up to 1 letter off
+//            (4-7 letters) or 2 (8 or more): "havebed" HAvBED. Never misspelled with a digit.
+//   station  exact (peer, to or dest); dir: both | rx | tx (rx: received, tx: sent; relayed rows
+//            only under both); days: today | 7 (today and the 6 before) | all.
+// Answer: the rows found, newest first (at most SEARCH_MAX: total says how many), older: how many
+// the days choice hides, stations: every station of every day read, for the station picker.
+const SEARCH_MAX = 500;
+const SEARCH_DAYS_MAX = 400; // day files read, newest first
+const DAY_FILE_RE = /^deliveries-(\d{4}-\d{2}-\d{2})\.json$/;
+const lower = (s) => String(s ?? '').toLowerCase();
+const squash = (s) => lower(s).normalize('NFKD').replace(/[^\p{L}\p{N}]+/gu, '');
+const tokens = (s) => lower(s).split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+const callTokens = (s) => lower(s).split(/[^\p{L}\p{N}-]+/u).filter(Boolean);
+const CALLISH = /^(?=.*\p{L})(?=.*\p{N})[\p{L}\p{N}]+(?:-[\p{L}\p{N}]+)*$/u;
+function editDistance(a, b, max) {
+  if (Math.abs(a.length - b.length) > max) return max + 1;
+  let prev = Array.from({ length: b.length + 1 }, (_, j) => j);
+  for (let i = 1; i <= a.length; i++) {
+    const cur = [i];
+    let best = i;
+    for (let j = 1; j <= b.length; j++) {
+      cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+      if (cur[j] < best) best = cur[j];
+    }
+    if (best > max) return max + 1;
+    prev = cur;
+  }
+  return prev[b.length];
+}
+const stationsOf = (e) => [e.peer, e.to, e.dest].filter((c) => typeof c === 'string' && c).map((c) => c.toUpperCase());
+// What a row is searched in (lazily, once per row and search).
+function haystack(e, forms) {
+  const nameWords = new Set(tokens(e.name));
+  const aliases = (forms || []).filter((f) => f && f.token && nameWords.has(lower(f.token))).flatMap((f) => [f.name, f.token, f.form]);
+  const fields = [e.name, e.peer, e.to, e.dest, e.hop, ...(Array.isArray(e.via) ? e.via : []), e.text, ...aliases].filter((x) => typeof x === 'string' && x);
+  return { squashed: fields.map(squash), words: fields.flatMap(tokens), calls: fields.flatMap(callTokens) };
+}
+function wordMatches(w, h) {
+  if (CALLISH.test(w)) return h.calls.some((t) => t.startsWith(w));
+  const s = squash(w);
+  if (!s) return true;
+  if (h.squashed.some((f) => f.includes(s))) return true;
+  if (s.length < 4 || /\p{N}/u.test(s)) return false;
+  const max = s.length <= 7 ? 1 : 2;
+  return h.words.some((t) => editDistance(s, t, max) <= max);
+}
+
 function createDeliveries({ dir, onChange = () => {}, log = () => {} }) {
   let entries = []; // oldest first
   let seq = 0;
@@ -179,8 +236,81 @@ function createDeliveries({ dir, onChange = () => {}, log = () => {} }) {
   const get = (id) => (id && entries.find((x) => x.id === id)) || null;
   const list = () => entries.slice().reverse();
 
+  // An older day's file, kept while it is unchanged on disk; a row still in flight there (the app
+  // was not running at that day's end) reads as "unknown", as at startup.
+  const dayCache = new Map(); // day → { mtimeMs, rows }
+  function readDay(day) {
+    const file = fileFor(day);
+    let st;
+    try { st = fs.statSync(file); } catch { dayCache.delete(day); return []; }
+    const c = dayCache.get(day);
+    if (c && c.mtimeMs === st.mtimeMs) return c.rows;
+    let rows = [];
+    try {
+      const l = JSON.parse(fs.readFileSync(file, 'utf8'));
+      rows = (Array.isArray(l) ? l : []).filter((e) => e && typeof e.id === 'string' && typeof e.name === 'string').map((e) => {
+        if (!PENDING.has(e.status)) return e;
+        const u = { ...e, status: 'unknown' };
+        applyStatus(u);
+        return u;
+      });
+    } catch (err) {
+      log(`deliveries: could not read ${file}: ${err.message}`);
+    }
+    dayCache.set(day, { mtimeMs: st.mtimeMs, rows });
+    return rows;
+  }
+  // The days with a file, newest first, at most SEARCH_DAYS_MAX.
+  function fileDays() {
+    let names = [];
+    try { names = fs.readdirSync(dir); } catch { return []; }
+    return names.map((n) => (DAY_FILE_RE.exec(n) || [])[1]).filter(Boolean).sort().reverse().slice(0, SEARCH_DAYS_MAX);
+  }
+
+  // A row by id: today's list, else the file of the day its id was made (ids start with that time).
+  function find(id) {
+    if (typeof id !== 'string' || !id) return null;
+    const mine = get(id);
+    if (mine) return mine;
+    const ts = parseInt(id.split('-')[0], 36);
+    if (!Number.isFinite(ts) || ts <= 0) return null;
+    return readDay(localDay(ts)).find((e) => e.id === id) || null;
+  }
+
+  function search({ q = '', station = '', dir: way = 'both', days = 'today', forms = [] } = {}) {
+    const now = Date.now();
+    const today = localDay(now);
+    const from = days === 'all' ? '' : days === '7' ? localDay(now - 6 * 86400000) : today;
+    const seen = new Set();
+    const rows = [];
+    for (const e of entries) { seen.add(e.id); rows.push(e); }
+    for (const day of fileDays()) {
+      if (day === today) continue; // today's list is in memory
+      for (const e of readDay(day)) if (!seen.has(e.id)) { seen.add(e.id); rows.push(e); }
+    }
+    const want = lower(q).split(/\s+/).filter(Boolean);
+    const st = String(station || '').trim().toUpperCase();
+    const stations = new Set();
+    const found = [];
+    let older = 0;
+    for (const e of rows) {
+      stationsOf(e).forEach((c) => stations.add(c));
+      if (st && !stationsOf(e).includes(st)) continue;
+      if (way === 'rx' && e.dir !== 'rx') continue;
+      if (way === 'tx' && e.dir !== 'tx') continue;
+      if (want.length) {
+        const h = haystack(e, forms);
+        if (!want.every((w) => wordMatches(w, h))) continue;
+      }
+      if (from && String(e.day || localDay(e.ts)) < from) { older++; continue; }
+      found.push(e);
+    }
+    found.sort((a, b) => b.ts - a.ts);
+    return { items: found.slice(0, SEARCH_MAX), total: found.length, older, stations: [...stations].sort() };
+  }
+
   load();
-  return { add, update, get, list };
+  return { add, update, get, list, find, search };
 }
 
 module.exports = { createDeliveries, STATUS };
