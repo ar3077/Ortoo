@@ -201,6 +201,9 @@ let ortoo; let edge;
     });
 
     await scenario('heard', '(p018 round 2: On frequency) both S/N columns: bars + number, the word and "n min ago" on hover; "—" where never measured', async () => {
+      // (headless Edge opens at 800x600, where On frequency folds away so the chat keeps 6 lines)
+      await send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false });
+      await new Promise((r) => setTimeout(r, 400)); // the page's layout follows the new size
       const h = await evalIn(`(() => {
         const insp = ${INSPECT};
         settings.colorTheme = 'black'; applyDisplay();
