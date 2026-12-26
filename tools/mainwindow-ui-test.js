@@ -295,6 +295,9 @@ let edge;
       // Save log file on: they stay in today's log file
       check((await postSettings({ saveLog: true })) === 200, 'Save log file on');
       await becomes(() => evalIn('settings.saveLog === true'), 2000);
+      // Switching the log on writes its header lines on screen too (server.js writeLogHeader): count again.
+      await sleep(500);
+      const n1 = await lines();
       await evalIn("document.getElementById('m-clear').click(), true");
       b = await evalIn(BOX);
       const ON = `Clear the messages on screen, in every Ortoo window? They stay in today's log file (${path.join(dir, 'files')}\\Logs). Deliveries and files are not changed.`;
@@ -302,7 +305,7 @@ let edge;
       await send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
       await send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
       await sleep(400);
-      check(!(await evalIn(BOX)).open && (await lines()) === n0, `Esc: closed, the lines kept (${await lines()})`);
+      check(!(await evalIn(BOX)).open && (await lines()) === n1, `Esc: closed, the lines kept (${await lines()} of ${n1})`);
       await evalIn("document.getElementById('m-clear').click(), true");
       await evalIn("document.getElementById('clear-yes').click(), true");
       check(await becomes(async () => (await lines()) === 0, 3000) && !(await evalIn(BOX)).open, `Clear: the messages emptied (${await lines()})`);
