@@ -435,7 +435,7 @@ let edge; let gh;
       const lineOf = `(() => [...document.getElementById('screen').children].find((l) => l.textContent.includes(${J(STARTUP)}) && !l.dataset.lookAlike))()`;
       await waitFor(() => evalIn(`!!${lineOf}`), 5000, 'the startup line');
       const span = await evalIn(`(() => { const l = ${lineOf}; const s = l.querySelectorAll('.line-action'); const a = s[0]; const cs = a ? getComputedStyle(a) : null;
-        return { n: s.length, text: a ? a.textContent : null, line: l.textContent.replace(/^\\[[^\\]]*\\] /, ''), tab: a ? a.tabIndex : null, role: a ? a.getAttribute('role') : null, title: a ? a.title : null,
+        return { n: s.length, text: a ? a.textContent : null, line: l.textContent.replace(/^(?:\\[[^\\]]*\\]|\\d\\d:\\d\\d) /, ''), tab: a ? a.tabIndex : null, role: a ? a.getAttribute('role') : null, title: a ? a.title : null,
           style: cs ? cs.fontStyle : null, deco: cs ? cs.textDecorationLine : null, cursor: cs ? cs.cursor : null }; })()`);
       check(span.n === 1 && span.text === STARTUP && span.line === `*** ${STARTUP}`, `the whole sentence is one span.line-action after "*** " (${J(span)})`);
       check(span.tab === 0 && span.role === 'link', `focusable, role link (tabIndex ${span.tab}, role ${span.role})`);
@@ -461,7 +461,7 @@ let edge; let gh;
         return out;
       })()`);
       const bad = colours.filter((c) => !(c.colour === c.link && c.colour !== c.text && c.colour !== c.warn && c.colour !== c.ok));
-      check(colours.length === 11 && !bad.length, `the colour is --scr-link (not text, warn or OK) in the 9 schemes and Custom dark / light (${J(bad.length ? bad : colours.map((c) => `${c.look} ${c.colour}`))})`);
+      check(colours.length === 12 && !bad.length, `the colour is --scr-link (not text, warn or OK) in the 10 schemes (Ortoo, p018 look) and Custom dark / light (${J(bad.length ? bad : colours.map((c) => `${c.look} ${c.colour}`))})`);
       // A click opens the dialog (a check by hand); Escape closes it.
       gh.requests = [];
       await evalIn(`${lineOf}.querySelector('.line-action').click()`);
@@ -505,7 +505,7 @@ let edge; let gh;
       check(looks.every((x) => x.links === 0), `the same text without action (sys, received): no link (${J(looks)})`);
       // (review 1) an action named like an inherited property (constructor, toString, __proto__): plain, no error.
       const inherited = await evalIn(`(() => ['constructor', 'toString', '__proto__', 'hasOwnProperty'].map((action, i) => {
-        try { const el = renderLine({ id: 990010 + i, ts: Date.now(), kind: 'sys', text: 'x', action }); return { action, links: el.querySelectorAll('.line-action, [tabindex], [role=link]').length, text: el.textContent.replace(/^\\[[^\\]]*\\] /, '') }; }
+        try { const el = renderLine({ id: 990010 + i, ts: Date.now(), kind: 'sys', text: 'x', action }); return { action, links: el.querySelectorAll('.line-action, [tabindex], [role=link]').length, text: el.textContent.replace(/^(?:\\[[^\\]]*\\]|\\d\\d:\\d\\d) /, '') }; }
         catch (e) { return { action, error: String(e) }; }
       }))()`);
       check(inherited.every((x) => !x.error && x.links === 0 && x.text === '*** x'), `an action named like an inherited property: plain, no error (${J(inherited)})`);

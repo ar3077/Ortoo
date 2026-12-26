@@ -268,7 +268,7 @@ let ortoo; let edge;
       ui.screen.append(el);
       const vals = [...el.querySelectorAll('.snr-val')].map((v) => ({ cls: v.className, text: v.textContent.trim(), colour: getComputedStyle(v).color,
         lit: [...v.querySelectorAll('rect')].filter((r) => getComputedStyle(r).fill !== 'none').length, rects: v.querySelectorAll('rect').length }));
-      const text = el.textContent.replace(/^\\[[^\\]]*\\] /, '');
+      const text = el.textContent.replace(/^(?:\\[[^\\]]*\\]|\\d\\d:\\d\\d) /, '');
       el.remove();
       return { text, vals };
     })()`);
@@ -318,7 +318,7 @@ let ortoo; let edge;
         const first = [...ui.screen.querySelector('[data-log-id="980001"]').querySelectorAll('.snr-val')].map((v) => v.className);
         updateLine({ ...e, text: 'Level test, burst 2 of 2, S/N 18.5 dB' });
         const el = ui.screen.querySelector('[data-log-id="980001"]');
-        const r = { first, after: [...el.querySelectorAll('.snr-val')].map((v) => v.className), text: el.textContent.replace(/^\\[[^\\]]*\\] /, '') };
+        const r = { first, after: [...el.querySelectorAll('.snr-val')].map((v) => v.className), text: el.textContent.replace(/^(?:\\[[^\\]]*\\]|\\d\\d:\\d\\d) /, '') };
         el.remove();
         return r;
       })()`);
@@ -475,13 +475,13 @@ let ortoo; let edge;
         renderSnr(true);
         const tx = $('snr-tx').querySelector('.snr-val');
         return { unknown: root.getPropertyValue('--unknown').trim(), muted: root.getPropertyValue('--muted').trim(),
-          tx: tx ? getComputedStyle(tx).color : '', bar: getComputedStyle(document.querySelector('.statusbar')).backgroundColor,
+          tx: tx ? getComputedStyle(tx).color : '', bar: getComputedStyle(document.querySelector('.chat-head')).backgroundColor, // (p018 look) S/N in the bar above the messages
           dialog: getComputedStyle(dlgHeard).backgroundColor };
       })()`);
-      check(v.muted === '#8d939c', `--muted unchanged (${v.muted})`);
+      check(v.muted === '#9aa7b4', `--muted the mockup's grey (${v.muted}; p018 look)`);
       check(v.unknown && lum(v.unknown) > lum(v.muted), `--unknown ${v.unknown} lighter than --muted`);
-      check(sameColour(v.tx, v.unknown), `status bar "TX not known" in --unknown (${v.tx})`);
-      check(contrast(v.unknown, v.bar) >= 4.5 && contrast(v.unknown, v.dialog) >= 4.5, `${contrast(v.unknown, v.bar).toFixed(2)}:1 on the status bar, ${contrast(v.unknown, v.dialog).toFixed(2)}:1 in Heard`);
+      check(sameColour(v.tx, v.unknown), `chat bar "They hear me not known" in --unknown (${v.tx})`);
+      check(contrast(v.unknown, v.bar) >= 4.5 && contrast(v.unknown, v.dialog) >= 4.5, `${contrast(v.unknown, v.bar).toFixed(2)}:1 on the chat bar, ${contrast(v.unknown, v.dialog).toFixed(2)}:1 in Heard`);
       const pane = await evalIn(`(() => {
         const el = snrView(null); ui.screen.append(el); const c = getComputedStyle(el).color; el.remove();
         const m = document.createElement('span'); m.style.color = 'var(--scr-muted)'; ui.screen.append(m); const mc = getComputedStyle(m).color; m.remove();

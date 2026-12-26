@@ -311,7 +311,8 @@ let edge;
         c.hidden = was;
         return { barR: bar.right, stopR: st.right, helpMoved: h - h0 };
       })()`);
-      check(nh.stopR > nh.barR - 12 && nh.helpMoved === 0,
+      check(nh.stopR > nh.barR - 24 && // (p018 look) inside the bar's 20 px margin
+         nh.helpMoved === 0,
         `call hidden: Stop at the right end, Help in its place (${JSON.stringify(nh)}) (p014 g, p018 step 2)`);
       check(s.popup === 'menu' && s.role === 'menu', `#m-help aria-haspopup "${s.popup}", #help-menu role "${s.role}"`);
       check(JSON.stringify(s.items) === JSON.stringify(['About Ortoo...', 'Check for updates...', 'Quick Start', 'Full Guide', 'Help topics...', 'Report a problem']), `items: ${s.items.join(' | ')}`);
@@ -420,7 +421,7 @@ let edge;
         const r = (id) => document.getElementById(id).getBoundingClientRect();
         return { callR: r('mycall').right, stopL: r('m-stop-ortoo').left, stopR: r('m-stop-ortoo').right, barR: document.querySelector('.menubar').getBoundingClientRect().right };
       })()`);
-      check(sp.stopL >= sp.callR && sp.stopL - sp.callR <= 24 && sp.barR - sp.stopR <= 12, `900 px: Stop just right of the call, at the right end (${JSON.stringify(sp)}) (p014 g)`);
+      check(sp.stopL >= sp.callR && sp.stopL - sp.callR <= 24 && sp.barR - sp.stopR <= 24, `900 px: Stop just right of the call, at the right end (${JSON.stringify(sp)}) (p014 g)`);
       const own = await evalIn(`(() => {
         const c = document.getElementById('mycall'); const w = document.getElementById('m-help').parentElement;
         const r = document.createRange(); r.selectNodeContents(c);

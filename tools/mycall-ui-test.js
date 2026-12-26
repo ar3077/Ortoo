@@ -230,7 +230,8 @@ let edge;
       // just left of Stop Ortoo, Stop Ortoo at the right end.
       check(lay.withCall.help !== null && JSON.stringify(lay.withCall.help) === JSON.stringify(lay.without.help), `Help at ${lay.withCall.help} with the call, ${lay.without.help} without`);
       const w = lay.withCall;
-      check(w.stopRight !== null && lay.barRight - w.stopRight <= 12, `Stop Ortoo at the right end (its right ${Math.round(w.stopRight)}, the bar's ${lay.barRight})`);
+      check(w.stopRight !== null && lay.barRight - w.stopRight <= 24, // (p018 look) inside the bar's 20 px margin
+       `Stop Ortoo at the right end (its right ${Math.round(w.stopRight)}, the bar's ${lay.barRight})`);
       check(w.call !== null && w.stopLeft !== null && w.call <= w.stopLeft + 1 && w.stopLeft - w.call <= 24, `the call just left of Stop Ortoo (call right ${Math.round(w.call)}, Stop Ortoo left ${Math.round(w.stopLeft)})`);
     });
   } catch (err) {

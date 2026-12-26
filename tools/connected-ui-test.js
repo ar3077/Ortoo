@@ -119,7 +119,7 @@ const drawn = (theme) => evalIn(`(() => {
       }
     };
     walk(el);
-    return { text, shown: el.textContent.replace(/^\\[[^\\]]*\\] /, ''), lineColour: getComputedStyle(el).color, runs };
+    return { text, shown: el.textContent.replace(/^(?:\\[[^\\]]*\\]|\\d\\d:\\d\\d) /, ''), lineColour: getComputedStyle(el).color, runs };
   });
   const t = THEMES.find((x) => x.id === ${JSON.stringify(theme)});
   return { ok, lines, themeOk: t.ok || null, bg: t.bg, text: t.text };
@@ -173,6 +173,11 @@ let ortoo; let edge;
           const green = l.runs.filter((r) => sameColour(r.colour, d.ok));
           const rest = l.runs.filter((r) => !sameColour(r.colour, d.ok));
           check(l.shown === `*** ${text}`, `"${text}": text unchanged`);
+          if (theme === 'ortoo') {
+            // (p018 look) the Ortoo scheme, as the approved mockup: the whole link-up line in the OK colour
+            check(green.length === 1 && green[0].text === `*** ${text}` && rest.length === 0, `"${text}": Ortoo: the whole line in OK colour (got ${JSON.stringify(l.runs)})`);
+            continue;
+          }
           check(green.length === 1 && green[0].text === word, `"${text}": only "${word}" in OK colour (got ${JSON.stringify(green.map((r) => r.text))})`);
           check(rest.length > 0 && rest.every((r) => sameColour(r.colour, l.lineColour) && !sameColour(r.colour, d.ok)),
             `"${text}": the rest in the line's colour ${l.lineColour}`);

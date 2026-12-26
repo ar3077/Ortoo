@@ -537,6 +537,9 @@ let edge;
 
     await scenario('deliveries-button', "the toolbar's Deliveries hides the panel and shows it again (showDeliveries); kept after a reload; no strip", async () => {
       await VIEW(1280, 720);
+      check((await postSettings({ showDeliveries: true, deliveriesWidthPct: 35 })) === 200, 'Deliveries shown, 35 % (this check sets its own start)');
+      await becomes(() => evalIn('settings.deliveriesWidthPct === 35 && settings.showDeliveries === true'), 2000);
+      await sleep(300);
       check(await evalIn("!document.getElementById('dl-toggle')"), 'no fold button in the panel (no strip)');
       const b0 = await evalIn("document.getElementById('m-deliveries').getAttribute('aria-pressed')");
       check(b0 === 'true', `shown: the button pressed (aria-pressed ${b0})`);
@@ -805,6 +808,24 @@ let edge;
         return time;
       })()`);
       check(/^04:1[23]$/.test(t), `linked 4 min 12 s ago (its "Connected to" line): "${t}"`);
+      // an earlier link's line does not time a new link (the page saw no link in between)
+      const t2 = await evalIn(`(() => {
+        const was = state; const wasUp = serverUp;
+        appendLine({ id: 990101, ts: Date.now() - 600000, kind: 'sys', text: 'Connected to N3LO-5 (NARROW)' });
+        const go = (s) => { state = { ...state, vara: 'online', route: [], snr: null, closing: null, ping: null, peer: 'N3LO-5', ...s }; serverUp = true; renderState(); };
+        go({ session: 'connected' }); const first = document.getElementById('chat-time').textContent.trim();
+        go({ session: 'disconnecting' }); go({ session: 'connected' }); const again = document.getElementById('chat-time').textContent.trim();
+        state = was; serverUp = wasUp; renderState();
+        const el = document.querySelector('[data-log-id="990101"]'); if (el) el.remove();
+        return { first, again };
+      })()`);
+      check(/^10:0[01]$/.test(t2.first) && /^00:0[01]$/.test(t2.again), `a new link after closing: timed from now, not the earlier line (${JSON.stringify(t2)})`);
+      // narrow (900 px): a long routed title gives way; S/N and Clear stay in the bar
+      await VIEW(900, 700);
+      await sleep(200);
+      const n = await withState({ session: 'connected', peer: 'N3LO-15', route: ['W6ABC-10', 'KJ6XYZ-11'], snr: { rx: -3.5, tx: -12.25, txAt: new Date().toISOString() } }, "() => { const r = (id) => document.getElementById(id).getBoundingClientRect(); const h = r('chat-head'); const s = r('snr'); const c = r('m-clear'); return { h: [h.left, h.right], snr: [s.left, s.right], clear: [c.left, c.right], hearRx: document.getElementById('snr-rx').scrollWidth <= document.getElementById('snr-rx').clientWidth + 1 }; }");
+      check(n.snr[1] - n.snr[0] >= 120 && n.clear[0] >= n.snr[1] - 0.5 && n.clear[1] <= n.h[1] + 0.5 && n.snr[0] >= n.h[0], `900 px, a long title: S/N ${Math.round(n.snr[1] - n.snr[0])} px wide, Clear inside the bar (${JSON.stringify(n)})`);
+      await VIEW(1440, 900);
     });
 
     await scenario('send-button', 'Send beside the message box: off until linked; it sends as Enter does; Enter as before', async () => {
@@ -825,6 +846,16 @@ let edge;
         return new Promise((res) => setTimeout(() => { const v = document.getElementById('message').value; api = wasApi; state = was; serverUp = wasUp; renderState(); res({ sends, left: v }); }, 200));
       })()`);
       check(sent.sends.length === 1 && sent.sends[0].text === 'hello there' && sent.left === '', `Send: one /api/send "hello there", the box emptied (${JSON.stringify(sent)})`);
+      // a double click sends once (the server slow to answer)
+      const twice = await evalIn(`(() => {
+        const was = state; const wasUp = serverUp; const wasApi = api; const sends = [];
+        api = (u, b) => { if (u === '/api/send') { sends.push(b); return new Promise((res) => setTimeout(() => res({}), 300)); } return wasApi(u, b); };
+        state = { ...state, vara: 'online', session: 'connected', peer: 'N3LO-5', closing: null, ping: null }; serverUp = true; renderState();
+        document.getElementById('message').value = 'only once';
+        document.getElementById('send-btn').click(); document.getElementById('send-btn').click();
+        return new Promise((res) => setTimeout(() => { api = wasApi; state = was; serverUp = wasUp; renderState(); res({ sends: sends.length }); }, 600));
+      })()`);
+      check(twice.sends === 1, `a double click on Send: one /api/send (${twice.sends})`);
       // Enter in the box: the same
       await evalIn(`(() => {
         window.__wasApi = api; window.__sends = []; window.__wasState = state; window.__wasUp = serverUp;
@@ -904,6 +935,26 @@ let edge;
       check(r.time === '14:07' && r.timeTip === '14:07:33', `the time "${r.time}", on hover "${r.timeTip}"`);
       check(r.statusRight, 'the status at the right');
       check(r.bg === C.panel, `Ortoo: the panel colour (${r.bg})`);
+      // Open folder: hidden and not clickable until the row is hovered or the button has the keyboard
+      await evalIn(`(() => { window.__wasDl = new Map(deliveries); deliveries.clear();
+        deliveries.set('look-f', { id: 'look-f', ts: Date.now(), dir: 'rx', peer: 'W6ABC', name: 'SitRep_W6ABC.json', size: 3482, status: 'received', tone: 'ok', text: '✓ Received', path: 'C:\\\\temp\\\\x' });
+        renderDeliveries(); return true; })()`);
+      const F = "(() => { const b = document.querySelector('li[data-id=\"look-f\"] .dl-folder'); if (!b) return null; const s = getComputedStyle(b); const r = b.getBoundingClientRect(); return { op: s.opacity, pe: s.pointerEvents, x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()";
+      const f0 = await evalIn(F);
+      check(f0 && f0.op === '0' && f0.pe === 'none', `Open folder hidden, not clickable (${JSON.stringify(f0)})`);
+      const row = await evalIn("(() => { const r = document.querySelector('li[data-id=\"look-f\"]').getBoundingClientRect(); return { x: r.left + 20, y: r.top + 8 }; })()");
+      await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: row.x, y: row.y });
+      await sleep(250);
+      const f1 = await evalIn(F);
+      check(f1 && f1.op === '1' && f1.pe !== 'none', `the row hovered: shown, clickable (${JSON.stringify(f1)})`);
+      await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 5, y: 5 });
+      await sleep(250);
+      await evalIn("document.querySelector('li[data-id=\"look-f\"] .dl-folder').focus({ focusVisible: true }), true");
+      await send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Shift', code: 'ShiftLeft', windowsVirtualKeyCode: 16 });
+      await send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Shift', code: 'ShiftLeft', windowsVirtualKeyCode: 16 });
+      const f2 = await evalIn(F);
+      check(f2 && f2.op === '1' && f2.pe !== 'none', `the keyboard on it: shown (${JSON.stringify(f2)})`);
+      await evalIn('(() => { document.activeElement.blur(); deliveries.clear(); for (const [k, v] of window.__wasDl) deliveries.set(k, v); renderDeliveries(); return true; })()');
     });
 
     await scenario('scheme-ortoo', 'Settings > Colour: "Ortoo" first, the default; Black still works; a scheme saved before is kept', async () => {
