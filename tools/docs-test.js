@@ -462,7 +462,7 @@ scenario('bars-docs', '(p018 step 2) the top bar, the toolbar, Clear in the chat
   const s6 = flat(section(readText(GUIDE), 6));
   for (const w of [
     "Ortoo's window: the top bar has Settings, Help, the time (UTC and local), your call sign and Stop Ortoo. The toolbar under it has Connect, CQ, Broadcast, Send File, Winlink, Heard and, at the right end, Deliveries.",
-    'Clear, at the top of the messages, empties the messages on screen in every Ortoo window. It asks first. With "Save log file" on (Settings > Chat Setup...), the lines stay in today\'s log file; with it off, they are gone.',
+    'Clear, at the top of the messages, empties the messages on screen in every Ortoo window. It asks first. With "Save log file" on (Settings > Chat Setup...), the lines stay in today\'s log file; with it off, they are gone. Deliveries and files are not changed.',
     'The status bar shows the modem line, BUSY, TX, Narrow or Wide, and at its right end Digipeater, Relay files and Relay broadcasts, on or off.',
   ]) check(s6.includes(w), `Full Guide, 6: "${w}"`);
   for (const [name, f] of [['Full Guide', GUIDE], ['Quick Start', QS]]) {

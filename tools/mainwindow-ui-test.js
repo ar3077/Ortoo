@@ -346,6 +346,24 @@ let edge;
       s = await look({ digi: 'N3LO-7' });
       check(s.flags === 'Digipeater: on · Relay files: off · Relay broadcasts: on', `flags, the modem a digipeater, Relay files off: "${s.flags}"`);
       await postSettings({ relayFiles: true });
+      await becomes(() => evalIn('settings.relayFiles !== false'), 2000);
+      // (review) repeating for other stations: the flag says so (the modem line may be cut short)
+      s = await look({ digi: 'N3LO-7', digiActive: { since: Date.now() - 5000, repeats: 2 } });
+      check(s.flags === 'Digipeater: repeating now · Relay files: on · Relay broadcasts: on', `flags while repeating: "${s.flags}"`);
+      // (review) the modem offline: the digipeater is not known to be on
+      s = await look({ digi: 'N3LO-7', vara: 'offline' });
+      check(s.flags.startsWith('Digipeater: off · '), `flags, the modem offline: "${s.flags}"`);
+      // (review) Narrow, and the running modem's mode (run.json) before the saved one (station.json)
+      const stationJson = path.join(dir, 'station.json');
+      const runJson = path.join(dir, 'run.json');
+      const modeNow = async () => { await evalIn('loadStationMode().then(() => true)'); return (await look({})).mode; };
+      fs.writeFileSync(stationJson, JSON.stringify({ callsign: 'N3LO', mode: 'narrow', txDelay: 0.25 }, null, 2));
+      check((await modeNow()) === 'Narrow', `station.json mode narrow: "${(await look({})).mode}"`);
+      fs.writeFileSync(runJson, JSON.stringify({ modem: { pid: process.pid }, station: { callsign: 'N3LO', mode: 'wide', txDelay: 0.25 } }, null, 2));
+      check((await modeNow()) === 'Wide', `the running modem wide (run.json), saved narrow: "${(await look({})).mode}"`);
+      fs.rmSync(runJson, { force: true });
+      fs.writeFileSync(stationJson, JSON.stringify({ callsign: 'N3LO', mode: 'wide', txDelay: 0.25 }, null, 2));
+      check((await modeNow()) === 'Wide', 'back to the saved wide');
     });
 
     await scenario('fits', 'fits at 900x600, 1280x720 and 1280x650, Font Size 14 and 20: the bars inside, no sideways scroll, the message box, 6 lines', async () => {
@@ -374,6 +392,25 @@ let edge;
           check(m.out.length === 0 && m.scrollW <= w, `${tag}: every bar item inside, page ${m.scrollW} px wide (${m.out.join(', ') || 'all inside'})`);
           check(m.msg[2] > 0 && m.msg[0] >= 0 && m.msg[1] <= h + 0.5 && m.scrollH <= h, `${tag}: the message box shown (${m.msg.map(Math.round).join(', ')}), page ${m.scrollH} px high`);
           check(m.lines >= 6, `${tag}: the messages ${m.lines} lines`);
+          // (review) busy: a file going out with a long name, S/N, the relay queue, bytes queued
+          const b = await evalIn(`(() => {
+            const was = state; const wasUp = serverUp;
+            state = { ...state, vara: 'online', session: 'connected', peer: 'W6ABC', digi: 'N3LO-7', buffer: 120,
+              snr: { rx: 18.5, tx: 12.0 }, route: ['K1ABC'], relayQueue: 3,
+              transfer: { direction: 'tx', name: 'a-really-long-file-name-for-the-status-bar-2026-12-25.json', size: 900000, done: 300000 } };
+            serverUp = true; renderState();
+            const out = [];
+            for (const k of document.querySelectorAll('.statusbar button, .statusbar span')) {
+              if (k.offsetParent === null) continue;
+              const r = k.getBoundingClientRect();
+              if (r.width && (r.left < 0 || r.right > innerWidth + 0.5)) out.push(k.id || k.className || k.textContent.trim().slice(0, 12));
+            }
+            const stop = document.getElementById('transfer-stop');
+            const res = { out, scrollW: document.documentElement.scrollWidth, stopShown: !stop.hidden && stop.getBoundingClientRect().width > 0 };
+            state = was; serverUp = wasUp; renderState();
+            return res;
+          })()`);
+          check(b.out.length === 0 && b.scrollW <= w, `${tag}, sending a file (S/N, relay queue): the status bar inside, page ${b.scrollW} px wide (${b.out.join(', ') || 'all inside'})`);
         }
       }
       await evalIn('(() => { settings.fontSize = 14; applyDisplay(); return true; })()');
