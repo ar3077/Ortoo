@@ -1205,6 +1205,84 @@ let edge;
       await becomes(() => evalIn('settings.showMonitor === false'), 2000);
     });
 
+    await scenario('review-r2', '(p018 round 2 review) the monitor follows the newest line when shown; the panel splitters give a value; a drag stops at 60 %; a reload keeps lines that came meanwhile; Copy refused selects the lines; On frequency waits for a click', async () => {
+      await VIEW(1440, 900);
+      await postSettings({ showMonitor: false, onFreqHeightPct: null, monitorHeightPct: null });
+      await becomes(() => evalIn('settings.showMonitor === false'), 2000);
+      // 1. lines come while hidden; shown: the newest in view, and it keeps following
+      await evalIn("(() => { monLines = []; renderMonitor(); for (let i = 1; i <= 60; i++) monitorIn({ id: 1000 + i, ts: Date.now(), kind: 'BCST', db: 10, text: 'hidden ' + i }); return true; })()");
+      await evalIn("document.getElementById('m-monitor').click(), true");
+      await sleep(300);
+      const atEnd = "(() => { const l = document.getElementById('mon-list'); return l.clientHeight > 0 && l.scrollHeight - l.scrollTop - l.clientHeight < 8; })()";
+      check(await evalIn(atEnd), 'shown: the newest line in view');
+      await evalIn("monitorIn({ id: 1061, ts: Date.now(), kind: 'CQ', db: 5, text: 'after' }), true");
+      await sleep(100);
+      check(await evalIn(atEnd), 'a new line: still following');
+      // 3. the splitters: a number for a screen reader
+      const av = (id) => evalIn(`(() => { const s = document.getElementById('${id}'); return { now: s.getAttribute('aria-valuenow'), min: s.getAttribute('aria-valuemin'), max: s.getAttribute('aria-valuemax') }; })()`);
+      for (const [id, panel] of [['of-splitter', 'onfreq'], ['mon-splitter', 'monitor']]) {
+        const a = await av(id); const h = (await R(panel)).h;
+        check(a.now !== null && Math.abs(Number(a.now) - Math.round((h / 900) * 100)) <= 1 && Number(a.min) === 5 && Number(a.max) <= 60 && Number(a.max) >= Number(a.now), `${id}: value ${a.now} (${Math.round(h)} px), range ${a.min}-${a.max}`);
+      }
+      // 4. a drag past 60 % stops there: no jump when it is saved
+      await postSettings({ showMonitor: false });
+      await becomes(() => evalIn('settings.showMonitor === false'), 2000);
+      await VIEW(1440, 1400);
+      await sleep(300);
+      const sp = await R('of-splitter'); const sx = sp.l + sp.w / 2; const sy = sp.t + sp.h / 2;
+      await mouse('mousePressed', sx, sy);
+      for (let i = 1; i <= 5; i++) await mouse('mouseMoved', sx, sy + i * 200);
+      const d1 = (await R('onfreq')).h; // still held: what the drag shows
+      await mouse('mouseReleased', sx, sy + 1000);
+      await sleep(800);
+      const d2 = (await R('onfreq')).h;
+      check(d1 <= 1400 * 0.6 + 1 && Math.abs(d2 - d1) <= 1, `dragged far down: ${Math.round(d1)} px, at most 60 % (${1400 * 0.6}), then ${Math.round(d2)} px`);
+      await postSettings({ onFreqHeightPct: null });
+      await VIEW(1440, 900);
+      await sleep(300);
+      // 6. a line that comes while /api/monitor is on its way is kept
+      const kept = await evalIn(`(async () => {
+        const was = api; let res; api = (u, b) => (u === '/api/monitor' ? new Promise((r) => { res = r; }) : was(u, b));
+        try {
+          monLines = []; renderMonitor();
+          const p = loadMonitor();
+          monitorIn({ id: 2, ts: Date.now(), kind: 'TX', db: null, text: 'meanwhile' });
+          res([{ id: 1, ts: Date.now(), kind: 'CQ', db: 3, text: 'before' }]);
+          await p;
+          return monLines.map((l) => l.id);
+        } finally { api = was; }
+      })()`);
+      check(JSON.stringify(kept) === '[1,2]', `reload: ${JSON.stringify(kept)} (the line that came meanwhile kept)`);
+      // 7. Copy refused: the lines selected, for Ctrl+C
+      await postSettings({ showMonitor: true });
+      await becomes(() => evalIn('settings.showMonitor === true'), 2000);
+      const sel = await evalIn(`(async () => {
+        Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: () => Promise.reject(new Error('refused')) } });
+        document.getElementById('mon-copy').click();
+        await new Promise((r) => setTimeout(r, 200));
+        const s = getSelection();
+        return { text: s.toString(), inList: s.rangeCount > 0 && document.getElementById('mon-list').contains(s.getRangeAt(0).commonAncestorContainer) };
+      })()`);
+      check(sel.inList && /meanwhile/.test(sel.text), `refused: the lines selected (${JSON.stringify(sel.text.slice(0, 60))})`);
+      await evalIn('getSelection().removeAllRanges(), true');
+      // 2. a redraw while the mouse is down on a row's button waits: the click is not lost
+      const now = Date.now();
+      await evalIn(`(() => { heard = [{ callsign: 'W6ABC', firstHeard: new Date(${now} - 600000).toISOString(), lastHeard: new Date(${now} - 60000).toISOString(), count: 2, lastInfo: '', lastOn: 'CQ', path: [], snr: null, theyHearMe: null }]; renderOnFreq(); window.__b = document.querySelector('#of-body .of-connect'); return true; })()`);
+      const b = await evalIn("(() => { const r = window.__b.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()");
+      await mouse('mousePressed', b.x, b.y);
+      await evalIn('renderOnFreq(), true');
+      const same = await evalIn('window.__b.isConnected');
+      await mouse('mouseReleased', b.x, b.y);
+      await sleep(200);
+      const opened = await evalIn("document.getElementById('dlg-connect').open && document.getElementById('target').value");
+      check(same && opened === 'W6ABC', `the button kept while pressed (${same}); the click opened Connect with ${JSON.stringify(opened)}`);
+      await evalIn("document.getElementById('dlg-connect').close(), true");
+      await sleep(100);
+      check(!(await evalIn('window.__b.isConnected')), 'redrawn once the mouse is up');
+      await postSettings({ showMonitor: false, onFreqHeightPct: null, monitorHeightPct: null });
+      await becomes(() => evalIn('settings.showMonitor === false'), 2000);
+    });
+
     if (SHOTS) {
       await scenario('shots', 'screenshots: the window, Chat Setup and the Clear box at 900x600, 1280x720 and 1440x900', async () => {
         for (const [w, h] of [[900, 600], [1280, 720], [1440, 900]]) {
