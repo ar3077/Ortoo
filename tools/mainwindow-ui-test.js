@@ -397,7 +397,7 @@ let edge;
             const was = state; const wasUp = serverUp;
             state = { ...state, vara: 'online', session: 'connected', peer: 'W6ABC', digi: 'N3LO-7', buffer: 120,
               snr: { rx: 18.5, tx: 12.0 }, route: ['K1ABC'], relayQueue: 3,
-              transfer: { direction: 'tx', name: 'a-really-long-file-name-for-the-status-bar-2026-12-25.json', size: 900000, done: 300000 } };
+              transfer: { direction: 'tx', name: 'a-really-long-file-name-for-the-status-bar-2026-12-25-' + 'x'.repeat(90) + '.json', size: 900000, done: 300000 } };
             serverUp = true; renderState();
             const out = [];
             for (const k of document.querySelectorAll('.statusbar button, .statusbar span')) {
