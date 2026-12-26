@@ -454,7 +454,7 @@ scenario('bars-docs', '(p018 step 2) the top bar, the toolbar, Clear in the chat
   const help = (html.match(/<dialog id="dlg-help">(.*?)<\/dialog>/) || [])[1] || '';
   for (const w of [
     'the first dot in the status bar, before the modem line, shows the link to the modem.',
-    '<em>Top bar</em>: Settings, Help, <em>Comms Monitor</em>, the time (UTC and local), your call sign and <em>Stop Ortoo</em>. <em>Toolbar</em>: Connect, CQ, Broadcast, Send File, Winlink and Deliveries.',
+    '<em>Top bar</em>: Settings, Help, <em>Comms Monitor</em>, the time (UTC and local), your call sign and <em>Stop Ortoo</em>. <em>Toolbar</em>: Connect, CQ, Broadcast, Send File, Forms, Winlink and Deliveries.',
     // (p018 step 3) the Deliveries panel: beside the messages (under them in a narrow window), resized; (p018 look) the toolbar's button
     '<dt>Deliveries</dt><dd>The list of files sent and received today, newest first, with each one\'s progress and state. It sits beside the messages, or under them in a window under 900 pixels wide. Drag the border between them to resize it, or press Tab to reach the border and use the arrow keys; double-click the border for the usual size. The <em>Deliveries</em> button on the toolbar shows or hides it.',
     // (p018 look) the bar above the messages, Send
@@ -466,7 +466,7 @@ scenario('bars-docs', '(p018 step 2) the top bar, the toolbar, Clear in the chat
   check(!/thin strip|folds Deliveries/i.test(help), 'Help: no "thin strip" (p018 look: no strip)');
   const s6 = flat(section(readText(GUIDE), 6));
   for (const w of [
-    "Ortoo's window: the top bar has Settings, Help, Comms Monitor, the time (UTC and local), your call sign and Stop Ortoo. The toolbar under it has Connect, CQ, Broadcast, Send File, Winlink and Deliveries.",
+    "Ortoo's window: the top bar has Settings, Help, Comms Monitor, the time (UTC and local), your call sign and Stop Ortoo. The toolbar under it has Connect, CQ, Broadcast, Send File, Forms, Winlink and Deliveries.",
     'Deliveries, beside the messages (under them in a window under 900 pixels wide), lists the files sent and received today. Drag the border between them to resize it, or press Tab to reach the border and use the arrow keys; double-click the border for the usual size. The Deliveries button on the toolbar shows or hides it.',
     'The bar above the messages shows the station you are linked with, how long, and the S/N both ways ("I hear them", "They hear me"); otherwise "Not connected" or "Calling K1ABC...". Type in the box under the messages and press Enter or click Send.',
     'Clear, in the bar above the messages, empties the messages on screen in every Ortoo window. It asks first. With "Save log file" on (Settings > Chat Setup...), the lines stay in today\'s log file; with it off, they are gone. Deliveries and files are not changed.',
@@ -831,21 +831,56 @@ scenario('panels-docs', '(p018 round 2) On frequency, the Comms Monitor and the 
   const help = (html.match(/<dialog id="dlg-help">(.*?)<\/dialog>/) || [])[1] || '';
   for (const w of [
     '<dt>On frequency</dt><dd>The panel above the messages: the stations heard in the last 30 minutes, newest first; <em>Show older</em> lists the rest. Each row shows the station, when it was last heard, what on (<em>Connection</em>, <em>Ping</em>, <em>Broadcast</em>, <em>CQ</em>, <em>Digipeater</em> for a station heard repeating others, or <em>Other</em>), the path its signal came by (<em>Direct</em>, or the stations that relayed it), and both S/N (dashed bars and — when there is no reading). Point at a row to see how often it was heard. <em>Ping</em> in its row pings it at once, direct. <em>Connect</em> opens the Connect dialog with the station filled in (the station only: a path heard here is Ortoo relays, not digipeaters). <em>Send file</em> opens Send File with the station as <em>To</em>.',
-    '<dt>Comms Monitor</dt><dd>What goes over the air unconnected, under the messages. <em>Comms Monitor</em> in the top bar shows or hides it; Ortoo remembers. Each line: the time with seconds, the kind (<em>BCST</em>: a broadcast heard; <em>CQ</em>: a CQ heard; <em>TX</em>: what your station sent, such as CQ, broadcasts, level test bursts and repeats for other stations), the S/N (— until it is known, and for your own) and the text as it came. Link traffic is not listed. Choose <em>Everything</em>, <em>Broadcasts</em>, <em>CQ</em> or <em>Our TX</em> to show only those. <em>Copy</em> copies the lines shown. Ortoo keeps the last 500 lines while it runs. × hides the monitor.</dd>',
-    '<dt>Panel sizes</dt><dd>Drag the bar under On frequency, or above the Comms Monitor, to resize it, or press Tab to reach the bar and use the arrow keys; double-click the bar for the usual size. Ortoo remembers the sizes. In a small window the Comms Monitor gets smaller first, then On frequency: the messages keep 6 lines and the message box.</dd>',
+    '<dt>Comms Monitor</dt><dd>What goes over the air unconnected, under the messages. <em>Comms Monitor</em> in the top bar shows or hides it; Ortoo remembers. Each line: the time with seconds, the kind (<em>BCST</em>: a broadcast heard; <em>CQ</em>: a CQ heard; <em>TX</em>: what your station sent, such as CQ, broadcasts, level test bursts and repeats for other stations), the S/N (— until it is known, and for your own) and the text as it came. Every copy heard is a line of its own, also a repeat by another path, each with its path; * marks the stations that had repeated that copy (the messages show it once). Link traffic is not listed. Choose <em>Everything</em>, <em>Broadcasts</em>, <em>CQ</em> or <em>Our TX</em> to show only those. <em>Copy</em> copies the lines shown. Ortoo keeps the last 500 lines while it runs. × hides the monitor.</dd>',
+    '<dt>Panel sizes</dt><dd>Drag the bar under On frequency, or above the Comms Monitor, to resize it, or press Tab to reach the bar and use the arrow keys; double-click the bar for the usual size. Ortoo remembers the sizes. In a small window the Comms Monitor gets smaller first, then On frequency: the messages keep 6 lines and the message box. When the messages get smaller, they stay on the newest line, unless you scrolled back to read.</dd>',
   ]) check(help.includes(w), `Help: "${w.slice(0, 90)}..."`);
   check(!/Heard dialog|opens Heard|in Heard\b|a Heard row|<dt>Heard<\/dt>/.test(html), 'the page: no Heard dialog, nothing pointing to it');
   const g = readText(GUIDE);
   const s6 = flat(section(g, 6));
   for (const w of [
     'On frequency, above the messages, lists the stations heard in the last 30 minutes, newest first ("Show older" lists the rest): when each was last heard, on what (a connection, a ping, a broadcast, a CQ, or repeating for others as a digipeater), the path its signal came by, and the S/N both ways. Point at a row to see how often it was heard. Ping in a row pings that station at once, direct; Connect and Send file open their dialogs with the station filled in.',
-    'The Comms Monitor, under the messages, lists what goes over the air unconnected: the time with seconds, the kind (BCST a broadcast heard, CQ a CQ heard, TX what your station sent), the S/N and the text as it came. Link traffic is not listed. Comms Monitor in the top bar shows or hides it. The menu shows Everything, Broadcasts, CQ or Our TX; Copy copies the lines shown. Ortoo keeps the last 500 lines while it runs.',
+    'The Comms Monitor, under the messages, lists what goes over the air unconnected: the time with seconds, the kind (BCST a broadcast heard, CQ a CQ heard, TX what your station sent), the S/N and the text as it came. Every copy heard is its own line, also a repeat by another path, each with its path (* marks the stations that had repeated it); the messages show it once. Link traffic is not listed. Comms Monitor in the top bar shows or hides it. The menu shows Everything, Broadcasts, CQ or Our TX; Copy copies the lines shown. Ortoo keeps the last 500 lines while it runs.',
     'Drag the bar under On frequency, or above the Comms Monitor, to resize it. In a small window the Comms Monitor gets smaller first, then On frequency, so the messages keep 6 lines and the message box.',
   ]) check(s6.includes(w), `Full Guide, 6: "${w.slice(0, 90)}..."`);
   const s4 = flat(section(g, 4));
   const a2 = '2. The OTHER station looks at On frequency in Ortoo. Your S/N is in the "I hear them" column, on your call sign\'s line.';
   check(s4.includes(a2), `Full Guide, 4, method A step 2: "${a2}"`);
   for (const [name, f] of [['Full Guide', GUIDE], ['Quick Start', QS]]) check(!/\bHeard\b/.test(readText(f)), `${name}: no "Heard" left`);
+});
+
+scenario('round3-docs', '(p018 round 3) Forms, the Deliveries search, the Comms Monitor\'s copies, Connect greyed, the messages on the newest line: Help, the Full Guide (6, 8) and the Quick Start', () => {
+  const html = flat(readText(path.join(REPO, 'public', 'index.html')));
+  const help = (html.match(/<dialog id="dlg-help">(.*?)<\/dialog>/) || [])[1] || '';
+  const forms = (help.match(/<dt>Forms<\/dt><dd>(.*?)<\/dd>/) || [])[1] || '';
+  for (const w of [
+    '<em>Forms</em> on the toolbar lists the forms that come with <span data-app-name>Ortoo</span>, the LAXNORTHEAST forms V10 by Oliver K6OLI (MIT licence): ICS 213, ICS 214, HAvBED, Resource Request, ED Capacity Poll and SitRep (<a href="https://github.com/K6OLI/LAXNORTHEAST-FORMS" target="_blank" rel="noopener">github.com/K6OLI/LAXNORTHEAST-FORMS</a>). Each opens blank in its own window or tab.',
+    "Fill it in and click the form's own <em>Save JSON</em>: <span data-app-name>Ortoo</span> saves the file in Documents\\Ortoo\\Filled forms and shows <em>saved</em>, with <em>Send...</em> (Send File with the file in it) and <em>Show folder</em>.",
+    "If <span data-app-name>Ortoo</span>'s window was closed or reloaded after the form opened, the browser downloads the file instead (to Downloads): send it with <em>Send File</em>.",
+    'Closing a form with entries not saved asks first. <em>Print Form</em> prints it. A form opened from <span data-app-name>Ortoo</span> cannot reach the internet, so its <em>HamDB</em> lookup does not work there.',
+    'A form file (.json) you send or receive opens in its form, read-only, when you click its name in Deliveries.',
+  ]) check(forms.includes(w), `Help, Forms: "${w.slice(0, 100)}..."`);
+  const dl = (help.match(/<dt>Deliveries<\/dt><dd>(.*?)<\/dd>/) || [])[1] || '';
+  const dw = 'The search at its top finds files of every day: type words in any order (part of a file name, a call sign, or a form\'s name such as <em>ics 213</em>; a form name a letter or two off is found too, a call sign only as typed or by its start), pick a station, <em>Both ways</em>, <em>Received</em> or <em>Sent</em>, and <em>Today</em>, <em>Last 7 days</em> or <em>All days</em>. <em>Reset search</em> goes back to today\'s list. With nothing today, it says how many files older days have, with a button to show them.';
+  check(dl.includes(dw), `Help, Deliveries: "${dw.slice(0, 100)}..."`);
+  const of = (help.match(/<dt>On frequency<\/dt><dd>(.*?)<\/dd>/) || [])[1] || '';
+  const ow = '<em>Ping</em> and <em>Connect</em> are greyed while you are linked or calling; point at them to see why.';
+  check(of.includes(ow), `Help, On frequency: "${ow}"`);
+  const g = readText(GUIDE);
+  const s6 = flat(section(g, 6));
+  for (const w of [
+    'Connect is greyed while you are linked or calling.',
+    'The search at the top of Deliveries finds files of every day: words in any order (part of a file name, a call sign, or a form\'s name such as "ics 213"), a station, Both ways / Received / Sent, and Today / Last 7 days / All days. Reset search goes back to today\'s list.',
+    'When the messages get smaller, they stay on the newest line, unless you scrolled back to read.',
+  ]) check(s6.includes(w), `Full Guide, 6: "${w.slice(0, 100)}..."`);
+  const s8 = flat(section(g, 8));
+  for (const w of [
+    'To fill in a form: Forms on the toolbar, then the form. It opens blank in its own window or tab. Fill it in and click the form\'s own Save JSON. Ortoo saves the file in Documents\\Ortoo\\Filled forms and shows "saved" with Send... (Send File with the file in it) and Show folder.',
+    'If Ortoo\'s window was closed or reloaded after the form opened, the file goes to Downloads instead: send it with Send File.',
+    'Closing a form with entries not saved asks first. Print Form prints it. A form opened from Ortoo cannot reach the internet (no HamDB lookup).',
+  ]) check(s8.includes(w), `Full Guide, 8: "${w.slice(0, 100)}..."`);
+  const qs = flat(readText(QS));
+  const qw = '- Forms: pick one, fill it in, click its Save JSON, then Send... in Ortoo.';
+  check(qs.includes(qw), `Quick Start: "${qw}"`);
 });
 
 scenario('cancel-docs', '(pending cancel) Help, Connect, and the Full Guide, 9: one plain sentence on what Cancel call does now', () => {

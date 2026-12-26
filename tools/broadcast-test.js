@@ -685,6 +685,53 @@ scenario('own-repeat', 'own frame heard back through a digipeater: "Broadcast re
   kr1.close();
 });
 
+// (p018 round 3) The Comms monitor lists every copy heard: a repeat by another path is a line of its
+// own, with its path; "*" marks the digipeaters that had repeated that copy. The chat is unchanged.
+scenario('monitor-copies', '(p018 round 3) the Comms monitor: every copy heard, a repeat by another path too, each with its path (* = repeated it) and S/N; our own frames heard back too; the chat still shows one', async () => {
+  await ensureOrtoos();
+  const mon = async (st) => { const r = await api(st, 'GET', '/api/monitor'); return Array.isArray(r.json) ? r.json : []; };
+  const tag = `mon copy ${Date.now().toString(36).slice(-5)}`;
+  const [kr1, kb] = [await kissClient(R1), await kissClient(B)];
+  const base = uiFrame('ALL', 'K1XYZ', tag, { digis: ['W6ABC', 'N3LO-5'] });
+  kr1.send(withH(base, [0]));
+  await waitFor(() => logHas(R2, new RegExp(`^${tag}$`)), 10000, 'W6DEF to show the first copy');
+  kb.send(withH(base, [0, 1]));
+  const want = [`K1XYZ via W6ABC*,N3LO-5: ${tag}`, `K1XYZ via W6ABC*,N3LO-5*: ${tag}`];
+  const got = await waitFor(async () => {
+    const l = (await mon(R2)).filter((x) => x.text.endsWith(`: ${tag}`));
+    return want.every((w) => l.some((x) => x.text === w)) && l;
+  }, 15000, "W6DEF's monitor to list both copies").catch(() => null);
+  check(!!got, `W6DEF's monitor: both copies, each with its path ${JSON.stringify(got ? got.map((x) => x.text) : null)}`);
+  check(!!got && got.every((x) => x.kind === 'BCST'), 'each a BCST line');
+  const sn = await waitFor(async () => {
+    const l = (await mon(R2)).filter((x) => want.includes(x.text));
+    return l.length >= 2 && l.every((x) => typeof x.db === 'number') && l;
+  }, 8000, 'their S/N').catch(() => null);
+  check(!!sn, `each copy with its own S/N ${JSON.stringify(sn ? sn.map((x) => x.db) : null)}`);
+  await sleep(1000);
+  check(R2.logs.filter((l) => l.text === tag).length === 1, 'the chat shows it once: the copy by another path is dropped there, as before');
+  // a CQ, heard direct and then repeated by W6ABC: two lines; the chat one "CQ from K1XYZ"
+  const c0 = (await mon(R2)).length; const l0 = R2.logs.length;
+  kr1.send(uiFrame('CQ', 'K1XYZ', '', { digis: ['W6ABC'] }));
+  await sleep(300);
+  kr1.send(withH(uiFrame('CQ', 'K1XYZ', '', { digis: ['W6ABC'] }), [0]));
+  const cq = await waitFor(async () => {
+    const l = (await mon(R2)).slice(c0).filter((x) => x.kind === 'CQ' && /^K1XYZ /.test(x.text)).map((x) => x.text);
+    return l.length >= 2 && l;
+  }, 10000, "W6DEF's monitor: the two CQ copies").catch(() => null);
+  check(JSON.stringify(cq) === JSON.stringify(['K1XYZ via W6ABC: CQ', 'K1XYZ via W6ABC*: CQ']), `two CQ lines, direct then repeated ${JSON.stringify(cq)}`);
+  await sleep(1000);
+  check(R2.logs.slice(l0).filter((l) => /^CQ from K1XYZ/.test(l.text)).length === 1, 'the chat: one "CQ from K1XYZ"');
+  // our own broadcast heard back through W6ABC: in N3LO's monitor as heard, not in its chat
+  const own = `${tag} own`;
+  const m0 = (await mon(A)).length;
+  kr1.send(withH(uiFrame('ALL', 'N3LO', own, { digis: ['W6ABC'] }), [0]));
+  const o = await waitFor(async () => (await mon(A)).slice(m0).find((x) => x.text === `N3LO via W6ABC*: ${own}`), 10000, "N3LO's monitor: its own frame repeated").catch(() => null);
+  check(!!o && o.kind === 'BCST', `N3LO's monitor: ${JSON.stringify(o)}`);
+  check(!A.logs.some((l) => l.kind === 'rx' && l.text === own), "not in N3LO's chat as received");
+  [kr1, kb].forEach((k) => k.close());
+});
+
 // ---- Relay broadcasts (digipeating) ----
 
 const runId = Date.now().toString(36).slice(-4); // unique texts: the receiver dedupe keeps keys 60 s

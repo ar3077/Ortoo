@@ -18,8 +18,8 @@
 //   topbar       in order: "Ortoo" + its version (/api/about), Settings, Help, the clock, the call,
 //                Stop Ortoo; no File menu; Help's dropdown inside the window
 //   clock        "HH:MM UTC · HH:MM local", for the time given and for now
-//   toolbar      in order: the link button (Connect), CQ, Broadcast, Send File, Winlink, Heard, and
-//                Deliveries at the right end (this step only); no Stop, no Clear in either bar
+//   toolbar      in order: the link button (Connect), CQ, Broadcast, Send File, Forms (round 3),
+//                Winlink, and Deliveries at the right end; no Stop, no Clear in either bar
 //   clear        Clear in the chat header asks first; the box follows Save log file (off: the lines
 //                are gone; on: they stay in today's log file, <Received>\Logs); Cancel and Esc keep
 //                the lines; Clear empties the messages
@@ -57,6 +57,14 @@
 //                HH:MM:SS, kind, S/N ("—" until known), raw text; the filter; the last 500; Copy; ×
 //   panel-sizes  both resize by dragging (remembered, 5-60 %); a small window: the monitor first, then
 //                On frequency; the chat 6 lines and its input row; under 900 px top to bottom
+//   (p018 round 3: Forms (formfill-ui-test.js), the Deliveries search, three small additions)
+//   scrollbars   On frequency and the Comms monitor: the chat's and Deliveries' thin 12 px scrollbar
+//   chat-stick   the chat stays on its newest line when it gets smaller (Monitor on, a splitter, the
+//                window), unless scrolled back to read
+//   connect-grey On frequency's Connect greyed while calling, linked or closing, the reason as its
+//                tooltip; Send file as before
+//   dl-search    the search box, station, Both ways / Received / Sent, Today / Last 7 days / All days,
+//                Reset search; "None today, n in older days" and Show all days; older rows' dates
 
 'use strict';
 
@@ -289,15 +297,14 @@ let edge;
       check(/UTC/.test(title) && /local/i.test(title), `its tooltip: "${title}"`);
     });
 
-    await scenario('toolbar', 'the toolbar: Connect, CQ, Broadcast, Send File, Winlink, Deliveries (p018 round 2: no Heard, On frequency took its place); no Stop, no Clear', async () => {
+    await scenario('toolbar', 'the toolbar: Connect, CQ, Broadcast, Send File, Forms (p018 round 3), Winlink, Deliveries (p018 round 2: no Heard, On frequency took its place); no Stop, no Clear', async () => {
       const ids = await barIds('.toolbar');
-      check(JSON.stringify(ids) === JSON.stringify(['m-connect', 'm-cq', 'm-broadcast', 'm-sendfile', 'm-pat', 'm-deliveries']), `in order: ${ids.join(', ')}`);
-      const labels = await evalIn("[...document.querySelectorAll('.toolbar > button')].filter((b) => b.offsetParent !== null).map((b) => b.innerText.trim())");
-      check(JSON.stringify(labels) === JSON.stringify(['Connect', 'CQ', 'Broadcast', 'Send File', 'Winlink', 'Deliveries']), `labels: ${labels.join(' | ')}`);
+      check(JSON.stringify(ids) === JSON.stringify(['m-connect', 'm-cq', 'm-broadcast', 'm-sendfile', 'm-forms', 'm-pat', 'm-deliveries']), `in order: ${ids.join(', ')}`);
+      const labels = await evalIn("[...document.querySelectorAll('.toolbar > button, .toolbar > .menu > button')].filter((b) => b.offsetParent !== null).map((b) => b.innerText.trim())");
+      check(JSON.stringify(labels) === JSON.stringify(['Connect', 'CQ', 'Broadcast', 'Send File', 'Forms', 'Winlink', 'Deliveries']), `labels: ${labels.join(' | ')}`);
       check(await evalIn("!document.getElementById('m-heard') && !document.getElementById('dlg-heard')"), 'no Heard button, no Heard dialog (p018 round 2)');
       check(await evalIn("!!document.getElementById('m-deliveries') && document.getElementById('m-deliveries').hasAttribute('aria-pressed')"), 'Deliveries: a toggle button (aria-pressed), p018 look');
-      const dead = await evalIn("[...document.querySelectorAll('.topbar button, .toolbar button')].filter((b) => b.offsetParent !== null && /^(Forms)$/.test(b.textContent.trim())).map((b) => b.textContent.trim())");
-      check(dead.length === 0, `no button for a panel that does not exist yet (${dead.join(', ') || 'none'})`);
+      check(await evalIn("document.getElementById('m-forms').getAttribute('aria-haspopup') === 'menu' && !!document.getElementById('forms-menu')"), 'Forms opens a menu (p018 round 3; formfill-ui-test.js tests it)');
       const stops = await evalIn("[...document.querySelectorAll('.topbar button, .toolbar button')].filter((b) => b.offsetParent !== null && b.textContent.trim() === 'Stop').length");
       check(stops === 0 && !(await evalIn("!!document.getElementById('m-stop')")), `no general Stop button (${stops})`);
       check(await evalIn("!document.querySelector('.topbar #m-clear, .toolbar #m-clear')"), 'Clear is in neither bar');
@@ -1312,6 +1319,159 @@ let edge;
         await postSettings({ showMonitor: false });
         await reloadPage();
       }
+    });
+
+    // ------------------------------------------------------------ p018 round 3 --
+    await scenario('scrollbars', '(p018 round 3) On frequency and the Comms Monitor have the same thin scrollbar as the chat and Deliveries', async () => {
+      await VIEW(1440, 900);
+      await postSettings({ showMonitor: true });
+      await becomes(() => evalIn('settings.showMonitor === true'), 2000);
+      const now = Date.now();
+      const many = Array.from({ length: 30 }, (_, i) => ({ callsign: `K${i}SCR`, firstHeard: new Date(now - 60000).toISOString(), lastHeard: new Date(now - 60000 - i * 1000).toISOString(), count: 1, lastInfo: '', lastOn: 'CQ', path: [], snr: null, theyHearMe: null }));
+      const w = await evalIn(`(() => {
+        heard = ${JSON.stringify(many)}; renderOnFreq();
+        for (let i = 0; i < 80; i++) { appendLine({ id: 995000 + i, ts: Date.now(), kind: 'sys', text: 'scrollbar line ' + i }); monitorIn({ id: 995000 + i, ts: Date.now(), kind: 'BCST', db: 10, text: 'K1SCR: scrollbar line ' + i }); }
+        for (let i = 0; i < 30; i++) { const d = { id: 'scr-' + i, ts: Date.now() - i * 1000, day: '', dir: 'rx', peer: 'K1SCR', name: 'scroll_' + i + '.json', size: 100, status: 'saved', text: 'Saved', tone: 'ok' }; deliveries.set(d.id, d); }
+        renderDeliveries();
+        return new Promise((res) => requestAnimationFrame(() => res(['.of-scroll', '#mon-list', '#screen', '.dl-scroll'].map((s) => {
+          const e = document.querySelector(s); const cs = getComputedStyle(e);
+          return { s, over: e.scrollHeight > e.clientHeight, bar: e.offsetWidth - e.clientWidth - parseFloat(cs.borderLeftWidth) - parseFloat(cs.borderRightWidth) };
+        }))));
+      })()`);
+      for (const x of w) check(x.over && x.bar === 12, `${x.s}: a 12 px scrollbar when its list is longer than the panel (${JSON.stringify(x)})`);
+      const rules = await evalIn(`(() => { const all = [...document.styleSheets].flatMap((s) => [...s.cssRules]).map((r) => r.selectorText || ''); return ['.of-scroll', '.mon-list'].map((s) => ['::-webkit-scrollbar-thumb', '::-webkit-scrollbar-track'].every((p) => all.some((t) => t.split(',').some((x) => x.trim() === s + p)))); })()`);
+      check(rules.every(Boolean), `the same thumb and track as the chat's (${JSON.stringify(rules)})`);
+      await postSettings({ showMonitor: false });
+      await reloadPage();
+    });
+
+    await scenario('chat-stick', '(p018 round 3) when the chat gets smaller (Monitor on, a splitter dragged, the window resized) it stays on the newest line, unless scrolled back to read', async () => {
+      await VIEW(1440, 900);
+      await postSettings({ showMonitor: false, onFreqHeightPct: null, monitorHeightPct: null });
+      await becomes(() => evalIn('settings.showMonitor === false'), 2000);
+      await evalIn("(() => { for (let i = 0; i < 60; i++) appendLine({ id: 996000 + i, ts: Date.now(), kind: 'sys', text: 'stick line ' + i }); ui.screen.scrollTop = ui.screen.scrollHeight; return true; })()");
+      await sleep(200);
+      const gap = () => evalIn('Math.round(ui.screen.scrollHeight - ui.screen.scrollTop - ui.screen.clientHeight)');
+      const newest = () => evalIn("(() => { const l = document.querySelector('[data-log-id=\"996059\"]').getBoundingClientRect(); const s = ui.screen.getBoundingClientRect(); return l.bottom <= s.bottom + 1 && l.top >= s.top - 1; })()");
+      check((await gap()) <= 1 && await newest(), `at the newest line to start with (gap ${await gap()})`);
+      const h0 = (await R('chat')).h;
+      await evalIn("document.getElementById('m-monitor').click(), true");
+      await becomes(() => evalIn('settings.showMonitor === true'), 2000);
+      await sleep(300);
+      check((await R('chat')).h < h0 - 40 && (await gap()) <= 1 && await newest(), `Monitor on: the chat smaller (${h0} -> ${(await R('chat')).h} px), still on the newest line (gap ${await gap()})`);
+      const h1 = (await R('chat')).h;
+      await drag('of-splitter', 0, 60);
+      await sleep(200);
+      check((await R('chat')).h < h1 - 20 && (await gap()) <= 1 && await newest(), `On frequency dragged bigger: still on the newest line (gap ${await gap()})`);
+      await VIEW(1440, 760);
+      await sleep(300);
+      check((await gap()) <= 1 && await newest(), `the window made smaller: still on the newest line (gap ${await gap()})`);
+      // scrolled back to read: stays where the reader is
+      await evalIn('(() => { ui.screen.scrollTop = 200; ui.screen.dispatchEvent(new Event(\"scroll\")); return true; })()');
+      await sleep(100);
+      const top0 = await evalIn('ui.screen.scrollTop');
+      await VIEW(1440, 700);
+      await sleep(300);
+      check((await evalIn('ui.screen.scrollTop')) === top0 && (await gap()) > 40, `scrolled back: the window made smaller keeps the place (${top0} -> ${await evalIn('ui.screen.scrollTop')})`);
+      await evalIn("document.getElementById('m-monitor').click(), true");
+      await sleep(300);
+      await evalIn("document.getElementById('m-monitor').click(), true");
+      await sleep(300);
+      check((await evalIn('ui.screen.scrollTop')) === top0, `scrolled back: the Monitor off and on keeps the place (${await evalIn('ui.screen.scrollTop')})`);
+      await VIEW(1440, 900);
+      await postSettings({ showMonitor: false, onFreqHeightPct: null, monitorHeightPct: null });
+      await reloadPage();
+    });
+
+    await scenario('connect-grey', '(p018 round 3) On frequency: Connect greyed while linked or calling, like Ping, the reason in its tooltip; Send file as Send File allows', async () => {
+      await VIEW(1440, 900);
+      const r = await evalIn(`(() => {
+        heard = ${JSON.stringify(ofList(Date.now()))}; renderOnFreq();
+        const row = (c) => [...document.querySelectorAll('#of-body tr')].find((tr) => tr.querySelector('.of-call').innerText === c);
+        const was = state; const wasUp = serverUp; serverUp = true;
+        const read = () => { const r = row('W6ABC'); const b = (c) => ({ off: r.querySelector(c).disabled, tip: r.querySelector(c).title }); return { connect: b('.of-connect'), ping: b('.of-ping'), send: b('.of-sendfile') }; };
+        const out = {};
+        for (const [k, s] of [['idle', { session: 'idle' }], ['calling', { session: 'connecting', peer: 'N3LO-5' }], ['linked', { session: 'connected', peer: 'N3LO-5' }], ['closing', { session: 'disconnecting', peer: 'N3LO-5' }]]) {
+          state = { ...state, vara: 'online', ping: null, levelTest: null, ...s }; renderState(); out[k] = read();
+        }
+        state = { ...state, session: 'idle', vara: 'online', ping: { target: 'K6DEF' } }; renderState(); out.ping = read();
+        state = was; serverUp = wasUp; renderState();
+        return out;
+      })()`);
+      check(!r.idle.connect.off && r.idle.connect.tip === 'Connect to W6ABC (target only: paths heard here are Ortoo relays, not digipeaters)', `idle: Connect on ("${r.idle.connect.tip}")`);
+      check(r.calling.connect.off && r.calling.connect.tip === 'Not while calling N3LO-5 (Cancel call first)', `calling: Connect greyed ("${r.calling.connect.tip}")`);
+      check(r.linked.connect.off && r.linked.connect.tip === 'Not while linked with N3LO-5 (Disconnect first)', `linked: Connect greyed ("${r.linked.connect.tip}")`);
+      check(r.closing.connect.off && r.closing.connect.tip === 'Not while the link with N3LO-5 is closing', `closing: Connect greyed ("${r.closing.connect.tip}")`);
+      check(r.calling.ping.off && r.linked.ping.off, 'Ping greyed then too, as before');
+      check(!r.linked.send.off && !r.calling.send.off && !r.idle.send.off, `Send file: on while linked or calling, as Send File (${JSON.stringify([r.linked.send, r.calling.send])})`);
+      check(r.ping.send.off && /Not while pinging K6DEF/.test(r.ping.send.tip) && !r.ping.connect.off, `during a ping: Send file greyed as before, Connect not linked (${JSON.stringify(r.ping)})`);
+      // a greyed Connect opens nothing
+      const opened = await evalIn(`(() => { const was = state; state = { ...state, vara: 'online', session: 'connected', peer: 'N3LO-5' }; renderState();
+        [...document.querySelectorAll('#of-body tr')].find((tr) => tr.querySelector('.of-call').innerText === 'W6ABC').querySelector('.of-connect').click();
+        const o = document.getElementById('dlg-connect').open; state = was; renderState(); return o; })()`);
+      check(!opened, 'a greyed Connect opens nothing');
+    });
+
+    await scenario('dl-search', '(p018 round 3) Deliveries search: the box, station, Both ways / Received / Sent, Today / Last 7 days / All days, Reset search always shown; "None today, 2 in older days" and its button', async () => {
+      await VIEW(1440, 900);
+      // two older days on disk (deliveries-YYYY-MM-DD.json beside the debug log); nothing today
+      const p2 = (n) => String(n).padStart(2, '0');
+      const noon = (k) => { const d = new Date(Date.now() - k * 86400000); d.setHours(12, 0, 0, 0); return d; };
+      const dayOf = (d) => `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())}`;
+      const rows = [[2, { dir: 'rx', peer: 'N3LO-7', name: 'HAvBED_[LOCATION]_N3LO-7.json', status: 'saved', text: '✓ Saved, confirmation sent', tone: 'ok' }],
+        [12, { dir: 'tx', peer: 'W6ABC', name: 'ICS213_La_Verne_N3LO.json', status: 'delivered', text: '✓ Delivered 12:30', tone: 'ok' }]];
+      for (const [k, f] of rows) {
+        const d = noon(k);
+        fs.writeFileSync(path.join(dir, `deliveries-${dayOf(d)}.json`), JSON.stringify([{ id: `${d.getTime().toString(36)}-1`, ts: d.getTime() + 30 * 60000, day: dayOf(d), size: 4000, ...f }]));
+      }
+      await reloadPage();
+      const ui = () => evalIn(`(() => { const q = (id) => document.getElementById(id); const vis = (e) => !!e && e.offsetParent !== null;
+        return { reset: vis(q('dl-reset')) && q('dl-reset').textContent.trim(), box: vis(q('dl-q')) && q('dl-q').placeholder,
+          station: [...q('dl-station').options].map((o) => o.textContent), dir: [...q('dl-dir').options].map((o) => o.textContent), days: [...q('dl-days').options].map((o) => o.textContent),
+          vals: [q('dl-q').value, q('dl-station').value, q('dl-dir').value, q('dl-days').value],
+          empty: vis(q('dl-empty')) ? q('dl-empty').textContent.replace(/\\s+/g, ' ').trim() : '', older: vis(q('dl-older')) && q('dl-older').textContent.trim(),
+          rows: [...document.querySelectorAll('#dl-body .dl-row')].filter(vis).map((r) => [r.querySelector('.time').textContent, r.querySelector('.dl-name').dataset.full]), count: q('dl-count').textContent }; })()`);
+      let u = await waitFor(async () => { const x = await ui(); return x.empty.startsWith('None today') && x; }, 5000, 'the empty line').catch(async () => ui());
+      check(u.reset === 'Reset search' && u.box === 'Search call sign or file name', `Reset search and the box shown (${u.reset}, "${u.box}")`);
+      check(JSON.stringify(u.dir) === '["Both ways","Received","Sent"]' && JSON.stringify(u.days) === '["Today","Last 7 days","All days"]', `the pickers: ${u.dir.join('/')}, ${u.days.join('/')}`);
+      check(JSON.stringify(u.station) === '["All stations","N3LO-7","W6ABC"]', `the stations, from every day: ${u.station.join(', ')}`);
+      check(u.empty.startsWith('None today, 2 in older days') && u.older === 'Show all days' && u.rows.length === 0, `nothing today: "${u.empty}" with "${u.older}"`);
+      await evalIn("document.getElementById('dl-older').click(), true");
+      u = await waitFor(async () => { const x = await ui(); return x.rows.length === 2 && x; }, 5000, 'all days').catch(async () => ui());
+      const md = (k) => noon(k).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+      check(u.vals[3] === 'all' && JSON.stringify(u.rows.map((x) => x[1])) === JSON.stringify(rows.map((x) => x[1].name)), `Show all days: All days, both files, newest first (${JSON.stringify(u.rows)})`);
+      check(u.rows[0][0] === `${md(2)} 12:30` && u.rows[1][0] === `${md(12)} 12:30`, `an older day's row shows its date (${u.rows.map((x) => x[0]).join(', ')})`);
+      check(u.count === '2 files', `"${u.count}"`);
+      const typeQ = async (t) => { await evalIn(`(() => { const q = document.getElementById('dl-q'); q.value = ${JSON.stringify(t)}; q.dispatchEvent(new Event('input', { bubbles: true })); return true; })()`); };
+      const pick = async (sel, v) => { await evalIn(`(() => { const s = document.getElementById(${JSON.stringify(sel)}); s.value = ${JSON.stringify(v)}; s.dispatchEvent(new Event('change', { bubbles: true })); return true; })()`); };
+      const shows = async (names) => becomes(async () => JSON.stringify((await ui()).rows.map((x) => x[1])) === JSON.stringify(names), 4000);
+      await typeQ('havebed');
+      check(await shows([rows[0][1].name]), `"havebed": the HAvBED (${JSON.stringify((await ui()).rows.map((x) => x[1]))})`);
+      await typeQ('ics 213');
+      check(await shows([rows[1][1].name]), '"ics 213": the ICS 213');
+      await typeQ('');
+      await pick('dl-station', 'W6ABC');
+      check(await shows([rows[1][1].name]), 'station W6ABC');
+      await pick('dl-station', '');
+      await pick('dl-dir', 'rx');
+      check(await shows([rows[0][1].name]), 'Received');
+      await pick('dl-dir', 'both');
+      await pick('dl-days', '7');
+      check(await shows([rows[0][1].name]), 'Last 7 days');
+      await typeQ('nothing like this');
+      check(await becomes(async () => { const x = await ui(); return x.rows.length === 0 && x.empty === 'Nothing found.' && x.older === false; }, 4000), `nothing found: "${(await ui()).empty}"`);
+      await evalIn("document.getElementById('dl-reset').click(), true");
+      u = await waitFor(async () => { const x = await ui(); return x.empty.startsWith('None today') && x; }, 5000, 'reset').catch(async () => ui());
+      check(JSON.stringify(u.vals) === '["","","both","today"]' && u.empty.startsWith('None today, 2 in older days'), `Reset search: all back (${JSON.stringify(u.vals)}), "${u.empty}"`);
+      for (const [vw, vh] of [[1035, 690], [880, 700]]) {
+        await VIEW(vw, vh);
+        await sleep(300);
+        const fit = await evalIn("(() => { const p = document.getElementById('deliveries').getBoundingClientRect(); return ['dl-reset', 'dl-q', 'dl-station', 'dl-dir', 'dl-days'].every((id) => { const r = document.getElementById(id).getBoundingClientRect(); return r.width > 40 && r.left >= p.left && r.right <= p.right + 0.5; }); })()");
+        check(fit, `${vw}x${vh}: the search inside the panel`);
+      }
+      await VIEW(1440, 900);
+      for (const [k] of rows) fs.rmSync(path.join(dir, `deliveries-${dayOf(noon(k))}.json`), { force: true });
+      await reloadPage();
     });
 
     if (SHOTS) {
