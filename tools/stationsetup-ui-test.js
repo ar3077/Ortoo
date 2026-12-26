@@ -868,23 +868,24 @@ let edge; let fv;
       }
     });
 
-    await scenario('statusbar', 'the status bar ends "  \u00b7  Digipeater" while the RUNNING modem was started with digi (run.json, its modem alive); not otherwise', async () => {
-      const status = () => evalIn("document.getElementById('status').textContent");
-      const tagged = async () => /  \u00b7  Digipeater$/.test(await status());
+    await scenario('statusbar', 'the status bar\'s right end says "Digipeater: on" while the RUNNING modem was started with digi (run.json, its modem alive); "off" otherwise; never on the modem line (p018 round 2)', async () => {
+      const status = () => evalIn("document.getElementById('st-flags').textContent + ' | ' + document.getElementById('status').textContent");
+      const line = () => evalIn("document.getElementById('status').textContent");
+      const tagged = async () => /^Digipeater: on \u00b7 /.test(await status()) && !/Digipeater/.test(await line());
       try {
         writeRun({ ...SAVED, digi: true, digiCall: CALL });
         const on = await becomes(tagged, 8000);
         const s = await stateOf();
         check(on && s.digi === CALL, `run.json "digi": true: "${await status()}", state.digi ${JSON.stringify(s.digi)}`);
-        check(/Listening/.test(await status()), 'the usual text before it');
+        check(/Listening/.test(await line()) && !/Digipeater/.test(await line()), `the modem line as usual, no "Digipeater" on it ("${await line()}")`);
         // Station Setup ticked but the modem started without it: not a digipeater (yet).
         fs.writeFileSync(path.join(dataDir, 'station.json'), JSON.stringify({ version: 1, ...SAVED, cmdPort: MODEM, kissPort: DEAD_KISS, digi: true, extraArgs: [] }, null, 2));
         writeRun({ ...SAVED, digi: false });
-        const off = await becomes(async () => !(await tagged()), 8000);
-        check(off && (await stateOf()).digi === null, `run.json "digi": false (station.json ticked since): no "Digipeater" ("${await status()}")`);
+        const off = await becomes(async () => /^Digipeater: off \u00b7 /.test(await status()), 8000);
+        check(off && (await stateOf()).digi === null, `run.json "digi": false (station.json ticked since): "Digipeater: off" ("${await status()}")`);
         writeRun({ ...SAVED, digi: true, digiCall: CALL }, 999999);
         await sleep(5000);
-        check(!(await tagged()), `run.json's modem not running: no "Digipeater" ("${await status()}")`);
+        check(/^Digipeater: off \u00b7 /.test(await status()), `run.json's modem not running: "Digipeater: off" ("${await status()}")`);
       } finally {
         writeStation();
         writeRun({ ...SAVED, ptt: 'rts:COM3' });

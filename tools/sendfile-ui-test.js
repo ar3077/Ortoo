@@ -312,6 +312,8 @@ let mock; let edge; let switched;
     });
 
     await scenario('heard-row', 'VardeFM (p018 round 2: On frequency): W6ABC\'s row has Ping, Connect and Send file; Connect opens Connect with W6ABC', async () => {
+      // (headless Edge opens at 800x600, where On frequency folds away so the chat keeps 6 lines)
+      await send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false });
       await waitFor(() => evalIn("[...document.querySelectorAll('#of-body tr')].some((tr) => tr.offsetParent !== null && tr.querySelector('.of-call').innerText === 'W6ABC')"), 5000, 'W6ABC row');
       const row = "[...document.querySelectorAll('#of-body tr')].find((tr) => tr.querySelector('.of-call').innerText === 'W6ABC')";
       const btns = await evalIn(`[...${row}.querySelectorAll('button')].filter((b) => b.offsetParent !== null).map((b) => b.textContent.trim())`);
