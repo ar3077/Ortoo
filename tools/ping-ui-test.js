@@ -177,6 +177,8 @@ let ortoo; let edge;
     };
     await send('Page.enable');
     await send('Runtime.enable');
+    // (p018 round 2) not headless Edge's 800x600: there On frequency folds away so the chat keeps 6 lines
+    await send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false });
     await waitFor(async () => { const s = await apiGet('/api/state'); return s.state.vara === 'online' && s.state.modem; }, 20000, 'Ortoo online on the fake VardeFM');
     await send('Page.navigate', { url: `http://127.0.0.1:${HTTP}/` });
     await waitFor(() => evalIn("typeof openConnect === 'function' && !!ui.screen && state.vara === 'online'"), 20000, 'page');
