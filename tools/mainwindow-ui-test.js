@@ -336,8 +336,8 @@ let edge;
       check(s.busy === 'dot busy' && s.tx === 'dot', `channel busy: BUSY on, TX off (${s.busy}, ${s.tx})`);
       s = await look({ busy: true, ptt: true });
       check(s.tx === 'dot tx' && s.txText === 'TX', `transmitting: TX on (${s.tx}, ${s.txText})`);
-      s = await look({ busy: false, ptt: false, vara: 'offline' });
-      check(s.busy === 'dot' && s.tx === 'dot', `modem offline: both off (${s.busy}, ${s.tx})`);
+      s = await look({ busy: true, ptt: true, vara: 'offline' }); // the last state the modem gave: not shown once it is offline
+      check(s.busy === 'dot' && s.tx === 'dot', `modem offline: both off, even with busy and PTT left on (${s.busy}, ${s.tx})`);
       check(await becomes(async () => (await look({})).mode === 'Wide', 4000), `station.json mode wide: "Wide" (${(await look({})).mode})`);
       s = await look({ digi: null });
       check(s.flags === 'Digipeater: off · Relay files: on · Relay broadcasts: on', `flags, digipeater off: "${s.flags}"`);
