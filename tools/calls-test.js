@@ -286,9 +286,10 @@ async function restart(st, makeDue) {
 function deliverySummary(rows) {
   const src = fs.readFileSync(path.join(__dirname, '..', 'public', 'app.js'), 'utf8').replace(/\r\n/g, '\n');
   const m = /\nfunction renderDeliverySummary\(\) \{[\s\S]*?\n\}\n/.exec(src);
-  const els = { 'dl-summary': {}, 'dl-empty': {}, 'dl-count': {}, 'dl-head': {} }; // (p018 look) the count and the header's title
+  const els = { 'dl-summary': {}, 'dl-empty': {}, 'dl-count': {}, 'dl-head': {}, 'dl-older': {} }; // (p018 look) the count and the header's title
   const deliveries = new Map(rows.map((r, i) => [String(i), r]));
-  new Function('$', 'deliveries', `${m[0]}\nrenderDeliverySummary();`)((id) => els[id], deliveries);
+  // (p018 round 3) the rows shown (today's list: no search on) and the search's state
+  new Function('$', 'deliveries', 'dlRows', 'dlOlder', 'dlFilter', 'dlSearching', `${m[0]}\nrenderDeliverySummary();`)((id) => els[id], deliveries, () => deliveries, 0, { q: '', station: '', dir: 'both', days: 'today' }, () => false);
   return els['dl-summary'].textContent;
 }
 
