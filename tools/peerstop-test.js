@@ -338,7 +338,9 @@ async function run() {
     await queueTo(st, f, name, noise(60000, 31));
     const s0 = Date.now();
     await ourStop(st, f);
-    const row = rowOf(st, name);
+    // (r018b) under load the server once stalled 563 ms after DISCONNECTED and the row changed after
+    // a single look: wait for it (up to 3 s)
+    const row = await waitFor(() => { const r = rowOf(st, name); return r && r.status === 'cancelled' && r; }, 3000, 'the row cancelled').catch(() => rowOf(st, name));
     check(row && row.status === 'cancelled', `row: ${fmtRow(st, row)}`);
     check(logsSince(st, s0, new RegExp(`^${esc(name)}: cancelled \\(Stop\\)$`)).length === 1, `log: ${fmtLines(logsSince(st, s0))}`);
     checkNoFalseSent(st, s0, row);
@@ -352,7 +354,9 @@ async function run() {
     await directTo(st, f, name, data);
     const s0 = Date.now();
     await ourStop(st, f);
-    const row = rowOf(st, name);
+    // (r018b) under load the server once stalled 563 ms after DISCONNECTED and the row changed after
+    // a single look: wait for it (up to 3 s)
+    const row = await waitFor(() => { const r = rowOf(st, name); return r && r.status === 'cancelled' && r; }, 3000, 'the row cancelled').catch(() => rowOf(st, name));
     check(row && row.status === 'cancelled', `row: ${fmtRow(st, row)}`);
     check(logsSince(st, s0, new RegExp(`^${esc(name)}: cancelled \\(Stop\\)$`)).length === 1, `log: ${fmtLines(logsSince(st, s0))}`);
     checkNoFalseSent(st, s0, row);
