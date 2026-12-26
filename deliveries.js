@@ -125,7 +125,12 @@ const DAY_FILE_RE = /^deliveries-(\d{4}-\d{2}-\d{2})\.json$/;
 const lower = (s) => String(s ?? '').toLowerCase();
 const squash = (s) => lower(s).normalize('NFKD').replace(/[^\p{L}\p{N}]+/gu, '');
 const tokens = (s) => lower(s).split(/[^\p{L}\p{N}]+/u).filter(Boolean);
-const callTokens = (s) => lower(s).split(/[^\p{L}\p{N}-]+/u).filter(Boolean);
+// a call sign keeps its SSID ("n3lo-5"); the pieces of a hyphenated word count too ("notes2" in
+// net-notes2.txt) (review)
+const callTokens = (s) => {
+  const t = lower(s).split(/[^\p{L}\p{N}-]+/u).filter(Boolean);
+  return [...t, ...t.filter((x) => x.includes('-')).flatMap((x) => x.split('-')).filter(Boolean)];
+};
 const CALLISH = /^(?=.*\p{L})(?=.*\p{N})[\p{L}\p{N}]+(?:-[\p{L}\p{N}]+)*$/u;
 function editDistance(a, b, max) {
   if (Math.abs(a.length - b.length) > max) return max + 1;

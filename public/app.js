@@ -541,6 +541,9 @@ function renderState() {
   $('m-sendfile').title = pingNow || (sf
     ? (online ? 'Send a file, directly or through up to two relays (Via)' : 'Modem not connected')
     : sending ? 'A file is already being sent' : 'Send a file to the connected station' + needLink);
+  // (review) a saved form's Send... follows the same rules
+  $('fs-send').disabled = $('m-sendfile').disabled;
+  $('fs-send').title = $('fs-send').disabled ? $('m-sendfile').title : 'Send File with this file in it';
 
   // file transfer progress
   const t = state.transfer;
@@ -2818,7 +2821,7 @@ $('clear-yes').addEventListener('click', () => {
 const FORM_MAX = 256 * 1024;
 const FORMS_REPO = 'https://github.com/K6OLI/LAXNORTHEAST-FORMS';
 let formList = [];
-const formWindows = new Map(); // a window opened here → its forms.json entry
+const formWindows = new WeakMap(); // a window opened here → its forms.json entry (closed ones drop out)
 let formSaved = null; // the last form saved: { name, text }
 
 function buildFormsMenu() {
@@ -2887,7 +2890,9 @@ function formWindowEntry(w) {
 }
 window.addEventListener('message', async (e) => {
   const d = e.data;
-  if (!d || d.type !== 'ortoo-form-save' || !e.source) return;
+  // (review) only from a form's page: sandboxed, so an opaque origin ("null"); a page a form opened
+  // out of its sandbox (Verify on Map), or a form tab gone to another page, has a real origin
+  if (!d || d.type !== 'ortoo-form-save' || !e.source || e.origin !== 'null') return;
   const opened = formWindowEntry(e.source);
   if (!opened) return; // not a window of ours: no answer (a form downloads the file itself)
   const src = e.source;
@@ -2896,19 +2901,21 @@ window.addEventListener('message', async (e) => {
   const text = typeof d.text === 'string' ? d.text : null;
   if (text === null || new Blob([text]).size > FORM_MAX) return reply({ ok: false, error: `the form is over ${FORM_MAX / 1024} kB` });
   try { JSON.parse(text); } catch { return reply({ ok: false, error: 'the form data is not JSON' }); }
+  // (review) Ortoo has it: the form waits for the save now, however slow, so it does not download too
+  try { src.postMessage({ type: 'ortoo-form-received', id: d.id }, '*'); } catch { /* closed */ }
   try {
     const r = await api('/api/forms/save', { name, text });
     reply({ ok: true, name: r.name });
     const own = formList.find((f) => f.file === d.file) || opened; // a form opened by a form: its own name
-    showFormSaved(own.name, r.name, text);
+    showFormSaved(own.name, r.name, text, r.folder);
   } catch (err) {
     reply({ ok: false, error: err.message });
   }
 });
-function showFormSaved(label, name, text) {
+function showFormSaved(label, name, text, folder) {
   formSaved = { name, text };
   $('fs-text').textContent = `${label} saved: ${name}`;
-  $('fs-text').title = `Documents\\Ortoo\\Filled forms\\${name}`;
+  $('fs-text').title = `${folder || 'Documents\\Ortoo\\Filled forms'}\\${name}`; // (review) where the server put it
   $('form-saved').hidden = false;
 }
 $('fs-close').addEventListener('click', () => { $('form-saved').hidden = true; });

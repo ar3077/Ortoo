@@ -385,9 +385,11 @@ Source: https://github.com/K6OLI/LAXNORTHEAST-FORMS
 To fill in a form: Forms on the toolbar, then the form. It opens blank in
 its own window or tab. Fill it in and click the form's own Save JSON. Ortoo
 saves the file in Documents\Ortoo\Filled forms and shows "saved" with
-Send... (Send File with the file in it) and Show folder.
-If Ortoo's window was closed or reloaded after the form opened, the file
-goes to Downloads instead: send it with Send File.
+Send... (Send File with the file in it) and Show folder. Send... is greyed
+when Send File is.
+If Ortoo's window was closed after the form opened, the file goes to
+Downloads instead: send it with Send File. A reloaded Ortoo page still saves
+it.
 Closing a form with entries not saved asks first. Print Form prints it. A
 form opened from Ortoo cannot reach the internet (no HamDB lookup).
 

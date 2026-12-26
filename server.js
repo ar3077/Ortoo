@@ -8686,6 +8686,8 @@ const routes = {
     if (typeof text !== 'string' || !text) return sendJson(res, 400, { error: 'No form data' });
     if (Buffer.byteLength(text) > FILLED_FORM_MAX) return sendJson(res, 400, { error: `The form is over ${FILLED_FORM_MAX / 1024} kB` });
     try { JSON.parse(text); } catch { return sendJson(res, 400, { error: 'The form data is not JSON' }); }
+    const slow = testSaveDelayMs(); // tests only (a slow disk)
+    if (slow) await new Promise((r) => setTimeout(r, slow));
     let fname = safeFilename(String(name || 'form'));
     if (!/\.json$/i.test(fname)) fname += '.json';
     const dir = filledFormsDir();
@@ -8709,7 +8711,9 @@ const routes = {
     const { name } = await readBody(req);
     const n = String(name || '');
     const p = path.join(filledFormsDir(), n);
-    if (!n || path.basename(n) !== n || !fs.existsSync(p)) return sendJson(res, 404, { error: `Not in Filled forms: ${n}` });
+    let file = false;
+    try { file = fs.statSync(p).isFile(); } catch { /* not there */ }
+    if (!n || n === '.' || n === '..' || path.basename(n) !== n || !file) return sendJson(res, 404, { error: `Not in Filled forms: ${n}` });
     showInExplorer(p, 'forms');
     return sendJson(res, 200, { ok: true });
   },
@@ -8780,6 +8784,12 @@ function showInExplorer(p, what) {
 // (p018 round 3) Filled forms: Documents\Ortoo\Filled forms, the real Documents as for Received's
 // default (ORTOO_DOCUMENTS from the launcher, wherever Documents was moved). At most 256 kB a form.
 const FILLED_FORM_MAX = 256 * 1024;
+// ORTOO_FORM_SAVE_DELAY_FILE (tests only): a file holding how many ms a save waits (a slow disk).
+function testSaveDelayMs() {
+  const f = process.env.ORTOO_FORM_SAVE_DELAY_FILE;
+  if (!f) return 0;
+  try { return Math.min(30000, parseInt(fs.readFileSync(f, 'utf8'), 10) || 0); } catch { return 0; }
+}
 const filledFormsDir = () => path.join(process.env.ORTOO_DOCUMENTS || path.join(os.homedir(), 'Documents'), 'Ortoo', 'Filled forms');
 
 function serveStatic(req, res) {

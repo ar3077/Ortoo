@@ -6,7 +6,8 @@
 //     with postMessage, and Ortoo saves it in Documents\Ortoo\Filled forms (public/app.js
 //     "Forms"; a reloaded Ortoo page too: it is still the tab that opened the form). With Ortoo's
 //     window closed, the click goes on at once: a normal download. If Ortoo does not answer within
-//     ANSWER_MS or cannot save it, the click goes on then (the browser may ask first).
+//     ANSWER_MS (SAVE_MS once it said it has the file) or cannot save it, the click goes on then
+//     (the browser may ask first).
 //   - says where it went in a bar at the bottom (not printed);
 //   - asks before the window closes while entries typed in it are not saved.
 // It runs sandboxed: an opaque origin with no network (server.js FORM_NEW_CSP).
@@ -15,6 +16,7 @@
   if (window.__ortooFill) return;
   window.__ortooFill = true;
   const ANSWER_MS = 3000;
+  const SAVE_MS = 60000; // once Ortoo has the file (its "received"): the save itself, however slow
 
   // The Blobs this page makes, by their blob: address (the form's Save JSON makes one).
   const blobs = new Map();
@@ -58,7 +60,11 @@
     return new Promise((resolve) => {
       let timer = 0;
       const done = (v) => { window.removeEventListener('message', onAnswer); clearTimeout(timer); resolve(v); };
-      const onAnswer = (e) => { if (e.source === w && e.data && e.data.type === 'ortoo-form-saved' && e.data.id === id) done(e.data); };
+      const onAnswer = (e) => {
+        if (e.source !== w || !e.data || e.data.id !== id) return;
+        if (e.data.type === 'ortoo-form-saved') done(e.data);
+        else if (e.data.type === 'ortoo-form-received') { clearTimeout(timer); timer = setTimeout(() => done(null), SAVE_MS); }
+      };
       window.addEventListener('message', onAnswer);
       timer = setTimeout(() => done(null), ANSWER_MS);
       let file = '';
