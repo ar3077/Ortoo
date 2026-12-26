@@ -284,13 +284,22 @@ restarts it, when Windows shuts down, or with "Open Ortoo in: my browser".
 If you do not answer, Ortoo keeps running. The box closes by itself when
 Ortoo's window opens again.
 
+Ortoo's window: the top bar has Settings, Help, the time (UTC and local),
+your call sign and Stop Ortoo. The toolbar under it has Connect, CQ,
+Broadcast, Send File, Winlink, Heard and, at the right end, Deliveries.
+Clear, at the top of the messages, empties the messages on screen in every
+Ortoo window. It asks first. With "Save log file" on (Settings > Chat
+Setup...), the lines stay in today's log file; with it off, they are gone.
+The status bar shows the modem line, BUSY, TX, Narrow or Wide, and at its
+right end Digipeater, Relay files and Relay broadcasts, on or off.
+
 A digipeater (section 4): the modem window says "repeating for [your call]",
-and each repeat is an "rpt" line. Ortoo's status bar ends with "Digipeater".
-TX lights while the modem repeats for other stations. While it repeats, the
-status bar says "Digipeater: repeating now", and the messages say "Repeating
-for other stations (digipeater)" and, 30 seconds after the last repeat,
-"Repeating ended: [n] repeats over [time]". Section 9 says how other stations
-use it.
+and each repeat is an "rpt" line. Ortoo's modem line in the status bar ends
+with "Digipeater". TX lights while the modem repeats for other stations.
+While it repeats, the status bar says "Digipeater: repeating now", and the
+messages say "Repeating for other stations (digipeater)" and, 30 seconds
+after the last repeat, "Repeating ended: [n] repeats over [time]". Section 9
+says how other stations use it.
 
 Stop:
 1. Click Stop Ortoo (Start menu or desktop).
@@ -301,7 +310,7 @@ Stop:
 4. Ortoo's window (or browser tab) stays open. Close it.
 
 From Ortoo's page: Settings > Stop Ortoo... Ortoo asks first. Or the Stop
-Ortoo button at the right end of the top bar, before Help: the same. The page
+Ortoo button at the right end of the top bar: the same. The page
 then says "Ortoo is stopping... You can close this tab." If all went well
 there is no box. If something did not stop, a box says so, as in step 3, and
 stop.log has it. Not while a call, a link, a file, a queued delivery, a ping,
@@ -628,7 +637,7 @@ Deliveries.
   A link is up, being set up or closing: the line under the button says
   which. Or the modem has no KISS port: Stop Ortoo, then Start Ortoo.
 
-The left dot in Ortoo's status bar is grey ("TX?" or "Audio?"). A message
+The TX dot in Ortoo's status bar is grey ("TX?" or "Audio?"). A message
 says the modem keyed PTT and has not released it, or that its sound card may
 have stopped.
   The radio interface (for example a Digirig) dropped out for a moment.
@@ -643,14 +652,14 @@ takes a digipeater's call sign with no SSID or with -1 to -15".
 
 13. WINLINK (PAT), INTERNET ONLY
 --------------------------------
-The Winlink button in Ortoo's top bar opens Pat, a free Winlink email
+The Winlink button in Ortoo's toolbar opens Pat, a free Winlink email
 program, in a new browser tab. Pat is a separate program, not part of
 Ortoo; Ortoo can download it for you. This first version is internet only:
 Pat reaches Winlink over the internet, and Ortoo keeps the radio and the
 modem. Pat cannot use VardeFM from Ortoo yet.
 
 First time:
-1. Click Winlink in the top bar. A box opens.
+1. Click Winlink in the toolbar. A box opens.
 2. Click "Get Pat for me". Ortoo downloads Pat 1.1.0 for Windows from Pat's
    Releases page on GitHub and sets it up in Pat's folder. The box shows
    how far it is; Cancel stops it.

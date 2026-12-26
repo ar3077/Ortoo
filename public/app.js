@@ -480,16 +480,23 @@ function renderState() {
   const idle = state.session === 'idle';
   const connected = online && state.session === 'connected';
 
-  // RX/TX dot: red while transmitting, green while the channel is busy (receiving); grey with
-  // "TX?" when the modem's PTT seems stuck, "Audio?" when the modem's log has an audio stream
-  // error (the server's warning as the tooltip)
+  // Status bar (p018 step 2). BUSY: green while the channel is busy. TX: red while transmitting;
+  // grey with "TX?" when the modem's PTT seems stuck, "Audio?" when the modem's log has an audio
+  // stream error (the server's warning as the tooltip).
   const tx = online && state.ptt;
-  const rx = online && !tx && state.busy;
+  const busy = online && !!state.busy;
   const stuck = online && state.pttStuck ? state.pttStuck : null;
   const audio = !stuck && serverUp && state.modemAudio ? state.modemAudio : null;
-  ui.dotRxTx.className = 'dot' + (stuck || audio ? ' stuck' : tx ? ' tx' : rx ? ' rx' : '');
-  ui.lblRxTx.textContent = stuck ? 'TX?' : audio ? 'Audio?' : tx ? 'TX' : 'RX';
-  ui.dotRxTx.title = stuck ? stuck.text : audio ? audio.text : tx ? 'Transmitting' : rx ? 'Receiving / channel busy' : 'Idle';
+  $('dot-busy').className = 'dot' + (busy ? ' busy' : '');
+  $('st-busy').title = busy ? 'Channel busy (receiving)' : 'Channel clear';
+  ui.dotRxTx.className = 'dot' + (stuck || audio ? ' stuck' : tx ? ' tx' : '');
+  ui.lblRxTx.textContent = stuck ? 'TX?' : audio ? 'Audio?' : 'TX';
+  ui.dotRxTx.title = stuck ? stuck.text : audio ? audio.text : tx ? 'Transmitting' : 'Not transmitting';
+  $('st-tx').title = ui.dotRxTx.title;
+  renderStationMode();
+  const onOff = (on) => (on ? 'on' : 'off');
+  $('st-flags').textContent = `Digipeater: ${onOff(!!state.digi)} · Relay files: ${onOff(settings.relayFiles !== false)} · Relay broadcasts: ${onOff(settings.relayBroadcasts !== false)}`;
+  $('st-flags').title = 'Digipeater (Station Setup); Relay files and Relay broadcasts for other stations (Chat Setup)';
 
   // TCP dot: modem link health
   const tcp = !serverUp ? 'bad' : state.vara === 'online' ? 'ok' : state.vara === 'connecting' ? 'warn' : 'bad';
@@ -934,6 +941,7 @@ $('mi-report').addEventListener('click', () => { closeMenus(); if (aboutInfo && 
 // The items that depend on this copy of Ortoo.
 function applyAboutInfo(failed = '') {
   const a = aboutInfo;
+  $('app-version').textContent = (a && a.version) || ''; // beside "Ortoo" in the top bar (p018 step 2)
   const name = (a && a.name) || appName;
   for (const [id, has, missing] of [['mi-quickstart', a ? a.quickStart : true, `The Quick Start is not in this copy of ${name}.`],
     ['mi-guide', a ? a.guide : true, `The Full Guide is not in this copy of ${name}.`]]) {
@@ -1031,6 +1039,28 @@ function renderStation(info) {
   $('st-why').hidden = c.ok || stationLaunched;
   if (!c.ok) stConfirm(false);
 }
+// Narrow or Wide in the status bar (p018 step 2): the running modem's mode, else the saved one;
+// read once per (re)connect, from GET /api/station (Station Setup's own read; it changes nothing).
+let stationMode = '';
+function renderStationMode() {
+  const m = stationMode === 'wide' ? 'Wide' : stationMode === 'narrow' ? 'Narrow' : '';
+  $('st-mode').textContent = m;
+  $('st-mode').hidden = !m;
+}
+async function loadStationMode() {
+  const info = await api('/api/station');
+  stationMode = String((info.started && info.started.mode) || (info.saved && info.saved.mode) || '');
+  renderStationMode();
+}
+
+// The clock in the top bar (p018 step 2): "HH:MM UTC · HH:MM local".
+function renderClock(d = new Date()) {
+  const p = (n) => String(n).padStart(2, '0');
+  $('clock').textContent = `${p(d.getUTCHours())}:${p(d.getUTCMinutes())} UTC · ${p(d.getHours())}:${p(d.getMinutes())} local`;
+}
+renderClock();
+setInterval(() => renderClock(), 1000);
+
 async function loadStation() {
   const seq = ++stationSeq;
   try {
@@ -1443,6 +1473,7 @@ function connectEvents() {
     loadHeard(); // (re)sync after a reconnect: 'heard' events may have been missed
     if (ownWindow) { const again = !ownWindowPending; ownWindowPending = false; api('/api/own-window', again ? { again: true } : {}).catch(() => { /* only the line and the box */ }); }
     loadAbout().catch((err) => applyAboutInfo(err.message)); // this server's copy of Ortoo (another may have started)
+    loadStationMode().catch(() => { /* Narrow/Wide stays hidden */ });
     loadUpdateInfo().catch(() => { /* the dialog asks again */ });
     renderUpdateItem();
     onUpdateState();
@@ -2553,7 +2584,25 @@ $('form-sendfile').addEventListener('submit', async (e) => {
 });
 
 // Clear (Help: the help menu)
-$('m-clear').addEventListener('click', () => api('/api/clear', {}).catch((err) => toast(err.message)));
+// Clear (p018 step 2), in the chat header: asks first; the text follows Save log file (Chat Setup).
+function clearText() {
+  const ask = `Clear the messages on screen, in every ${appName} window?`;
+  const dir = String(settings.downloadDir || '').trim().replace(/[\\/]+$/, '');
+  const kept = settings.saveLog !== false
+    ? `They stay in today's log file (${dir}\\Logs).`
+    : 'Save log file is off: they will be gone.';
+  return `${ask} ${kept} Deliveries and files are not changed.`;
+}
+$('m-clear').addEventListener('click', () => {
+  $('clear-text').textContent = clearText();
+  $('dlg-clear').showModal();
+  $('clear-no').focus();
+});
+$('clear-no').addEventListener('click', () => $('dlg-clear').close());
+$('clear-yes').addEventListener('click', () => {
+  $('dlg-clear').close();
+  api('/api/clear', {}).catch((err) => toast(err.message));
+});
 
 // --------------------------------------------------------- Deliveries --
 //

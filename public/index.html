@@ -12,7 +12,9 @@
   <div class="update-banner" id="updating-banner" role="status" hidden></div>
   <!-- Stop Ortoo (Settings, or the top bar's button): stopping, stopped, did not stop (app.js stopStarted) -->
   <div class="update-banner" id="stop-banner" role="status" hidden></div>
-  <nav class="menubar" role="menubar">
+  <!-- Top bar (p018 step 2): "Ortoo" + version, Settings, Help, then at the right the clock, the call, Stop Ortoo -->
+  <nav class="menubar topbar" role="menubar">
+    <span class="brand" id="brand"><span class="brand-name" data-app-name>Ortoo</span> <span class="brand-version" id="app-version"></span></span>
     <div class="menu">
       <button role="menuitem" id="m-settings" aria-haspopup="menu" aria-expanded="false">Settings</button>
       <div class="dropdown" id="settings-menu" role="menu" aria-label="Settings" hidden>
@@ -31,23 +33,9 @@
         </div>
       </div>
     </div>
-    <button role="menuitem" id="m-connect">Connect</button>
-    <button role="menuitem" id="m-heard" title="Stations heard recently">Heard</button>
-    <button role="menuitem" id="m-cq" title="Send CQ">CQ</button>
-    <button role="menuitem" id="m-broadcast" title="Send a long message, split into pages">Broadcast</button>
-    <button role="menuitem" id="m-clear" title="Clear the message display">Clear</button>
-    <button role="menuitem" id="m-sendfile" title="Send a file to the connected station">Send File</button>
-    <button role="menuitem" id="m-deliveries" aria-pressed="false" title="Show or hide the list of files sent and received">Deliveries</button>
-    <!-- Winlink (Pat), internet only: for everyone; the first click asks for pat.exe (app.js openPat) -->
-    <button role="menuitem" id="m-pat" title="Winlink (Pat): Winlink email with Pat, a separate program, over the internet. Opens in a new tab.">Winlink</button>
-    <!-- Own call, so two stations' pages can't be mistaken for each other (app.js renderState) -->
-    <span class="mycall" id="mycall" title="Your call sign" hidden></span>
-    <!-- Stop Ortoo (p014 g): the same box as Settings > Stop Ortoo... (app.js openStop); greyed as it -->
-    <button role="menuitem" id="m-stop-ortoo">Stop Ortoo</button>
-    <!-- Help, at the right end with or without the call (style.css .menu.help-end) -->
-    <div class="menu help-end">
+    <div class="menu">
       <button role="menuitem" id="m-help" aria-haspopup="menu" aria-expanded="false">Help</button>
-      <div class="dropdown right" id="help-menu" role="menu" aria-label="Help" hidden>
+      <div class="dropdown" id="help-menu" role="menu" aria-label="Help" hidden>
         <button role="menuitem" id="mi-about"><span class="check"></span><span class="label">About Ortoo...</span></button>
         <button role="menuitem" id="mi-update"><span class="check"></span><span class="label">Check for updates...</span></button>
         <button role="menuitem" id="mi-quickstart" title="Opens in a new tab"><span class="check"></span><span class="label">Quick Start</span></button>
@@ -58,10 +46,36 @@
         <button role="menuitem" id="mi-report" disabled title="Opens GitHub Issues (needs internet). Paste About Ortoo's text (Copy) into the report."><span class="check"></span><span class="label">Report a problem</span></button>
       </div>
     </div>
+    <span class="spacer"></span>
+    <!-- The time, UTC and this PC's local (app.js renderClock) -->
+    <span class="clock" id="clock" title="The time now: UTC, then this PC's local time"></span>
+    <!-- Own call, so two stations' pages can't be mistaken for each other (app.js renderState) -->
+    <span class="mycall" id="mycall" title="Your call sign" hidden></span>
+    <!-- Stop Ortoo (p014 g): the same box as Settings > Stop Ortoo... (app.js openStop); greyed as it -->
+    <button role="menuitem" id="m-stop-ortoo">Stop Ortoo</button>
   </nav>
 
+  <!-- Toolbar (p018 step 2): the radio's actions; Deliveries at the right end (this step only) -->
+  <div class="toolbar" role="toolbar" aria-label="Actions">
+    <button type="button" id="m-connect">Connect</button>
+    <button type="button" id="m-cq" title="Send CQ">CQ</button>
+    <button type="button" id="m-broadcast" title="Send a long message, split into pages">Broadcast</button>
+    <button type="button" id="m-sendfile" title="Send a file to the connected station">Send File</button>
+    <!-- Winlink (Pat), internet only: for everyone; the first click asks for pat.exe (app.js openPat) -->
+    <button type="button" id="m-pat" title="Winlink (Pat): Winlink email with Pat, a separate program, over the internet. Opens in a new tab.">Winlink</button>
+    <button type="button" id="m-heard" title="Stations heard recently">Heard</button>
+    <span class="spacer"></span>
+    <button type="button" id="m-deliveries" aria-pressed="false" title="Show or hide the list of files sent and received">Deliveries</button>
+  </div>
+
   <div class="workarea">
-    <main id="screen" class="screen" aria-live="polite"></main>
+    <section class="chat" aria-label="Messages">
+      <header class="chat-head">
+        <span class="chat-title">Messages</span>
+        <button type="button" id="m-clear" title="Clear the messages on screen (asks first)">Clear</button>
+      </header>
+      <main id="screen" class="screen" aria-live="polite"></main>
+    </section>
     <div class="splitter" id="dl-splitter" role="separator" aria-orientation="vertical" aria-label="Resize Deliveries" title="Drag to resize" hidden></div>
     <aside class="deliveries" id="deliveries" aria-label="Deliveries" hidden>
       <header class="dl-head">
@@ -81,10 +95,13 @@
     <input id="message" autocomplete="off" spellcheck="false" placeholder="" disabled aria-label="Message">
   </form>
 
+  <!-- Status bar (p018 step 2): the modem dot and line, BUSY, TX, Narrow/Wide; the transfer bar,
+       S/N, relay queue; at the right end Digipeater, Relay files, Relay broadcasts (app.js renderState) -->
   <footer class="statusbar">
-    <span class="dot" id="dot-rxtx" title="RX/TX"></span>
-    <span class="label" id="lbl-rxtx">RX</span>
-    <span class="status" id="status">Starting…</span>
+    <span class="st-modem" id="st-modem"><span class="dot" id="dot-tcp" title="Modem TCP link"></span><span class="status" id="status">Starting…</span></span>
+    <span class="st-item" id="st-busy" title="Channel busy"><span class="dot" id="dot-busy"></span>BUSY</span>
+    <span class="st-item" id="st-tx"><span class="dot" id="dot-rxtx" title="Idle"></span><span class="label" id="lbl-rxtx">TX</span></span>
+    <span class="st-item" id="st-mode" title="Narrow or Wide (Station Setup)" hidden></span>
     <span class="transfer" id="transfer" hidden>
       <span id="transfer-label"></span>
       <span class="bar"><span id="transfer-fill"></span></span>
@@ -93,9 +110,18 @@
     <span class="snr" id="snr" hidden><span id="snr-rx"></span> / <span id="snr-tx"></span></span>
     <span class="relayq" id="relayq" hidden title="Store-and-forward files and receipts waiting to go out (Deliveries)"></span>
     <span class="buffer" id="buffer" title="Bytes waiting to transmit"></span>
-    <span class="label" id="lbl-tcp">TCP</span>
-    <span class="dot" id="dot-tcp" title="Modem TCP link"></span>
+    <span class="st-flags" id="st-flags"></span>
   </footer>
+
+  <!-- Clear (p018 step 2): asks first; the text follows Save log file (app.js clearText) -->
+  <dialog id="dlg-clear">
+    <h2>Clear</h2>
+    <p id="clear-text"></p>
+    <div class="buttons">
+      <button type="button" id="clear-no">Cancel</button>
+      <button type="button" id="clear-yes" class="primary">Clear</button>
+    </div>
+  </dialog>
 
   <!-- Connect -->
   <dialog id="dlg-connect">
@@ -398,10 +424,11 @@
   <dialog id="dlg-help">
     <div class="help">
       <h2 data-app-name>Ortoo</h2>
-      <p>Chat and file transfer between stations, over FM radio with the VardeFM modem. <em>Start Ortoo</em> starts the modem and <span data-app-name>Ortoo</span> together; the right dot in the status bar shows the link to the modem. The call sign, sound card and PTT are set in <em>Ortoo Station Setup</em> (Start menu).</p>
+      <p>Chat and file transfer between stations, over FM radio with the VardeFM modem. <em>Start Ortoo</em> starts the modem and <span data-app-name>Ortoo</span> together; the first dot in the status bar, before the modem line, shows the link to the modem. The call sign, sound card and PTT are set in <em>Ortoo Station Setup</em> (Start menu).</p>
       <p>Getting started: Help &rarr; <em>Quick Start</em>. Everything else (install, levels, updates, troubleshooting): Help &rarr; <em>Full Guide</em>. Both are also in the Start menu.</p>
+      <p><em>Top bar</em>: Settings, Help, the time (UTC and local), your call sign and <em>Stop Ortoo</em>. <em>Toolbar</em>: Connect, CQ, Broadcast, Send File, Winlink, Heard and, at the right end, Deliveries.</p>
       <dl>
-        <dt>Settings</dt><dd><em>Chat Setup</em> (<kbd>Ctrl+S</kbd>): your call sign (Station Setup sets it too), incoming connections, relaying for other stations, where received files go, the log, and whether <span data-app-name>Ortoo</span> opens in its own window or in your browser (<em>Open Ortoo in</em>, used the next time Start opens it). Closing <span data-app-name>Ortoo</span>'s own window does not stop it: the station stays on the air. After about 5 seconds a box asks: <em>Open Ortoo</em>, <em>Stop Ortoo</em> (the same questions as the <em>Stop Ortoo</em> button) or <em>Leave it running</em>. <em>Don't show this again</em> turns it off; <em>Chat Setup</em> turns it back on (<em>When the last Ortoo window closes, ask what to do</em>). Leave the modem and KISS ports as they are. <em>Font Size</em> and <em>Colour</em>: how the message display looks. <em>Stop Ortoo...</em>: stops <span data-app-name>Ortoo</span> and the modem, as <em>Stop Ortoo</em> in the Start menu does. The same <em>Stop Ortoo</em> button is at the right end of the top bar, before Help. Not while a call, a link, a file, a queued delivery, a ping, a level test or an update is going. While your station is repeating for other stations, it asks first: <em>Wait</em> or <em>Stop anyway</em>. Only for an <span data-app-name>Ortoo</span> started with <em>Start Ortoo</em>; one run by hand stops with Ctrl+C in its window. <em>Winlink (Pat)...</em>: which pat.exe the Winlink button uses (see Winlink (Pat)).</dd>
+        <dt>Settings</dt><dd><em>Chat Setup</em> (<kbd>Ctrl+S</kbd>): your call sign (Station Setup sets it too), incoming connections, relaying for other stations, where received files go, the log, and whether <span data-app-name>Ortoo</span> opens in its own window or in your browser (<em>Open Ortoo in</em>, used the next time Start opens it). Closing <span data-app-name>Ortoo</span>'s own window does not stop it: the station stays on the air. After about 5 seconds a box asks: <em>Open Ortoo</em>, <em>Stop Ortoo</em> (the same questions as the <em>Stop Ortoo</em> button) or <em>Leave it running</em>. <em>Don't show this again</em> turns it off; <em>Chat Setup</em> turns it back on (<em>When the last Ortoo window closes, ask what to do</em>). Leave the modem and KISS ports as they are. <em>Font Size</em> and <em>Colour</em>: how the message display looks. <em>Stop Ortoo...</em>: stops <span data-app-name>Ortoo</span> and the modem, as <em>Stop Ortoo</em> in the Start menu does. The same <em>Stop Ortoo</em> button is at the right end of the top bar. Not while a call, a link, a file, a queued delivery, a ping, a level test or an update is going. While your station is repeating for other stations, it asks first: <em>Wait</em> or <em>Stop anyway</em>. Only for an <span data-app-name>Ortoo</span> started with <em>Start Ortoo</em>; one run by hand stops with Ctrl+C in its window. <em>Winlink (Pat)...</em>: which pat.exe the Winlink button uses (see Winlink (Pat)).</dd>
         <dt>Check for updates</dt><dd>Help &rarr; <em>Check for updates...</em> asks GitHub whether a newer <span data-app-name>Ortoo</span> is out: its version, the first line of its release notes (<em>Update: Optional</em> or <em>Update: All stations together</em>) and a link to the release page. <em>Install</em> downloads its Setup.exe, checks it against the SHA-256 GitHub gives for it, and runs it: <span data-app-name>Ortoo</span> stops for less than a minute, updates and starts again; your settings and messages are kept. Nothing is installed without your click. <em>Check for updates when Ortoo starts</em> (Chat Setup, on by default) asks once at each start and once a day while it runs, and writes one line in the messages only when a newer version is out. Click that line (or Tab to it and press Enter) to open this window. During a call, a link or a level test, that line waits until it ends. It sends GitHub nothing but the request and, for Install, the download: no call sign, no settings. Only an installed release checks.</dd>
         <dt>Audio Level Check</dt><dd>Settings → <em>Audio Level Check...</em>: set the receive audio level for VardeFM. <em>Send level test bursts</em> sends a short broadcast at once and then every 10 s, for 15 s, 30 s or 1 minute, direct (no Vias), for the OTHER station: it sets its receive level from them, or reads your S/N while you change your transmit level (on the Level test line, or in Heard). Stop sends no more bursts; so does closing the dialog. Not while a link is up. Ask another station to send level test bursts (or a chat line, CQ or broadcast), then move the Windows recording slider until the arrow, the level of the last signal decoded, sits in the green band: -10 to -6 dBFS. Trust the arrow, not the bar: on a radio with the squelch open the bar may only be showing hiss. Turn off Microphone Boost, AGC and sound enhancements in Windows. Plug the radio interface (Digirig, SignaLink, AIOC) into the same USB port every time: Windows treats a different port as a new device, with its own default recording level. After any re-plug, open the Audio Level Check again.</dd>
         <dt>Connect</dt><dd>Call a station. The same button cancels the call while it's going (<em>Cancel call</em>) and closes the link while you're connected (<em>Disconnect</em>): polite, anything you typed still goes first. If the other station doesn't answer, it turns into <em>Force disconnect</em>; press it to close the link at the next clear channel. Once your call is on the air, <em>Cancel call</em> waits a few seconds (<em>Cancelling…</em>) and closes the link at once if the station answers, so it is not left waiting; press it again to stop at once. <em>Via 1</em> / <em>Via 2</em>: a live link through up to 2 stations with <em>Digipeater</em> ticked in Station Setup. To relay a file through Ortoo stations, use Send File → <em>Via</em>. Picking a <em>Recent</em> path fills the Vias (where the modem has Via); typing another call clears them again (Vias you typed yourself stay). The line under them shows the path the call takes. While your station is repeating for other stations (<em>Digipeater: repeating now</em> in the status bar), Connect, Ping, Send File, CQ, Broadcast and level test bursts ask first: <em>Wait</em> or <em>Send anyway</em>.</dd>
@@ -410,14 +437,14 @@
         <dt>CQ</dt><dd>With no link: transmits an unconnected CQ frame carrying your callsign, which any listening station can decode. With no link, CQ opens a small box first: <em>Via 1</em> / <em>Via 2</em>, the same as Broadcast's (empty = direct). What you send is kept for both. While connected: sends <code>CQ DE &lt;your call&gt; K</code> to that station.</dd>
         <dt>Broadcast</dt><dd>Each line you type is sent as its own packet (empty lines are ignored). With no link: sent to ALL as unconnected packets through the modem's KISS port (up to 77 bytes each; a longer line is split between words; no delivery confirmation). While connected: sent to that station over the data link. Broadcasts from other stations show as <em>Broadcast from &lt;call&gt;</em>. With no link, <em>Via 1</em> / <em>Via 2</em> have those stations repeat it (they need <em>Relay broadcasts for other stations</em> on); you see <em>Broadcast repeated by &lt;call&gt;: n of m packets</em>. CQ shows and uses the same Vias: change or clear them in either.</dd>
         <dt>Files</dt><dd>Each file being sent or received has a Stop button, in Deliveries and by the progress bar. Stopping a file ends the link, since the modem can't drop one file. A file of yours stopped this way is marked Cancelled; <em>Retry now</em> sends it again.</dd>
-        <dt>Clear</dt><dd>Clear the message display.</dd>
+        <dt>Clear</dt><dd><em>Clear</em>, at the top of the messages, empties the messages on screen in every <span data-app-name>Ortoo</span> window. It asks first. With <em>Save log file</em> on (Chat Setup), the lines stay in today's log file; with it off, they are gone. Deliveries and files are not changed.</dd>
         <dt>Deliveries</dt><dd>Shows or hides the list of files sent and received today, newest first, with each one's progress and state. Click a file's name to view it; <em>Open folder</em> shows where it is. A file waiting in the queue, or one that was stopped, has <em>Retry now</em> (and <em>Cancel</em> where it can be taken out).</dd>
         <dt>Forms</dt><dd>A form file (.json) you send or receive opens in its form, read-only, when you click its name in Deliveries. <span data-app-name>Ortoo</span> comes with the LAXNORTHEAST forms V10 by Oliver K6OLI (MIT licence): ICS 213, ICS 214, HAvBED, Resource Request, ED Capacity Poll and SitRep (<a href="https://github.com/K6OLI/LAXNORTHEAST-FORMS" target="_blank" rel="noopener">github.com/K6OLI/LAXNORTHEAST-FORMS</a>).</dd>
         <dt>Send File</dt><dd>Send a file (up to 1 MB). Received files are saved to the folder set in Settings. Enter <em>To</em> (or pick a station you called before from <em>Recent</em>) and up to two relays (<em>Via 1</em>, <em>Via 2</em>): <span data-app-name>Ortoo</span> calls the first station itself, hands the file over and hangs up; each relay stores it and passes it on when the channel is clear, and a receipt comes back the same way. A <em>Recent</em> entry's relays go again when you type another <em>To</em> (relays you typed yourself stay). Deliveries shows its progress. Once the first relay has the file, its row says <em>Relaying via</em> that station: it now delivers the file, retries for up to 6 h and tells you if it can't. Retry now and Cancel are at the relay. <em>Disconnect after my file is delivered</em> (in Settings → <em>Chat Setup</em>): <span id="help-afterfile"></span></dd>
-        <dt>Winlink (Pat)</dt><dd><em>Winlink</em> in the top bar opens Pat, a free Winlink email program, in a new tab. Pat is not part of <span data-app-name>Ortoo</span>: the first time, the button asks for it. <em>Get Pat for me</em> downloads Pat 1.1.0 for Windows from <em>Pat's Releases page</em> and sets it up in Pat's own folder; if you already have Pat, <em>I already have it: Browse...</em> and choose its pat.exe. Internet only: Pat reaches Winlink over the internet, and <span data-app-name>Ortoo</span> keeps the radio. Pat starts with your call sign (without the -SSID). Until you have saved Pat's settings once, the box says Pat needs your grid square and your Winlink password, and Pat's settings page opens: enter them and click <em>Save Changes</em>. To send mail in Pat: <em>Compose</em>, write the message, <em>Post</em> (it goes to the Outbox), then <em>Action</em> &gt; <em>Connect</em>, choose telnet under <em>(select alias)</em>, then <em>Connect</em>. The browser may ask whether Pat's page (127.0.0.1) may show notifications: <em>Allow</em> or <em>Block</em>, mail works either way. Winlink mail sent to a regular email address may land in that mailbox's spam folder. If Windows security blocks pat.exe (it can take a new program for a threat by mistake), the box says so; the rest of <span data-app-name>Ortoo</span> works. To see what it did, look in <em>Windows Security</em> &gt; <em>Protection history</em>. Pat keeps its settings, mail and password in its own folder, %LOCALAPPDATA%\Ortoo-Pat, apart from <span data-app-name>Ortoo</span>'s data and from a Pat you may already have: <span data-app-name>Ortoo</span> never reads them, and its backups and uninstall leave them alone. <em>Stop Ortoo</em>, an update and Station Setup's <em>Change...</em> end Pat too; while Pat is connected or dialing, they ask first: <em>Wait</em> or <em>Stop anyway</em> (<em>Install anyway</em>, <em>Change anyway</em>). <em>Winlink (Pat)...</em> in Settings shows the pat.exe in use and lets you choose another; while Pat runs, the new one is used at Pat's next start, after <span data-app-name>Ortoo</span> stops. <em>Pat's settings</em> there opens Pat's settings page again.</dd>
+        <dt>Winlink (Pat)</dt><dd><em>Winlink</em> in the toolbar opens Pat, a free Winlink email program, in a new tab. Pat is not part of <span data-app-name>Ortoo</span>: the first time, the button asks for it. <em>Get Pat for me</em> downloads Pat 1.1.0 for Windows from <em>Pat's Releases page</em> and sets it up in Pat's own folder; if you already have Pat, <em>I already have it: Browse...</em> and choose its pat.exe. Internet only: Pat reaches Winlink over the internet, and <span data-app-name>Ortoo</span> keeps the radio. Pat starts with your call sign (without the -SSID). Until you have saved Pat's settings once, the box says Pat needs your grid square and your Winlink password, and Pat's settings page opens: enter them and click <em>Save Changes</em>. To send mail in Pat: <em>Compose</em>, write the message, <em>Post</em> (it goes to the Outbox), then <em>Action</em> &gt; <em>Connect</em>, choose telnet under <em>(select alias)</em>, then <em>Connect</em>. The browser may ask whether Pat's page (127.0.0.1) may show notifications: <em>Allow</em> or <em>Block</em>, mail works either way. Winlink mail sent to a regular email address may land in that mailbox's spam folder. If Windows security blocks pat.exe (it can take a new program for a threat by mistake), the box says so; the rest of <span data-app-name>Ortoo</span> works. To see what it did, look in <em>Windows Security</em> &gt; <em>Protection history</em>. Pat keeps its settings, mail and password in its own folder, %LOCALAPPDATA%\Ortoo-Pat, apart from <span data-app-name>Ortoo</span>'s data and from a Pat you may already have: <span data-app-name>Ortoo</span> never reads them, and its backups and uninstall leave them alone. <em>Stop Ortoo</em>, an update and Station Setup's <em>Change...</em> end Pat too; while Pat is connected or dialing, they ask first: <em>Wait</em> or <em>Stop anyway</em> (<em>Install anyway</em>, <em>Change anyway</em>). <em>Winlink (Pat)...</em> in Settings shows the pat.exe in use and lets you choose another; while Pat runs, the new one is used at Pat's next start, after <span data-app-name>Ortoo</span> stops. <em>Pat's settings</em> there opens Pat's settings page again.</dd>
       </dl>
       <p>Type in the bar at the bottom and press <kbd>Enter</kbd> to send while connected.</p>
-      <p class="note">Status bar: left dot is <span class="c-tx">red</span> while transmitting and <span class="c-rx">green</span> while the channel is busy; grey (<em>TX?</em> or <em>Audio?</em>) when the modem seems stuck: its tooltip says what to do. Right dot is <span class="c-rx">green</span> when the modem is linked, <span class="c-warn">amber</span> while connecting and <span class="c-tx">red</span> when offline.</p>
+      <p class="note">Status bar, from the left: a dot and the modem line (the dot is <span class="c-rx">green</span> when the modem is linked, <span class="c-warn">amber</span> while connecting and <span class="c-tx">red</span> when offline); <em>BUSY</em>, <span class="c-rx">green</span> while the channel is busy; <em>TX</em>, <span class="c-tx">red</span> while transmitting, grey (<em>TX?</em> or <em>Audio?</em>) when the modem seems stuck: its tooltip says what to do; <em>Narrow</em> or <em>Wide</em> (Station Setup). At the right end: <em>Digipeater</em>, <em>Relay files</em> and <em>Relay broadcasts</em>, on or off.</p>
       <div class="buttons"><button type="button" class="primary" data-close>Close</button></div>
     </div>
   </dialog>

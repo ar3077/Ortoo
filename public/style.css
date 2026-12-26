@@ -31,53 +31,56 @@ body {
 
 button, input { font: inherit; color: inherit; }
 
-/* ---------------------------------------------------------- menu bar -- */
+/* ------------------------------------------------ top bar and toolbar -- */
 
-.menubar {
+/* Top bar (.menubar.topbar): "Ortoo" + version, Settings, Help, then (the spacer takes the
+   free space) the clock, the call, Stop Ortoo. Toolbar under it: the radio's actions,
+   Deliveries at the right end (p018 step 2). */
+.menubar, .toolbar {
   display: flex;
-  flex-wrap: wrap;
+  align-items: center;
   background: var(--chrome);
   border-bottom: 1px solid var(--border);
   padding: 2px 4px;
+  white-space: nowrap;
 }
-.menubar button {
+.menubar button, .toolbar button {
   background: transparent;
   border: 1px solid transparent;
   border-radius: 3px;
   padding: 4px 10px;
   cursor: pointer;
 }
-.menubar button:hover:not(:disabled),
-.menubar button:focus-visible { background: var(--chrome-hi); border-color: var(--border); outline: none; }
-.menubar button:active:not(:disabled) { background: var(--border); }
-.menubar button:disabled { color: var(--off); cursor: default; }
-.menubar button.active { color: var(--rx); }
+.menubar button:hover:not(:disabled), .toolbar button:hover:not(:disabled),
+.menubar button:focus-visible, .toolbar button:focus-visible { background: var(--chrome-hi); border-color: var(--border); outline: none; }
+.menubar button:active:not(:disabled), .toolbar button:active:not(:disabled) { background: var(--border); }
+.menubar button:disabled, .toolbar button:disabled { color: var(--off); cursor: default; }
+.menubar button.active, .toolbar button.active { color: var(--rx); }
+.spacer { flex: 1 1 auto; }
+.brand { padding: 0 10px 0 6px; font-weight: 700; }
+.brand-version { font: 400 11px var(--mono); color: var(--muted); }
+.clock { padding: 0 8px; font: 12px var(--mono); color: var(--muted); }
 /* The link button (app.js applyLinkButton): every label in one grid cell, only
    the current one visible, so the button keeps the widest label's width. */
-.menubar #m-connect { display: inline-grid; justify-items: center; }
-.menubar #m-connect > span { grid-area: 1 / 1; visibility: hidden; }
-.menubar #m-connect > span.on { visibility: visible; }
+#m-connect { display: inline-grid; justify-items: center; }
+#m-connect > span { grid-area: 1 / 1; visibility: hidden; }
+#m-connect > span.on { visibility: visible; }
 /* Its colour (applyLinkButton): the transfer bar's orange while calling, linked
    or disconnecting, disabled or not; the error red for Force disconnect, which
    keeps the bar's background on hover (red on --chrome-hi is under 4.5:1). */
-.menubar #m-connect.link-busy, .menubar #m-connect.link-busy:disabled { color: var(--warn); }
-.menubar #m-connect.link-force { color: var(--tx); }
-.menubar #m-connect.link-force:hover:not(:disabled),
-.menubar #m-connect.link-force:focus-visible { background: var(--chrome); }
-/* Own call, then Help at the right end; line-height 1 keeps the bar's height. The call's auto margin
-   takes the free space while it shows (Help right after it); hidden, Help's own auto margin does: Help
-   stays put either way, and the call keeps its own width (its tooltip only over the call). */
-.menubar .mycall { margin-left: auto; align-self: center; padding: 0 8px; font: 700 17px/1 var(--mono); color: var(--text); white-space: nowrap; }
-.menubar > .menu.help-end { margin-left: auto; }
+#m-connect.link-busy, #m-connect.link-busy:disabled { color: var(--warn); }
+#m-connect.link-force { color: var(--tx); }
+#m-connect.link-force:hover:not(:disabled),
+#m-connect.link-force:focus-visible { background: var(--chrome); }
+/* Own call, then Stop Ortoo at the right end; line-height 1 keeps the bar's height. The spacer before
+   the clock takes the free space, so Help stays put with or without the call. */
+.menubar .mycall { padding: 0 8px; font: 700 17px/1 var(--mono); color: var(--text); }
 /* Stop Ortoo on the top bar (p014 g): the frame's --warn with a thin outline (the bar's chrome, which
-   no scheme changes); after the call, Help right after it; with the call hidden it keeps both at the
-   right end. The extra rule: Help's margin-left 0 after it too (else a wide gap). */
-.menubar #m-stop-ortoo { margin-left: auto; color: var(--warn); border-color: color-mix(in srgb, var(--warn) 55%, transparent); }
+   no scheme changes). */
+.menubar #m-stop-ortoo { color: var(--warn); border-color: color-mix(in srgb, var(--warn) 55%, transparent); }
 .menubar #m-stop-ortoo:hover:not(:disabled),
 .menubar #m-stop-ortoo:focus-visible { border-color: var(--warn); }
 .menubar #m-stop-ortoo:disabled { color: var(--off); border-color: var(--border); }
-.menubar > .mycall:not([hidden]) + #m-stop-ortoo { margin-left: 0; }
-.menubar > #m-stop-ortoo + .menu.help-end { margin-left: 0; }
 
 /* ------------------------------------------------------ message screen -- */
 
@@ -132,7 +135,13 @@ button, input { font: inherit; color: inherit; }
 
 /* The message display and, beside it, the Deliveries panel. */
 .workarea { flex: 1; display: flex; min-height: 0; }
-.workarea .screen { min-width: 0; }
+/* The chat (p018 step 2): its header (Messages, Clear) over the message display. */
+.chat { flex: 1; display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+.chat .screen { min-width: 0; min-height: 0; }
+.chat-head { display: flex; align-items: center; gap: 8px; padding: 2px 6px 2px 10px; background: var(--chrome); border-bottom: 1px solid var(--border); font-size: 12px; }
+.chat-title { flex: 1; color: var(--muted); font-weight: 600; }
+.chat-head button { background: transparent; border: 1px solid var(--border); border-radius: 3px; padding: 1px 10px; cursor: pointer; }
+.chat-head button:hover, .chat-head button:focus-visible { background: var(--chrome-hi); outline: none; }
 .splitter {
   flex: none;
   width: 5px;
@@ -366,7 +375,12 @@ dialog input[type="color"] {
   white-space: nowrap;
 }
 .statusbar .label { font: 600 11px var(--mono); color: var(--muted); }
-.statusbar .status { flex: 1; margin-left: 8px; overflow: hidden; text-overflow: ellipsis; }
+/* (p018 step 2) the modem dot and line first (it gives way when room is short), then BUSY, TX,
+   Narrow/Wide; the flags (Digipeater, Relay files, Relay broadcasts) at the right end. */
+.statusbar .st-modem { display: flex; align-items: center; gap: 6px; flex: 0 1 auto; min-width: 0; }
+.statusbar .status { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.statusbar .st-item { display: inline-flex; align-items: center; gap: 4px; flex: none; margin-left: 6px; font: 600 11px var(--mono); color: var(--muted); }
+.statusbar .st-flags { margin-left: auto; flex: none; color: var(--muted); }
 .statusbar .buffer { font-family: var(--mono); color: var(--warn); }
 .statusbar .snr { font-family: var(--mono); white-space: nowrap; }
 /* One S/N reading (app.js snrView, rule: snr-band.js): 4 signal bars, the number
@@ -406,6 +420,7 @@ dialog input[type="color"] {
 }
 .dot.tx   { background: var(--tx);   box-shadow: 0 0 6px var(--tx); }
 .dot.rx   { background: var(--rx);   box-shadow: 0 0 6px var(--rx); }
+.dot.busy { background: var(--rx);   box-shadow: 0 0 6px var(--rx); } /* BUSY: the channel is busy */
 .dot.stuck { background: var(--muted); box-shadow: 0 0 0 2px rgb(141 147 156 / .35); } /* the modem seems stuck: see the tooltip */
 .dot.ok   { background: var(--rx); }
 .dot.warn { background: var(--warn); }
