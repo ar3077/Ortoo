@@ -29,8 +29,13 @@
 //   ortoo-gone   Ortoo's page closed: the form's Save JSON is a normal download ("Saved to Downloads:
 //                send it with Send File."), nothing in Filled forms; reloaded since the form opened:
 //                still the tab that opened it, so Ortoo saves it
-//   foreign      only windows Ortoo opened: a message from anything else is ignored; over 256 kB from
-//                a form is refused and the form downloads instead
+//   foreign      only windows Ortoo opened: a message from anything else is ignored, also from a
+//                page a form opened out of its sandbox (Verify on Map) or a form tab gone to another
+//                page (a real origin, not a form's); over 256 kB from a form is refused and the form
+//                downloads instead
+//   slow-save    (review) Ortoo slow to write the file (ORTOO_FORM_SAVE_DELAY_FILE: 5 s): the form
+//                waits once Ortoo has it, so it is saved once, in Filled forms, and not downloaded
+//   send-rules   (review) the "saved" card's Send... greyed as Send File is, with its reason
 
 'use strict';
 
@@ -82,6 +87,7 @@ const docs = path.join(workdir, 'Documents');
 const FILLED = path.join(docs, 'Ortoo', 'Filled forms');
 const downloads = path.join(workdir, 'Downloads');
 const explorerOut = path.join(workdir, 'explorer.txt');
+const saveDelayFile = path.join(workdir, 'save-delay-ms.txt');
 const filled = () => (fs.existsSync(FILLED) ? fs.readdirSync(FILLED).sort() : []);
 const shownInExplorer = () => (fs.existsSync(explorerOut) ? fs.readFileSync(explorerOut, 'utf8').split(/\r?\n/).filter(Boolean) : []);
 const REG = JSON.parse(fs.readFileSync(path.join(REPO, 'forms', 'forms.json'), 'utf8').replace(/^\uFEFF/, '')).forms;
@@ -174,7 +180,7 @@ function startOrtoo() {
   fs.writeFileSync(fake, "require('fs').appendFileSync(process.env.FAKE_EXPLORER_OUT, process.argv[2] + '\\n');\n");
   const o = fs.openSync(path.join(dir, 'server.out'), 'a');
   ortoo = spawn(process.execPath, [path.join(REPO, 'server.js')], {
-    env: { ...process.env, ORTOO_SETTINGS: settingsPath, ORTOO_DOCUMENTS: docs, PORT: String(HTTP), ORTOO_EXPLORER_CMD: fake, FAKE_EXPLORER_OUT: explorerOut },
+    env: { ...process.env, ORTOO_SETTINGS: settingsPath, ORTOO_DOCUMENTS: docs, PORT: String(HTTP), ORTOO_EXPLORER_CMD: fake, FAKE_EXPLORER_OUT: explorerOut, ORTOO_FORM_SAVE_DELAY_FILE: saveDelayFile },
     stdio: ['ignore', o, o], windowsHide: true,
   });
 }
@@ -305,7 +311,7 @@ let edge; let modem;
       r = await post('/api/forms/show-folder', { name: 'api_test_ICS213.json' });
       check(r.status === 200, `show-folder (${r.status})`);
       check(await becomes(() => shownInExplorer().includes(path.join(FILLED, 'api_test_ICS213.json')), 5000), 'Explorer asked to show that file');
-      for (const bad of ['nope.json', '..\\settings.json', '']) {
+      for (const bad of ['nope.json', '..\\settings.json', '', '..', '.']) {
         r = await post('/api/forms/show-folder', { name: bad });
         check(r.status === 404, `show-folder "${bad}": 404 (${r.status})`);
       }
@@ -328,6 +334,8 @@ let edge; let modem;
         check(/\.json$/.test(saved.name) && saved.name.includes(f.token === 'EDC' ? 'EDC' : f.token), `${f.name}: the form's own file name (${saved.name})`);
         const n = await waitFor(notice, 5000, 'the notice').catch(() => null);
         check(n && n.text === `${f.name} saved: ${saved.name}` && n.send && n.folder, `Ortoo: ${JSON.stringify(n)}`);
+        const tip = await ev(P, "document.getElementById('fs-text').title");
+        check(tip === path.join(FILLED, saved.name), `its tooltip: where it is (${tip})`);
         const bar = await waitFor(() => barText(sid), 5000, 'the bar').catch(() => '');
         check(bar.startsWith('Saved in Ortoo:') && bar.includes(saved.name), `the form's bar: "${bar}"`);
         check(!(await warnsOnClose(sid)), `${f.name}: saved, no warning`);
@@ -471,6 +479,61 @@ let edge; let modem;
       })`);
       check(reply && reply.ok === false && /256 kB/.test(reply.error || ''), `refused: ${JSON.stringify(reply)}`);
       check(filled().length === f0 && !filled().includes('big.json'), 'nothing written');
+      // a page the form opened out of its sandbox (as Verify on Map opens OpenStreetMap): a real
+      // origin, the form its opener, Ortoo up the chain; it may go to any site
+      const before = new Set((await pages()).map((x) => x.targetId));
+      await ev(w.sid, `window.open(${JSON.stringify(`${base}/api/state`)}, '_blank'), true`);
+      const pt = await waitFor(async () => (await pages()).find((x) => !before.has(x.targetId) && x.url.includes('/api/state')), 10000, 'the page the form opened').catch(() => null);
+      check(!!pt, 'the form opened a page out of its sandbox');
+      if (pt) {
+        const ps = await attach(pt.targetId);
+        await waitFor(() => ev(ps, "document.readyState === 'complete'"), 10000, 'it loaded');
+        const esc = await ev(ps, `(() => { try { return { origin: location.origin, chain: !!(opener && opener.opener) }; } catch (e) { return { err: e.message }; } })()`);
+        check(esc.origin === base && esc.chain, `a real origin with the form, then Ortoo, up its openers ${JSON.stringify(esc)}`);
+        const ans = await ev(ps, `new Promise((res) => {
+          addEventListener('message', (e) => { if (e.data && e.data.id === 'esc1') res(e.data); });
+          opener.opener.postMessage({ type: 'ortoo-form-save', id: 'esc1', name: 'ICS213_fake_N3LO.json', text: '{"form":"ICS 213 General Message","fake":true}', file: 'LAXNORTHEAST_ICS213.html' }, '*');
+          setTimeout(() => res(null), 2500);
+        })`);
+        check(ans === null, `no answer to it (${JSON.stringify(ans)})`);
+        check(filled().length === f0 && !filled().some((x) => x.includes('fake')) && !(await notice()), 'nothing written, no "saved"');
+      }
+      await closeForms();
+    });
+
+    await scenario('slow-save', 'Ortoo slow to write (5 s): the form waits once Ortoo has it; saved once, in Filled forms, no download', async () => {
+      const ics = REG.find((f) => f.token === 'ICS213');
+      fs.writeFileSync(saveDelayFile, '5000');
+      try {
+        const { sid } = await openForm(ics.file);
+        const marker = `slow ${Date.now().toString(36)}`;
+        const saved = await fillAndSave(ics, sid, marker);
+        check(!!saved, `saved by Ortoo: ${saved && saved.name}`);
+        await sleep(1500);
+        const bar = await barText(sid);
+        check(bar.startsWith('Saved in Ortoo:'), `the form's bar: "${bar}"`);
+        check(!fs.readdirSync(downloads).some((x) => fs.readFileSync(path.join(downloads, x), 'utf8').includes(marker)), 'not downloaded as well');
+        check(filled().filter((x) => fs.readFileSync(path.join(FILLED, x), 'utf8').includes(marker)).length === 1, 'one copy in Filled forms');
+      } finally {
+        fs.rmSync(saveDelayFile, { force: true });
+        await closeForms();
+      }
+    });
+
+    await scenario('send-rules', 'the "saved" card\'s Send...: greyed as Send File is, with its reason', async () => {
+      const r = await ev(P, `(() => {
+        showFormSaved('ICS 213', 'x.json', '{}', '');
+        const keep = state;
+        const read = () => ({ dis: document.getElementById('fs-send').disabled, tip: document.getElementById('fs-send').title, tb: document.getElementById('m-sendfile').disabled, tbTip: document.getElementById('m-sendfile').title });
+        state = { ...keep, ping: { target: 'K1PER' } }; renderState();
+        const ping = read();
+        state = keep; renderState();
+        const back = read();
+        document.getElementById('fs-close').click();
+        return { ping, back };
+      })()`);
+      check(r.ping.tb && r.ping.dis && r.ping.tip === r.ping.tbTip && /pinging K1PER/.test(r.ping.tip), `while pinging: greyed, "${r.ping.tip}"`);
+      check(!r.back.tb && !r.back.dis, `after: Send... again (${JSON.stringify(r.back)})`);
     });
   } catch (err) {
     out(`error: ${err.stack || err.message}`);

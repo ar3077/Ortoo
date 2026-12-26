@@ -855,10 +855,12 @@ scenario('round3-docs', '(p018 round 3) Forms, the Deliveries search, the Comms 
   for (const w of [
     '<em>Forms</em> on the toolbar lists the forms that come with <span data-app-name>Ortoo</span>, the LAXNORTHEAST forms V10 by Oliver K6OLI (MIT licence): ICS 213, ICS 214, HAvBED, Resource Request, ED Capacity Poll and SitRep (<a href="https://github.com/K6OLI/LAXNORTHEAST-FORMS" target="_blank" rel="noopener">github.com/K6OLI/LAXNORTHEAST-FORMS</a>). Each opens blank in its own window or tab.',
     "Fill it in and click the form's own <em>Save JSON</em>: <span data-app-name>Ortoo</span> saves the file in Documents\\Ortoo\\Filled forms and shows <em>saved</em>, with <em>Send...</em> (Send File with the file in it) and <em>Show folder</em>.",
-    "If <span data-app-name>Ortoo</span>'s window was closed or reloaded after the form opened, the browser downloads the file instead (to Downloads): send it with <em>Send File</em>.",
+    "If <span data-app-name>Ortoo</span>'s window was closed after the form opened, the browser downloads the file instead (to Downloads): send it with <em>Send File</em>. A reloaded <span data-app-name>Ortoo</span> page still saves it.",
+    '<em>Send...</em> is greyed when Send File is (point at it to see why).',
     'Closing a form with entries not saved asks first. <em>Print Form</em> prints it. A form opened from <span data-app-name>Ortoo</span> cannot reach the internet, so its <em>HamDB</em> lookup does not work there.',
     'A form file (.json) you send or receive opens in its form, read-only, when you click its name in Deliveries.',
   ]) check(forms.includes(w), `Help, Forms: "${w.slice(0, 100)}..."`);
+  check(!/reloaded after the form opened/.test(forms + flat(readText(GUIDE))), 'Help and the Full Guide: no "closed or reloaded" (a reloaded page still saves the form)');
   const dl = (help.match(/<dt>Deliveries<\/dt><dd>(.*?)<\/dd>/) || [])[1] || '';
   const dw = 'The search at its top finds files of every day: type words in any order (part of a file name, a call sign, or a form\'s name such as <em>ics 213</em>; a form name a letter or two off is found too, a call sign only as typed or by its start), pick a station, <em>Both ways</em>, <em>Received</em> or <em>Sent</em>, and <em>Today</em>, <em>Last 7 days</em> or <em>All days</em>. <em>Reset search</em> goes back to today\'s list. With nothing today, it says how many files older days have, with a button to show them.';
   check(dl.includes(dw), `Help, Deliveries: "${dw.slice(0, 100)}..."`);
@@ -875,7 +877,7 @@ scenario('round3-docs', '(p018 round 3) Forms, the Deliveries search, the Comms 
   const s8 = flat(section(g, 8));
   for (const w of [
     'To fill in a form: Forms on the toolbar, then the form. It opens blank in its own window or tab. Fill it in and click the form\'s own Save JSON. Ortoo saves the file in Documents\\Ortoo\\Filled forms and shows "saved" with Send... (Send File with the file in it) and Show folder.',
-    'If Ortoo\'s window was closed or reloaded after the form opened, the file goes to Downloads instead: send it with Send File.',
+    'If Ortoo\'s window was closed after the form opened, the file goes to Downloads instead: send it with Send File. A reloaded Ortoo page still saves it.',
     'Closing a form with entries not saved asks first. Print Form prints it. A form opened from Ortoo cannot reach the internet (no HamDB lookup).',
   ]) check(s8.includes(w), `Full Guide, 8: "${w.slice(0, 100)}..."`);
   const qs = flat(readText(QS));

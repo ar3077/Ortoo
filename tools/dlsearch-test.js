@@ -64,7 +64,7 @@ const ROWS = {
   o1: [3, 30, { dir: 'rx', peer: 'N3LO-7', name: 'HAvBED_[LOCATION]_N3LO-7.json', size: 4000, status: 'saved' }],
   o2: [3, 10, { dir: 'tx', peer: 'K6ABC', name: 'ResourceRequest_La_Verne_N3LO.json', size: 3100, status: 'relaying', via: ['N3LO-7'], hop: 'N3LO-7' }],
   o3: [10, 0, { dir: 'tx', peer: 'W6ABC', name: 'ICS214_La_Verne_N3LO.json', size: 5200, status: 'delivered', at: '12:00' }],
-  o4: [10, 5, { dir: 'relay', peer: 'N3LO-5', to: 'K6ABC', hop: 'K6ABC', name: 'notes.txt', size: 120, status: 'rforwarded' }],
+  o4: [10, 5, { dir: 'relay', peer: 'N3LO-5', to: 'K6ABC', hop: 'K6ABC', name: 'net-notes2.txt', size: 120, status: 'rforwarded' }],
 };
 const ID = {}; // short name → the row's id ("<ts base36>-<n>", as deliveries.js makes them)
 function seed(dir) {
@@ -132,6 +132,8 @@ async function wordChecks(find) {
   check(same(names(r), []), `"n3l0": a call sign is never misspelled (${names(r)})`);
   r = await all('k6abd');
   check(same(names(r), []), `"k6abd": nothing (${names(r)})`);
+  r = await all('notes2');
+  check(same(names(r), ['o4']), `"notes2" (letters and a digit): the start of a word inside a hyphenated name, net-notes2.txt (${names(r)})`);
   r = await all('K6ABC');
   check(same(names(r), ['o2', 'o4']), `"K6ABC": sent to it and relayed to it (${names(r)})`);
   // filters
