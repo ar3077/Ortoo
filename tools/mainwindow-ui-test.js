@@ -587,6 +587,94 @@ let edge;
       check(near((await R('deliveries')).w, 1280 * 0.35, 3) && (await evalIn("document.getElementById('dl-splitter').getAttribute('aria-orientation')")) === 'vertical', 'back at 1280 px: beside the chat again');
     });
 
+    // ---- (p018 step 3, review) ----
+    await scenario('limits-echo', "the limits match the server's 15-70 %: no jump when the saved size comes back, side by side or under the chat", async () => {
+      await VIEW(1280, 720);
+      // what the page sends (the server keeps 15-70 %: anything outside would come back changed)
+      await evalIn("(() => { window.__sent = []; const was = api; api = (u, b) => { if (u === '/api/settings') window.__sent.push(b); return was(u, b); }; return true; })()");
+      await drag('dl-splitter', -1200, 0);
+      const w1 = (await R('deliveries')).w;
+      const sentW = await evalIn("window.__sent.map((b) => b.deliveriesWidthPct).filter((x) => x !== undefined)");
+      check(sentW.length > 0 && sentW.every((x) => x >= 15 && x <= 70), `dragged to the far left: sent ${sentW.join(', ')} (15-70)`);
+      check(w1 <= 1280 * 0.70 + 1, `at most 70 % (${Math.round(w1)} px)`);
+      await becomes(() => evalIn('settings.deliveriesWidthPct >= 69'), 2000);
+      await sleep(500); // the server's settings event
+      const w2 = (await R('deliveries')).w;
+      check(near(w2, w1, 2), `after the server's answer: no jump (${Math.round(w1)} -> ${Math.round(w2)} px, saved ${readSettings().deliveriesWidthPct})`);
+      await VIEW(900, 600);
+      await sleep(300);
+      await evalIn('window.__sent.length = 0, true');
+      await drag('dl-splitter', 0, 1200);
+      const h1 = (await R('deliveries')).h;
+      const sentH = await evalIn("window.__sent.map((b) => b.deliveriesHeightPct).filter((x) => x !== undefined)");
+      check(sentH.length > 0 && sentH.every((x) => x >= 15 && x <= 70), `under the chat, dragged to the bottom: sent ${sentH.join(', ')} (15-70)`);
+      check(h1 >= 600 * 0.15 - 1, `under the chat, dragged to the bottom: at least 15 % (${Math.round(h1)} px)`);
+      await sleep(800);
+      const h2 = (await R('deliveries')).h;
+      check(near(h2, h1, 2), `after the server's answer: no jump (${Math.round(h1)} -> ${Math.round(h2)} px, saved ${readSettings().deliveriesHeightPct})`);
+      await VIEW(1280, 720);
+      await postSettings({ deliveriesWidthPct: 35 });
+      await becomes(() => evalIn('settings.deliveriesWidthPct === 35'), 2000);
+    });
+
+    await scenario('keys-fast', 'held arrow key: every press counts, one save after it, no flicker back', async () => {
+      await VIEW(1280, 720);
+      await sleep(200);
+      await evalIn("document.getElementById('dl-splitter').focus(), true");
+      const w0 = (await R('deliveries')).w;
+      for (let i = 0; i < 5; i++) {
+        await send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'ArrowLeft', code: 'ArrowLeft', windowsVirtualKeyCode: 37 });
+        await send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'ArrowLeft', code: 'ArrowLeft', windowsVirtualKeyCode: 37 });
+      }
+      check(near((await R('deliveries')).w, w0 + 100, 2), `5 quick presses: 100 px wider at once (${Math.round(w0)} -> ${Math.round((await R('deliveries')).w)})`);
+      await sleep(1000);
+      const w1 = (await R('deliveries')).w;
+      check(near(w1, w0 + 100, 2), `a second later: still 100 px wider (${Math.round(w1)})`);
+      check(near(readSettings().deliveriesWidthPct, Math.round((w1 / 1280) * 1000) / 10, 0.2), `saved ${readSettings().deliveriesWidthPct}`);
+      await postSettings({ deliveriesWidthPct: 35 });
+      await becomes(() => evalIn('settings.deliveriesWidthPct === 35'), 2000);
+    });
+
+    await scenario('drag-cancel', 'a drag the browser cancels (touch, pen): the splitter lets go; the layout follows the window again', async () => {
+      await VIEW(1280, 720);
+      await sleep(200);
+      const s = await R('dl-splitter');
+      await mouse('mousePressed', s.l + 2, s.t + 50);
+      await evalIn("document.getElementById('dl-splitter').dispatchEvent(new PointerEvent('pointercancel', { bubbles: true, pointerId: 1 })), true");
+      await mouse('mouseReleased', s.l + 2, s.t + 50);
+      check(!(await evalIn("document.getElementById('dl-splitter').classList.contains('dragging')")), 'not dragging after the cancel');
+      check((await evalIn("getComputedStyle(document.getElementById('dl-splitter')).touchAction")) === 'none', 'touch-action none: a finger drags, not pans');
+      await VIEW(1200, 720);
+      await sleep(300);
+      check(near((await R('deliveries')).w, 1200 * 0.35, 3), `the window resized: Deliveries 35 % of it (${Math.round((await R('deliveries')).w)} px)`);
+      await VIEW(1280, 720);
+    });
+
+    await scenario('relayout', 'under the chat: a font change alone, or a shorter work area, keeps the chat at 6 lines', async () => {
+      await VIEW(900, 600);
+      await postSettings({ deliveriesHeightPct: 70 });
+      await becomes(() => evalIn('settings.deliveriesHeightPct === 70'), 2000);
+      await sleep(300);
+      await evalIn('(() => { settings.fontSize = 20; applyDisplay(); return true; })()'); // no layout call, no server answer
+      await sleep(100);
+      check((await chatLines()) >= 6, `font 20 by itself: the chat ${await chatLines()} lines`);
+      await evalIn("(() => { document.querySelector('.inputbar').style.paddingBottom = '80px'; return true; })()"); // the work area 80 px shorter
+      await sleep(300);
+      check((await chatLines()) >= 6, `the work area shorter (as when a bar grows): the chat ${await chatLines()} lines`);
+      await evalIn("(() => { document.querySelector('.inputbar').style.paddingBottom = ''; settings.fontSize = 14; applyDisplay(); return true; })()");
+      await postSettings({ deliveriesHeightPct: 30 });
+      await becomes(() => evalIn('settings.deliveriesHeightPct === 30'), 2000);
+      await VIEW(1280, 720);
+    });
+
+    await scenario('splitter-aria', 'the splitter tells a screen reader its range and value in words, and what it resizes', async () => {
+      await VIEW(1280, 720);
+      await sleep(200);
+      const a = await evalIn("(() => { const s = document.getElementById('dl-splitter'); return { min: Number(s.getAttribute('aria-valuemin')), max: Number(s.getAttribute('aria-valuemax')), now: Number(s.getAttribute('aria-valuenow')), text: s.getAttribute('aria-valuetext'), controls: s.getAttribute('aria-controls') }; })()");
+      check(a.min >= 15 && a.max <= 70 && a.now >= a.min && a.now <= a.max, `range ${a.min}-${a.max}, value ${a.now}`);
+      check(/Deliveries/.test(a.text || '') && /35/.test(a.text || '') && a.controls === 'deliveries', `"${a.text}", controls ${a.controls}`);
+    });
+
     if (SHOTS) {
       await scenario('shots', 'screenshots: the window, Chat Setup and the Clear box at 900x600, 1280x720 and 1440x900', async () => {
         for (const [w, h] of [[900, 600], [1280, 720], [1440, 900]]) {
