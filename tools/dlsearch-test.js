@@ -26,7 +26,11 @@ const { spawn } = require('child_process');
 
 const REPO = path.join(__dirname, '..');
 const HTTP = 3611;
-const workdir = process.argv[2] || fs.mkdtempSync(path.join(os.tmpdir(), 'ortoo-dlsearch-test-'));
+// node tools/dlsearch-test.js [--only module,route] [workdir]
+const argv = process.argv.slice(2);
+const oi = argv.indexOf('--only');
+const ONLY = oi >= 0 ? (argv.splice(oi, 2)[1] || '').split(',').filter(Boolean) : null;
+const workdir = argv[0] || fs.mkdtempSync(path.join(os.tmpdir(), 'ortoo-dlsearch-test-'));
 fs.mkdirSync(workdir, { recursive: true });
 const sleep = (ms) => new Promise((r) => { setTimeout(r, ms); });
 const t0 = Date.now();
@@ -36,6 +40,7 @@ const results = [];
 let checks;
 const check = (ok, what) => { checks.push({ ok: !!ok, what }); out(`   ${ok ? 'ok  ' : 'FAIL'} ${what}`); };
 async function scenario(name, title, fn) {
+  if (ONLY && !ONLY.includes(name)) return;
   out(`--- ${name}: ${title}`);
   checks = [];
   try { await fn(); } catch (err) { check(false, `error: ${err.stack || err.message}`); }

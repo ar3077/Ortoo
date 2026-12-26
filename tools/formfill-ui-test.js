@@ -263,6 +263,9 @@ let edge; let modem;
       check(await ev(P, "document.activeElement === document.querySelectorAll('#forms-menu .mi-form')[1]"), 'Down: the next form');
       await send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 }, P);
       check(await ev(P, "document.getElementById('forms-menu').hidden && document.activeElement.id === 'm-forms'"), 'Esc closes it, back on Forms');
+      await send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'ArrowDown', code: 'ArrowDown', windowsVirtualKeyCode: 40 }, P);
+      check(await ev(P, "!document.getElementById('forms-menu').hidden && document.activeElement === document.querySelector('#forms-menu .mi-form')"), 'Down on Forms: opens it, on the first form');
+      await send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 }, P);
       await ev(P, "document.getElementById('m-forms').click(), true");
       await ev(P, "document.querySelector('.chat-head').dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })), true");
       check(await ev(P, "document.getElementById('forms-menu').hidden"), 'a click elsewhere closes it');
@@ -320,6 +323,7 @@ let edge; let modem;
     for (const f of REG) {
       await scenario('each-form', `${f.name}: opens blank; warns while not saved; Save JSON saved by Ortoo; "saved" with Send... and Show folder; Show folder; Send... sends it; Print`, async () => {
         const { sid, url } = await openForm(f.file);
+        check(await ev(P, "document.getElementById('forms-menu').hidden"), `${f.name} picked: the menu closes`);
         check(url.endsWith(`/forms/new/${encodeURIComponent(f.file)}?form=${encodeURIComponent(f.form)}`) || url.endsWith(`/forms/new/${f.file}?form=${encodeURIComponent(f.form)}`), `${f.name}: its own window or tab (${url.replace(base, '')})`);
         check(!(await warnsOnClose(sid)), `${f.name}: untouched, no warning`);
         const marker = `formfill ${f.token} ${Date.now().toString(36)}`;
@@ -383,10 +387,12 @@ let edge; let modem;
       const ics = REG.find((f) => f.token === 'ICS213');
       const dialogs = (sid, n0) => events.slice(n0).filter((e) => e.sessionId === sid && e.method === 'Page.javascriptDialogOpening' && e.params.type === 'beforeunload');
       let { sid } = await openForm(ics.file);
+      // the form's own scripts filling a field (not typed): not an entry
+      await ev(sid, "(() => { const e = document.getElementById('subject'); e.value = 'by script'; e.dispatchEvent(new Event('input', { bubbles: true })); e.dispatchEvent(new Event('change', { bubbles: true })); return true; })()");
       let n0 = events.length;
       send('Page.reload', {}, sid);
       await sleep(1500);
-      check(dialogs(sid, n0).length === 0, 'untouched: reloads without asking');
+      check(dialogs(sid, n0).length === 0, 'untouched (a field filled by the form\'s own script): reloads without asking');
       await waitFor(() => ev(sid, "document.readyState === 'complete' && !!window.__ortooFill"), 10000, 'reloaded');
       await type(sid, 'subject', 'keep me');
       n0 = events.length;
@@ -454,6 +460,13 @@ let edge; let modem;
         const bar = await waitFor(() => barText(sid), 5000, 'the bar').catch(() => '');
         check(bar === 'Saved to Downloads: send it with Send File.', `the form's bar: "${bar}"`);
         check(!(await warnsOnClose(sid)), 'downloaded: no warning');
+        // a second save downloads too: at once, in the click (a late one is refused as automatic). The
+        // same file name: the test browser writes over the first, so look for the new entry in it
+        const marker2 = `${marker} again`;
+        await type(sid, 'sit-desc', marker2);
+        check(await clickButton(sid, 'Save JSON'), `Ortoo ${how}: Save JSON clicked again`);
+        const dl2 = await waitFor(() => fs.readdirSync(downloads).find((x) => /\.json$/.test(x) && fs.readFileSync(path.join(downloads, x), 'utf8').includes(marker2)), 10000, 'the second download').catch(() => null);
+        check(!!dl2, `Ortoo ${how}: the second save downloaded too (${dl2})`);
         await closeForms();
       }
       await openOrtoo();

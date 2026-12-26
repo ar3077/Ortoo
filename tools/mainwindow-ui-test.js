@@ -1341,6 +1341,10 @@ let edge;
       for (const x of w) check(x.over && x.bar === 12, `${x.s}: a 12 px scrollbar when its list is longer than the panel (${JSON.stringify(x)})`);
       const rules = await evalIn(`(() => { const all = [...document.styleSheets].flatMap((s) => [...s.cssRules]).map((r) => r.selectorText || ''); return ['.of-scroll', '.mon-list'].map((s) => ['::-webkit-scrollbar-thumb', '::-webkit-scrollbar-track'].every((p) => all.some((t) => t.split(',').some((x) => x.trim() === s + p)))); })()`);
       check(rules.every(Boolean), `the same thumb and track as the chat's (${JSON.stringify(rules)})`);
+      const thumbs = await evalIn(`(() => { const all = [...document.styleSheets].flatMap((s) => [...s.cssRules]);
+        const of = (sel) => { const r = all.find((x) => (x.selectorText || '').split(',').some((t) => t.trim() === sel)); return r ? r.style.cssText : null; };
+        return ['.screen', '.of-scroll', '.mon-list'].map((s) => of(s + '::-webkit-scrollbar-thumb')); })()`);
+      check(thumbs.every((t) => t && /background(-color)?: var\(--scr-faint\)/.test(t) && /border-radius: 6px/.test(t) && /border: 3px solid/.test(t)), `the thumb: the chat's colour, 3 px round it, 6 px rounding (${JSON.stringify(thumbs)})`);
       await postSettings({ showMonitor: false });
       await reloadPage();
     });
@@ -1458,6 +1462,24 @@ let edge;
       await pick('dl-dir', 'both');
       await pick('dl-days', '7');
       check(await shows([rows[0][1].name]), 'Last 7 days');
+      // a file arriving while a search is on: the search runs again (the server's answer brings it in);
+      // an older day's row still waiting in its file is history: no Retry now, no Cancel
+      await evalIn(`(() => {
+        const dd = (d) => d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+        const old = new Date(Date.now() - 3 * 86400000); old.setHours(12, 0, 0, 0);
+        window.__extraDl = [{ id: 'live-1', ts: Date.now(), day: dd(new Date()), dir: 'rx', peer: 'N3LO-7', name: 'HAvBED_live_N3LO-7.json', size: 900, status: 'saved', text: 'Saved', tone: 'ok' },
+          { id: 'old-q', ts: old.getTime() + 60000, day: dd(old), dir: 'tx', peer: 'N3LO-7', name: 'HAvBED_waiting_N3LO.json', size: 900, status: 'queued', text: 'Waiting', tone: 'warn' }];
+        window.__wasApiDl = api;
+        api = (u, b) => { const p = window.__wasApiDl(u, b); return window.__liveOn && u.startsWith('/api/deliveries/search') ? p.then((r) => ({ ...r, items: [...window.__extraDl, ...(r.items || [])] })) : p; };
+        window.__liveOn = true;
+        events.dispatchEvent(new MessageEvent('delivery', { data: JSON.stringify(window.__extraDl[0]) }));
+        return true; })()`);
+      const live = await becomes(async () => (await ui()).rows.some((x) => x[1] === 'HAvBED_live_N3LO-7.json'), 3000);
+      check(live, `a file arriving while searching: the search runs again, it is listed (${JSON.stringify((await ui()).rows.map((x) => x[1]))})`);
+      const oldBtns = await evalIn("(() => { const r = [...document.querySelectorAll('#dl-body .dl-row')].find((x) => x.querySelector('.dl-name').dataset.full === 'HAvBED_waiting_N3LO.json'); return r ? [...r.querySelectorAll('button')].map((b) => b.textContent.trim()) : null; })()");
+      check(Array.isArray(oldBtns) && !oldBtns.some((t) => /Retry|Cancel|Stop/.test(t)), `an older day's waiting row: no Retry now, Cancel or Stop (${JSON.stringify(oldBtns)})`);
+      await evalIn("(() => { api = window.__wasApiDl; window.__liveOn = false; deliveries.delete('live-1'); return true; })()");
+      await pick('dl-dir', 'tx'); // Reset search puts it back too
       await typeQ('nothing like this');
       check(await becomes(async () => { const x = await ui(); return x.rows.length === 0 && x.empty === 'Nothing found.' && x.older === false; }, 4000), `nothing found: "${(await ui()).empty}"`);
       await evalIn("document.getElementById('dl-reset').click(), true");
@@ -1468,6 +1490,8 @@ let edge;
         await sleep(300);
         const fit = await evalIn("(() => { const p = document.getElementById('deliveries').getBoundingClientRect(); return ['dl-reset', 'dl-q', 'dl-station', 'dl-dir', 'dl-days'].every((id) => { const r = document.getElementById(id).getBoundingClientRect(); return r.width > 40 && r.left >= p.left && r.right <= p.right + 0.5; }); })()");
         check(fit, `${vw}x${vh}: the search inside the panel`);
+        const row = await evalIn("(() => { const t = ['dl-station', 'dl-dir', 'dl-days'].map((id) => document.getElementById(id).getBoundingClientRect()); return t.every((r) => Math.abs(r.top - t[0].top) < 1) && t[0].right <= t[1].left && t[1].right <= t[2].left; })()");
+        check(row, `${vw}x${vh}: station, Both ways and Today side by side, in one row`);
       }
       await VIEW(1440, 900);
       for (const [k] of rows) fs.rmSync(path.join(dir, `deliveries-${dayOf(noon(k))}.json`), { force: true });
