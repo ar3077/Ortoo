@@ -95,11 +95,26 @@ const WHY_FILE = 'with no modem detected a Send File with To is queued as on Var
 const stateWith = (x, y, f) => x.length === 1 && y.length === 1 && JSON.stringify(f(JSON.parse(x[0]))) === y[0];
 // (p018 look) the new default colour scheme: a settings answer may differ in exactly that.
 const WHY_ORTOO = 'p018 look: the default colour scheme is now "Ortoo" (a station that saved one keeps it)';
-const ortooScheme = (x, y) => x.length === y.length && x.some((v, i) => v !== y[i])
-  && x.every((v, i) => y[i] === v || (/ \/api\/settings -> 200 /.test(v) && y[i] === v.split('"colorTheme":"dark-blue"').join('"colorTheme":"ortoo"')));
+// (p018 round 2) settings answers also carry the Comms monitor and the panel heights, at their defaults.
+const WHY_PANELS = 'p018 round 2: settings answers also carry showMonitor (false), onFreqHeightPct and monitorHeightPct (null), page-only keys; each heard station has lastOn (what it was last heard on, for On frequency)';
+const LAST_ON = ['Connection', 'Ping', 'Broadcast', 'CQ', 'Digipeater', 'Other'];
+const heardAns = (v) => { const m = / \/api\/heard -> 200 (\[.*\])$/.exec(v); try { return m ? JSON.parse(m[1]) : null; } catch { return null; } };
+const PANEL_DEFAULTS = { showMonitor: false, onFreqHeightPct: null, monitorHeightPct: null };
+const settingsAns = (v) => { const m = / \/api\/settings -> 200 (\{.*\})$/.exec(v); try { return m ? JSON.parse(m[1]) : null; } catch { return null; } };
+const panelKeys = (x, y) => x.length === y.length && x.some((v, i) => v !== y[i]) && x.every((v, i) => {
+  if (y[i] === v) return true;
+  const ha = heardAns(v); const hb = heardAns(y[i]);
+  if (ha && hb) return ha.length === hb.length && hb.every((e, j) => { const { lastOn, ...rest } = e; return LAST_ON.includes(lastOn) && JSON.stringify(rest) === JSON.stringify(ha[j]); });
+  const a = settingsAns(v); const b = settingsAns(y[i]);
+  if (!a || !b || v.split(' -> ')[0] !== y[i].split(' -> ')[0]) return false;
+  if (Object.entries(PANEL_DEFAULTS).some(([k, d]) => !(k in b) || b[k] !== d || k in a)) return false;
+  const rest = { ...b }; for (const k of Object.keys(PANEL_DEFAULTS)) delete rest[k];
+  const was = a.colorTheme === 'dark-blue' ? { ...a, colorTheme: 'ortoo' } : a; // (p018 look, WHY_ORTOO)
+  return JSON.stringify(rest) === JSON.stringify(was);
+});
 const EXPECTED = [
-  { session: 'kiss', part: 'api', why: WHY_ORTOO, match: ortooScheme },
-  { session: 'via', part: 'api', why: WHY_ORTOO, match: ortooScheme },
+  { session: 'kiss', part: 'api', why: `${WHY_ORTOO}; ${WHY_PANELS}`, match: panelKeys },
+  { session: 'via', part: 'api', why: `${WHY_ORTOO}; ${WHY_PANELS}`, match: panelKeys },
   { session: 'offline', part: 'api', why: `VardeFM wording and answers when no modem was ever detected; ${WHY_FILE}`,
     match: (x, y) => changed([
       [x[0], x[0] && x[0].split(VARA_REFUSED).join(VARDE_NOT_LISTENING)],
