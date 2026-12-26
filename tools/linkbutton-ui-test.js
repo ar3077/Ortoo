@@ -31,10 +31,10 @@
 //   two-files   both rows' Stop; each title names the other file, cut too
 //   no-main-stop  #m-stop gone; Help has no Stop entry, says how files are stopped;
 //                 no page text, tooltip, Help line or server string says "press Stop"
-//   colours     Cancel call / Disconnect / Disconnecting...: the file-transfer
-//               bar's orange (var(--warn), as #transfer); Force disconnect: the
-//               error red (var(--tx), as .error); Connect as a plain menu-bar
-//               button (no green); >= 4.5:1 on its background, at rest and on hover
+//   colours     (p018 look, the approved mockup) Connect filled teal (var(--primary));
+//               Cancel call / Disconnect / Disconnecting...: filled amber
+//               (var(--amber)); Force disconnect: filled red (var(--tx), as
+//               .error); the label >= 4.5:1 on it, at rest and on hover
 
 'use strict';
 
@@ -165,9 +165,7 @@ const COLOUR_HELPERS = `(() => {
   window.__contrast = (a, b) => { const [x, y] = [lum(__rgb(a)), lum(__rgb(b))].sort((p, q) => q - p); return (x + 0.05) / (y + 0.05); };
   window.__bgOf = (el) => { for (let e = el; e; e = e.parentElement) { const c = getComputedStyle(e).backgroundColor; if (__rgb(c).a > 0) return c; } return getComputedStyle(document.body).backgroundColor; };
   window.__varColour = (v) => { const d = document.createElement('span'); d.style.color = 'var(--' + v + ')'; document.body.append(d); const c = getComputedStyle(d).color; d.remove(); return c; };
-  // A plain toolbar button, enabled or not: what Connect looks like (p018 step 2: the toolbar).
-  window.__plain = (disabled) => { const b = document.createElement('button'); b.textContent = 'X'; b.disabled = disabled; document.querySelector('.toolbar').append(b);
-    const cs = getComputedStyle(b); const o = { color: cs.color, bg: cs.backgroundColor, weight: cs.fontWeight, border: cs.borderColor }; b.remove(); return o; };
+  window.__varBg = (v) => { const d = document.createElement('span'); d.style.backgroundColor = 'var(--' + v + ')'; document.body.append(d); const c = getComputedStyle(d).backgroundColor; d.remove(); return c; };
   window.__look = () => { const b = document.getElementById('m-connect'); const sp = b.querySelector('span.on') || b; const cs = getComputedStyle(b);
     return { label: b.innerText.trim(), color: getComputedStyle(sp).color, btnColor: cs.color, bg: cs.backgroundColor, effBg: __bgOf(b), weight: cs.fontWeight, border: cs.borderColor, disabled: b.disabled }; };
   return true;
@@ -345,30 +343,25 @@ let edge; let fv;
         }
       });
 
-      await scenario(`colours-varde`, `${m}: orange while linking / linked / disconnecting, red for Force disconnect, Connect as before; >= 4.5:1`, async () => {
+      await scenario(`colours-varde`, `${m}: teal Connect, amber while linking / linked / disconnecting, red for Force disconnect (p018 look); >= 4.5:1`, async () => {
         await evalIn(COLOUR_HELPERS);
         await send('DOM.enable');
         await send('CSS.enable');
         const doc = await send('DOM.getDocument', { depth: 0 });
         const { nodeId } = await send('DOM.querySelector', { nodeId: doc.root.nodeId, selector: '#m-connect' });
         const vars = await evalIn("({ warn: __varColour('warn'), tx: __varColour('tx'), rx: __varColour('rx') })");
-        const plain = { on: await evalIn('__plain(false)'), off: await evalIn('__plain(true)') };
+        const fill = await evalIn("({ connect: __varBg('primary'), warn: __varBg('amber'), tx: __varBg('tx') })");
         check(vars.warn !== vars.tx && vars.warn !== vars.rx, `variables: --warn ${vars.warn}, --tx ${vars.tx}, --rx ${vars.rx}`);
+        check(new Set(Object.values(fill)).size === 3 && !Object.values(fill).includes('rgba(0, 0, 0, 0)'), `fills: ${JSON.stringify(fill)}`);
         for (const row of ROWS) {
           const want = COLOUR[row.name];
           for (const hover of [false, true]) {
             await send('CSS.forcePseudoState', { nodeId, forcedPseudoClasses: hover ? ['hover'] : [] });
             const l = await evalIn(`(() => { __set(${JSON.stringify(row.patch)}, ${row.serverUp !== false}); return __look(); })()`);
             const tag = `${row.name}${hover ? ', hover' : ''}: "${l.label}" ${l.color} on ${l.effBg}`;
-            if (want === 'connect') {
-              const ref = plain[l.disabled ? 'off' : 'on'];
-              // Hover: compare only at rest (the probe isn't hovered); a plain button's colour either way.
-              const same = l.color === ref.color && l.btnColor === ref.color && l.weight === ref.weight && (hover || (l.bg === ref.bg && l.border === ref.border));
-              check(same && l.color !== vars.rx, `${tag}: as a plain menu-bar button (${ref.color}${hover ? '' : ` on ${ref.bg}`})`);
-            } else {
-              const c = await evalIn(`__contrast(${JSON.stringify(l.color)}, ${JSON.stringify(l.effBg)})`);
-              check(l.color === vars[want] && c >= 4.5, `${tag}: var(--${want}) ${vars[want]}, contrast ${c.toFixed(2)}:1`);
-            }
+            // At rest the fill is exactly the variable; on hover it may lighten. The label readable either way.
+            const c = await evalIn(`__contrast(${JSON.stringify(l.color)}, ${JSON.stringify(l.effBg)})`);
+            check((hover || l.bg === fill[want]) && l.color === l.btnColor && c >= 4.5, `${tag}: filled ${want === 'connect' ? 'teal' : want === 'warn' ? 'amber' : 'red'} ${fill[want]}, contrast ${c.toFixed(2)}:1`);
           }
         }
         await send('CSS.forcePseudoState', { nodeId, forcedPseudoClasses: [] });
