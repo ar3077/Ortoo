@@ -371,7 +371,8 @@ const DIGIRIG_HELP = 'Plug the radio interface (Digirig, SignaLink, AIOC) into t
     await scenario('stuck-dot', 'PTT ON with no PTT OFF: the dot grey, "TX?", the warning as its tooltip; PTT OFF: RX again', async () => {
       await openPage(N3LO.http, 'VardeFM');
       mock.setPtt('N3LO', true);
-      await waitFor(async () => (await dot()).label === 'TX', 2000, 'TX');
+      // (p018 step 2: the label says TX when idle too) wait for the dot to light
+      await waitFor(async () => (await dot()).cls === 'dot tx', 2000, 'TX').catch(() => null);
       let d = await dot();
       check(d.cls === 'dot tx' && d.title === 'Transmitting', `PTT ON: "${d.cls}", "${d.title}"`);
       await waitFor(async () => (await dot()).cls.includes('stuck'), 5000, 'the grey dot').catch(() => null);
