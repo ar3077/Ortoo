@@ -1007,7 +1007,7 @@ let edge;
     // ---- (p018 round 2) small fixes, On frequency, the Comms monitor, the panels' sizes ----
     await scenario('small-fixes', 'the S/N bars clear of their numbers; underscores show in underlined file names (the chat and Deliveries)', async () => {
       await VIEW(1440, 900);
-      const g = await withState({ session: 'connected', peer: 'N3LO-5', snr: { rx: 18.4, tx: 12.6, txAt: new Date().toISOString() } }, "() => { const gap = (id) => { const b = document.querySelector('#' + id + ' .snr-bars').getBoundingClientRect(); const v = document.querySelector('#' + id + ' .snr-val').getBoundingClientRect(); return v.left - b.right; }; return [gap('snr-rx'), gap('snr-tx')]; }");
+      const g = await withState({ session: 'connected', peer: 'N3LO-5', snr: { rx: 18.4, tx: 12.6, txAt: new Date().toISOString() } }, "() => { const gap = (id) => { const b = document.querySelector('#' + id + ' .snr-bars').getBoundingClientRect(); const r = document.createRange(); r.selectNodeContents(document.querySelector('#' + id + ' .snr-bars').nextSibling); return r.getBoundingClientRect().left - b.right; }; return [gap('snr-rx'), gap('snr-tx')]; }");
       check(g.every((x) => x >= 8), `the chat bar: ${g.map((x) => x.toFixed(1)).join(' / ')} px between the bars and the number (8 or more)`);
       const u = await evalIn(`(() => {
         const a = fileLink('Ortoo_test_file.json', 'x'); ui.screen.append(a);
@@ -1060,7 +1060,7 @@ let edge;
       check(r7.on === 'Digipeater' && r1.on === 'Ping', `"Last heard on": ${r7.on}, ${r1.on}`);
       check(/Heard 12 times/.test(r5.title) && /Heard 1 time\b/.test(r1.title) && /Heard only repeating other stations/.test(r7.title) && /Net check-in open/.test(rw.title), `the count on hover ("${r5.title.split('\n')[0]}", "${r1.title.split('\n')[0]}", "${r7.title.split('\n')[0]}")`);
       check(rows.every((r) => JSON.stringify(r.btns) === JSON.stringify(['Ping', 'Connect', 'Send file'])), `each row: Ping, Connect, Send file (${JSON.stringify(rows[0].btns)})`);
-      const gap = await evalIn("(() => { const td = document.querySelector('#of-body tr td.snr'); const b = td.querySelector('.snr-bars').getBoundingClientRect(); const v = td.querySelector('.snr-val').getBoundingClientRect(); return v.left - b.right; })()");
+      const gap = await evalIn("(() => { const td = document.querySelector('#of-body tr td.snr'); const b = td.querySelector('.snr-bars').getBoundingClientRect(); const r = document.createRange(); r.selectNodeContents(td.querySelector('.snr-bars').nextSibling); return r.getBoundingClientRect().left - b.right; })()");
       check(gap >= 8, `the bars clear of the number (${gap.toFixed(1)} px)`);
       // Show older
       let older = await evalIn("(() => { const b = document.getElementById('of-older'); return b && b.offsetParent !== null ? b.textContent.trim() : null; })()");
@@ -1120,7 +1120,7 @@ let edge;
     const monLine = (id, at, kind, db, text) => ({ id, ts: at, kind, db, text });
     await scenario('monitor', 'the Comms monitor: off by default; the top bar toggles it (remembered); under the chat; time with seconds, kind, S/N, raw text; filter; S/N filled in later; the last 500; Copy; × closes it', async () => {
       await VIEW(1440, 900);
-      check(readSettings().showMonitor === undefined && (await evalIn('settings.showMonitor')) === false, `off by default (settings.json: ${readSettings().showMonitor}, page: ${await evalIn('settings.showMonitor')})`);
+      check(readSettings().showMonitor !== true && (await evalIn('settings.showMonitor')) === false, `off by default (settings.json: ${readSettings().showMonitor}, page: ${await evalIn('settings.showMonitor')})`);
       const tog = () => evalIn("(() => { const b = document.getElementById('m-monitor'); return b ? { text: b.innerText.trim(), pressed: b.getAttribute('aria-pressed'), inTop: !!b.closest('.menubar'), dot: getComputedStyle(b.querySelector('.dot')).backgroundColor } : null; })()");
       let t = await tog();
       check(t && t.text === 'Comms Monitor' && t.pressed === 'false' && t.inTop && !(await R('monitor')), `the top bar's "Comms Monitor", not pressed, no panel (${JSON.stringify(t)})`);

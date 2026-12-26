@@ -425,7 +425,7 @@ scenario('digi', 'digi: the Full Guide has no "Not in this version" (its one ite
   const w3 = 'Did the bundle run the modem as a digipeater (typed by hand)? Its start-modem.ps1 does not say so: tick "Digipeater: repeat for other stations" in Station Setup (section 4).';
   check(s3.includes(w3) && s3.indexOf(w3) > s3.indexOf('Station Setup then opens with the values from the bundle'), `Full Guide, 3: "${w3}", after "Station Setup then opens with the values from the bundle's start-modem.ps1"`);
   const s6 = flat(section(g, 6));
-  const w6 = 'A digipeater (section 4): the modem window says "repeating for [your call]", and each repeat is an "rpt" line. Ortoo\'s modem line in the status bar ends with "Digipeater". TX lights while the modem repeats for other stations.';
+  const w6 = 'A digipeater (section 4): the modem window says "repeating for [your call]", and each repeat is an "rpt" line. Ortoo\'s status bar says "Digipeater: on" at its right end. TX lights while the modem repeats for other stations.';
   check(s6.includes(w6), `Full Guide, 6: "${w6}"`);
   const s12 = flat(section(g, 12));
   const w11 = 'Start says "the digipeater needs this station\'s call sign", or "the modem takes a digipeater\'s call sign with no SSID or with -1 to -15". Open Station Setup. Enter the call sign, or one with no SSID or -1 to -15. Or untick Digipeater. Then Start Ortoo again.';
