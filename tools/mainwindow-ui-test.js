@@ -582,27 +582,27 @@ let edge;
       }
       // none saved yet: 30 % of the window's height
       check(readSettings().deliveriesHeightPct === undefined, `no deliveriesHeightPct saved yet (${readSettings().deliveriesHeightPct})`);
-      await VIEW(880, 700);
+      await VIEW(880, 800); // (p018 look) taller bars: room for a key press over 30 %
       await sleep(300);
       const d0 = await R('deliveries');
-      check(d0 && near(d0.h, 700 * 0.30, 3), `none saved: 30 % (${d0 && Math.round(d0.h)} px)`);
+      check(d0 && near(d0.h, 800 * 0.30, 3), `none saved: 30 % (${d0 && Math.round(d0.h)} px)`);
       check((await postSettings({ deliveriesHeightPct: 5 })) === 200 && readSettings().deliveriesHeightPct === 15, `deliveriesHeightPct 5 -> ${readSettings().deliveriesHeightPct} (15 at least)`);
       check((await postSettings({ deliveriesHeightPct: 99 })) === 200 && readSettings().deliveriesHeightPct === 70, `99 -> ${readSettings().deliveriesHeightPct} (70 at most)`);
       check((await postSettings({ deliveriesHeightPct: 'tall' })) === 400 && readSettings().deliveriesHeightPct === 70, 'not a number: 400, nothing changed');
       check((await postSettings({ deliveriesHeightPct: 30 })) === 200, 'deliveriesHeightPct 30');
       await becomes(() => evalIn('settings.deliveriesHeightPct === 30'), 2000);
-      await VIEW(880, 700);
+      await VIEW(880, 800); // (p018 look) taller bars: room for a key press over 30 %
       await sleep(300);
       const c = await R('screen'); const d = await R('deliveries'); const s = await R('dl-splitter');
       const padN = await evalIn("parseFloat(getComputedStyle(document.querySelector('.workarea')).paddingLeft) * 2");
       check(c && d && s && s.t >= c.b - 0.5 && d.t >= s.b - 0.5 && d.w >= 880 - padN - 1, `chat over the splitter over Deliveries, full width (${JSON.stringify({ c, s, d })})`);
-      check(d && near(d.h, 700 * 0.30, 3), `Deliveries 30 % of the window's height (${d && Math.round(d.h)} px)`);
+      check(d && near(d.h, 800 * 0.30, 3), `Deliveries 30 % of the window's height (${d && Math.round(d.h)} px)`);
       check((await evalIn("document.getElementById('dl-splitter').getAttribute('aria-orientation')")) === 'horizontal', 'the splitter is horizontal');
       await evalIn("document.getElementById('dl-splitter').focus(), true");
       await key('ArrowUp');
       const d1 = await R('deliveries');
       check(near(d1.h, d.h + 20, 2), `ArrowUp: 20 px taller (${Math.round(d.h)} -> ${Math.round(d1.h)})`);
-      const want = Math.round((d1.h / 700) * 1000) / 10;
+      const want = Math.round((d1.h / 800) * 1000) / 10;
       check(await becomes(() => near(readSettings().deliveriesHeightPct, want, 0.3), 3000), `saved deliveriesHeightPct ${readSettings().deliveriesHeightPct} (about ${want})`);
       check(near(readSettings().deliveriesWidthPct, 35, 0.01), 'the width setting untouched');
       // As tall as allowed, in the smallest window: the chat keeps 6 lines and the input row.
