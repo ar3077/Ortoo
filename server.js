@@ -97,7 +97,7 @@ const DEFAULT_SETTINGS = {
   // Stations known to run Ortoo (they sent us an in-session \x01 control
   // message), newest first; only these get Ortoo's S/N exchange. See "S/N reports".
   ortooPeers: [],
-  // Deliveries panel (menu bar → Deliveries): shown or not, and its width in %
+  // Deliveries panel (p018 step 3: expanded or folded to a strip), and its width in %
   // of the window. null = not set yet: the client sets 35 (or converts the
   // pixel width deliveriesWidth that older versions saved, if 30% or more).
   showDeliveries: true,
@@ -173,8 +173,10 @@ const sameVias = (a, b) => a.length === b.length && a.every((v, i) => sameCall(v
 // First entry wins (the lists are newest first).
 const dedupe = (list, same) => list.filter((x, i) => list.findIndex((y) => same(x, y)) === i);
 // Settings saved without touching the modem (no MYCALL/LISTEN resend, no "Settings saved" line).
-const QUIET_KEYS = [...DISPLAY_KEYS, 'broadcastVias', 'showDeliveries', 'deliveriesWidthPct', 'relayFiles', 'relayBroadcasts', 'openIn', 'stillRunningBox'];
+const QUIET_KEYS = [...DISPLAY_KEYS, 'broadcastVias', 'showDeliveries', 'deliveriesWidthPct', 'deliveriesHeightPct', 'relayFiles', 'relayBroadcasts', 'openIn', 'stillRunningBox'];
 const DELIVERIES_WIDTH_PCT = { min: 15, max: 70 };
+// (p018 step 3) Deliveries under the chat (a narrow window): its height, % of the window's; missing = 30.
+const DELIVERIES_HEIGHT_PCT = { min: 15, max: 70 };
 const MAX_BROADCAST_VIAS = 2;
 
 // ------------------------------------------------------- data-link framing --
@@ -8372,6 +8374,11 @@ const routes = {
       const n = Math.round(Number(body.deliveriesWidthPct) * 10) / 10;
       if (!Number.isFinite(n)) return sendJson(res, 400, { error: 'Invalid Deliveries width' });
       next.deliveriesWidthPct = Math.min(DELIVERIES_WIDTH_PCT.max, Math.max(DELIVERIES_WIDTH_PCT.min, n));
+    }
+    if (body.deliveriesHeightPct !== undefined) {
+      const n = typeof body.deliveriesHeightPct === 'number' ? Math.round(body.deliveriesHeightPct * 10) / 10 : NaN;
+      if (!Number.isFinite(n)) return sendJson(res, 400, { error: 'Invalid Deliveries height' });
+      next.deliveriesHeightPct = Math.min(DELIVERIES_HEIGHT_PCT.max, Math.max(DELIVERIES_HEIGHT_PCT.min, n));
     }
 
     // Font size / colour / Broadcast Vias don't affect the modem: save, but leave it alone.

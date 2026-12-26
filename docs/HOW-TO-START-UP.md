@@ -286,7 +286,12 @@ Ortoo's window opens again.
 
 Ortoo's window: the top bar has Settings, Help, the time (UTC and local),
 your call sign and Stop Ortoo. The toolbar under it has Connect, CQ,
-Broadcast, Send File, Winlink, Heard and, at the right end, Deliveries.
+Broadcast, Send File, Winlink and Heard.
+Deliveries, beside the messages (under them in a narrow window), lists the
+files sent and received today. Drag the border between them to resize it,
+or press Tab to reach the border and use the arrow keys; double-click the
+border for the usual size. The button in Deliveries' header folds it to a
+thin strip and opens it again.
 Clear, at the top of the messages, empties the messages on screen in every
 Ortoo window. It asks first. With "Save log file" on (Settings > Chat
 Setup...), the lines stay in today's log file; with it off, they are gone.

@@ -133,8 +133,10 @@ button, input { font: inherit; color: inherit; }
 
 /* ----------------------------------------------------- Deliveries panel -- */
 
-/* The message display and, beside it, the Deliveries panel. */
-.workarea { flex: 1; display: flex; min-height: 0; }
+/* The work area (p018 step 3): a grid of the chat, the splitter and Deliveries, side by side; in a
+   window under 1100 px (app.js adds .stacked), Deliveries under the chat. app.js sizes Deliveries. */
+.workarea { flex: 1; display: grid; grid-template-columns: minmax(0, 1fr) auto auto; grid-template-rows: minmax(0, 1fr); min-height: 0; }
+.workarea.stacked { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) auto auto; }
 /* The chat (p018 step 2): its header (Messages, Clear) over the message display. */
 .chat { flex: 1; display: flex; flex-direction: column; min-width: 0; min-height: 0; }
 .chat .screen { min-width: 0; min-height: 0; }
@@ -150,6 +152,8 @@ button, input { font: inherit; color: inherit; }
   border-left: 1px solid var(--border);
 }
 .splitter:hover, .splitter.dragging { background: var(--chrome-hi); }
+.splitter:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; background: var(--chrome-hi); }
+.workarea.stacked .splitter { width: auto; height: 5px; cursor: row-resize; border-left: 0; border-top: 1px solid var(--border); }
 /* Same theme as the message display (app.js paints the --scr-* variables on
    it too), so the status colours are exactly those of the display lines. */
 .deliveries {
@@ -157,10 +161,9 @@ button, input { font: inherit; color: inherit; }
   --scr-text: #ffffff;
   --scr-muted: color-mix(in srgb, var(--scr-text) 55%, var(--scr-bg));
   --scr-faint: color-mix(in srgb, var(--scr-text) 22%, var(--scr-bg));
-  flex: none;
-  width: 35%;            /* app.js: settings.deliveriesWidthPct */
-  min-width: 240px;
-  max-width: 70%;
+  min-width: 0;          /* app.js sizes it: settings.deliveriesWidthPct / deliveriesHeightPct */
+  min-height: 0;
+  overflow: hidden;
   display: flex;
   flex-direction: column;
   background: var(--scr-bg);
@@ -177,8 +180,14 @@ button, input { font: inherit; color: inherit; }
 }
 .dl-title { font-weight: 600; }
 .dl-summary { flex: 1; color: var(--scr-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-family: var(--mono); }
-.dl-close { background: none; border: 0; color: var(--scr-muted); font-size: 16px; line-height: 1; padding: 0 4px; cursor: pointer; }
-.dl-close:hover { color: var(--scr-text); }
+.dl-toggle { background: none; border: 0; color: var(--scr-muted); font-size: 14px; line-height: 1; padding: 0 4px; cursor: pointer; }
+.dl-toggle:hover, .dl-toggle:focus-visible { color: var(--scr-text); }
+/* Folded (p018 step 3): a thin strip, its button and title only; beside the chat a vertical strip. */
+.deliveries.collapsed .dl-scroll, .deliveries.collapsed .dl-summary { display: none; }
+.workarea:not(.stacked) .deliveries.collapsed { width: 28px; }
+.workarea:not(.stacked) .deliveries.collapsed .dl-head { flex-direction: column; align-items: center; gap: 10px; padding: 6px 0; border-bottom: 0; }
+.workarea:not(.stacked) .deliveries.collapsed .dl-title { writing-mode: vertical-rl; }
+.workarea:not(.stacked) .deliveries.collapsed .dl-toggle { order: -1; }
 .dl-scroll { flex: 1; overflow: auto; }
 .dl-scroll::-webkit-scrollbar { width: 12px; height: 12px; }
 .dl-scroll::-webkit-scrollbar-track, .dl-scroll::-webkit-scrollbar-corner { background: var(--scr-bg); }

@@ -2776,12 +2776,12 @@ function renderDelivery(d) {
   l2.append(name, span('size', d.size == null ? '' : fmtBytes(d.size)), act);
 
   li.replaceChildren(l1, l2);
-  if (!dlPanel.hidden) fitName(name);
+  if (!dlPanel.classList.contains('collapsed')) fitName(name);
   renderDeliverySummary();
 }
 
 function fitAllNames() {
-  if (!dlPanel.hidden) dlBody.querySelectorAll('.dl-name').forEach(fitName);
+  if (!dlPanel.classList.contains('collapsed')) dlBody.querySelectorAll('.dl-name').forEach(fitName);
 }
 new ResizeObserver(fitAllNames).observe(dlPanel);
 
@@ -2809,18 +2809,62 @@ function renderDeliverySummary() {
   $('dl-empty').hidden = all.length > 0;
 }
 
-// Shown/hidden and width come from settings.json (showDeliveries,
-// deliveriesWidthPct: % of the window, so it follows window resizes).
+// Deliveries (p018 step 3): always a panel, beside the chat or, in a window under STACK_PX wide, under
+// it. Its header's button folds it to a thin strip (settings.showDeliveries = expanded). Its size is a
+// % of the window, so it follows window resizes: deliveriesWidthPct beside the chat,
+// deliveriesHeightPct under it; limited so that neither panel goes under its minimum (the chat: 360 px
+// wide; under Deliveries, its header, 6 lines and the input row below it).
 const DL_DEFAULT_PCT = 35;
+const DL_DEFAULT_HEIGHT_PCT = 30;
+const STACK_PX = 1100;
+const DL_MIN_W = 240;
+const CHAT_MIN_W = 360;
+const DL_MIN_H = 80;
+const workarea = document.querySelector('.workarea');
+const dlToggle = $('dl-toggle');
+const dlStacked = () => window.innerWidth < STACK_PX;
+// The chat's least height: its header, 6 message lines and the display's padding.
+function chatMinHeight() {
+  const cs = getComputedStyle(ui.screen);
+  const lh = parseFloat(cs.lineHeight) || parseFloat(cs.fontSize) * 1.4;
+  return document.querySelector('.chat-head').offsetHeight + 6 * lh + parseFloat(cs.paddingTop) + parseFloat(cs.paddingBottom) + 2;
+}
+// Deliveries' least and greatest size (px) along the splitter's axis; the chat wins when both can't fit.
+function dlLimits() {
+  if (dlStacked()) {
+    const max = Math.max(0, workarea.clientHeight - chatMinHeight() - dlSplitter.offsetHeight);
+    return [Math.min(DL_MIN_H, max), max];
+  }
+  const max = Math.max(0, workarea.clientWidth - CHAT_MIN_W - dlSplitter.offsetWidth);
+  return [Math.min(DL_MIN_W, max), max];
+}
+const dlPctKey = () => (dlStacked() ? 'deliveriesHeightPct' : 'deliveriesWidthPct');
+const dlWindowPx = () => (dlStacked() ? window.innerHeight : window.innerWidth);
+const dlSavedPct = () => Number(settings[dlPctKey()]) || (dlStacked() ? DL_DEFAULT_HEIGHT_PCT : DL_DEFAULT_PCT);
+const dlSize = () => { const r = dlPanel.getBoundingClientRect(); return dlStacked() ? r.height : r.width; };
+function setDlSize(px) {
+  const [min, max] = dlLimits();
+  const v = Math.round(Math.min(max, Math.max(min, px)));
+  dlPanel.style.width = dlStacked() ? '' : `${v}px`;
+  dlPanel.style.height = dlStacked() ? `${v}px` : '';
+  dlSplitter.setAttribute('aria-valuenow', String(Math.round((v / dlWindowPx()) * 100)));
+}
 function applyDeliveriesLayout() {
-  const show = !!settings.showDeliveries;
-  dlPanel.hidden = !show;
-  dlSplitter.hidden = !show;
-  $('m-deliveries').classList.toggle('active', show);
-  $('m-deliveries').setAttribute('aria-pressed', String(show));
-  if (!dlSplitter.classList.contains('dragging')) dlPanel.style.width = `${Number(settings.deliveriesWidthPct) || DL_DEFAULT_PCT}%`;
+  const open = !!settings.showDeliveries;
+  const stacked = dlStacked();
+  workarea.classList.toggle('stacked', stacked);
+  dlPanel.classList.toggle('collapsed', !open);
+  dlSplitter.hidden = !open;
+  dlSplitter.setAttribute('aria-orientation', stacked ? 'horizontal' : 'vertical');
+  dlToggle.setAttribute('aria-expanded', String(open));
+  const tip = open ? 'Fold Deliveries' : 'Open Deliveries';
+  dlToggle.title = tip;
+  dlToggle.setAttribute('aria-label', tip);
+  dlToggle.textContent = open ? (stacked ? '▾' : '▸') : (stacked ? '▴' : '◂');
+  if (!open) { dlPanel.style.width = ''; dlPanel.style.height = ''; } else if (!dlSplitter.classList.contains('dragging')) setDlSize((dlSavedPct() / 100) * dlWindowPx());
   fitAllNames();
 }
+window.addEventListener('resize', () => applyDeliveriesLayout());
 
 // Once: no percentage saved yet. Older versions saved a pixel width; keep it
 // if it is at least 30% of the window, else start at 35%.
@@ -2837,28 +2881,56 @@ function setDeliveriesShown(show) {
   applyDeliveriesLayout();
   api('/api/settings', { showDeliveries: show }).catch((err) => toast(`Could not save: ${err.message}`));
 }
+dlToggle.addEventListener('click', () => setDeliveriesShown(!settings.showDeliveries));
 
-$('m-deliveries').addEventListener('click', () => setDeliveriesShown(!settings.showDeliveries));
-$('dl-close').addEventListener('click', () => setDeliveriesShown(false));
-
-// Drag the splitter to resize; the width is saved (as % of the window) when the drag ends.
-dlSplitter.addEventListener('pointerdown', (e) => {
-  e.preventDefault();
-  dlSplitter.setPointerCapture(e.pointerId);
-  dlSplitter.classList.add('dragging');
-  const startX = e.clientX;
-  const startW = dlPanel.getBoundingClientRect().width;
-  const move = (ev) => { dlPanel.style.width = `${Math.max(240, startW + (startX - ev.clientX))}px`; };
-  const up = () => {
-    dlSplitter.removeEventListener('pointermove', move);
-    dlSplitter.classList.remove('dragging');
-    const pct = Math.round((dlPanel.getBoundingClientRect().width / window.innerWidth) * 1000) / 10;
-    settings = { ...settings, deliveriesWidthPct: pct };
-    applyDeliveriesLayout();
-    api('/api/settings', { deliveriesWidthPct: pct }).catch((err) => toast(`Could not save: ${err.message}`));
-  };
-  dlSplitter.addEventListener('pointermove', move);
-  dlSplitter.addEventListener('pointerup', up, { once: true });
+// A splitter between two panels (p018 step 3), shared so later panels use it too: drag it with the
+// mouse, or focus it (Tab) and use the arrow keys, 20 px a press; a double-click resets. The panel it
+// sizes is after it (to its right, or below it): moving the splitter left or up makes the panel bigger.
+//   axis(): 'x' (a vertical splitter) or 'y'; size(): the panel's px; set(px): size it (limits are
+//   set's job); save(): keep the size; reset(): the usual size.
+const SPLIT_STEP = 20;
+function makeSplitter({ el, axis, size, set, save, reset }) {
+  el.addEventListener('pointerdown', (e) => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    el.setPointerCapture(e.pointerId);
+    el.classList.add('dragging');
+    const x = axis() === 'x';
+    const start = x ? e.clientX : e.clientY;
+    const s0 = size();
+    let moved = false;
+    const move = (ev) => { moved = true; set(s0 + (start - (x ? ev.clientX : ev.clientY))); };
+    const up = () => {
+      el.removeEventListener('pointermove', move);
+      el.classList.remove('dragging');
+      if (moved) save();
+    };
+    el.addEventListener('pointermove', move);
+    el.addEventListener('pointerup', up, { once: true });
+  });
+  el.addEventListener('keydown', (e) => {
+    const step = axis() === 'x' ? { ArrowLeft: SPLIT_STEP, ArrowRight: -SPLIT_STEP }[e.key] : { ArrowUp: SPLIT_STEP, ArrowDown: -SPLIT_STEP }[e.key];
+    if (!step) return;
+    e.preventDefault();
+    set(size() + step);
+    save();
+  });
+  el.addEventListener('dblclick', () => reset());
+}
+// Deliveries' splitter: the size saved as % of the window (deliveriesWidthPct or deliveriesHeightPct).
+function saveDlPct(pct) {
+  const k = dlPctKey();
+  settings = { ...settings, [k]: pct };
+  applyDeliveriesLayout();
+  api('/api/settings', { [k]: pct }).catch((err) => toast(`Could not save: ${err.message}`));
+}
+makeSplitter({
+  el: dlSplitter,
+  axis: () => (dlStacked() ? 'y' : 'x'),
+  size: dlSize,
+  set: setDlSize,
+  save: () => saveDlPct(Math.round((dlSize() / dlWindowPx()) * 1000) / 10),
+  reset: () => saveDlPct(dlStacked() ? DL_DEFAULT_HEIGHT_PCT : DL_DEFAULT_PCT),
 });
 
 function openFolder(id) {
