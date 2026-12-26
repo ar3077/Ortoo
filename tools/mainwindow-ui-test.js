@@ -940,6 +940,8 @@ let edge;
         deliveries.set('look-f', { id: 'look-f', ts: Date.now(), dir: 'rx', peer: 'W6ABC', name: 'SitRep_W6ABC.json', size: 3482, status: 'received', tone: 'ok', text: '✓ Received', path: 'C:\\\\temp\\\\x' });
         renderDeliveries(); return true; })()`);
       const F = "(() => { const b = document.querySelector('li[data-id=\"look-f\"] .dl-folder'); if (!b) return null; const s = getComputedStyle(b); const r = b.getBoundingClientRect(); return { op: s.opacity, pe: s.pointerEvents, x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()";
+      const al = await evalIn("(() => { const li = document.querySelector('li[data-id=\"look-f\"]'); return { size: li.querySelector('.size').getBoundingClientRect().right, status: li.querySelector('.status').getBoundingClientRect().right }; })()");
+      check(Math.abs(al.size - al.status) <= 1, `a row with Open folder: the size flush right under the status (${Math.round(al.size)} / ${Math.round(al.status)})`);
       const f0 = await evalIn(F);
       check(f0 && f0.op === '0' && f0.pe === 'none', `Open folder hidden, not clickable (${JSON.stringify(f0)})`);
       const row = await evalIn("(() => { const r = document.querySelector('li[data-id=\"look-f\"]').getBoundingClientRect(); return { x: r.left + 20, y: r.top + 8 }; })()");

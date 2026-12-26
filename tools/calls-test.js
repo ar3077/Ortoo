@@ -286,7 +286,7 @@ async function restart(st, makeDue) {
 function deliverySummary(rows) {
   const src = fs.readFileSync(path.join(__dirname, '..', 'public', 'app.js'), 'utf8').replace(/\r\n/g, '\n');
   const m = /\nfunction renderDeliverySummary\(\) \{[\s\S]*?\n\}\n/.exec(src);
-  const els = { 'dl-summary': {}, 'dl-empty': {} };
+  const els = { 'dl-summary': {}, 'dl-empty': {}, 'dl-count': {}, 'dl-head': {} }; // (p018 look) the count and the header's title
   const deliveries = new Map(rows.map((r, i) => [String(i), r]));
   new Function('$', 'deliveries', `${m[0]}\nrenderDeliverySummary();`)((id) => els[id], deliveries);
   return els['dl-summary'].textContent;

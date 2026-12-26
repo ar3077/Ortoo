@@ -93,7 +93,13 @@ const SENDFILE_SWAPS = [
 ];
 const WHY_FILE = 'with no modem detected a Send File with To is queued as on VardeFM (store-and-forward), not refused as on VARA FM; without To: "Enter the station…"';
 const stateWith = (x, y, f) => x.length === 1 && y.length === 1 && JSON.stringify(f(JSON.parse(x[0]))) === y[0];
+// (p018 look) the new default colour scheme: a settings answer may differ in exactly that.
+const WHY_ORTOO = 'p018 look: the default colour scheme is now "Ortoo" (a station that saved one keeps it)';
+const ortooScheme = (x, y) => x.length === y.length && x.some((v, i) => v !== y[i])
+  && x.every((v, i) => y[i] === v || (/ \/api\/settings -> 200 /.test(v) && y[i] === v.split('"colorTheme":"dark-blue"').join('"colorTheme":"ortoo"')));
 const EXPECTED = [
+  { session: 'kiss', part: 'api', why: WHY_ORTOO, match: ortooScheme },
+  { session: 'via', part: 'api', why: WHY_ORTOO, match: ortooScheme },
   { session: 'offline', part: 'api', why: `VardeFM wording and answers when no modem was ever detected; ${WHY_FILE}`,
     match: (x, y) => changed([
       [x[0], x[0] && x[0].split(VARA_REFUSED).join(VARDE_NOT_LISTENING)],
