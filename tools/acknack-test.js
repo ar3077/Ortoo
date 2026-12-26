@@ -170,7 +170,7 @@ const scenarios = {
     const out = await new Promise((resolve) => { const p = spawn(process.execPath, [path.join(HELPERS, 'panelcheck.js'), 'http://127.0.0.1:3030/', SHOTS, String(r.width || 1500)]); let o = ''; p.stdout.on('data', (c) => { o += c; }); p.stderr.on('data', (c) => { o += c; }); p.on('exit', () => resolve(o)); });
     fs.writeFileSync(path.join(r.dir, 'panel.json'), out);
     const st = JSON.parse(fs.readFileSync(path.join(r.dir, 'A', 'settings.json'), 'utf8'));
-    r.check(st.deliveriesWidthPct === 35, `saved width 420 px (<30%) -> deliveriesWidthPct ${st.deliveriesWidthPct}`);
+    r.check(st.deliveriesWidthPct === 30, `saved width 420 px (<30%) -> deliveriesWidthPct ${st.deliveriesWidthPct} (the usual 30, p018 look)`);
   },
   async 'sentcopy-fail'(r) {
     const f = makeFile('cannot-copy.txt', 1, 5);

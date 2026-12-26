@@ -5,11 +5,11 @@
 //   node tools/snrbars-ui-test.js [workdir]
 //
 // One Ortoo (HTTP 3356, no modem: scratch ports 9180-9182 only, CDP 9256). The page's own
-// functions draw: renderSnr() (status bar RX / TX), renderHeard() (both S/N columns) and
+// functions draw: renderSnr() (the chat bar's I hear them / They hear me, p018 look), renderHeard() (both S/N columns) and
 // snrView() (the element both use; the message pane's colours for the Ping line to come).
 //
-//   statusbar  RX / TX: "RX 21.3 dB good", "TX 14.0 dB fair", "RX 5.0 dB poor",
-//              "TX not known", routed "(N3LO-7)" / "(last hop)"; the frame's colours
+//   statusbar  (p018 look: in the bar above the messages) "I hear them 21.3 dB good", "They hear me
+//              14.0 dB fair", "I hear them 5.0 dB poor", "They hear me not known", routed "(N3LO-7)" / "(last hop)"; the frame's colours
 //              (--rx / --warn / --tx; for not known its own grey --unknown, stage 3), the same in every scheme,
 //              at least 4.5:1 on the status bar
 //   heard      both columns: "18.9 dB good, 2 min ago" (3 bars), "19.0 dB good" (4),
@@ -159,16 +159,17 @@ let ortoo; let edge;
       applyDisplay();
       state = { ...state, peer: 'K1ABC', route: ${JSON.stringify(route)}, snr: { rx: ${JSON.stringify(rx)}, tx: ${JSON.stringify(tx)}, txAt: new Date().toISOString() } };
       renderSnr(true);
-      const bg = getComputedStyle(document.querySelector('.statusbar')).backgroundColor;
+      // (p018 look) S/N in the bar above the messages; its darkest look is while linked (tinted)
+      const bg = 'rgb(18, 42, 46)';
       return { bg, rx: { all: $('snr-rx').textContent.trim(), v: insp($('snr-rx').querySelector('.snr-val')) },
         tx: { all: $('snr-tx').textContent.trim(), v: insp($('snr-tx').querySelector('.snr-val')) } };
     })()`);
 
-    await scenario('statusbar', 'RX / TX: bars + number + word in the frame\'s colours, the same in every scheme', async () => {
+    await scenario('statusbar', 'I hear them / They hear me (the bar above the messages, p018 look): bars + number + word in the frame\'s colours, the same in every scheme', async () => {
       for (const theme of ['black', 'white', 'nord', 'custom']) {
         const a = await statusbar(theme, 21.3, 14.0, []);
-        check(a.rx.all === 'RX 21.3 dB good', `${theme}: "${a.rx.all}" = "RX 21.3 dB good"`);
-        check(a.tx.all === 'TX 14.0 dB fair', `${theme}: "${a.tx.all}" = "TX 14.0 dB fair"`);
+        check(a.rx.all === 'I hear them 21.3 dB good', `${theme}: "${a.rx.all}" = "I hear them 21.3 dB good"`);
+        check(a.tx.all === 'They hear me 14.0 dB fair', `${theme}: "${a.tx.all}" = "They hear me 14.0 dB fair"`);
         check(a.rx.v && sameColour(a.rx.v.colour, frame.good), `${theme}: RX good in --rx ${frame.good} (${a.rx.v && a.rx.v.colour})`);
         check(a.tx.v && sameColour(a.tx.v.colour, frame.fair), `${theme}: TX fair in --warn ${frame.fair} (${a.tx.v && a.tx.v.colour})`);
         if (theme === 'black') {
@@ -180,8 +181,8 @@ let ortoo; let edge;
           }
         }
         const b = await statusbar(theme, 5.0, null, []);
-        check(b.rx.all === 'RX 5.0 dB poor' && b.rx.v && sameColour(b.rx.v.colour, frame.poor), `${theme}: "${b.rx.all}" in --tx ${frame.poor} (${b.rx.v && b.rx.v.colour})`);
-        check(b.tx.all === 'TX not known' && b.tx.v && sameColour(b.tx.v.colour, frame.none), `${theme}: "${b.tx.all}" in --unknown ${frame.none} (${b.tx.v && b.tx.v.colour})`);
+        check(b.rx.all === 'I hear them 5.0 dB poor' && b.rx.v && sameColour(b.rx.v.colour, frame.poor), `${theme}: "${b.rx.all}" in --tx ${frame.poor} (${b.rx.v && b.rx.v.colour})`);
+        check(b.tx.all === 'They hear me not known' && b.tx.v && sameColour(b.tx.v.colour, frame.none), `${theme}: "${b.tx.all}" in --unknown ${frame.none} (${b.tx.v && b.tx.v.colour})`);
         if (theme === 'black') {
           checkBars('RX 5.0', b.rx.v, 1);
           checkBars('TX not known', b.tx.v, 0);
@@ -190,11 +191,11 @@ let ortoo; let edge;
           if (b.tx.v) out(`   (info) status bar not known (--unknown) on ${b.bg}: ${contrast(b.tx.v.colour, b.bg).toFixed(2)}:1`);
           // (review 1) rounded as the server rounds: 15.95 shows "16.0", good.
           const e = await statusbar(theme, 15.95, 7.95, []);
-          check(e.rx.all === 'RX 16.0 dB good' && e.tx.all === 'TX 8.0 dB fair', `15.95 / 7.95: "${e.rx.all}" / "${e.tx.all}" = "RX 16.0 dB good" / "TX 8.0 dB fair"`);
+          check(e.rx.all === 'I hear them 16.0 dB good' && e.tx.all === 'They hear me 8.0 dB fair', `15.95 / 7.95: "${e.rx.all}" / "${e.tx.all}" = "I hear them 16.0 dB good" / "They hear me 8.0 dB fair"`);
         }
       }
       const r = await statusbar('black', 18.9, 19.0, ['N3LO-7']);
-      check(r.rx.all === 'RX 18.9 dB good (N3LO-7)' && r.tx.all === 'TX 19.0 dB good (last hop)', `routed: "${r.rx.all}" / "${r.tx.all}"`);
+      check(r.rx.all === 'I hear them 18.9 dB good (N3LO-7)' && r.tx.all === 'They hear me 19.0 dB good (last hop)', `routed: "${r.rx.all}" / "${r.tx.all}"`);
       checkBars('routed RX 18.9', r.rx.v, 3);
       checkBars('routed TX 19.0', r.tx.v, 4);
     });

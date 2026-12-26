@@ -29,6 +29,22 @@
 //   fits         900x600, 1280x720 and 1280x650, Font Size 14 and 20: every bar item inside the
 //                window, no sideways scroll, the message box shown, the messages at least 6 lines
 //   shots        (with ORTOO_P018_SHOTS) the window, Chat Setup and the Clear box at the three sizes
+//   (p018 look: the approved mockup, C:\temp\ortoo-target-1440.png / -1035.png)
+//   scheme-ortoo Settings > Colour: "Ortoo" first, the default (settings.default.json); Black still
+//                works; a scheme saved before (Dark Blue) is kept
+//   frame-look   the mockup's colours: page, bars, rounded panels with a border, toolbar buttons,
+//                the link button (teal Connect, amber Disconnect), Stop Ortoo; the splitter's grip;
+//                no web fonts (Segoe UI)
+//   icon         Ortoo's own icon (the tower), not the browser's globe: the page's icon and the brand
+//   chat-bar     above the messages: "Not connected" / "Calling X…" / "Connected to X" (via the
+//                digipeaters), how long, S/N both ways with bars ("I hear them" / "They hear me"),
+//                and Clear; the S/N out of the status bar
+//   send-button  Send beside the message box: off until linked, sends as Enter does; Enter as before
+//   line-look    the messages: "HH:MM" (the seconds on hover); in Ortoo, sent lines teal, broadcasts
+//                amber, information lines upright
+//   deliveries-look  "DELIVERIES", "n files" (the counts on hover), rows "↑ To" / "↓ From", the time
+//                "HH:MM", the status at the right
+//   deliveries-button  the toolbar's Deliveries shows / hides the panel (remembered); no strip
 
 'use strict';
 
@@ -103,12 +119,12 @@ const dir = path.join(workdir, 'station');
 const settingsPath = path.join(dir, 'settings.json');
 const readSettings = () => JSON.parse(fs.readFileSync(settingsPath, 'utf8'));
 let ortoo;
-function startOrtoo() {
+function startOrtoo(extra = {}) {
   fs.mkdirSync(path.join(dir, 'files'), { recursive: true });
   fs.writeFileSync(settingsPath, JSON.stringify({
     callsign: 'N3LO', varaHost: '127.0.0.1', varaCmdPort: 9235, varaDataPort: 9236,
     httpPort: HTTP, listen: true, modem: 'auto', saveLog: false, downloadDir: path.join(dir, 'files'),
-    kissHost: '127.0.0.1', kissPort: 9237,
+    kissHost: '127.0.0.1', kissPort: 9237, ...extra,
   }, null, 2));
   // (step 2) the station's mode, for the status bar's Narrow/Wide
   fs.writeFileSync(path.join(dir, 'station.json'), JSON.stringify({ callsign: 'N3LO', mode: 'wide', txDelay: 0.25 }, null, 2));
@@ -261,12 +277,14 @@ let edge;
       check(/UTC/.test(title) && /local/i.test(title), `its tooltip: "${title}"`);
     });
 
-    await scenario('toolbar', 'the toolbar: Connect, CQ, Broadcast, Send File, Winlink, Heard; no Deliveries button (p018 step 3), no Stop, no Clear', async () => {
+    await scenario('toolbar', 'the toolbar: Connect, CQ, Broadcast, Send File, Winlink, Heard, Deliveries (p018 look); no Stop, no Clear', async () => {
       const ids = await barIds('.toolbar');
-      check(JSON.stringify(ids) === JSON.stringify(['m-connect', 'm-cq', 'm-broadcast', 'm-sendfile', 'm-pat', 'm-heard']), `in order: ${ids.join(', ')}`);
+      check(JSON.stringify(ids) === JSON.stringify(['m-connect', 'm-cq', 'm-broadcast', 'm-sendfile', 'm-pat', 'm-heard', 'm-deliveries']), `in order: ${ids.join(', ')}`);
       const labels = await evalIn("[...document.querySelectorAll('.toolbar > button')].filter((b) => b.offsetParent !== null).map((b) => b.innerText.trim())");
-      check(JSON.stringify(labels) === JSON.stringify(['Connect', 'CQ', 'Broadcast', 'Send File', 'Winlink', 'Heard']), `labels: ${labels.join(' | ')}`);
-      check(await evalIn("!document.getElementById('m-deliveries')"), 'no Deliveries button: the panel folds itself (p018 step 3)');
+      check(JSON.stringify(labels) === JSON.stringify(['Connect', 'CQ', 'Broadcast', 'Send File', 'Winlink', 'Heard', 'Deliveries']), `labels: ${labels.join(' | ')}`);
+      check(await evalIn("!!document.getElementById('m-deliveries') && document.getElementById('m-deliveries').hasAttribute('aria-pressed')"), 'Deliveries: a toggle button (aria-pressed), p018 look');
+      const dead = await evalIn("[...document.querySelectorAll('.topbar button, .toolbar button')].filter((b) => b.offsetParent !== null && /^(Forms|Comms Monitor)$/.test(b.textContent.trim())).map((b) => b.textContent.trim())");
+      check(dead.length === 0, `no button for a panel that does not exist yet (${dead.join(', ') || 'none'})`);
       const stops = await evalIn("[...document.querySelectorAll('.topbar button, .toolbar button')].filter((b) => b.offsetParent !== null && b.textContent.trim() === 'Stop').length");
       check(stops === 0 && !(await evalIn("!!document.getElementById('m-stop')")), `no general Stop button (${stops})`);
       check(await evalIn("!document.querySelector('.topbar #m-clear, .toolbar #m-clear')"), 'Clear is in neither bar');
@@ -316,8 +334,9 @@ let edge;
       const want = ['st-modem', 'st-busy', 'st-tx', 'st-mode', 'st-flags'];
       check(want.every((x) => ids.includes(x)) && JSON.stringify(ids.filter((x) => want.includes(x))) === JSON.stringify(want), `in order: ${ids.join(', ')}`);
       check(ids[ids.length - 1] === 'st-flags', `the flags at the right end (${ids[ids.length - 1]})`);
-      const parts = await evalIn("['dot-tcp', 'status', 'transfer', 'transfer-stop', 'snr', 'relayq', 'buffer'].filter((x) => !document.querySelector('.statusbar #' + x))");
-      check(parts.length === 0, `the modem dot, the line, the transfer bar and its Stop, S/N, relay queue, buffer still in it (missing: ${parts.join(', ') || 'none'})`);
+      const parts = await evalIn("['dot-tcp', 'status', 'transfer', 'transfer-stop', 'relayq', 'buffer'].filter((x) => !document.querySelector('.statusbar #' + x))");
+      check(parts.length === 0, `the modem dot, the line, the transfer bar and its Stop, relay queue, buffer still in it (missing: ${parts.join(', ') || 'none'})`);
+      check(await evalIn("!document.querySelector('.statusbar #snr') && !!document.querySelector('.chat-head #snr')"), 'S/N: in the bar above the messages, not in the status bar (p018 look)');
       check(await evalIn("document.getElementById('st-modem').contains(document.getElementById('dot-tcp')) && document.getElementById('st-modem').contains(document.getElementById('status'))"), 'the modem dot leads the modem line');
       // The page's own state, set and read in one go (the server's events cannot come between).
       const look = (patch) => evalIn(`(() => {
@@ -365,7 +384,7 @@ let edge;
       check((await modeNow()) === 'Wide', 'back to the saved wide');
     });
 
-    await scenario('fits', 'fits at 900x600, 1280x720 and 1280x650, Font Size 14 and 20, Deliveries expanded and collapsed: the bars inside, no sideways scroll, the message box, 6 lines', async () => {
+    await scenario('fits', 'fits at 900x600, 1280x720 and 1280x650, Font Size 14 and 20, Deliveries shown and hidden: the bars inside, no sideways scroll, the message box, 6 lines', async () => {
       for (const [w, h] of [[900, 600], [1280, 720], [1280, 650]]) {
         for (const [size, open] of [[14, true], [20, true], [14, false], [20, false]]) {
           await VIEW(w, h);
@@ -387,7 +406,7 @@ let edge;
             const lh = parseFloat(getComputedStyle(scr).lineHeight) || parseFloat(getComputedStyle(scr).fontSize) * 1.4;
             return { out, scrollW: document.documentElement.scrollWidth, scrollH: document.documentElement.scrollHeight, msg: [msg.top, msg.bottom, msg.height], lines: Math.floor(scr.clientHeight / lh) };
           })()`);
-          const tag = `${w}x${h}, font ${size}, Deliveries ${open ? 'expanded' : 'collapsed'}`;
+          const tag = `${w}x${h}, font ${size}, Deliveries ${open ? 'shown' : 'hidden'}`;
           check(m.out.length === 0 && m.scrollW <= w, `${tag}: every bar item inside, page ${m.scrollW} px wide (${m.out.join(', ') || 'all inside'})`);
           check(m.msg[2] > 0 && m.msg[0] >= 0 && m.msg[1] <= h + 0.5 && m.scrollH <= h, `${tag}: the message box shown (${m.msg.map(Math.round).join(', ')}), page ${m.scrollH} px high`);
           check(m.lines >= 6, `${tag}: the messages ${m.lines} lines`);
@@ -399,7 +418,7 @@ let edge;
               transfer: { direction: 'tx', name: 'a-really-long-file-name-for-the-status-bar-2026-12-25-' + 'x'.repeat(90) + '.json', size: 900000, done: 300000 } };
             serverUp = true; renderState();
             const out = [];
-            for (const k of document.querySelectorAll('.statusbar button, .statusbar span')) {
+            for (const k of document.querySelectorAll('.statusbar button, .statusbar span, .chat-head button, .chat-head span, .toolbar button')) {
               if (k.offsetParent === null) continue;
               const r = k.getBoundingClientRect();
               if (r.width && (r.left < 0 || r.right > innerWidth + 0.5)) out.push(k.id || k.className || k.textContent.trim().slice(0, 12));
@@ -409,7 +428,7 @@ let edge;
             state = was; serverUp = wasUp; renderState();
             return res;
           })()`);
-          check(b.out.length === 0 && b.scrollW <= w, `${tag}, sending a file (S/N, relay queue): the status bar inside, page ${b.scrollW} px wide (${b.out.join(', ') || 'all inside'})`);
+          check(b.out.length === 0 && b.scrollW <= w, `${tag}, linked, sending a file (S/N, relay queue): the status bar, the chat bar and the toolbar inside, page ${b.scrollW} px wide (${b.out.join(', ') || 'all inside'})`);
         }
       }
       await evalIn('(() => { settings.fontSize = 14; settings.showDeliveries = true; applyDisplay(); applyDeliveriesLayout(); return true; })()');
@@ -446,7 +465,8 @@ let edge;
       const c = await R('screen'); const s = await R('dl-splitter'); const d = await R('deliveries');
       check(c && s && d && c.r <= s.l + 0.5 && s.r <= d.l + 0.5, `chat | splitter | Deliveries, left to right (${JSON.stringify({ c, s, d })})`);
       check(d && near(d.w, 1280 * 0.35, 3), `Deliveries 35 % of the window (${d && Math.round(d.w)} px)`);
-      check(d && near(d.r, 1280, 1) && c && c.l <= 1, 'they fill the width');
+      const pad = await evalIn("parseFloat(getComputedStyle(document.querySelector('.workarea')).paddingLeft)");
+      check(pad >= 12 && d && near(d.r, 1280 - pad, 2) && c && c.l >= pad - 1 && c.l <= pad + 2, `they fill the width inside the work area's margin (${pad} px; chat from ${c && Math.round(c.l)}, Deliveries to ${d && Math.round(d.r)})`);
     });
 
     await scenario('splitter-mouse', 'the splitter, by mouse: Deliveries follows; the size is saved as % of the window; kept after a reload', async () => {
@@ -479,7 +499,7 @@ let edge;
       check(await evalIn("document.activeElement && document.activeElement.id === 'dl-splitter'"), 'the focus stays on the splitter');
     });
 
-    await scenario('splitter-reset', 'the splitter: a double-click puts Deliveries back to 35 % (saved)', async () => {
+    await scenario('splitter-reset', 'the splitter: a double-click puts Deliveries back to 30 % (saved; p018 look)', async () => {
       await VIEW(1280, 720);
       check((await postSettings({ deliveriesWidthPct: 50 })) === 200, 'Deliveries at 50 % first');
       await becomes(() => evalIn('settings.deliveriesWidthPct === 50'), 2000);
@@ -490,18 +510,18 @@ let edge;
       await send('Input.dispatchMouseEvent', { type: 'mousePressed', x: s.l + 2, y: s.t + 50, button: 'left', buttons: 1, clickCount: 2 });
       await send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: s.l + 2, y: s.t + 50, button: 'left', buttons: 0, clickCount: 2 });
       await sleep(300);
-      check(near((await R('deliveries')).w, 1280 * 0.35, 3), `35 % again (${Math.round((await R('deliveries')).w)} px)`);
-      check(await becomes(() => readSettings().deliveriesWidthPct === 35, 3000), `saved 35 (${readSettings().deliveriesWidthPct})`);
+      check(near((await R('deliveries')).w, 1280 * 0.30, 3), `30 % again (${Math.round((await R('deliveries')).w)} px)`);
+      check(await becomes(() => readSettings().deliveriesWidthPct === 30, 3000), `saved 30 (${readSettings().deliveriesWidthPct})`);
     });
 
-    await scenario('splitter-limits', 'the splitter: neither panel goes under its minimum (Deliveries 240 px, the chat 360 px)', async () => {
+    await scenario('splitter-limits', 'the splitter: neither panel goes under its minimum (Deliveries 340 px, p018 look; the chat 360 px)', async () => {
       await VIEW(1280, 720);
       await drag('dl-splitter', -1200, 0);
       const c = await R('screen'); const d = await R('deliveries');
-      check(c.w >= 360 - 1 && near(d.r, 1280, 1), `dragged to the far left: the chat ${Math.round(c.w)} px, Deliveries ${Math.round(d.w)} px`);
+      check(c.w >= 360 - 1 && d.r <= 1280, `dragged to the far left: the chat ${Math.round(c.w)} px, Deliveries ${Math.round(d.w)} px`);
       await drag('dl-splitter', 1200, 0);
       const d2 = await R('deliveries');
-      check(d2.w >= 240 - 1 && d2.w <= 250, `dragged to the far right: Deliveries ${Math.round(d2.w)} px`);
+      check(d2.w >= 340 - 1 && d2.w <= 350, `dragged to the far right: Deliveries ${Math.round(d2.w)} px`);
       // A saved width too wide for a smaller window (still side by side): the chat keeps its minimum
       // (70 % of 1150 px would leave it 340 px).
       await VIEW(1150, 700);
@@ -515,31 +535,54 @@ let edge;
       await becomes(() => evalIn('settings.deliveriesWidthPct === 35'), 2000);
     });
 
-    await scenario('collapse', "Deliveries' header folds it to a thin strip and opens it again (showDeliveries); kept after a reload", async () => {
+    await scenario('deliveries-button', "the toolbar's Deliveries hides the panel and shows it again (showDeliveries); kept after a reload; no strip", async () => {
       await VIEW(1280, 720);
-      const b = await evalIn("(() => { const t = document.getElementById('dl-toggle'); return t ? { inHead: !!t.closest('.dl-head'), exp: t.getAttribute('aria-expanded'), label: t.getAttribute('aria-label') } : null; })()");
-      check(b && b.inHead && b.exp === 'true' && /Deliveries/.test(b.label || ''), `the fold button in Deliveries' header, expanded (${JSON.stringify(b)})`);
+      check(await evalIn("!document.getElementById('dl-toggle')"), 'no fold button in the panel (no strip)');
+      const b0 = await evalIn("document.getElementById('m-deliveries').getAttribute('aria-pressed')");
+      check(b0 === 'true', `shown: the button pressed (aria-pressed ${b0})`);
       const c0 = await R('screen');
-      await evalIn("document.getElementById('dl-toggle').click(), true");
+      await evalIn("document.getElementById('m-deliveries').click(), true");
       await sleep(300);
-      const d = await R('deliveries'); const c = await R('screen');
-      check(d && d.w <= 40 && near(d.r, 1280, 1), `folded: a strip at the right (${d && Math.round(d.w)} px)`);
-      check(!(await R('dl-splitter')), 'no splitter while folded');
-      check(c.w > c0.w + 200, `the chat takes the room (${Math.round(c0.w)} -> ${Math.round(c.w)} px)`);
+      check(!(await R('deliveries')), 'hidden: no panel at all, not a strip');
+      check(!(await R('dl-splitter')), 'no splitter while hidden');
+      const c = await R('screen');
+      check(c.w > c0.w + 300, `the chat takes the room (${Math.round(c0.w)} -> ${Math.round(c.w)} px)`);
+      check((await evalIn("document.getElementById('m-deliveries').getAttribute('aria-pressed')")) === 'false', 'the button not pressed');
       check(await becomes(() => readSettings().showDeliveries === false, 3000), `saved: showDeliveries ${readSettings().showDeliveries}`);
-      check((await evalIn("document.getElementById('dl-toggle').getAttribute('aria-expanded')")) === 'false' && !!(await R('dl-toggle')), 'the button shows on the strip, aria-expanded false');
       await reloadPage();
-      check(((await R('deliveries')) || {}).w <= 40, 'after a reload: still a strip');
-      await evalIn("document.getElementById('dl-toggle').click(), true");
+      check(!(await R('deliveries')) && (await evalIn("document.getElementById('m-deliveries').getAttribute('aria-pressed')")) === 'false', 'after a reload: still hidden');
+      await evalIn("document.getElementById('m-deliveries').click(), true");
       await sleep(300);
-      check(near((await R('deliveries')).w, 1280 * 0.35, 3), `opened again: 35 % (${Math.round((await R('deliveries')).w)} px)`);
+      check(near(((await R('deliveries')) || {}).w, 1280 * 0.35, 3), `shown again: 35 % (${Math.round(((await R('deliveries')) || {}).w)} px)`);
       check(await becomes(() => readSettings().showDeliveries === true, 3000), 'saved: showDeliveries true');
+      // under the chat (a narrow window) the button works the same
+      await VIEW(880, 640);
+      await sleep(300);
+      await evalIn("document.getElementById('m-deliveries').click(), true");
+      await sleep(300);
+      check(!(await R('deliveries')) && !(await R('dl-splitter')), 'under the chat: hidden too');
+      await evalIn("document.getElementById('m-deliveries').click(), true");
+      await sleep(300);
+      check(!!(await R('deliveries')), 'and shown again');
+      await VIEW(1280, 720);
+      await sleep(200);
     });
 
-    await scenario('narrow', 'under 1100 px: Deliveries under the chat at deliveriesHeightPct; the splitter is horizontal (Up/Down keys); the chat keeps 6 lines and the input row', async () => {
+    await scenario('narrow', 'under 900 px (p018 look): Deliveries under the chat at deliveriesHeightPct; the splitter is horizontal (Up/Down keys); the chat keeps 6 lines and the input row', async () => {
+      // from 900 px up: on the right
+      await VIEW(900, 600);
+      await sleep(300);
+      const r9 = await R('deliveries'); const c9 = await R('screen');
+      check(r9 && c9 && r9.l >= c9.r - 0.5 && (await evalIn("!document.querySelector('.workarea').classList.contains('stacked')")), `at 900 px: Deliveries on the right (${r9 && Math.round(r9.l)} >= ${c9 && Math.round(c9.r)})`);
+      for (const [w, h] of [[1035, 690], [1440, 900]]) {
+        await VIEW(w, h);
+        await sleep(250);
+        const a = await R('deliveries'); const b = await R('screen');
+        check(a && b && a.l >= b.r - 0.5, `at ${w} px: on the right`);
+      }
       // none saved yet: 30 % of the window's height
       check(readSettings().deliveriesHeightPct === undefined, `no deliveriesHeightPct saved yet (${readSettings().deliveriesHeightPct})`);
-      await VIEW(1000, 700);
+      await VIEW(880, 700);
       await sleep(300);
       const d0 = await R('deliveries');
       check(d0 && near(d0.h, 700 * 0.30, 3), `none saved: 30 % (${d0 && Math.round(d0.h)} px)`);
@@ -548,10 +591,11 @@ let edge;
       check((await postSettings({ deliveriesHeightPct: 'tall' })) === 400 && readSettings().deliveriesHeightPct === 70, 'not a number: 400, nothing changed');
       check((await postSettings({ deliveriesHeightPct: 30 })) === 200, 'deliveriesHeightPct 30');
       await becomes(() => evalIn('settings.deliveriesHeightPct === 30'), 2000);
-      await VIEW(1000, 700);
+      await VIEW(880, 700);
       await sleep(300);
       const c = await R('screen'); const d = await R('deliveries'); const s = await R('dl-splitter');
-      check(c && d && s && s.t >= c.b - 0.5 && d.t >= s.b - 0.5 && d.w >= 1000 - 1, `chat over the splitter over Deliveries, full width (${JSON.stringify({ c, s, d })})`);
+      const padN = await evalIn("parseFloat(getComputedStyle(document.querySelector('.workarea')).paddingLeft) * 2");
+      check(c && d && s && s.t >= c.b - 0.5 && d.t >= s.b - 0.5 && d.w >= 880 - padN - 1, `chat over the splitter over Deliveries, full width (${JSON.stringify({ c, s, d })})`);
       check(d && near(d.h, 700 * 0.30, 3), `Deliveries 30 % of the window's height (${d && Math.round(d.h)} px)`);
       check((await evalIn("document.getElementById('dl-splitter').getAttribute('aria-orientation')")) === 'horizontal', 'the splitter is horizontal');
       await evalIn("document.getElementById('dl-splitter').focus(), true");
@@ -563,25 +607,17 @@ let edge;
       check(near(readSettings().deliveriesWidthPct, 35, 0.01), 'the width setting untouched');
       // As tall as allowed, in the smallest window: the chat keeps 6 lines and the input row.
       for (const size of [14, 20]) {
-        await VIEW(900, 600);
+        await VIEW(880, 600);
         await evalIn(`(() => { settings.fontSize = ${size}; applyDisplay(); return true; })()`);
         await postSettings({ deliveriesHeightPct: 70 });
         await becomes(() => evalIn('settings.deliveriesHeightPct === 70'), 2000);
         await sleep(250);
         const m = await R('message');
-        check((await chatLines()) >= 6 && m && m.b <= 600.5 && (await evalIn('document.documentElement.scrollHeight')) <= 600, `900x600, font ${size}, 70 %: the chat ${await chatLines()} lines, the input row shown`);
+        check((await chatLines()) >= 6 && m && m.b <= 600.5 && (await evalIn('document.documentElement.scrollHeight')) <= 600, `880x600, font ${size}, 70 %: the chat ${await chatLines()} lines, the input row shown`);
       }
       await evalIn('(() => { settings.fontSize = 14; applyDisplay(); return true; })()');
       await postSettings({ deliveriesHeightPct: 30 });
       await becomes(() => evalIn('settings.deliveriesHeightPct === 30'), 2000);
-      // folded: a strip under the chat
-      await VIEW(1000, 700);
-      await evalIn("document.getElementById('dl-toggle').click(), true");
-      await sleep(300);
-      const f = await R('deliveries'); const c2 = await R('screen');
-      check(f && f.h <= 40 && f.t >= c2.b - 0.5, `folded: a strip under the chat (${f && Math.round(f.h)} px)`);
-      await evalIn("document.getElementById('dl-toggle').click(), true");
-      await sleep(300);
       await VIEW(1280, 720);
       await sleep(200);
       check(near((await R('deliveries')).w, 1280 * 0.35, 3) && (await evalIn("document.getElementById('dl-splitter').getAttribute('aria-orientation')")) === 'vertical', 'back at 1280 px: beside the chat again');
@@ -601,7 +637,7 @@ let edge;
       await sleep(500); // the server's settings event
       const w2 = (await R('deliveries')).w;
       check(near(w2, w1, 2), `after the server's answer: no jump (${Math.round(w1)} -> ${Math.round(w2)} px, saved ${readSettings().deliveriesWidthPct})`);
-      await VIEW(900, 600);
+      await VIEW(880, 600);
       await sleep(300);
       await evalIn('window.__sent.length = 0, true');
       await drag('dl-splitter', 0, 1200);
@@ -657,17 +693,17 @@ let edge;
     });
 
     await scenario('relayout', 'under the chat: a font change alone, or a shorter work area, keeps the chat at 6 lines', async () => {
-      await VIEW(900, 600);
+      await VIEW(880, 600);
       await postSettings({ deliveriesHeightPct: 70 });
       await becomes(() => evalIn('settings.deliveriesHeightPct === 70'), 2000);
       await sleep(300);
       await evalIn('(() => { settings.fontSize = 20; applyDisplay(); return true; })()'); // no layout call, no server answer
       await sleep(100);
       check((await chatLines()) >= 6, `font 20 by itself: the chat ${await chatLines()} lines`);
-      await evalIn("(() => { document.querySelector('.inputbar').style.paddingBottom = '80px'; return true; })()"); // the work area 80 px shorter
+      await evalIn("(() => { document.querySelector('.toolbar').style.paddingBottom = '80px'; return true; })()"); // the work area 80 px shorter
       await sleep(300);
       check((await chatLines()) >= 6, `the work area shorter (as when a bar grows): the chat ${await chatLines()} lines`);
-      await evalIn("(() => { document.querySelector('.inputbar').style.paddingBottom = ''; settings.fontSize = 14; applyDisplay(); return true; })()");
+      await evalIn("(() => { document.querySelector('.toolbar').style.paddingBottom = ''; settings.fontSize = 14; applyDisplay(); return true; })()");
       await postSettings({ deliveriesHeightPct: 30 });
       await becomes(() => evalIn('settings.deliveriesHeightPct === 30'), 2000);
       await VIEW(1280, 720);
@@ -679,6 +715,223 @@ let edge;
       const a = await evalIn("(() => { const s = document.getElementById('dl-splitter'); return { min: Number(s.getAttribute('aria-valuemin')), max: Number(s.getAttribute('aria-valuemax')), now: Number(s.getAttribute('aria-valuenow')), text: s.getAttribute('aria-valuetext'), controls: s.getAttribute('aria-controls') }; })()");
       check(a.min >= 15 && a.max <= 70 && a.now >= a.min && a.now <= a.max, `range ${a.min}-${a.max}, value ${a.now}`);
       check(/Deliveries/.test(a.text || '') && /35/.test(a.text || '') && a.controls === 'deliveries', `"${a.text}", controls ${a.controls}`);
+    });
+
+    // ---- (p018 look) the approved mockup: colours, bars, panels, the chat bar, Send, Deliveries ----
+    // The page's own state for one look, set, rendered and read in one go (no server event between).
+    const withState = (patch, read) => evalIn(`(() => {
+      const was = state; const wasUp = serverUp;
+      state = { ...state, vara: 'online', session: 'idle', peer: null, route: [], snr: null, transfer: null, closing: null, ping: null, ...${JSON.stringify(patch)} }; serverUp = true; renderState();
+      const r = (${read})();
+      state = was; serverUp = wasUp; renderState();
+      return r;
+    })()`);
+    const cssOf = (sel, props, pseudo = null) => evalIn(`(() => { const e = document.querySelector(${JSON.stringify(sel)}); if (!e) return null; const s = getComputedStyle(e, ${JSON.stringify(pseudo)}); const r = e.getBoundingClientRect(); return { ...Object.fromEntries(${JSON.stringify(props)}.map((p) => [p, s.getPropertyValue(p)])), _w: r.width, _h: r.height }; })()`);
+    // The mockup's colours (C:\temp\ortoo-target-1440.png)
+    const C = { page: 'rgb(15, 20, 25)', bar: 'rgb(11, 15, 20)', panel: 'rgb(22, 28, 36)', border: 'rgb(38, 48, 64)', ctl: 'rgb(51, 64, 79)', teal: 'rgb(27, 111, 122)', amber: 'rgb(227, 161, 58)', linked: 'rgb(18, 42, 46)', cyan: 'rgb(95, 208, 219)', green: 'rgb(63, 185, 80)', text: 'rgb(230, 237, 243)', muted: 'rgb(154, 167, 180)', bc: 'rgb(242, 196, 109)' };
+
+    await scenario('icon', "Ortoo's own icon (the tower with its arcs), not the browser's globe: the page's icon and beside \"Ortoo\" in the top bar", async () => {
+      await VIEW(1440, 900);
+      const i = await evalIn("(() => { const l = document.querySelector('link[rel~=\"icon\"]'); return l ? l.getAttribute('href') : null; })()");
+      check(!!i && i.startsWith('data:image/svg+xml'), `the page has an icon of its own (${i ? i.slice(0, 40) : 'none'})`);
+      const svg = i ? decodeURIComponent(i.replace(/^data:image\/svg\+xml(;utf8)?,/, '')) : '';
+      check(/<svg[\s\S]*<circle[\s\S]*<\/svg>/.test(svg) && (svg.match(/<path/g) || []).length >= 4, `the tower: the beacon and the arcs (${svg.length} chars)`);
+      const b = await evalIn("(() => { const s = document.querySelector('#brand svg.brand-icon'); if (!s) return null; const r = s.getBoundingClientRect(); return { w: r.width, h: r.height, hidden: s.getAttribute('aria-hidden') }; })()");
+      check(b && b.w >= 16 && b.w <= 30 && b.hidden === 'true', `the brand: the icon before "Ortoo" (${JSON.stringify(b)})`);
+    });
+
+    await scenario('frame-look', "the mockup's colours: page, bars, rounded panels with a border, toolbar buttons, the link button, Stop Ortoo; the splitter's grip; no web fonts", async () => {
+      await VIEW(1440, 900);
+      await sleep(200);
+      const body = await cssOf('body', ['background-color', 'font-family']);
+      check(body['background-color'] === C.page, `the page ${body['background-color']} (${C.page})`);
+      check(/^"?Segoe UI"?/.test(body['font-family']), `font: ${body['font-family']}`);
+      const fonts = await evalIn("[...document.styleSheets].flatMap((s) => { try { return [...s.cssRules]; } catch { return []; } }).filter((r) => r instanceof CSSFontFaceRule).length + document.querySelectorAll('link[href*=\"font\"]').length");
+      check(fonts === 0, `no web fonts (${fonts})`);
+      const top = await cssOf('.topbar', ['background-color', 'border-bottom-color']);
+      check(top['background-color'] === C.bar && top._h >= 44 && top._h <= 58, `the top bar ${top['background-color']}, ${Math.round(top._h)} px high`);
+      const tb = await cssOf('.toolbar', ['background-color']);
+      check(tb['background-color'] === C.page, `the toolbar ${tb['background-color']}`);
+      const btn = await cssOf('#m-cq', ['background-color', 'border-top-color', 'border-top-width', 'border-top-left-radius', 'font-weight', 'font-size']);
+      check(btn['background-color'] === C.panel && btn['border-top-color'] === C.ctl && btn['border-top-width'] === '1px' && parseFloat(btn['border-top-left-radius']) >= 6, `a toolbar button: ${JSON.stringify(btn)}`);
+      check(btn._h >= 40 && btn._h <= 48 && Number(btn['font-weight']) >= 600 && parseFloat(btn['font-size']) >= 14, `a toolbar button ${Math.round(btn._h)} px high, ${btn['font-size']} ${btn['font-weight']}`);
+      const st = await cssOf('.statusbar', ['background-color', 'border-top-color']);
+      check(st['background-color'] === C.bar && st['border-top-color'] === C.border, `the status bar ${JSON.stringify(st)}`);
+      for (const sel of ['.chat', '#deliveries']) {
+        const p = await cssOf(sel, ['background-color', 'border-top-color', 'border-top-width', 'border-top-left-radius']);
+        check(p && p['border-top-color'] === C.border && p['border-top-width'] === '1px' && parseFloat(p['border-top-left-radius']) >= 6, `${sel}: a rounded panel with a border (${JSON.stringify(p)})`);
+      }
+      const chat = await cssOf('.chat', ['background-color']);
+      check(chat['background-color'] === C.panel, `the chat panel ${chat['background-color']}`);
+      const grip = await cssOf('#dl-splitter', ['content', 'height', 'width', 'background-color'], '::after');
+      check(grip && grip.content !== 'none' && parseFloat(grip.height) >= 24 && parseFloat(grip.width) <= 6, `the splitter's grip (${JSON.stringify(grip)})`);
+      // the link button: teal Connect, amber while calling or linked
+      const lb = (patch) => withState(patch, "() => { const s = getComputedStyle(document.getElementById('m-connect')); return { bg: s.backgroundColor, label: document.getElementById('m-connect').getAttribute('aria-label') }; }");
+      let l = await lb({});
+      check(l.label === 'Connect' && l.bg === C.teal, `Connect: teal (${JSON.stringify(l)})`);
+      l = await lb({ session: 'connected', peer: 'N3LO-5' });
+      check(l.label === 'Disconnect' && l.bg === C.amber, `Disconnect: amber (${JSON.stringify(l)})`);
+      const so = await cssOf('#m-stop-ortoo', ['border-top-left-radius', 'border-top-width', 'color']);
+      check(parseFloat(so['border-top-left-radius']) >= 6 && so['border-top-width'] === '1px', `Stop Ortoo: an outlined button (${JSON.stringify(so)})`);
+      const dl = await cssOf('#m-deliveries', ['background-color']);
+      check(dl['background-color'] === C.linked, `Deliveries shown: its button tinted (${dl['background-color']})`);
+    });
+
+    await scenario('chat-bar', 'above the messages: Not connected / Calling X… / Connected to X, how long, S/N both ways; Clear there', async () => {
+      await VIEW(1440, 900);
+      const READ = "() => { const t = (id) => ((document.getElementById(id) || {}).textContent || '').trim(); const h = document.querySelector('.chat-head'); return { title: t('chat-title'), time: t('chat-time'), dot: (document.getElementById('link-dot') || {}).className, snrShown: !document.getElementById('snr').hidden, rx: t('snr-rx'), tx: t('snr-tx'), bg: getComputedStyle(h).backgroundColor, clear: !!h.querySelector('#m-clear') }; }";
+      let b = await withState({}, READ);
+      check(b.title === 'Not connected' && !b.snrShown && b.time === '' && b.clear, `idle: ${JSON.stringify(b)}`);
+      b = await withState({ vara: 'offline' }, READ);
+      check(b.title === 'Not connected', `the modem offline: "${b.title}"`);
+      b = await withState({ session: 'connecting', peer: 'N3LO-5' }, READ);
+      check(b.title === 'Calling N3LO-5…' && !b.snrShown, `calling: "${b.title}"`);
+      b = await withState({ session: 'connected', peer: 'N3LO-5', snr: { rx: 18.4, tx: 12.6, txAt: new Date().toISOString() } }, READ);
+      check(b.title === 'Connected to N3LO-5' && /\bok\b/.test(b.dot || ''), `linked: "${b.title}", dot ${b.dot}`);
+      check(b.snrShown && b.rx === 'I hear them 18.4 dB good' && b.tx === 'They hear me 12.6 dB fair', `S/N: "${b.rx}" / "${b.tx}"`);
+      check(b.bg === C.linked, `linked: the bar tinted (${b.bg})`);
+      b = await withState({ session: 'connected', peer: 'N3LO-5', route: ['N3LO-7'], snr: { rx: null, tx: null } }, READ);
+      check(b.title === 'Connected to N3LO-5 via N3LO-7' && b.rx === 'I hear them not known (N3LO-7)' && b.tx === 'They hear me not known (last hop)', `through a digipeater: ${JSON.stringify(b)}`);
+      b = await withState({ session: 'disconnecting', peer: 'N3LO-5' }, READ);
+      check(b.title === 'Disconnecting from N3LO-5…', `disconnecting: "${b.title}"`);
+      // how long: from the link-up line (so a reload keeps it)
+      const t = await evalIn(`(() => {
+        appendLine({ id: 990100, ts: Date.now() - 252000, kind: 'sys', text: 'Connected to N3LO-5 (NARROW)' });
+        const was = state; const wasUp = serverUp;
+        state = { ...state, vara: 'online', session: 'connected', peer: 'N3LO-5', route: [], snr: null, closing: null, ping: null }; serverUp = true; renderState();
+        const time = document.getElementById('chat-time').textContent.trim();
+        state = was; serverUp = wasUp; renderState();
+        const el = document.querySelector('[data-log-id="990100"]'); if (el) el.remove();
+        return time;
+      })()`);
+      check(/^04:1[23]$/.test(t), `linked 4 min 12 s ago (its "Connected to" line): "${t}"`);
+    });
+
+    await scenario('send-button', 'Send beside the message box: off until linked; it sends as Enter does; Enter as before', async () => {
+      await VIEW(1440, 900);
+      const READ = "() => { const s = document.getElementById('send-btn'); const m = document.getElementById('message'); if (!s) return null; const a = s.getBoundingClientRect(); const b = m.getBoundingClientRect(); return { label: s.textContent.trim(), type: s.type, inForm: !!s.closest('#form-send'), right: a.left >= b.right - 0.5, disabled: s.disabled, msgOff: m.disabled, ph: m.placeholder, bg: getComputedStyle(s).backgroundColor }; }";
+      let s = await withState({}, READ);
+      check(s && s.label === 'Send' && s.type === 'submit' && s.inForm && s.right, `Send, a submit button right of the message box (${JSON.stringify(s)})`);
+      check(s && s.disabled && s.msgOff, 'not linked: Send and the box off');
+      s = await withState({ session: 'connected', peer: 'N3LO-5' }, READ);
+      check(s && !s.disabled && !s.msgOff && s.ph === 'Type a message to N3LO-5' && s.bg === C.teal, `linked: on, "${s && s.ph}", teal (${s && s.bg})`);
+      // a click sends what is typed (api stubbed: nothing goes on the air)
+      const sent = await evalIn(`(() => {
+        const was = state; const wasUp = serverUp; const wasApi = api; const sends = [];
+        api = (u, b) => { if (u === '/api/send') { sends.push(b); return Promise.resolve({}); } return wasApi(u, b); };
+        state = { ...state, vara: 'online', session: 'connected', peer: 'N3LO-5', closing: null, ping: null }; serverUp = true; renderState();
+        document.getElementById('message').value = 'hello there';
+        document.getElementById('send-btn').click();
+        return new Promise((res) => setTimeout(() => { const v = document.getElementById('message').value; api = wasApi; state = was; serverUp = wasUp; renderState(); res({ sends, left: v }); }, 200));
+      })()`);
+      check(sent.sends.length === 1 && sent.sends[0].text === 'hello there' && sent.left === '', `Send: one /api/send "hello there", the box emptied (${JSON.stringify(sent)})`);
+      // Enter in the box: the same
+      await evalIn(`(() => {
+        window.__wasApi = api; window.__sends = []; window.__wasState = state; window.__wasUp = serverUp;
+        api = (u, b) => { if (u === '/api/send') { window.__sends.push(b); return Promise.resolve({}); } return window.__wasApi(u, b); };
+        state = { ...state, vara: 'online', session: 'connected', peer: 'N3LO-5', closing: null, ping: null }; serverUp = true; renderState();
+        const m = document.getElementById('message'); m.value = 'by enter'; m.focus(); return true;
+      })()`);
+      await send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, text: '\r' });
+      await send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
+      await sleep(200);
+      const e = await evalIn('(() => { const r = window.__sends.slice(); api = window.__wasApi; state = window.__wasState; serverUp = window.__wasUp; renderState(); return r; })()');
+      check(e.length === 1 && e[0].text === 'by enter', `Enter: one /api/send "by enter" (${JSON.stringify(e)})`);
+    });
+
+    await scenario('line-look', 'the messages: "HH:MM" (seconds on hover); in Ortoo sent lines teal, broadcasts amber, information lines upright, the link-up line green', async () => {
+      await VIEW(1440, 900);
+      const at = new Date(2026, 11, 25, 13, 51, 20).getTime();
+      const lines = await evalIn(`(() => {
+        const add = (e) => { appendLine({ ts: ${at}, ...e }); return document.querySelector('[data-log-id="' + e.id + '"]'); };
+        const els = {
+          bc: add({ id: 990201, kind: 'rx', peer: 'W6ABC', via: 'broadcast', text: 'Net check-in open on this frequency' }),
+          sys: add({ id: 990202, kind: 'sys', text: 'Calling N3LO-5' }),
+          up: add({ id: 990203, kind: 'sys', text: 'Connected to N3LO-5 (NARROW)' }),
+          rx: add({ id: 990204, kind: 'rx', peer: 'N3LO-5', text: 'Good afternoon, ready for traffic' }),
+          tx: add({ id: 990205, kind: 'tx', text: 'Sending the ICS-213 now' }),
+        };
+        const out = {};
+        for (const [k, el] of Object.entries(els)) {
+          const s = getComputedStyle(el); const who = el.querySelector('.who'); const ts = el.querySelector('.ts');
+          out[k] = { colour: s.color, style: s.fontStyle, ts: ts && ts.textContent, tsTitle: ts && ts.title, who: who ? getComputedStyle(who).fontWeight : null };
+        }
+        return out;
+      })()`);
+      check(lines.rx.ts === '13:51 ' && lines.rx.tsTitle === '13:51:20', `the time: "${lines.rx.ts}", on hover "${lines.rx.tsTitle}"`);
+      check(lines.tx.colour === C.cyan, `Ortoo: a sent line teal (${lines.tx.colour})`);
+      check(lines.bc.colour === C.bc, `Ortoo: a broadcast amber (${lines.bc.colour})`);
+      check(lines.sys.style === 'normal' && lines.sys.colour === C.muted, `Ortoo: an information line upright, grey (${lines.sys.style}, ${lines.sys.colour})`);
+      check(lines.up.colour === C.green, `Ortoo: "Connected to N3LO-5" green (${lines.up.colour})`);
+      check(lines.rx.colour === C.text && Number(lines.rx.who) <= 400, `Ortoo: a received line in the text colour, its call not bold (${lines.rx.colour}, ${lines.rx.who})`);
+      // another scheme keeps its look
+      const black = await evalIn(`(() => {
+        settings = { ...settings, colorTheme: 'black' }; applyDisplay();
+        const el = document.querySelector('[data-log-id="990202"]'); const tx = document.querySelector('[data-log-id="990205"] .who');
+        const r = { style: getComputedStyle(el).fontStyle, txWho: getComputedStyle(tx).color };
+        settings = { ...settings, colorTheme: 'ortoo' }; applyDisplay();
+        for (const id of [990201, 990202, 990203, 990204, 990205]) { const e = document.querySelector('[data-log-id="' + id + '"]'); if (e) e.remove(); }
+        return r;
+      })()`);
+      check(black.style === 'italic' && black.txWho === 'rgb(255, 92, 92)', `Black: information lines italic, my call red as before (${JSON.stringify(black)})`);
+    });
+
+    await scenario('deliveries-look', 'Deliveries: "DELIVERIES", "n files" (the counts on hover), rows "↑ To" / "↓ From", "HH:MM", the status at the right', async () => {
+      await VIEW(1440, 900);
+      const at = new Date(2026, 11, 25, 14, 7, 33).getTime();
+      const r = await evalIn(`(() => {
+        const was = new Map(deliveries);
+        const a = { id: 'look-a', ts: ${at}, dir: 'tx', peer: 'N3LO-5', name: 'ICS213_La_Verne_N3LO.json', size: 2867, status: 'delivered', tone: 'ok', text: '✓ Delivered' };
+        const b = { id: 'look-b', ts: ${at} - 60000, dir: 'rx', peer: 'W6ABC', name: 'SitRep_W6ABC.json', size: 3482, status: 'received', tone: 'ok', text: '✓ Received' };
+        deliveries.clear(); deliveries.set(a.id, a); deliveries.set(b.id, b); renderDeliveries();
+        const row = (id) => document.querySelector('li[data-id="' + id + '"]');
+        const t = (el, sel) => (el.querySelector(sel) || {}).textContent;
+        const ra = row('look-a'); const rb = row('look-b');
+        const st = ra.querySelector('.status').getBoundingClientRect(); const rr = ra.getBoundingClientRect();
+        const out = {
+          title: document.querySelector('.dl-title').innerText.trim(), count: (document.getElementById('dl-count') || {}).textContent,
+          tip: document.querySelector('.dl-head').title, dirA: t(ra, '.dir'), dirB: t(rb, '.dir'), time: t(ra, '.time'), timeTip: ra.querySelector('.time').title,
+          statusRight: rr.right - st.right <= 20 && getComputedStyle(ra.querySelector('.status')).textAlign === 'right',
+          bg: getComputedStyle(document.getElementById('deliveries')).backgroundColor,
+        };
+        deliveries.delete('look-b'); renderDeliveries(); out.one = (document.getElementById('dl-count') || {}).textContent;
+        deliveries.clear(); for (const [k, v] of was) deliveries.set(k, v); renderDeliveries();
+        return out;
+      })()`);
+      check(r.title === 'DELIVERIES' && r.count === '2 files' && r.one === '1 file', `the header: "${r.title}", "${r.count}" ("${r.one}")`);
+      check(/^Sent 1 · ✓ 1 /.test(r.tip || ''), `the counts on hover: "${r.tip}"`);
+      check(r.dirA === '↑ To' && r.dirB === '↓ From', `rows: "${r.dirA}", "${r.dirB}"`);
+      check(r.time === '14:07' && r.timeTip === '14:07:33', `the time "${r.time}", on hover "${r.timeTip}"`);
+      check(r.statusRight, 'the status at the right');
+      check(r.bg === C.panel, `Ortoo: the panel colour (${r.bg})`);
+    });
+
+    await scenario('scheme-ortoo', 'Settings > Colour: "Ortoo" first, the default; Black still works; a scheme saved before is kept', async () => {
+      await VIEW(1440, 900);
+      const def = JSON.parse(fs.readFileSync(path.join(REPO, 'settings.default.json'), 'utf8'));
+      check(def.colorTheme === 'ortoo', `settings.default.json: colorTheme "${def.colorTheme}"`);
+      check(await evalIn("activeTheme() === 'ortoo'"), `none chosen on this station: Ortoo (${await evalIn('activeTheme()')})`);
+      const menu = await evalIn("(buildColourMenu(), [...document.querySelectorAll('#colour-menu [role=\"menuitemradio\"]')].map((b) => ({ label: b.querySelector('.label').textContent, on: b.getAttribute('aria-checked') === 'true' })))");
+      check(menu[0] && menu[0].label === 'Ortoo' && menu[0].on, `Colour: "Ortoo" first, ticked (${menu.map((m) => m.label + (m.on ? '*' : '')).join(', ')})`);
+      check(['Black', 'White', 'Dark Blue', 'Nord'].every((n) => menu.some((m) => m.label === n)), 'the other schemes still listed');
+      const bg = () => evalIn("getComputedStyle(document.getElementById('screen')).backgroundColor");
+      check((await bg()) === C.bar, `Ortoo: the messages on ${await bg()}`);
+      await evalIn("[...document.querySelectorAll('#colour-menu [role=\"menuitemradio\"]')].find((b) => b.querySelector('.label').textContent === 'Black').click(), true");
+      check(await becomes(() => readSettings().colorTheme === 'black', 3000), `Black chosen: saved (${readSettings().colorTheme})`);
+      check((await bg()) === 'rgb(0, 0, 0)', `Black: the messages on ${await bg()}`);
+      check((await postSettings({ colorTheme: 'ortoo' })) === 200 && readSettings().colorTheme === 'ortoo', 'POST colorTheme "ortoo": accepted, saved');
+      // a station that had chosen Dark Blue keeps it
+      await stopOrtoo();
+      startOrtoo({ colorTheme: 'dark-blue' });
+      await waitFor(async () => !!(await apiState()), 20000, 'Ortoo again');
+      await load(`http://127.0.0.1:${HTTP}/`);
+      await sleep(500);
+      check((await evalIn('activeTheme()')) === 'dark-blue' && (await bg()) === 'rgb(10, 10, 46)', `Dark Blue saved before: kept (${await evalIn('activeTheme()')}, ${await bg()})`);
+      check(readSettings().colorTheme === 'dark-blue', 'settings.json unchanged');
+      await stopOrtoo();
+      startOrtoo();
+      await waitFor(async () => !!(await apiState()), 20000, 'Ortoo again');
+      await load(`http://127.0.0.1:${HTTP}/`);
     });
 
     if (SHOTS) {
@@ -697,10 +950,10 @@ let edge;
           await sleep(200);
           await shot(`clear-box-${w}x${h}`);
           await evalIn("(document.getElementById('dlg-clear') || { close() {} }).close(), true");
-          // (step 3) Deliveries folded
+          // (p018 look) Deliveries hidden
           await evalIn('(() => { settings.showDeliveries = false; applyDeliveriesLayout(); return true; })()');
           await sleep(200);
-          await shot(`deliveries-folded-${w}x${h}`);
+          await shot(`deliveries-hidden-${w}x${h}`);
           await evalIn('(() => { settings.showDeliveries = true; applyDeliveriesLayout(); return true; })()');
           check(fs.existsSync(path.join(SHOTS, `window-${w}x${h}.png`)), `window-${w}x${h}.png, chat-setup-${w}x${h}.png`);
         }
