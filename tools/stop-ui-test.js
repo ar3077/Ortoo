@@ -457,13 +457,13 @@ const t = setInterval(() => {
       await esc();
       await sleep(400);
       check(!(await evalIn(BOX)).open && stubCalls().length === before && (await evalIn(FOCUSED)) === 'm-stop-ortoo', `Esc: closed, nothing sent, the focus back on it (${await evalIn(FOCUSED)})`);
-      // (p018 step 2) the top bar: Settings, Help, (the clock, the call), Stop Ortoo; then the toolbar
-      await evalIn("document.getElementById('m-help').focus(), true");
+      // (p018 step 2) the top bar: Settings, Help, (p018 round 2) Comms Monitor, (the clock, the call), Stop Ortoo; then the toolbar
+      await evalIn("document.getElementById('m-monitor').focus(), true");
       await tab();
       const f0 = await evalIn(FOCUSED);
       await tab();
       const f1 = await evalIn(FOCUSED);
-      check(f0 === 'm-stop-ortoo' && f1 === 'm-connect', `Tab: Help, Stop Ortoo, then the toolbar's Connect (${f0}, ${f1})`);
+      check(f0 === 'm-stop-ortoo' && f1 === 'm-connect', `Tab: Comms Monitor, Stop Ortoo, then the toolbar's Connect (${f0}, ${f1})`);
       await evalIn("document.getElementById('m-stop-ortoo').click(), true");
       await waitFor(async () => { const x = await evalIn(BOX); return x && x.open; }, 5000, 'the box');
       await evalIn("document.getElementById('stop-yes').click(), true");
@@ -480,10 +480,10 @@ const t = setInterval(() => {
       const back = async () => becomes(async () => { const x = await evalIn(TOP); return !x.disabled && x.title === T_TIP; }, 3000);
       const p = await waitFor(async () => { const x = await request('POST', '/api/ping', { target: 'W1AW' }); return x.status === 200 ? x : null; }, 10000, 'a ping accepted');
       check(p.status === 200 && await greyed('Ortoo is pinging W1AW: wait for the ping to end.'), `a ping: greyed within 2 s, the reason as its title (${J(await evalIn(TOP))})`);
-      await evalIn("document.getElementById('m-help').focus(), true");
+      await evalIn("document.getElementById('m-monitor').focus(), true");
       await tab();
       const fx = await evalIn("document.activeElement && document.activeElement.closest('.toolbar') ? 'toolbar' : (document.activeElement || {}).id");
-      check(fx === 'toolbar', `greyed: Tab from Help skips it to the toolbar (${fx}) (p018 step 2)`);
+      check(fx === 'toolbar', `greyed: Tab from Comms Monitor skips it to the toolbar (${fx}) (p018 step 2, round 2)`);
       await idleAgain(fv);
       check(await back(), `the ping ended: enabled again (${J(await evalIn(TOP))})`);
       await request('POST', '/api/connect', { callsign: 'W1AW' });
