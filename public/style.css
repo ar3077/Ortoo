@@ -1,16 +1,29 @@
 :root {
-  --chrome: #2b2d31;       /* menu bar, input bar, status bar */
-  --chrome-hi: #3a3d43;
-  --border: #45484f;
-  --text: #e4e6ea;
-  --muted: #8d939c;
-  --unknown: #a3a9b1;      /* an S/N "not known" in the frame: a little lighter than --muted (5.8:1 on --chrome) */
+  /* (p018 look) the approved mockup's colours (C:\temp\ortoo-target-1440.png), in every scheme;
+     the scheme (Settings > Colour) colours the messages and Deliveries inside their panels. */
+  --page: #0f1419;         /* the page around the panels, the toolbar */
+  --bar: #0b0f14;          /* top bar, status bar, fields */
+  --chrome: #161c24;       /* panels, dialogs, menus */
+  --chrome-hi: #1f2731;    /* hover */
+  --border: #263040;       /* panel and bar borders */
+  --ctl: #33404f;          /* button and field borders */
+  --field: #0b0f14;
+  --text: #e6edf3;
+  --text2: #c9d4de;
+  --muted: #9aa7b4;
+  --unknown: #a3a9b1;      /* an S/N "not known" in the frame: a little lighter than --muted */
   --tx: #ff5c5c;           /* our transmissions / PTT */
-  --rx: #45d483;           /* received / healthy */
-  --warn: #f2b84b;
+  --rx: #3fb950;           /* received / healthy */
+  --warn: #e3b341;
   --sys: #c9cdd3;
-  --off: #5b5f66;
-  --accent: #3d7eff;
+  --off: #465363;
+  --accent: #5fd0db;       /* focus, the icons */
+  --primary: #1b6f7a;      /* Connect, Send, a dialog's main button, the menu highlight */
+  --primary-hi: #22808c;
+  --primary-edge: #2a8f9a;
+  --amber: #e3a13a;        /* the link button while calling, linked or closing */
+  --linked: #122a2e;       /* the bar above the messages while linked; a pressed toolbar button */
+  --sans: "Segoe UI", system-ui, sans-serif;
   --mono: Consolas, "Cascadia Mono", "Lucida Console", ui-monospace, monospace;
   color-scheme: dark;
 }
@@ -23,11 +36,13 @@ body {
   margin: 0;
   display: flex;
   flex-direction: column;
-  background: var(--chrome);
+  background: var(--page);
   color: var(--text);
-  font: 13px/1.4 "Segoe UI", system-ui, sans-serif;
+  font: 13px/1.4 var(--sans);
   user-select: none;
 }
+/* For a screen reader only (Deliveries' counts, p018 look) */
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 
 button, input { font: inherit; color: inherit; }
 
@@ -39,47 +54,70 @@ button, input { font: inherit; color: inherit; }
 .menubar, .toolbar {
   display: flex;
   align-items: center;
-  background: var(--chrome);
   border-bottom: 1px solid var(--border);
-  padding: 2px 4px;
   white-space: nowrap;
 }
-.menubar button, .toolbar button {
+/* (p018 look) The top bar: 50 px, the darkest blue; the toolbar under it: big rounded buttons. */
+.menubar { height: 50px; flex: none; padding: 0 20px 0 18px; background: var(--bar); font-size: 14px; }
+.menubar button {
   background: transparent;
   border: 1px solid transparent;
-  border-radius: 3px;
-  padding: 4px 10px;
+  border-radius: 6px;
+  padding: 5px 10px;
+  color: var(--text2);
   cursor: pointer;
 }
-.menubar button:hover:not(:disabled), .toolbar button:hover:not(:disabled),
-.menubar button:focus-visible, .toolbar button:focus-visible { background: var(--chrome-hi); border-color: var(--border); outline: none; }
-.menubar button:active:not(:disabled), .toolbar button:active:not(:disabled) { background: var(--border); }
-.menubar button:disabled, .toolbar button:disabled { color: var(--off); cursor: default; }
-.menubar button.active, .toolbar button.active { color: var(--rx); }
+.menubar button:hover:not(:disabled), .menubar button:focus-visible { background: var(--chrome-hi); border-color: var(--border); outline: none; }
+.menubar button:active:not(:disabled) { background: var(--border); }
+.menubar button:disabled { color: var(--off); cursor: default; }
+.toolbar { flex: none; gap: 10px; padding: 12px 20px; background: var(--page); }
+.toolbar button {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 44px;
+  padding: 0 17px;
+  background: var(--chrome);
+  border: 1px solid var(--ctl);
+  border-radius: 6px;
+  color: var(--text);
+  font: 600 15px var(--sans);
+  cursor: pointer;
+}
+.toolbar button:hover:not(:disabled) { background: var(--chrome-hi); border-color: #4a5868; }
+.toolbar button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.toolbar button:active:not(:disabled) { background: var(--border); }
+/* Disabled: faded, the colours kept (the label still reads on its fill) */
+.toolbar button:disabled { opacity: .45; cursor: default; }
+.toolbar .tb-icon { width: 18px; height: 15px; flex: none; color: var(--accent); }
+/* Deliveries shown: its button pressed, tinted as the linked chat bar */
+.toolbar #m-deliveries[aria-pressed="true"] { background: var(--linked); border-color: var(--primary-edge); }
+.toolbar #m-deliveries[aria-pressed="true"]:hover { background: #17363b; border-color: var(--accent); }
 .spacer { flex: 1 1 auto; }
-.brand { padding: 0 10px 0 6px; font-weight: 700; }
-.brand-version { font: 400 11px var(--mono); color: var(--muted); }
-.clock { padding: 0 8px; font: 12px var(--mono); color: var(--muted); }
+.brand { display: flex; align-items: baseline; gap: 7px; padding: 0 24px 0 0; font: 700 19px var(--sans); color: var(--text); }
+.brand-icon { width: 24px; height: 24px; flex: none; align-self: center; color: var(--accent); margin-right: 4px; }
+.brand-version { font: 400 12px var(--sans); color: var(--muted); }
+.clock { padding: 0 18px; font: 14px var(--mono); color: var(--text2); }
 /* The link button (app.js applyLinkButton): every label in one grid cell, only
    the current one visible, so the button keeps the widest label's width. */
-#m-connect { display: inline-grid; justify-items: center; }
+#m-connect { display: inline-grid; justify-items: center; align-items: center; }
 #m-connect > span { grid-area: 1 / 1; visibility: hidden; }
 #m-connect > span.on { visibility: visible; }
-/* Its colour (applyLinkButton): the transfer bar's orange while calling, linked
-   or disconnecting, disabled or not; the error red for Force disconnect, which
-   keeps the bar's background on hover (red on --chrome-hi is under 4.5:1). */
-#m-connect.link-busy, #m-connect.link-busy:disabled { color: var(--warn); }
-#m-connect.link-force { color: var(--tx); }
-#m-connect.link-force:hover:not(:disabled),
-#m-connect.link-force:focus-visible { background: var(--chrome); }
+/* Its colour (applyLinkButton; p018 look): filled teal for Connect; filled amber while calling, linked
+   or disconnecting; filled red for Force disconnect. The label >= 4.5:1 on each, at rest and on hover. */
+#m-connect { background: var(--primary); border-color: var(--primary-edge); color: #fff; }
+#m-connect:hover:not(:disabled) { background: var(--primary-hi); border-color: var(--primary-edge); }
+#m-connect.link-busy { background: var(--amber); border-color: var(--amber); color: #1a1205; }
+#m-connect.link-busy:hover:not(:disabled) { background: #eeb04e; border-color: #eeb04e; }
+#m-connect.link-force { background: var(--tx); border-color: var(--tx); color: #1a0505; }
+#m-connect.link-force:hover:not(:disabled) { background: #ff7676; border-color: #ff7676; }
 /* Own call, then Stop Ortoo at the right end; line-height 1 keeps the bar's height. The spacer before
    the clock takes the free space, so Help stays put with or without the call. */
-.menubar .mycall { padding: 0 8px; font: 700 17px/1 var(--mono); color: var(--text); }
-/* Stop Ortoo on the top bar (p014 g): the frame's --warn with a thin outline (the bar's chrome, which
-   no scheme changes). */
-.menubar #m-stop-ortoo { color: var(--warn); border-color: color-mix(in srgb, var(--warn) 55%, transparent); }
+.menubar .mycall { padding: 0 18px 0 4px; font: 700 19px/1 var(--sans); color: var(--text); }
+/* Stop Ortoo on the top bar (p014 g; p018 look): amber, outlined. */
+.menubar #m-stop-ortoo { padding: 6px 14px; color: var(--warn); border-color: color-mix(in srgb, var(--warn) 55%, transparent); }
 .menubar #m-stop-ortoo:hover:not(:disabled),
-.menubar #m-stop-ortoo:focus-visible { border-color: var(--warn); }
+.menubar #m-stop-ortoo:focus-visible { border-color: var(--amber); background: #1d1a12; }
 .menubar #m-stop-ortoo:disabled { color: var(--off); border-color: var(--border); }
 
 /* ------------------------------------------------------ message screen -- */
@@ -97,7 +135,7 @@ button, input { font: inherit; color: inherit; }
   --scr-faint: color-mix(in srgb, var(--scr-text) 22%, var(--scr-bg));
   flex: 1;
   overflow-y: auto;
-  padding: 8px 10px;
+  padding: 10px 16px;
   background: var(--scr-bg);
   color: var(--scr-text);
   font: 14px/1.5 var(--mono);
@@ -130,31 +168,55 @@ button, input { font: inherit; color: inherit; }
    updates): the whole sentence, as a file name looks. */
 .line-action { color: var(--scr-link); font-style: normal; text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
 .line-action:hover, .line-action:focus-visible { color: var(--scr-link-hover); }
+/* (p018 look) The Ortoo scheme's own line look (app.js sets data-scheme): calls not bold, sent lines
+   teal, broadcasts and CQs amber, information lines upright and grey, the link-up line and the
+   delivery results in their tone, not bold. Other schemes look as before. */
+.screen[data-scheme="ortoo"] { --scr-muted: #8593a0; }
+.screen[data-scheme="ortoo"] .line .who { font-weight: 400; color: inherit; }
+.screen[data-scheme="ortoo"] .line.tx { color: var(--scr-tx); }
+.screen[data-scheme="ortoo"] .line.sys { font-style: normal; color: #9aa7b4; }
+.screen[data-scheme="ortoo"] .line.bc { color: var(--scr-bc); }
+.screen[data-scheme="ortoo"] .line.link-up-line,
+.screen[data-scheme="ortoo"] .line.tone-ok { color: var(--scr-ok); font-weight: 400; }
+.screen[data-scheme="ortoo"] .line.tone-fail { color: var(--scr-fail); font-weight: 400; }
+.screen[data-scheme="ortoo"] .line.tone-warn { color: var(--scr-warn); font-weight: 400; }
 
 /* ----------------------------------------------------- Deliveries panel -- */
 
 /* The work area (p018 step 3): a grid of the chat, the splitter and Deliveries, side by side; in a
-   window under 1100 px (app.js adds .stacked), Deliveries under the chat. app.js sizes Deliveries. */
-.workarea { flex: 1; display: grid; grid-template-columns: minmax(0, 1fr) auto auto; grid-template-rows: minmax(0, 1fr); min-height: 0; }
+   window under 900 px (app.js adds .stacked; p018 look), Deliveries under the chat. app.js sizes
+   Deliveries. (p018 look) A margin around rounded panels; the splitter is the gap between them. */
+.workarea { flex: 1; display: grid; grid-template-columns: minmax(0, 1fr) auto auto; grid-template-rows: minmax(0, 1fr); min-height: 0; padding: 16px 20px; }
 .workarea.stacked { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) auto auto; }
-/* The chat (p018 step 2): its header (Messages, Clear) over the message display. */
-.chat { flex: 1; display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+/* The chat panel: the bar above the messages, the messages, the input row with Send. */
+.chat { display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--chrome); border: 1px solid var(--border); border-radius: 8px; overflow: hidden; }
 .chat .screen { min-width: 0; min-height: 0; }
-.chat-head { display: flex; align-items: center; gap: 8px; padding: 2px 6px 2px 10px; background: var(--chrome); border-bottom: 1px solid var(--border); font-size: 12px; }
-.chat-title { flex: 1; color: var(--muted); font-weight: 600; }
-.chat-head button { background: transparent; border: 1px solid var(--border); border-radius: 3px; padding: 1px 10px; cursor: pointer; }
-.chat-head button:hover, .chat-head button:focus-visible { background: var(--chrome-hi); outline: none; }
-.splitter {
-  flex: none;
-  width: 5px;
-  cursor: col-resize;
-  background: var(--chrome);
-  border-left: 1px solid var(--border);
-}
-.splitter:hover, .splitter.dragging { background: var(--chrome-hi); }
+.chat-head { container: chatbar / inline-size; display: flex; align-items: center; gap: 10px; flex: none; height: 44px; padding: 0 10px 0 16px; background: var(--chrome); border-bottom: 1px solid var(--border); font-size: 13px; color: var(--muted); white-space: nowrap; }
+.chat-head[data-link="connected"] { background: var(--linked); }
+.chat-head .dot { width: 10px; height: 10px; }
+.chat-title { flex: 0 100 auto; min-width: 4em; overflow: hidden; text-overflow: ellipsis; font: 600 15px var(--sans); color: var(--text); }
+.chat-time { flex: none; margin-right: auto; font: 14px var(--sans); color: var(--muted); font-variant-numeric: tabular-nums; }
+.chat-snr { display: flex; gap: 16px; flex: 0 1 auto; min-width: 10em; overflow: hidden; } /* a long title gives way first; the S/N keeps at least one reading */
+.chat-snr > span { overflow: hidden; text-overflow: ellipsis; }
+.chat-snr .snr-lbl { font: 13px var(--sans); color: var(--muted); }
+.chat-snr .snr-val { font: 14px var(--mono); }
+.chat-snr .snr-bars { width: 20px; height: 16px; margin: 0 6px 0 7px; vertical-align: -3px; }
+@container chatbar (max-width: 700px) { .chat-snr { gap: 12px; } .chat-snr .snr-bars { margin: 0 4px 0 5px; } }
+/* A narrower bar: first the words (good / fair / poor), then the labels go (their tooltips stay) */
+@container chatbar (max-width: 760px) { .chat-snr .snr-word { display: none; } }
+@container chatbar (max-width: 590px) { .chat-snr .snr-lbl { display: none; } .chat-snr .snr-bars { margin-left: 0; } }
+.chat-head button { flex: none; background: transparent; border: 1px solid var(--ctl); border-radius: 6px; padding: 3px 10px; color: var(--text2); font: 13px var(--sans); cursor: pointer; }
+.chat-head button:hover, .chat-head button:focus-visible { background: var(--chrome-hi); border-color: #4a5868; outline: none; }
+.chat-head button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+/* The splitter: the gap between the panels, a grip in its middle (app.js makeSplitter). */
+.splitter { position: relative; flex: none; width: 16px; cursor: col-resize; background: transparent; }
+.splitter::after { content: ''; position: absolute; left: 50%; top: 50%; width: 4px; height: 40px; margin: -20px 0 0 -2px; border-radius: 2px; background: #4a5868; }
+.splitter:hover::after, .splitter.dragging::after { background: #6a7a8c; }
 .splitter { touch-action: none; } /* a finger or pen drags it, not the page (app.js makeSplitter) */
-.splitter:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; background: var(--chrome-hi); }
-.workarea.stacked .splitter { width: auto; height: 5px; cursor: row-resize; border-left: 0; border-top: 1px solid var(--border); }
+.splitter:focus-visible { outline: none; }
+.splitter:focus-visible::after { background: var(--accent); box-shadow: 0 0 0 2px rgb(95 208 219 / .35); }
+.workarea.stacked .splitter { width: auto; height: 16px; cursor: row-resize; }
+.workarea.stacked .splitter::after { width: 40px; height: 4px; margin: -2px 0 0 -20px; }
 /* Same theme as the message display (app.js paints the --scr-* variables on
    it too), so the status colours are exactly those of the display lines. */
 .deliveries {
@@ -169,66 +231,76 @@ button, input { font: inherit; color: inherit; }
   flex-direction: column;
   background: var(--scr-bg);
   color: var(--scr-text);
-  font: 12px/1.4 var(--mono);
+  font: 13px/1.45 var(--sans);
+  /* (p018 look) a rounded panel, as the chat; hidden (not folded) by the toolbar's Deliveries */
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  --dl-line: color-mix(in srgb, var(--scr-text) 10%, var(--scr-bg));
 }
+.deliveries[data-scheme="ortoo"] { --scr-muted: #9aa7b4; --dl-line: var(--border); }
 .dl-head {
   display: flex;
   align-items: baseline;
   gap: 10px;
-  padding: 6px 8px 6px 10px;
-  border-bottom: 1px solid var(--scr-faint);
-  font-family: "Segoe UI", system-ui, sans-serif;
+  padding: 14px 16px 12px;
+  border-bottom: 1px solid var(--dl-line);
 }
-.dl-title { font-weight: 600; }
-.dl-summary { flex: 1; color: var(--scr-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-family: var(--mono); }
-.dl-toggle { background: none; border: 0; color: var(--scr-muted); font-size: 14px; line-height: 1; padding: 0 4px; cursor: pointer; }
-.dl-toggle:hover, .dl-toggle:focus-visible { color: var(--scr-text); }
-/* Folded (p018 step 3): a thin strip, its button and title only; beside the chat a vertical strip. */
-.deliveries.collapsed .dl-scroll, .deliveries.collapsed .dl-summary { display: none; }
-.workarea:not(.stacked) .deliveries.collapsed { width: 28px; }
-.workarea:not(.stacked) .deliveries.collapsed .dl-head { flex-direction: column; align-items: center; gap: 10px; padding: 6px 0; border-bottom: 0; }
-.workarea:not(.stacked) .deliveries.collapsed .dl-title { writing-mode: vertical-rl; }
-.workarea:not(.stacked) .deliveries.collapsed .dl-toggle { order: -1; }
+.dl-title { font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--scr-muted); }
+.dl-count { color: var(--scr-muted); white-space: nowrap; }
 .dl-scroll { flex: 1; overflow: auto; }
 .dl-scroll::-webkit-scrollbar { width: 12px; height: 12px; }
 .dl-scroll::-webkit-scrollbar-track, .dl-scroll::-webkit-scrollbar-corner { background: var(--scr-bg); }
 .dl-scroll::-webkit-scrollbar-thumb { background: var(--scr-faint); border: 3px solid var(--scr-bg); border-radius: 6px; }
 /* One file per row, two lines:
-     time · direction · peer · STATUS
-     file name · size · actions
+     time · direction · peer · STATUS (at the right)
+     file name · size · actions (Retry now / Cancel / Stop on a line of their own)
    Only the status is coloured (green ✓ / red ✗ / amber ? / grey in progress). */
 .dl-list { list-style: none; margin: 0; padding: 0; }
-.dl-row { padding: 4px 8px 5px 10px; border-bottom: 1px solid color-mix(in srgb, var(--scr-text) 10%, var(--scr-bg)); }
-.dl-l1, .dl-l2 { display: flex; align-items: baseline; gap: 10px; min-width: 0; }
+.dl-row { padding: 8px 16px 9px; border-bottom: 1px solid var(--dl-line); }
+.dl-l1, .dl-l2 { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
+.dl-l1 { font-size: 14px; }
 .dl-l1 .time, .dl-l1 .dir, .dl-l1 .peer { flex: none; white-space: nowrap; }
-.dl-l1 .peer { flex: 0 1 auto; min-width: 4em; overflow: hidden; text-overflow: ellipsis; }
-.dl-l1 .time, .dl-l1 .dir { color: var(--scr-muted); }
-.dl-l1 .status { flex: 1; min-width: 6em; }
+.dl-l1 .time, .dl-l1 .peer { font: 14px var(--mono); }
+.dl-l1 .peer { flex: 0 1 auto; min-width: 4em; overflow: hidden; text-overflow: ellipsis; margin-left: 2px; }
+.dl-l1 .time { color: var(--scr-muted); }
+.dl-l1 .dir { color: color-mix(in srgb, var(--scr-text) 85%, var(--scr-bg)); }
+.dl-l1 .status { flex: 1; min-width: 6em; text-align: right; }
+/* Ortoo: a file on its way (sending, relaying, calling) in the scheme's teal (the mockup) */
+.deliveries[data-scheme="ortoo"] .dl-l1 .status.tone-pending { color: var(--scr-link); font-weight: 600; }
 .dl-l1 .status.tone-ok { color: var(--scr-ok); font-weight: 700; }
 .dl-l1 .status.tone-fail { color: var(--scr-fail); font-weight: 700; }
 .dl-l1 .status.tone-warn { color: var(--scr-warn); font-weight: 700; }
 .dl-l1 .status.tone-pending { color: var(--scr-muted); }
-.dl-l2 { margin-top: 1px; }
+.deliveries[data-scheme="ortoo"] .dl-l1 .status.tone-ok, .deliveries[data-scheme="ortoo"] .dl-l1 .status.tone-fail, .deliveries[data-scheme="ortoo"] .dl-l1 .status.tone-warn { font-weight: 600; } /* as the mockup */
+.dl-l2 { position: relative; margin-top: 1px; flex-wrap: wrap; }
+.dl-l2 .dl-name { font-size: 14px; }
 /* app.js fitName: full name if it fits, else without its leading timestamp,
    wrapping (.wrap) only if even that is too long. */
 .dl-l2 .dl-name { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; }
 .dl-l2 .dl-name.wrap { white-space: normal; overflow-wrap: break-word; }
 .dl-l2 .size { flex: none; color: var(--scr-muted); white-space: nowrap; }
 .dl-l2 .act { flex: none; }
+.dl-l2 .act:empty { display: none; }
+.dl-l2 .act:has(> .dl-folder:only-child) { display: contents; } /* Open folder alone: out of the flow, the size flush right */
+/* Retry now, Cancel, Stop: a line of their own under the name (Open folder stays at its end) */
+.dl-l2 .act:has(.dl-retry, .dl-cancel, .dl-stop) { flex-basis: 100%; margin-top: 7px; }
 .dl-l2 .act button {
   background: none;
-  border: 1px solid var(--scr-faint);
-  border-radius: 3px;
+  border: 1px solid color-mix(in srgb, var(--scr-text) 25%, var(--scr-bg));
+  border-radius: 6px;
   color: var(--scr-text);
-  padding: 0 6px;
+  padding: 2px 10px;
   font: inherit;
   cursor: pointer;
 }
 .dl-l2 .act button:hover { border-color: var(--scr-muted); }
+/* Open folder: over the size, on the row's hover or keyboard focus (the file view has one too) */
+.dl-l2 .act .dl-folder { position: absolute; right: 0; top: -2px; opacity: 0; pointer-events: none; background: var(--scr-bg); }
+.dl-row:hover .dl-folder, .dl-l2 .act .dl-folder:focus-visible { opacity: 1; pointer-events: auto; }
 .dl-l2 .act button + button { margin-left: 4px; }
 .dl-l2 .act button.dl-stop { color: var(--scr-warn); }
 .dl-l2 .act button:disabled { cursor: default; opacity: .7; }
-.dl-empty { margin: 10px; color: var(--scr-muted); font-family: "Segoe UI", system-ui, sans-serif; }
+.dl-empty { margin: 14px 16px; color: var(--scr-muted); }
 
 /* ------------------------------------------------------- quick view -- */
 
@@ -264,7 +336,7 @@ dialog.view.form-mode { width: 90vw; height: 90vh; max-width: none; max-height: 
   margin: 0;
   padding: 8px 10px;
   overflow: auto;
-  background: #111214;
+  background: var(--field);
   border: 1px solid var(--border);
   border-radius: 3px;
   font: 12px/1.45 var(--mono);
@@ -300,7 +372,7 @@ dialog.view.form-mode { width: 90vw; height: 90vh; max-width: none; max-height: 
   flex-direction: column;
   background: var(--chrome);
   border: 1px solid var(--border);
-  border-radius: 4px;
+  border-radius: 6px;
   box-shadow: 0 6px 18px rgb(0 0 0 / .55);
 }
 /* A menu at the right end opens leftwards, inside the window. */
@@ -318,7 +390,7 @@ dialog.view.form-mode { width: 90vw; height: 90vh; max-width: none; max-height: 
 }
 .menubar .dropdown button:hover:not(:disabled),
 .menubar .dropdown button:focus-visible,
-.menubar .dropdown button[aria-expanded="true"] { background: var(--accent); color: #fff; border-color: transparent; }
+.menubar .dropdown button[aria-expanded="true"] { background: var(--primary); color: #fff; border-color: transparent; }
 .dropdown .check { width: 22px; flex: none; text-align: center; }
 .dropdown .label { flex: 1; }
 .dropdown .accel { margin-left: 28px; color: var(--muted); font-size: 12px; }
@@ -353,48 +425,59 @@ dialog input[type="color"] {
 
 /* ---------------------------------------------------------- input bar -- */
 
+/* (p018 look) in the chat panel, under the messages: the box and Send (Enter as before) */
 .inputbar {
   display: flex;
+  gap: 10px;
+  flex: none;
   background: var(--chrome);
   border-top: 1px solid var(--border);
-  padding: 4px;
+  padding: 10px;
 }
 .inputbar input {
   flex: 1;
   min-width: 0;
-  padding: 7px 9px;
-  background: #111214;
-  border: 1px solid var(--border);
-  border-radius: 3px;
-  font-family: var(--mono);
-  font-size: 14px;
+  height: 44px;
+  padding: 0 14px;
+  background: var(--field);
+  border: 1px solid var(--ctl);
+  border-radius: 6px;
+  font: 15px var(--sans);
 }
+.inputbar input::placeholder { color: #757f8a; }
 .inputbar input:focus { outline: none; border-color: var(--accent); }
 .inputbar input:disabled { color: var(--muted); }
+.inputbar .send { flex: none; height: 44px; padding: 0 20px; background: var(--primary); border: 1px solid var(--primary-edge); border-radius: 6px; color: #fff; font: 600 15px var(--sans); cursor: pointer; }
+.inputbar .send:hover:not(:disabled) { background: var(--primary-hi); }
+.inputbar .send:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.inputbar .send:disabled { opacity: .45; cursor: default; }
 
 /* --------------------------------------------------------- status bar -- */
 
 .statusbar {
   display: flex;
   align-items: center;
-  gap: 6px;
-  padding: 3px 10px;
-  background: var(--chrome);
+  gap: 8px;
+  flex: none;
+  height: 32px;
+  padding: 0 20px;
+  background: var(--bar);
   border-top: 1px solid var(--border);
-  font-size: 12px;
+  font: 13px var(--sans);
+  color: var(--muted);
   white-space: nowrap;
 }
-.statusbar .label { font: 600 11px var(--mono); color: var(--muted); }
+.statusbar .label { font: inherit; color: inherit; }
+.statusbar .dot { width: 10px; height: 10px; }
 /* (p018 step 2) the modem dot and line first (it gives way when room is short), then BUSY, TX,
    Narrow/Wide; the flags (Digipeater, Relay files, Relay broadcasts) at the right end. */
 .statusbar .st-modem { display: flex; align-items: center; gap: 6px; flex: 0 1 auto; min-width: 0; }
 .statusbar .status { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.statusbar .st-item { display: inline-flex; align-items: center; gap: 4px; flex: none; margin-left: 6px; font: 600 11px var(--mono); color: var(--muted); }
+.statusbar .st-item { display: inline-flex; align-items: center; gap: 6px; flex: none; margin-left: 12px; font: 13px var(--sans); color: var(--muted); }
 /* Short of room (a file going out, S/N, the relay queue), the modem line, the transfer's file name and
    the flags give way with an ellipsis (their full text on hover), so nothing leaves the window (review). */
 .statusbar .st-flags { margin-left: auto; flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--muted); }
 .statusbar .buffer { font-family: var(--mono); color: var(--warn); }
-.statusbar .snr { font-family: var(--mono); white-space: nowrap; }
 /* One S/N reading (app.js snrView, rule: snr-band.js): 4 signal bars, the number
    and the word, in the band's colour. Lit bars filled, unlit ones outlined and
    faint; not known: all 4 dashed. The frame's colours here, the scheme's own in
@@ -421,7 +504,7 @@ dialog input[type="color"] {
 .statusbar #transfer-stop { background: none; border: 1px solid var(--border); border-radius: 3px; color: var(--warn); font: inherit; padding: 0 6px; line-height: 1.3; cursor: pointer; }
 .statusbar #transfer-stop:hover:not(:disabled) { border-color: var(--warn); }
 .statusbar #transfer-stop:disabled { cursor: default; opacity: .7; }
-.statusbar .bar { width: 120px; height: 8px; background: #111214; border: 1px solid var(--border); border-radius: 4px; overflow: hidden; }
+.statusbar .bar { width: 120px; height: 8px; background: var(--field); border: 1px solid var(--border); border-radius: 4px; overflow: hidden; }
 .statusbar .bar span { display: block; height: 100%; width: 0; background: var(--warn); transition: width .3s; }
 
 .dot {
@@ -446,7 +529,7 @@ dialog {
   background: var(--chrome);
   color: var(--text);
   border: 1px solid var(--border);
-  border-radius: 6px;
+  border-radius: 8px;
   padding: 18px 20px;
   width: min(400px, calc(100vw - 32px));
   box-shadow: 0 10px 30px rgb(0 0 0 / .6);
@@ -458,16 +541,16 @@ dialog label { display: flex; flex-direction: column; gap: 4px; color: var(--mut
 dialog label.check { flex-direction: row; align-items: center; gap: 8px; color: var(--text); }
 dialog input:not([type="checkbox"]) {
   padding: 6px 8px;
-  background: #111214;
-  border: 1px solid var(--border);
-  border-radius: 3px;
+  background: var(--field);
+  border: 1px solid var(--ctl);
+  border-radius: 6px;
   min-width: 0;
 }
 dialog textarea {
   padding: 8px;
-  background: #111214;
-  border: 1px solid var(--border);
-  border-radius: 3px;
+  background: var(--field);
+  border: 1px solid var(--ctl);
+  border-radius: 6px;
   font: 13px/1.45 var(--mono);
   color: var(--text);
   resize: vertical;
@@ -498,9 +581,9 @@ dialog fieldset {
 dialog legend { padding: 0 6px; color: var(--text); font-weight: 600; font-size: 12px; }
 dialog select {
   padding: 6px 8px;
-  background: #111214;
-  border: 1px solid var(--border);
-  border-radius: 3px;
+  background: var(--field);
+  border: 1px solid var(--ctl);
+  border-radius: 6px;
 }
 dialog select:focus { outline: none; border-color: var(--accent); }
 /* Audio level check (Settings → Audio Level Check...): one vertical bar of
@@ -513,7 +596,7 @@ dialog select:focus { outline: none; border-color: var(--accent); }
 .lv-scale { position: relative; width: 26px; height: 320px; flex: none; font: 11px/1 var(--mono); color: var(--muted); }
 .lv-scale span { position: absolute; right: 0; transform: translateY(50%); }
 .lv-meter { position: relative; width: 58px; height: 320px; flex: none; }
-.lv-bar { position: absolute; left: 0; top: 0; width: 30px; height: 100%; background: #111214; border: 1px solid var(--border); border-radius: 3px; box-sizing: border-box; }
+.lv-bar { position: absolute; left: 0; top: 0; width: 30px; height: 100%; background: var(--field); border: 1px solid var(--border); border-radius: 3px; box-sizing: border-box; }
 .lv-seg { position: absolute; left: 3px; right: 3px; height: calc(2.5% - 1px); border-radius: 1px; opacity: .16; }
 .lv-seg.red { background: var(--tx); }
 .lv-seg.amber { background: var(--warn); }
@@ -542,8 +625,8 @@ dialog select:focus { outline: none; border-color: var(--accent); }
 .with-button button {
   padding: 6px 12px;
   background: var(--chrome-hi);
-  border: 1px solid var(--border);
-  border-radius: 3px;
+  border: 1px solid var(--ctl);
+  border-radius: 6px;
   cursor: pointer;
   color: var(--text);
   white-space: nowrap;
@@ -565,13 +648,14 @@ code { font-family: var(--mono); color: var(--text); }
 .buttons button {
   padding: 6px 14px;
   background: var(--chrome-hi);
-  border: 1px solid var(--border);
-  border-radius: 3px;
+  border: 1px solid var(--ctl);
+  border-radius: 6px;
   cursor: pointer;
 }
 .buttons button:hover:not(:disabled) { border-color: var(--muted); }
 .buttons button:disabled { opacity: .5; cursor: default; }
-.buttons button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+.buttons button.primary { background: var(--primary); border-color: var(--primary-edge); color: #fff; }
+.buttons button.primary:hover:not(:disabled) { background: var(--primary-hi); }
 
 .error { color: var(--tx); margin: 0; }
 .note { color: var(--muted); margin: 0; }

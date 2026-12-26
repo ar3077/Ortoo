@@ -329,7 +329,8 @@ function onlineStatusText() {
   const me = state.mycall || '';
   switch (state.session) {
     case 'connecting': return `${me} calling ${state.peer}…`;
-    case 'connected': return `Connected  ${me} ⇄ ${state.peer}`;
+    // (p018 look) as when idle, "Connected" for "Listening": the bar above the messages names the station
+    case 'connected': return `${state.modem ? state.modem.label : 'Modem'}  ·  ${me}  ·  Connected`;
     case 'disconnecting': return `Disconnecting from ${state.peer}…`;
     default: return `${state.modem ? state.modem.label : 'Modem'}`
       + `  ·  ${me}  ·  Listening${settings.listen === false ? ' off' : ''}`;
@@ -442,14 +443,16 @@ function snrView(db) {
     r.setAttribute('class', i < b.bars ? 'on' : 'off');
     svg.append(r);
   }
-  el.append(svg, b.bars ? `${snrText(db)} dB ${b.word}` : b.word);
+  // The word in its own span: a narrow bar above the messages leaves it out (style.css; p018 look).
+  el.append(svg, ...(b.bars ? [`${snrText(db)} dB`, Object.assign(document.createElement('span'), { className: 'snr-word', textContent: ` ${b.word}` })] : [b.word]));
   return el;
 }
 
-// Status bar while connected on VardeFM: "RX 14.2 dB / TX 9.8 dB".
-// RX = how well I hear the peer; TX = how well the peer hears me, as its Ortoo reports it.
-// Routed (state.route): both are the last hop's, "RX 14.2 dB (N3LO-7) / TX 9.8 dB (last hop)":
-// RX is the digipeater next to us, TX how well the peer hears the one next to it.
+// The bar above the messages while connected on VardeFM (p018 look; the status bar before):
+// "I hear them 14.2 dB good", "They hear me 9.8 dB fair": how well I hear the peer, how well the
+// peer hears me, as its Ortoo reports it. Routed (state.route): both are the last hop's,
+// "I hear them 14.2 dB good (N3LO-7)", "They hear me 9.8 dB fair (last hop)": the digipeater next
+// to us, and how well the peer hears the one next to it.
 function renderSnr(connected) {
   const sn = connected ? state.snr : null;
   $('snr').hidden = !sn;
@@ -459,8 +462,9 @@ function renderSnr(connected) {
   const route = Array.isArray(state.route) ? state.route : [];
   const near = route[0];
   const far = route[route.length - 1];
-  rx.replaceChildren('RX ', snrView(sn.rx), near ? ` (${near})` : '');
-  tx.replaceChildren('TX ', snrView(sn.tx), near ? ' (last hop)' : '');
+  const lbl = (t) => Object.assign(document.createElement('span'), { className: 'snr-lbl', textContent: t });
+  rx.replaceChildren(lbl('I hear them'), ' ', snrView(sn.rx), near ? ` (${near})` : '');
+  tx.replaceChildren(lbl('They hear me'), ' ', snrView(sn.tx), near ? ' (last hop)' : '');
   if (near) {
     rx.title = sn.rx === null ? `No S/N reading of ${near} yet`
       : `S/N of ${near} (digipeater) repeating ${state.peer}, here (highest of the last 10 s); hops further along are not measured`;
@@ -552,7 +556,9 @@ function renderState() {
   renderFileStops();
 
   ui.message.disabled = !connected;
-  ui.message.placeholder = connected ? `Message to ${state.peer}, then Enter` : '';
+  ui.message.placeholder = connected ? `Type a message to ${state.peer}` : '';
+  $('send-btn').disabled = !connected; // (p018 look) sends as Enter does
+  renderChatBar();
 
   // Own call first: two stations' tabs must not look alike (Stop on the wrong one).
   const me = myCallsign();
@@ -566,7 +572,50 @@ function renderState() {
   if ($('dlg-sendfile').open && !$('sf-route').hidden) updateRouteNote();
 }
 
+// (p018 look) The bar above the messages: the link, how long it has been up, S/N (renderSnr), Clear.
+// "Not connected" (also with the modem offline); "Calling X…"; "Connected to X" (via the digipeaters);
+// "Disconnecting from X…". How long: from the link's own line ("Connected to X…" / "Incoming
+// connection from X… Link established", linkUpAt), so a reload keeps it; else from when this page saw
+// the link come up. A link-up line counts only if it arrived after this page last saw no link (a
+// line of an earlier link does not). Order by a counter, not the clock: two events can share a
+// millisecond.
+let linkSeq = 0;       // counts link-up lines and no-link sightings, in order
+let linkUpAt = 0;      // ts of the newest link-up line received (renderLine)
+let linkUpArrived = 0; // linkSeq when that line arrived here
+let linkSeenAt = 0;    // when this page first saw the current link (0: not linked)
+let noLinkSeenAt = 0;  // linkSeq when this page last saw no link (idle, calling or closing)
+function renderChatBar() {
+  const online = serverUp && state.vara === 'online';
+  const s = online ? state.session : 'idle';
+  const peer = state.peer || '';
+  const route = Array.isArray(state.route) && state.route.length ? ` via ${state.route.join(', ')}` : '';
+  const link = s === 'connected' ? 'connected' : s === 'connecting' ? 'calling' : s === 'disconnecting' ? 'closing' : 'idle';
+  if (link !== 'connected') noLinkSeenAt = ++linkSeq;
+  if (link !== 'connected') linkSeenAt = 0; else if (!linkSeenAt) linkSeenAt = Date.now();
+  $('chat-head').dataset.link = link;
+  $('link-dot').className = `dot${link === 'connected' ? ' ok' : link === 'idle' ? '' : ' warn'}`;
+  $('chat-title').textContent = link === 'connected' ? `Connected to ${peer}${route}`
+    : link === 'calling' ? `Calling ${peer}${route}…`
+      : link === 'closing' ? `Disconnecting from ${peer}…` : 'Not connected';
+  renderChatTime();
+}
+function renderChatTime() {
+  const el = $('chat-time');
+  if (!linkSeenAt) { el.textContent = ''; return; }
+  const since = linkUpAt && linkUpArrived > noLinkSeenAt && linkUpAt <= Date.now() + 5000 ? Math.min(linkUpAt, Date.now()) : linkSeenAt;
+  const secs = Math.max(0, Math.floor((Date.now() - since) / 1000));
+  const h = Math.floor(secs / 3600);
+  const mm = pad(Math.floor((secs % 3600) / 60));
+  el.textContent = h ? `${h}:${mm}:${pad(secs % 60)}` : `${mm}:${pad(secs % 60)}`;
+}
+setInterval(renderChatTime, 1000);
+
 function pad(n) { return String(n).padStart(2, '0'); }
+// "13:51" (p018 look): the messages' and Deliveries' time; fmtTime's "13:51:20" on hover.
+function fmtHM(ts) {
+  const d = new Date(ts);
+  return `${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
 function fmtTime(ts) {
   const d = new Date(ts);
   return `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
@@ -637,12 +686,15 @@ function renderLine(entry) {
   const p = document.createElement('div');
   p.dataset.logId = entry.id;
   p.className = `line ${entry.kind}`;
+  // Broadcasts and CQ frames, sent or received: the Ortoo scheme shows them amber (p018 look).
+  if (entry.via === 'broadcast' || entry.via === 'cqframe') p.classList.add('bc');
   // Delivery results (server.js): ok = ✓ Delivered, fail = ✗ …, warn = ? no confirmation
   if (['ok', 'fail', 'warn'].includes(entry.tone)) p.classList.add(`tone-${entry.tone}`);
 
   const ts = document.createElement('span');
   ts.className = 'ts';
-  ts.textContent = `[${fmtTime(entry.ts)}] `;
+  ts.textContent = `${fmtHM(entry.ts)} `;
+  ts.title = fmtTime(entry.ts);
   p.appendChild(ts);
 
   if (entry.kind === 'sys') {
@@ -654,6 +706,8 @@ function renderLine(entry) {
       // A line that opens something (server.js addLog's action; never by its text): the whole sentence.
       p.append('*** ', actionLink(entry.text, LINE_ACTIONS[entry.action]));
     } else if (up) {
+      p.classList.add('link-up-line'); // the whole line green in the Ortoo scheme (p018 look)
+      linkUpAt = Number(entry.ts) || 0; linkUpArrived = ++linkSeq; // the chat bar's "how long"
       p.append(`*** ${up[0]}`, Object.assign(document.createElement('span'), { className: 'link-up', textContent: up[1] }), up[2]);
     } else if (at === -1 && entry.text.startsWith('Ping ')) {
       // The Ping result line (server.js pingResult): each reading as snrView, the text the same.
@@ -703,7 +757,11 @@ const FONT_SIZES = [10, 11, 12, 14, 16, 18, 20];
 // the theme's text (never green/red/amber: those are the delivery tones);
 // all at least 5.9:1 against the background. ok: the OK/success colour
 // ("✓ Delivered", the word "Connected" of a link-up line), at least 4.5:1.
+// (p018 look) Ortoo: the approved mockup's colours, the default for new installs (settings.default.json;
+// a scheme saved before is kept). Its own colours for the sent lines (tx), the warn / fail tones,
+// broadcasts (bc), and Deliveries' panel (panel; the others draw Deliveries on their bg).
 const THEMES = [
+  { id: 'ortoo', name: 'Ortoo', bg: '#0b0f14', text: '#e6edf3', link: ['#5fd0db', '#9be6ec'], ok: '#3fb950', warn: '#e3b341', fail: '#f85149', tx: '#5fd0db', bc: '#f2c46d', panel: '#161c24' },
   { id: 'black', name: 'Black', bg: '#000000', text: '#ffffff', link: ['#a5b4fc', '#c7d2fe'], ok: '#4dff88' },
   { id: 'white', name: 'White', bg: '#ffffff', text: '#000000', link: ['#4338ca', '#5b50e6'], ok: '#13702f' },
   { id: 'dark-green', name: 'Dark Green', bg: '#0d1a0d', text: '#00ff00', link: ['#a5b4fc', '#c7d2fe'], ok: '#4dff88' },
@@ -723,7 +781,7 @@ function currentFontSize() {
 }
 function activeTheme() {
   if (settings.colorTheme === 'custom') return 'custom';
-  return THEMES.some((t) => t.id === settings.colorTheme) ? settings.colorTheme : 'black';
+  return THEMES.some((t) => t.id === settings.colorTheme) ? settings.colorTheme : 'ortoo';
 }
 function currentColours() {
   if (activeTheme() === 'custom') return { bg: settings.customBg || '#000000', text: settings.customText || '#ffffff' };
@@ -741,7 +799,7 @@ function luminance(hex) {
 
 // Colours one message area (the real one, or the Custom Colour preview).
 // Callsign colours (red = sent, green = received) get darker on light backgrounds.
-function paintScreen(el, bg, text, size, link, ok) {
+function paintScreen(el, bg, text, size, link, ok, own = {}) {
   const light = luminance(bg) > 0.45;
   const [linkColour, linkHover] = link
     || (contrast(LINK_ON_DARK[0], bg) >= contrast(LINK_ON_LIGHT[0], bg) ? LINK_ON_DARK : LINK_ON_LIGHT);
@@ -749,13 +807,15 @@ function paintScreen(el, bg, text, size, link, ok) {
   el.style.setProperty('--scr-link-hover', linkHover);
   el.style.setProperty('--scr-bg', bg);
   el.style.setProperty('--scr-text', text);
-  el.style.setProperty('--scr-tx', light ? '#c62828' : '#ff5c5c');
+  el.style.setProperty('--scr-tx', own.tx || (light ? '#c62828' : '#ff5c5c'));
+  if (own.bc) el.style.setProperty('--scr-bc', own.bc); else el.style.removeProperty('--scr-bc');
   el.style.setProperty('--scr-rx', light ? '#1b7a3d' : '#45d483');
   // Delivery-line colours: of a bright and a dark variant, whichever contrasts
   // more with this background (all built-in themes get at least 4.5:1).
-  // A scheme's own OK colour wins (Custom has none).
+  // A scheme's own OK (and Ortoo's warn / fail) colour wins (Custom has none).
   for (const [tone, bright, dark] of TONE_COLOURS) {
-    el.style.setProperty(`--scr-${tone}`, tone === 'ok' && ok ? ok : contrast(bright, bg) >= contrast(dark, bg) ? bright : dark);
+    const mine = tone === 'ok' ? ok : own[tone];
+    el.style.setProperty(`--scr-${tone}`, mine || (contrast(bright, bg) >= contrast(dark, bg) ? bright : dark));
   }
   el.style.fontSize = `${size}px`;
 }
@@ -773,10 +833,14 @@ function contrast(a, b) {
 }
 
 function applyDisplay() {
-  const { bg, text, link, ok } = currentColours();
-  paintScreen(ui.screen, bg, text, currentFontSize(), link, ok);
-  // Deliveries panel: same theme and status colours as the display, own (smaller) font size.
-  paintScreen($('deliveries'), bg, text, 12, link, ok);
+  const c = currentColours();
+  const { bg, text, link, ok } = c;
+  paintScreen(ui.screen, bg, text, currentFontSize(), link, ok, c);
+  // Deliveries panel: same theme and status colours as the display (Ortoo: on its panel colour), own font size.
+  paintScreen($('deliveries'), c.panel || bg, text, 13, link, ok, c);
+  // The scheme's own line look (style.css .screen[data-scheme="ortoo"]).
+  ui.screen.dataset.scheme = activeTheme();
+  $('deliveries').dataset.scheme = activeTheme();
   buildFontMenu();
   buildColourMenu();
   queueMicrotask(() => applyDeliveriesLayout()); // the chat's least height follows the font (p018 step 3, review)
@@ -2728,8 +2792,8 @@ function renderDelivery(d) {
   const peer = span('peer', d.dir === 'relay' ? `${d.peer} → ${d.to}` : `${d.peer || ''}${via}`);
   peer.title = peer.textContent;
   l1.append(
-    span('time', fmtClock(d.ts)),
-    span('dir', d.dir === 'tx' ? '↑ Sent' : d.dir === 'relay' ? '↔ Relaying' : '↓ Received'),
+    Object.assign(span('time', fmtHM(d.ts)), { title: fmtClock(d.ts) }),
+    span('dir', d.dir === 'tx' ? '↑ To' : d.dir === 'relay' ? '↔ Relaying' : '↓ From'),
     peer,
     Object.assign(span(`status tone-${DL_TONES.has(d.tone) ? d.tone : 'pending'}`, rowText(d)), { title: d.tip || '' }),
   );
@@ -2748,11 +2812,6 @@ function renderDelivery(d) {
     b.addEventListener('click', () => stopFile(d.id));
     act.append(b);
     fileStopShown.set(d.id, JSON.stringify(fs));
-  }
-  if (d.path) {
-    const b = Object.assign(document.createElement('button'), { type: 'button', textContent: 'Open folder', title: d.path });
-    b.addEventListener('click', () => openFolder(d.id));
-    act.append(b);
   }
   if (cancellableRow(d) || retryableRow(d)) {
     const linked = !d.parked && linkedWithHop(d);
@@ -2774,15 +2833,21 @@ function renderDelivery(d) {
       act.append(cancel);
     }
   }
+  // Open folder: last; shown on the row's hover or keyboard focus, over the size (style.css; p018 look)
+  if (d.path) {
+    const b = Object.assign(document.createElement('button'), { type: 'button', textContent: 'Open folder', title: d.path, className: 'dl-folder' });
+    b.addEventListener('click', () => openFolder(d.id));
+    act.append(b);
+  }
   l2.append(name, span('size', d.size == null ? '' : fmtBytes(d.size)), act);
 
   li.replaceChildren(l1, l2);
-  if (!dlPanel.classList.contains('collapsed')) fitName(name);
+  if (!dlPanel.hidden) fitName(name);
   renderDeliverySummary();
 }
 
 function fitAllNames() {
-  if (!dlPanel.classList.contains('collapsed')) dlBody.querySelectorAll('.dl-name').forEach(fitName);
+  if (!dlPanel.hidden) dlBody.querySelectorAll('.dl-name').forEach(fitName);
 }
 new ResizeObserver(fitAllNames).observe(dlPanel);
 
@@ -2807,28 +2872,39 @@ function renderDeliverySummary() {
     + (stopped ? ` · Stopped ${stopped}` : '')
     + ` · Received ${all.filter((d) => d.dir === 'rx').length}`
     + (relayed ? ` · Relayed ${relayed}` : '');
+  // (p018 look) "DELIVERIES  5 files"; the counts above on hover (and for a screen reader: #dl-summary)
+  $('dl-count').textContent = `${all.length} file${all.length === 1 ? '' : 's'}`;
+  $('dl-head').title = $('dl-summary').textContent;
   $('dl-empty').hidden = all.length > 0;
 }
 
-// Deliveries (p018 step 3): always a panel, beside the chat or, in a window under STACK_PX wide, under
-// it. Its header's button folds it to a thin strip (settings.showDeliveries = expanded). Its size is a
+// Deliveries (p018 step 3): a panel beside the chat or, in a window under STACK_PX wide, under it.
+// (p018 look) The toolbar's Deliveries shows or hides it (settings.showDeliveries; no strip). Its size is a
 // % of the window, so it follows window resizes: deliveriesWidthPct beside the chat,
 // deliveriesHeightPct under it; limited so that neither panel goes under its minimum (the chat: 360 px
 // wide; under Deliveries, its header, 6 lines and the input row below it).
-const DL_DEFAULT_PCT = 35;
+const DL_DEFAULT_PCT = 30; // (p018 look) as the mockup; 35 before
 const DL_DEFAULT_HEIGHT_PCT = 30;
-const STACK_PX = 1100;
-const DL_MIN_W = 240;
+const STACK_PX = 900;      // (p018 look) on the right from 900 px up; 1100 before
+const DL_MIN_W = 340;      // (p018 look) its rows' status fits; 240 before
 const CHAT_MIN_W = 360;
 const DL_MIN_H = 80;
 const workarea = document.querySelector('.workarea');
-const dlToggle = $('dl-toggle');
+const dlButton = $('m-deliveries');
 const dlStacked = () => window.innerWidth < STACK_PX;
-// The chat's least height: its header, 6 message lines and the display's padding.
+// The chat's least height: its bar, 6 message lines, the display's padding, the input row (in the
+// chat panel since p018 look) and the panel's border.
 function chatMinHeight() {
   const cs = getComputedStyle(ui.screen);
   const lh = parseFloat(cs.lineHeight) || parseFloat(cs.fontSize) * 1.4;
-  return document.querySelector('.chat-head').offsetHeight + 6 * lh + parseFloat(cs.paddingTop) + parseFloat(cs.paddingBottom) + 2;
+  return document.querySelector('.chat-head').offsetHeight + 6 * lh + parseFloat(cs.paddingTop) + parseFloat(cs.paddingBottom)
+    + document.querySelector('.inputbar').offsetHeight + 4;
+}
+// The work area's room inside its margin (p018 look: padding around the panels).
+function workRoom() {
+  const cs = getComputedStyle(workarea);
+  return { w: workarea.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight),
+    h: workarea.clientHeight - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom) };
 }
 // Deliveries' least and greatest size (px) along the splitter's axis: its own minimum and the chat's,
 // and the server's 15-70 % of the window (else a saved size would come back changed: the panel would
@@ -2836,9 +2912,11 @@ function chatMinHeight() {
 const DL_PCT = { min: 15, max: 70 }; // server.js DELIVERIES_WIDTH_PCT / DELIVERIES_HEIGHT_PCT
 function dlLimits() {
   const win = dlWindowPx();
+  const room = workRoom();
+  const chat = document.querySelector('.chat'); // the messages keep CHAT_MIN_W inside the panel's border
   const chatRoom = dlStacked()
-    ? workarea.clientHeight - chatMinHeight() - dlSplitter.offsetHeight
-    : workarea.clientWidth - CHAT_MIN_W - dlSplitter.offsetWidth;
+    ? room.h - chatMinHeight() - dlSplitter.offsetHeight
+    : room.w - CHAT_MIN_W - (chat.offsetWidth - chat.clientWidth) - dlSplitter.offsetWidth;
   const max = Math.max(0, Math.min(chatRoom, (DL_PCT.max / 100) * win));
   const min = Math.max(dlStacked() ? DL_MIN_H : DL_MIN_W, Math.ceil((DL_PCT.min / 100) * win));
   return [Math.min(min, max), max];
@@ -2863,14 +2941,11 @@ function applyDeliveriesLayout() {
   const open = !!settings.showDeliveries;
   const stacked = dlStacked();
   workarea.classList.toggle('stacked', stacked);
-  dlPanel.classList.toggle('collapsed', !open);
+  dlPanel.hidden = !open;
   dlSplitter.hidden = !open;
   dlSplitter.setAttribute('aria-orientation', stacked ? 'horizontal' : 'vertical');
-  dlToggle.setAttribute('aria-expanded', String(open));
-  const tip = open ? 'Fold Deliveries' : 'Open Deliveries';
-  dlToggle.title = tip;
-  dlToggle.setAttribute('aria-label', tip);
-  dlToggle.textContent = open ? (stacked ? '▾' : '▸') : (stacked ? '▴' : '◂');
+  dlButton.setAttribute('aria-pressed', String(open));
+  dlButton.title = open ? 'Hide Deliveries' : 'Show Deliveries';
   // (not while a drag or a key press is still to be saved: the server's answer to an earlier one must
   // not put the panel back, review)
   if (!open) { dlPanel.style.width = ''; dlPanel.style.height = ''; } else if (!dlSplitter.classList.contains('dragging') && !dlSplitter.classList.contains('held')) setDlSize((dlSavedPct() / 100) * dlWindowPx());
@@ -2885,7 +2960,7 @@ new ResizeObserver(() => {
 }).observe(workarea);
 
 // Once: no percentage saved yet. Older versions saved a pixel width; keep it
-// if it is at least 30% of the window, else start at 35%.
+// if it is at least 30% of the window, else start at DL_DEFAULT_PCT (30%).
 function migrateDeliveriesWidth() {
   if (settings.deliveriesWidthPct != null) return;
   const px = Number(settings.deliveriesWidth);
@@ -2899,7 +2974,7 @@ function setDeliveriesShown(show) {
   applyDeliveriesLayout();
   api('/api/settings', { showDeliveries: show }).catch((err) => toast(`Could not save: ${err.message}`));
 }
-dlToggle.addEventListener('click', () => setDeliveriesShown(!settings.showDeliveries));
+dlButton.addEventListener('click', () => setDeliveriesShown(!settings.showDeliveries));
 
 // A splitter between two panels (p018 step 3), shared so later panels use it too: drag it with the
 // mouse, or focus it (Tab) and use the arrow keys, 20 px a press; a double-click resets. The panel it
@@ -3179,15 +3254,19 @@ dlgView.addEventListener('close', () => {
 
 // --------------------------------------------------------------- send --
 
+let sendPending = false; // one send at a time: a double click or Enter twice sends once (p018 look)
 $('form-send').addEventListener('submit', async (e) => {
   e.preventDefault();
   const text = ui.message.value.trim();
-  if (!text) return;
+  if (!text || sendPending) return;
+  sendPending = true;
   try {
     await api('/api/send', { text });
     ui.message.value = '';
   } catch (err) {
     toast(err.message);
+  } finally {
+    sendPending = false;
   }
   ui.message.focus();
 });

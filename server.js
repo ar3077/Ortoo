@@ -84,7 +84,7 @@ const DEFAULT_SETTINGS = {
   // are taken from settings.default.json (below); the values here are only
   // used if that file is missing or unreadable.
   fontSize: 16,
-  colorTheme: 'dark-blue',
+  colorTheme: 'ortoo',     // (p018 look) the approved mockup's scheme; a saved one is kept
   customBg: '#000000',
   customText: '#ffffff',
   // Connect dialog → Recent: last successful outgoing connects, newest first
@@ -97,8 +97,8 @@ const DEFAULT_SETTINGS = {
   // Stations known to run Ortoo (they sent us an in-session \x01 control
   // message), newest first; only these get Ortoo's S/N exchange. See "S/N reports".
   ortooPeers: [],
-  // Deliveries panel (p018 step 3: expanded or folded to a strip), and its width in %
-  // of the window. null = not set yet: the client sets 35 (or converts the
+  // Deliveries panel (p018 look: shown or hidden by the toolbar's Deliveries), and its
+  // width in % of the window. null = not set yet: the client sets 30 (or converts the
   // pixel width deliveriesWidth that older versions saved, if 30% or more).
   showDeliveries: true,
   deliveriesWidthPct: null,
@@ -159,7 +159,7 @@ function versionAtLeast(v, min) {
 const CONFIRM_TIMEOUT_MS = 30000;
 // Must match FONT_SIZES / THEMES in public/app.js.
 const FONT_SIZES = [10, 11, 12, 14, 16, 18, 20];
-const COLOR_THEMES = ['black', 'white', 'dark-green', 'dark-blue', 'solarized-dark', 'monokai', 'dracula', 'nord', 'gruvbox-dark', 'custom'];
+const COLOR_THEMES = ['ortoo', 'black', 'white', 'dark-green', 'dark-blue', 'solarized-dark', 'monokai', 'dracula', 'nord', 'gruvbox-dark', 'custom'];
 const HEX_COLOR_RE = /^#[0-9a-f]{6}$/i;
 const DISPLAY_KEYS = ['fontSize', 'colorTheme', 'customBg', 'customText'];
 // Defined here (not with the HTTP routes) because loadSettings() uses it at startup.
