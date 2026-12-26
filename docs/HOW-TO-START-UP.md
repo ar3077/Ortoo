@@ -290,6 +290,7 @@ Broadcast, Send File, Winlink, Heard and, at the right end, Deliveries.
 Clear, at the top of the messages, empties the messages on screen in every
 Ortoo window. It asks first. With "Save log file" on (Settings > Chat
 Setup...), the lines stay in today's log file; with it off, they are gone.
+Deliveries and files are not changed.
 The status bar shows the modem line, BUSY, TX, Narrow or Wide, and at its
 right end Digipeater, Relay files and Relay broadcasts, on or off.
 

@@ -56,7 +56,7 @@
   </nav>
 
   <!-- Toolbar (p018 step 2): the radio's actions; Deliveries at the right end (this step only) -->
-  <div class="toolbar" role="toolbar" aria-label="Actions">
+  <div class="toolbar">
     <button type="button" id="m-connect">Connect</button>
     <button type="button" id="m-cq" title="Send CQ">CQ</button>
     <button type="button" id="m-broadcast" title="Send a long message, split into pages">Broadcast</button>
@@ -69,13 +69,13 @@
   </div>
 
   <div class="workarea">
-    <section class="chat" aria-label="Messages">
+    <div class="chat">
       <header class="chat-head">
         <span class="chat-title">Messages</span>
         <button type="button" id="m-clear" title="Clear the messages on screen (asks first)">Clear</button>
       </header>
       <main id="screen" class="screen" aria-live="polite"></main>
-    </section>
+    </div>
     <div class="splitter" id="dl-splitter" role="separator" aria-orientation="vertical" aria-label="Resize Deliveries" title="Drag to resize" hidden></div>
     <aside class="deliveries" id="deliveries" aria-label="Deliveries" hidden>
       <header class="dl-head">

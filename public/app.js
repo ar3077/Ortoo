@@ -495,8 +495,11 @@ function renderState() {
   $('st-tx').title = ui.dotRxTx.title;
   renderStationMode();
   const onOff = (on) => (on ? 'on' : 'off');
-  $('st-flags').textContent = `Digipeater: ${onOff(!!state.digi)} · Relay files: ${onOff(settings.relayFiles !== false)} · Relay broadcasts: ${onOff(settings.relayBroadcasts !== false)}`;
-  $('st-flags').title = 'Digipeater (Station Setup); Relay files and Relay broadcasts for other stations (Chat Setup)';
+  // Digipeater: the running modem's (run.json), only while it answers; "repeating now" here too, as the
+  // modem line that also says it may be cut short (review)
+  const digi = online && state.digi ? (state.digiActive ? 'repeating now' : 'on') : 'off';
+  $('st-flags').textContent = `Digipeater: ${digi} · Relay files: ${onOff(settings.relayFiles !== false)} · Relay broadcasts: ${onOff(settings.relayBroadcasts !== false)}`;
+  $('st-flags').title = `${$('st-flags').textContent}\nDigipeater (Station Setup); Relay files and Relay broadcasts for other stations (Chat Setup)`;
 
   // TCP dot: modem link health
   const tcp = !serverUp ? 'bad' : state.vara === 'online' ? 'ok' : state.vara === 'connecting' ? 'warn' : 'bad';
@@ -543,6 +546,7 @@ function renderState() {
   if (t) {
     const pct = t.size ? Math.round((t.done / t.size) * 100) : 100;
     $('transfer-label').textContent = `${t.direction === 'tx' ? '↑' : '↓'} ${t.name} ${pct}%`;
+    $('transfer-label').title = $('transfer-label').textContent; // the name in full when it is cut short
     $('transfer-fill').style.width = `${pct}%`;
   }
   renderFileStops();
