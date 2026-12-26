@@ -261,13 +261,12 @@ let edge;
       check(/UTC/.test(title) && /local/i.test(title), `its tooltip: "${title}"`);
     });
 
-    await scenario('toolbar', 'the toolbar: Connect, CQ, Broadcast, Send File, Winlink, Heard; Deliveries at the right end; no Stop, no Clear', async () => {
+    await scenario('toolbar', 'the toolbar: Connect, CQ, Broadcast, Send File, Winlink, Heard; no Deliveries button (p018 step 3), no Stop, no Clear', async () => {
       const ids = await barIds('.toolbar');
-      check(JSON.stringify(ids) === JSON.stringify(['m-connect', 'm-cq', 'm-broadcast', 'm-sendfile', 'm-pat', 'm-heard', 'm-deliveries']), `in order: ${ids.join(', ')}`);
+      check(JSON.stringify(ids) === JSON.stringify(['m-connect', 'm-cq', 'm-broadcast', 'm-sendfile', 'm-pat', 'm-heard']), `in order: ${ids.join(', ')}`);
       const labels = await evalIn("[...document.querySelectorAll('.toolbar > button')].filter((b) => b.offsetParent !== null).map((b) => b.innerText.trim())");
-      check(JSON.stringify(labels) === JSON.stringify(['Connect', 'CQ', 'Broadcast', 'Send File', 'Winlink', 'Heard', 'Deliveries']), `labels: ${labels.join(' | ')}`);
-      const ends = await evalIn("(() => { const t = document.querySelector('.toolbar').getBoundingClientRect(); const d = document.getElementById('m-deliveries').getBoundingClientRect(); const h = document.getElementById('m-heard').getBoundingClientRect(); return { gap: d.left - h.right, right: t.right - d.right }; })()");
-      check(ends.right <= 16 && ends.gap > 24, `Deliveries at the right end (${JSON.stringify(ends)})`);
+      check(JSON.stringify(labels) === JSON.stringify(['Connect', 'CQ', 'Broadcast', 'Send File', 'Winlink', 'Heard']), `labels: ${labels.join(' | ')}`);
+      check(await evalIn("!document.getElementById('m-deliveries')"), 'no Deliveries button: the panel folds itself (p018 step 3)');
       const stops = await evalIn("[...document.querySelectorAll('.topbar button, .toolbar button')].filter((b) => b.offsetParent !== null && b.textContent.trim() === 'Stop').length");
       check(stops === 0 && !(await evalIn("!!document.getElementById('m-stop')")), `no general Stop button (${stops})`);
       check(await evalIn("!document.querySelector('.topbar #m-clear, .toolbar #m-clear')"), 'Clear is in neither bar');
@@ -366,15 +365,15 @@ let edge;
       check((await modeNow()) === 'Wide', 'back to the saved wide');
     });
 
-    await scenario('fits', 'fits at 900x600, 1280x720 and 1280x650, Font Size 14 and 20: the bars inside, no sideways scroll, the message box, 6 lines', async () => {
+    await scenario('fits', 'fits at 900x600, 1280x720 and 1280x650, Font Size 14 and 20, Deliveries expanded and collapsed: the bars inside, no sideways scroll, the message box, 6 lines', async () => {
       for (const [w, h] of [[900, 600], [1280, 720], [1280, 650]]) {
-        for (const size of [14, 20]) {
+        for (const [size, open] of [[14, true], [20, true], [14, false], [20, false]]) {
           await VIEW(w, h);
-          await evalIn(`(() => { settings.fontSize = ${size}; applyDisplay(); return true; })()`);
+          await evalIn(`(() => { settings.fontSize = ${size}; settings.showDeliveries = ${open}; applyDisplay(); applyDeliveriesLayout(); return true; })()`);
           await sleep(250);
           const m = await evalIn(`(() => {
             const out = [];
-            for (const sel of ['.topbar', '.toolbar', '.chat-head', '.statusbar']) {
+            for (const sel of ['.topbar', '.toolbar', '.chat-head', '.statusbar', '.dl-head']) {
               const bar = document.querySelector(sel);
               if (!bar) { out.push(sel + ' missing'); continue; }
               for (const k of bar.querySelectorAll('button, span, .menu')) {
@@ -388,7 +387,7 @@ let edge;
             const lh = parseFloat(getComputedStyle(scr).lineHeight) || parseFloat(getComputedStyle(scr).fontSize) * 1.4;
             return { out, scrollW: document.documentElement.scrollWidth, scrollH: document.documentElement.scrollHeight, msg: [msg.top, msg.bottom, msg.height], lines: Math.floor(scr.clientHeight / lh) };
           })()`);
-          const tag = `${w}x${h}, font ${size}`;
+          const tag = `${w}x${h}, font ${size}, Deliveries ${open ? 'expanded' : 'collapsed'}`;
           check(m.out.length === 0 && m.scrollW <= w, `${tag}: every bar item inside, page ${m.scrollW} px wide (${m.out.join(', ') || 'all inside'})`);
           check(m.msg[2] > 0 && m.msg[0] >= 0 && m.msg[1] <= h + 0.5 && m.scrollH <= h, `${tag}: the message box shown (${m.msg.map(Math.round).join(', ')}), page ${m.scrollH} px high`);
           check(m.lines >= 6, `${tag}: the messages ${m.lines} lines`);
@@ -413,8 +412,168 @@ let edge;
           check(b.out.length === 0 && b.scrollW <= w, `${tag}, sending a file (S/N, relay queue): the status bar inside, page ${b.scrollW} px wide (${b.out.join(', ') || 'all inside'})`);
         }
       }
-      await evalIn('(() => { settings.fontSize = 14; applyDisplay(); return true; })()');
+      await evalIn('(() => { settings.fontSize = 14; settings.showDeliveries = true; applyDisplay(); applyDeliveriesLayout(); return true; })()');
       await VIEW(1280, 720);
+    });
+
+    // ---- (p018 step 3) the panels: chat | splitter | Deliveries; the shared splitter; the strip; narrow ----
+    const R = (id) => evalIn(`(() => { const e = document.getElementById(${JSON.stringify(id)}); if (!e || e.offsetParent === null) return null; const r = e.getBoundingClientRect(); return { l: r.left, r: r.right, t: r.top, b: r.bottom, w: r.width, h: r.height }; })()`);
+    const chatLines = () => evalIn("(() => { const s = document.getElementById('screen'); const lh = parseFloat(getComputedStyle(s).lineHeight) || parseFloat(getComputedStyle(s).fontSize) * 1.4; return Math.floor(s.clientHeight / lh); })()");
+    const mouse = async (type, x, y) => send('Input.dispatchMouseEvent', { type, x, y, button: 'left', buttons: type === 'mouseReleased' ? 0 : 1, clickCount: 1 });
+    const drag = async (id, dx, dy) => {
+      const s = await R(id);
+      const x = s.l + s.w / 2; const y = s.t + s.h / 2;
+      await mouse('mousePressed', x, y);
+      for (let i = 1; i <= 5; i++) await mouse('mouseMoved', x + (dx * i) / 5, y + (dy * i) / 5);
+      await mouse('mouseReleased', x + dx, y + dy);
+      await sleep(300);
+    };
+    const key = async (k) => {
+      const code = { ArrowLeft: 37, ArrowUp: 38, ArrowRight: 39, ArrowDown: 40 }[k];
+      await send('Input.dispatchKeyEvent', { type: 'keyDown', key: k, code: k, windowsVirtualKeyCode: code });
+      await send('Input.dispatchKeyEvent', { type: 'keyUp', key: k, code: k, windowsVirtualKeyCode: code });
+      await sleep(150);
+    };
+    const near = (a, b, d) => Math.abs(a - b) <= d;
+    const reloadPage = async () => { await send('Page.reload'); await sleep(300); await waitFor(() => evalIn("typeof renderState === 'function' && serverUp === true"), 20000, 'page'); await sleep(400); };
+
+    await scenario('panels', 'the window as a grid: the chat (with its header) on the left, the splitter, Deliveries on the right at deliveriesWidthPct', async () => {
+      await VIEW(1280, 720);
+      check((await postSettings({ showDeliveries: true, deliveriesWidthPct: 35 })) === 200, 'Deliveries expanded, 35 %');
+      await becomes(() => evalIn('settings.deliveriesWidthPct === 35 && settings.showDeliveries === true'), 2000);
+      await sleep(200);
+      check((await evalIn("getComputedStyle(document.querySelector('.workarea')).display")) === 'grid', 'the work area is a grid');
+      const c = await R('screen'); const s = await R('dl-splitter'); const d = await R('deliveries');
+      check(c && s && d && c.r <= s.l + 0.5 && s.r <= d.l + 0.5, `chat | splitter | Deliveries, left to right (${JSON.stringify({ c, s, d })})`);
+      check(d && near(d.w, 1280 * 0.35, 3), `Deliveries 35 % of the window (${d && Math.round(d.w)} px)`);
+      check(d && near(d.r, 1280, 1) && c && c.l <= 1, 'they fill the width');
+    });
+
+    await scenario('splitter-mouse', 'the splitter, by mouse: Deliveries follows; the size is saved as % of the window; kept after a reload', async () => {
+      await VIEW(1280, 720);
+      const w0 = (await R('deliveries')).w;
+      await drag('dl-splitter', -100, 0);
+      const w1 = (await R('deliveries')).w;
+      check(near(w1, w0 + 100, 4), `dragged 100 px left: ${Math.round(w0)} -> ${Math.round(w1)} px`);
+      const want = Math.round((w1 / 1280) * 1000) / 10;
+      check(await becomes(() => near(readSettings().deliveriesWidthPct, want, 0.3), 3000), `settings.json deliveriesWidthPct ${readSettings().deliveriesWidthPct} (about ${want})`);
+      await reloadPage();
+      const w2 = (await R('deliveries')).w;
+      check(near(w2, w1, 4), `after a reload: ${Math.round(w2)} px`);
+    });
+
+    await scenario('splitter-keys', 'the splitter, by keyboard: a focusable separator; arrow keys move it 20 px a press; saved', async () => {
+      await VIEW(1280, 720);
+      const a = await evalIn("(() => { const s = document.getElementById('dl-splitter'); return { role: s.getAttribute('role'), tab: s.tabIndex, orient: s.getAttribute('aria-orientation'), label: s.getAttribute('aria-label'), now: s.getAttribute('aria-valuenow') }; })()");
+      check(a.role === 'separator' && a.tab === 0 && a.orient === 'vertical' && /Deliveries/.test(a.label || '') && a.now !== null, `role separator, Tab stop, vertical, labelled, a value (${JSON.stringify(a)})`);
+      await evalIn("document.getElementById('dl-splitter').focus(), true");
+      const w0 = (await R('deliveries')).w;
+      await key('ArrowLeft');
+      const w1 = (await R('deliveries')).w;
+      check(near(w1, w0 + 20, 2), `ArrowLeft: Deliveries 20 px wider (${Math.round(w0)} -> ${Math.round(w1)})`);
+      await key('ArrowRight'); await key('ArrowRight');
+      const w2 = (await R('deliveries')).w;
+      check(near(w2, w0 - 20, 2), `ArrowRight twice: 20 px narrower than at first (${Math.round(w2)})`);
+      const want = Math.round((w2 / 1280) * 1000) / 10;
+      check(await becomes(() => near(readSettings().deliveriesWidthPct, want, 0.3), 3000), `saved: ${readSettings().deliveriesWidthPct} (about ${want})`);
+      check(await evalIn("document.activeElement && document.activeElement.id === 'dl-splitter'"), 'the focus stays on the splitter');
+    });
+
+    await scenario('splitter-reset', 'the splitter: a double-click puts Deliveries back to 35 % (saved)', async () => {
+      await VIEW(1280, 720);
+      const s = await R('dl-splitter');
+      await send('Input.dispatchMouseEvent', { type: 'mousePressed', x: s.l + 2, y: s.t + 50, button: 'left', buttons: 1, clickCount: 1 });
+      await send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: s.l + 2, y: s.t + 50, button: 'left', buttons: 0, clickCount: 1 });
+      await send('Input.dispatchMouseEvent', { type: 'mousePressed', x: s.l + 2, y: s.t + 50, button: 'left', buttons: 1, clickCount: 2 });
+      await send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: s.l + 2, y: s.t + 50, button: 'left', buttons: 0, clickCount: 2 });
+      await sleep(300);
+      check(near((await R('deliveries')).w, 1280 * 0.35, 3), `35 % again (${Math.round((await R('deliveries')).w)} px)`);
+      check(await becomes(() => readSettings().deliveriesWidthPct === 35, 3000), `saved 35 (${readSettings().deliveriesWidthPct})`);
+    });
+
+    await scenario('splitter-limits', 'the splitter: neither panel goes under its minimum (Deliveries 240 px, the chat 360 px)', async () => {
+      await VIEW(1280, 720);
+      await drag('dl-splitter', -1200, 0);
+      const c = await R('screen'); const d = await R('deliveries');
+      check(c.w >= 360 - 1 && near(d.r, 1280, 1), `dragged to the far left: the chat ${Math.round(c.w)} px, Deliveries ${Math.round(d.w)} px`);
+      await drag('dl-splitter', 1200, 0);
+      const d2 = await R('deliveries');
+      check(d2.w >= 240 - 1 && d2.w <= 250, `dragged to the far right: Deliveries ${Math.round(d2.w)} px`);
+      await VIEW(900, 600); // a saved width too wide for a small window: the chat keeps its minimum
+      check((await postSettings({ deliveriesWidthPct: 70 })) === 200, 'deliveriesWidthPct 70');
+      await becomes(() => evalIn('settings.deliveriesWidthPct === 70'), 2000);
+      await sleep(200);
+      const c3 = await R('screen');
+      check(c3 && c3.w >= 360 - 1 && (await evalIn('document.documentElement.scrollWidth')) <= 900, `at 900 px with 70 %: the chat ${c3 && Math.round(c3.w)} px, no sideways scroll`);
+      await VIEW(1280, 720);
+      await postSettings({ deliveriesWidthPct: 35 });
+      await becomes(() => evalIn('settings.deliveriesWidthPct === 35'), 2000);
+    });
+
+    await scenario('collapse', "Deliveries' header folds it to a thin strip and opens it again (showDeliveries); kept after a reload", async () => {
+      await VIEW(1280, 720);
+      const b = await evalIn("(() => { const t = document.getElementById('dl-toggle'); return t ? { inHead: !!t.closest('.dl-head'), exp: t.getAttribute('aria-expanded'), label: t.getAttribute('aria-label') } : null; })()");
+      check(b && b.inHead && b.exp === 'true' && /Deliveries/.test(b.label || ''), `the fold button in Deliveries' header, expanded (${JSON.stringify(b)})`);
+      const c0 = await R('screen');
+      await evalIn("document.getElementById('dl-toggle').click(), true");
+      await sleep(300);
+      const d = await R('deliveries'); const c = await R('screen');
+      check(d && d.w <= 40 && near(d.r, 1280, 1), `folded: a strip at the right (${d && Math.round(d.w)} px)`);
+      check(!(await R('dl-splitter')), 'no splitter while folded');
+      check(c.w > c0.w + 200, `the chat takes the room (${Math.round(c0.w)} -> ${Math.round(c.w)} px)`);
+      check(await becomes(() => readSettings().showDeliveries === false, 3000), `saved: showDeliveries ${readSettings().showDeliveries}`);
+      check((await evalIn("document.getElementById('dl-toggle').getAttribute('aria-expanded')")) === 'false' && !!(await R('dl-toggle')), 'the button shows on the strip, aria-expanded false');
+      await reloadPage();
+      check(((await R('deliveries')) || {}).w <= 40, 'after a reload: still a strip');
+      await evalIn("document.getElementById('dl-toggle').click(), true");
+      await sleep(300);
+      check(near((await R('deliveries')).w, 1280 * 0.35, 3), `opened again: 35 % (${Math.round((await R('deliveries')).w)} px)`);
+      check(await becomes(() => readSettings().showDeliveries === true, 3000), 'saved: showDeliveries true');
+    });
+
+    await scenario('narrow', 'under 1100 px: Deliveries under the chat at deliveriesHeightPct; the splitter is horizontal (Up/Down keys); the chat keeps 6 lines and the input row', async () => {
+      check((await postSettings({ deliveriesHeightPct: 5 })) === 200 && readSettings().deliveriesHeightPct === 15, `deliveriesHeightPct 5 -> ${readSettings().deliveriesHeightPct} (15 at least)`);
+      check((await postSettings({ deliveriesHeightPct: 99 })) === 200 && readSettings().deliveriesHeightPct === 70, `99 -> ${readSettings().deliveriesHeightPct} (70 at most)`);
+      check((await postSettings({ deliveriesHeightPct: 'tall' })) === 400 && readSettings().deliveriesHeightPct === 70, 'not a number: 400, nothing changed');
+      check((await postSettings({ deliveriesHeightPct: 30 })) === 200, 'deliveriesHeightPct 30');
+      await becomes(() => evalIn('settings.deliveriesHeightPct === 30'), 2000);
+      await VIEW(1000, 700);
+      await sleep(300);
+      const c = await R('screen'); const d = await R('deliveries'); const s = await R('dl-splitter');
+      check(c && d && s && s.t >= c.b - 0.5 && d.t >= s.b - 0.5 && d.w >= 1000 - 1, `chat over the splitter over Deliveries, full width (${JSON.stringify({ c, s, d })})`);
+      check(d && near(d.h, 700 * 0.30, 3), `Deliveries 30 % of the window's height (${d && Math.round(d.h)} px)`);
+      check((await evalIn("document.getElementById('dl-splitter').getAttribute('aria-orientation')")) === 'horizontal', 'the splitter is horizontal');
+      await evalIn("document.getElementById('dl-splitter').focus(), true");
+      await key('ArrowUp');
+      const d1 = await R('deliveries');
+      check(near(d1.h, d.h + 20, 2), `ArrowUp: 20 px taller (${Math.round(d.h)} -> ${Math.round(d1.h)})`);
+      const want = Math.round((d1.h / 700) * 1000) / 10;
+      check(await becomes(() => near(readSettings().deliveriesHeightPct, want, 0.3), 3000), `saved deliveriesHeightPct ${readSettings().deliveriesHeightPct} (about ${want})`);
+      check(near(readSettings().deliveriesWidthPct, 35, 0.01), 'the width setting untouched');
+      // As tall as allowed, in the smallest window: the chat keeps 6 lines and the input row.
+      for (const size of [14, 20]) {
+        await VIEW(900, 600);
+        await evalIn(`(() => { settings.fontSize = ${size}; applyDisplay(); return true; })()`);
+        await postSettings({ deliveriesHeightPct: 70 });
+        await becomes(() => evalIn('settings.deliveriesHeightPct === 70'), 2000);
+        await sleep(250);
+        const m = await R('message');
+        check((await chatLines()) >= 6 && m && m.b <= 600.5 && (await evalIn('document.documentElement.scrollHeight')) <= 600, `900x600, font ${size}, 70 %: the chat ${await chatLines()} lines, the input row shown`);
+      }
+      await evalIn('(() => { settings.fontSize = 14; applyDisplay(); return true; })()');
+      await postSettings({ deliveriesHeightPct: 30 });
+      await becomes(() => evalIn('settings.deliveriesHeightPct === 30'), 2000);
+      // folded: a strip under the chat
+      await VIEW(1000, 700);
+      await evalIn("document.getElementById('dl-toggle').click(), true");
+      await sleep(300);
+      const f = await R('deliveries'); const c2 = await R('screen');
+      check(f && f.h <= 40 && f.t >= c2.b - 0.5, `folded: a strip under the chat (${f && Math.round(f.h)} px)`);
+      await evalIn("document.getElementById('dl-toggle').click(), true");
+      await sleep(300);
+      await VIEW(1280, 720);
+      await sleep(200);
+      check(near((await R('deliveries')).w, 1280 * 0.35, 3) && (await evalIn("document.getElementById('dl-splitter').getAttribute('aria-orientation')")) === 'vertical', 'back at 1280 px: beside the chat again');
     });
 
     if (SHOTS) {
@@ -433,6 +592,11 @@ let edge;
           await sleep(200);
           await shot(`clear-box-${w}x${h}`);
           await evalIn("(document.getElementById('dlg-clear') || { close() {} }).close(), true");
+          // (step 3) Deliveries folded
+          await evalIn('(() => { settings.showDeliveries = false; applyDeliveriesLayout(); return true; })()');
+          await sleep(200);
+          await shot(`deliveries-folded-${w}x${h}`);
+          await evalIn('(() => { settings.showDeliveries = true; applyDeliveriesLayout(); return true; })()');
           check(fs.existsSync(path.join(SHOTS, `window-${w}x${h}.png`)), `window-${w}x${h}.png, chat-setup-${w}x${h}.png`);
         }
         await VIEW(1280, 720);

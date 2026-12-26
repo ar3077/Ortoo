@@ -454,14 +454,17 @@ scenario('bars-docs', '(p018 step 2) the top bar, the toolbar, Clear in the chat
   const help = (html.match(/<dialog id="dlg-help">(.*?)<\/dialog>/) || [])[1] || '';
   for (const w of [
     'the first dot in the status bar, before the modem line, shows the link to the modem.',
-    '<em>Top bar</em>: Settings, Help, the time (UTC and local), your call sign and <em>Stop Ortoo</em>. <em>Toolbar</em>: Connect, CQ, Broadcast, Send File, Winlink, Heard and, at the right end, Deliveries.',
+    '<em>Top bar</em>: Settings, Help, the time (UTC and local), your call sign and <em>Stop Ortoo</em>. <em>Toolbar</em>: Connect, CQ, Broadcast, Send File, Winlink and Heard.',
+    // (p018 step 3) the Deliveries panel: beside the messages (under them in a narrow window), resized, folded
+    '<dt>Deliveries</dt><dd>The list of files sent and received today, newest first, with each one\'s progress and state. It sits beside the messages, or under them in a narrow window. Drag the border between them to resize it, or press Tab to reach the border and use the arrow keys; double-click the border for the usual size. The button in its header folds Deliveries to a thin strip and opens it again.',
     '<dt>Clear</dt><dd><em>Clear</em>, at the top of the messages, empties the messages on screen in every <span data-app-name>Ortoo</span> window. It asks first. With <em>Save log file</em> on (Chat Setup), the lines stay in today\'s log file; with it off, they are gone. Deliveries and files are not changed.</dd>',
     'Status bar, from the left: a dot and the modem line (the dot is <span class="c-rx">green</span> when the modem is linked, <span class="c-warn">amber</span> while connecting and <span class="c-tx">red</span> when offline); <em>BUSY</em>, <span class="c-rx">green</span> while the channel is busy; <em>TX</em>, <span class="c-tx">red</span> while transmitting, grey (<em>TX?</em> or <em>Audio?</em>) when the modem seems stuck: its tooltip says what to do; <em>Narrow</em> or <em>Wide</em> (Station Setup). At the right end: <em>Digipeater</em>, <em>Relay files</em> and <em>Relay broadcasts</em>, on or off.',
   ]) check(help.includes(w), `Help: "${w}"`);
   check(!/menu bar|right dot|left dot/i.test(help), 'Help: no "menu bar", "right dot" or "left dot"');
   const s6 = flat(section(readText(GUIDE), 6));
   for (const w of [
-    "Ortoo's window: the top bar has Settings, Help, the time (UTC and local), your call sign and Stop Ortoo. The toolbar under it has Connect, CQ, Broadcast, Send File, Winlink, Heard and, at the right end, Deliveries.",
+    "Ortoo's window: the top bar has Settings, Help, the time (UTC and local), your call sign and Stop Ortoo. The toolbar under it has Connect, CQ, Broadcast, Send File, Winlink and Heard.",
+    'Deliveries, beside the messages (under them in a narrow window), lists the files sent and received today. Drag the border between them to resize it, or press Tab to reach the border and use the arrow keys; double-click the border for the usual size. The button in Deliveries\' header folds it to a thin strip and opens it again.',
     'Clear, at the top of the messages, empties the messages on screen in every Ortoo window. It asks first. With "Save log file" on (Settings > Chat Setup...), the lines stay in today\'s log file; with it off, they are gone. Deliveries and files are not changed.',
     'The status bar shows the modem line, BUSY, TX, Narrow or Wide, and at its right end Digipeater, Relay files and Relay broadcasts, on or off.',
   ]) check(s6.includes(w), `Full Guide, 6: "${w}"`);
