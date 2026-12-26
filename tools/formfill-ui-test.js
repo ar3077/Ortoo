@@ -16,7 +16,7 @@
 //                no network, no form posts, sandboxed (scripts, modals, downloads, popups; not its
 //                origin); an unknown file 404
 //   save-api     POST /api/forms/save: written as sent in Documents\Ortoo\Filled forms; the same name
-//                again " (2)"; folders taken off the name; ".json" added; not JSON, over 256 kB or not
+//                again " (1)" (as received files); folders taken off the name; ".json" added; not JSON, over 256 kB or not
 //                from Ortoo's page refused; POST /api/forms/show-folder only for a file there
 //   each-form    all six: opens blank from the menu; typed entries warn before closing; its own Save
 //                JSON: saved by Ortoo (the file as the form made it), "saved" with Send... and Show
@@ -26,8 +26,9 @@
 //   warn-close   a reload of a form with typed entries asks first (beforeunload); none untouched or
 //                once saved
 //   nested       a form opened by another form (ICS 214's HAvBED button) is saved by Ortoo too
-//   ortoo-gone   Ortoo's page closed, or reloaded since: the form's Save JSON is a normal download
-//                ("Saved to Downloads: send it with Send File."); nothing in Filled forms
+//   ortoo-gone   Ortoo's page closed: the form's Save JSON is a normal download ("Saved to Downloads:
+//                send it with Send File."), nothing in Filled forms; reloaded since the form opened:
+//                still the tab that opened it, so Ortoo saves it
 //   foreign      only windows Ortoo opened: a message from anything else is ignored; over 256 kB from
 //                a form is refused and the form downloads instead
 
@@ -148,7 +149,7 @@ async function closeForms() {
 }
 // Typed as the operator would (trusted input events).
 async function type(sid, field, text) {
-  await ev(sid, `(() => { const e = document.getElementById(${JSON.stringify(field)}); e.scrollIntoView(); e.focus(); return true; })()`);
+  await ev(sid, `(() => { const e = document.getElementById(${JSON.stringify(field)}); e.scrollIntoView(); e.focus(); if (e.select) e.select(); return true; })()`);
   await send('Input.insertText', { text }, sid);
   await ev(sid, `document.getElementById(${JSON.stringify(field)}).dispatchEvent(new Event('blur')), true`);
 }
@@ -257,7 +258,7 @@ let edge; let modem;
       await send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 }, P);
       check(await ev(P, "document.getElementById('forms-menu').hidden && document.activeElement.id === 'm-forms'"), 'Esc closes it, back on Forms');
       await ev(P, "document.getElementById('m-forms').click(), true");
-      await ev(P, "document.querySelector('.chat-head').click(), true");
+      await ev(P, "document.querySelector('.chat-head').dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })), true");
       check(await ev(P, "document.getElementById('forms-menu').hidden"), 'a click elsewhere closes it');
     });
 
@@ -286,7 +287,7 @@ let edge; let modem;
       check(fs.existsSync(path.join(FILLED, 'api_test_ICS213.json')) && fs.readFileSync(path.join(FILLED, 'api_test_ICS213.json'), 'utf8') === text, 'in Documents\\Ortoo\\Filled forms, as sent');
       check(r.json.path === path.join(FILLED, 'api_test_ICS213.json'), `its path given (${r.json.path})`);
       r = await post('/api/forms/save', { name: 'api_test_ICS213.json', text: '{"n":2}' });
-      check(r.status === 200 && r.json.name === 'api_test_ICS213 (2).json' && fs.readFileSync(path.join(FILLED, 'api_test_ICS213.json'), 'utf8') === text, `the same name again: "${r.json && r.json.name}", the first kept`);
+      check(r.status === 200 && r.json.name === 'api_test_ICS213 (1).json' && fs.readFileSync(path.join(FILLED, 'api_test_ICS213.json'), 'utf8') === text, `the same name again: "${r.json && r.json.name}" (as received files), the first kept`);
       r = await post('/api/forms/save', { name: '..\\..\\evil.json', text: '{}' });
       check(r.status === 200 && r.json.name === 'evil.json' && fs.existsSync(path.join(FILLED, 'evil.json')) && !fs.existsSync(path.join(docs, 'evil.json')), `folders taken off the name: "${r.json && r.json.name}"`);
       r = await post('/api/forms/save', { name: 'no extension', text: '{}' });
@@ -347,21 +348,24 @@ let edge; let modem;
         check(row && row.path && fs.readFileSync(row.path, 'utf8') === saved.text, 'the Sent copy: the same bytes');
         check(!(await ev(P, "document.getElementById('dlg-sendfile').open")), 'Send File closed');
         if (row) await post('/api/relay/cancel', { id: row.id });
-        // Print
-        const p0 = consoleFor(sid, /print/i);
-        check(await clickButton(sid, 'Print Form'), `${f.name}: its Print Form clicked`);
-        await sleep(300);
-        check(consoleFor(sid, /print/i) === p0, `${f.name}: print not blocked (no console line about print)`);
+        // Print: how it prints (print media, a PDF), then its own Print Form
         await send('Emulation.setEmulatedMedia', { media: 'print' }, sid);
         const pm = await ev(sid, `(() => { const b = document.getElementById('ortoo-fill-bar'); const m = document.getElementById(${JSON.stringify(plan.mark)}); return { bar: !b || getComputedStyle(b).display === 'none', mark: m.value === ${JSON.stringify(marker)} && m.getClientRects().length > 0 }; })()`);
         await send('Emulation.setEmulatedMedia', { media: '' }, sid);
         check(pm.bar && pm.mark, `${f.name}: printed with the entry, without Ortoo's bar ${JSON.stringify(pm)}`);
         const pdf = await send('Page.printToPDF', { printBackground: true }, sid);
         const buf = Buffer.from((pdf.result && pdf.result.data) || '', 'base64');
-        check(buf.length > 20000 && buf.subarray(0, 5).toString() === '%PDF-', `${f.name}: a PDF of ${buf.length} bytes`);
+        check(buf.length > 20000 && buf.subarray(0, 5).toString() === '%PDF-', `${f.name}: a PDF of ${buf.length} bytes${pdf.error ? ` (${pdf.error.message})` : ''}`);
         fs.mkdirSync(path.join(workdir, 'prints'), { recursive: true });
         fs.writeFileSync(path.join(workdir, 'prints', `${f.token}.pdf`), buf);
         if (PRINTS) { fs.mkdirSync(PRINTS, { recursive: true }); fs.writeFileSync(path.join(PRINTS, `print-${f.token}.pdf`), buf); }
+        const p0 = consoleFor(sid, /print/i);
+        check(await clickButton(sid, 'Print Form'), `${f.name}: its Print Form clicked`);
+        await sleep(300);
+        check(consoleFor(sid, /print/i) === p0, `${f.name}: print not blocked (no console line about print)`);
+        // headless Edge keeps the print job open: a second print is refused while it runs
+        const again = await send('Page.printToPDF', {}, sid);
+        check(!!again.error && /already being printed/.test(again.error.message), `${f.name}: Print Form started printing (${again.error ? again.error.message : 'no print running'})`);
         await ev(P, "document.getElementById('fs-close').click(), true");
         check(!(await notice()), '× closes the notice');
       });
@@ -410,7 +414,7 @@ let edge; let modem;
       check(n && saved && n.text === `HAvBED saved: ${saved.name}`, `Ortoo: ${JSON.stringify(n)}`);
     });
 
-    await scenario('ortoo-gone', "Ortoo's page closed, or reloaded since the form opened: Save JSON is a normal download; nothing in Filled forms", async () => {
+    await scenario('ortoo-gone', "Ortoo's page closed: Save JSON is a normal download, nothing in Filled forms; reloaded since the form opened: Ortoo saves it", async () => {
       const sit = REG.find((f) => f.token === 'SitRep');
       for (const how of ['reloaded', 'closed']) {
         const { sid } = await openForm(sit.file);
@@ -422,6 +426,15 @@ let edge; let modem;
           await sleep(500);
         }
         const marker = `gone ${how} ${Date.now().toString(36)}`;
+        if (how === 'reloaded') {
+          const saved = await fillAndSave(sit, sid, marker);
+          check(!!saved, `Ortoo reloaded: still the tab that opened the form, so Ortoo saves it (${saved && saved.name})`);
+          const n = await waitFor(notice, 5000, 'the notice').catch(() => null);
+          check(n && saved && n.text === `SitRep saved: ${saved.name}`, `the reloaded page: ${JSON.stringify(n)}`);
+          check(!fs.readdirSync(downloads).some((x) => fs.readFileSync(path.join(downloads, x), 'utf8').includes(marker)), 'no download');
+          await closeForms();
+          continue;
+        }
         const f0 = filled().length;
         await type(sid, 'callsign', 'N3LO');
         await type(sid, 'sit-desc', marker);
@@ -433,7 +446,6 @@ let edge; let modem;
         const bar = await waitFor(() => barText(sid), 5000, 'the bar').catch(() => '');
         check(bar === 'Saved to Downloads: send it with Send File.', `the form's bar: "${bar}"`);
         check(!(await warnsOnClose(sid)), 'downloaded: no warning');
-        if (how === 'reloaded') check(!(await notice()), "Ortoo's reloaded page shows nothing");
         await closeForms();
       }
       await openOrtoo();

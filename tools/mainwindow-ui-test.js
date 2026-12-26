@@ -1346,7 +1346,7 @@ let edge;
     });
 
     await scenario('chat-stick', '(p018 round 3) when the chat gets smaller (Monitor on, a splitter dragged, the window resized) it stays on the newest line, unless scrolled back to read', async () => {
-      await VIEW(1440, 900);
+      await VIEW(1440, 1200); // tall: the chat has room to give at each step
       await postSettings({ showMonitor: false, onFreqHeightPct: null, monitorHeightPct: null });
       await becomes(() => evalIn('settings.showMonitor === false'), 2000);
       await evalIn("(() => { for (let i = 0; i < 60; i++) appendLine({ id: 996000 + i, ts: Date.now(), kind: 'sys', text: 'stick line ' + i }); ui.screen.scrollTop = ui.screen.scrollHeight; return true; })()");
