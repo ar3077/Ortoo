@@ -429,6 +429,7 @@ async function run() {
     check(recent1 === recent0, `Recent unchanged (${recent1})`);
     const h = (FX.heard || []).find((x) => x.callsign === 'K1PER');
     check(h && h.snr && h.snr.db === 18.2 && h.theyHearMe && h.theyHearMe.db === 19.5, `Heard K1PER: ${JSON.stringify(h && { snr: h.snr, theyHearMe: h.theyHearMe })}`);
+    check(h && h.lastOn === 'Ping', `Heard K1PER: last heard on "${h && h.lastOn}" (p018 round 2)`);
     const dbg = debugSince(FX, n0, /ping: /).join('\n');
     for (const re of [/ping: calling K1PER;/, /ping: linked to K1PER after \d+ ms; waiting up to 3000 ms/, /ping: K1PER's S\/N report in \(19\.5 dB\)/,
       /ping: done with K1PER; disconnecting/, /ping: result \(done\): RX 18\.2 dB good/, /ping: K1PER over \(result given \(done\)\)/]) {
@@ -913,6 +914,8 @@ async function run() {
     check(logsSince(FX, s0, /^S\/N with K1PER: /).length === 1 && !pingLines(FX, s0).length, `${fmtLines(logsSince(FX, s0, /^(S\/N|Ping)/))}`);
     const recent = (await api(FX, 'GET', '/api/settings')).json.recentPaths || [];
     check(recent[0] && recent[0].target === 'K1PER', `Recent first: ${JSON.stringify(recent[0])}`);
+    const hc = ((await api(FX, 'GET', '/api/heard')).json || []).find((x) => x.callsign === 'K1PER');
+    check(hc && hc.lastOn === 'Connection', `Heard K1PER: last heard on "${hc && hc.lastOn}" (p018 round 2)`);
   });
 
   // ---- mock-net: real Ortoo stations ----

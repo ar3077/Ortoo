@@ -622,7 +622,7 @@ let edge;
       const cqd = await ddOf('CQ');
       const wq = 'With no link, CQ opens a small box first: Via 1 / Via 2, the same as Broadcast\'s (empty = direct). What you send is kept for both.';
       check(cqd.includes(wq), `CQ: "${wq}" ("${cqd.slice(0, 300)}")`);
-      for (const d of ['Settings', 'Audio Level Check', 'Connect', 'Heard', 'CQ', 'Broadcast', 'Files', 'Clear', 'Send File']) check(dts.includes(d), `still has "${d}"`);
+      for (const d of ['Settings', 'Audio Level Check', 'Connect', 'On frequency', 'Comms Monitor', 'CQ', 'Broadcast', 'Files', 'Clear', 'Send File']) check(dts.includes(d), `still has "${d}"`);
       // (forms ship 5) a Forms entry: the shipped forms by Oliver K6OLI (MIT), his repo in a new tab; no Check-In/Out.
       const fd = await ddOf('Forms');
       const names = JSON.parse(fs.readFileSync(path.join(REPO, 'forms', 'forms.json'), 'utf8')).forms.map((f) => f.name);

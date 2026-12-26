@@ -566,6 +566,35 @@ scenario('broadcast', '3-line unconnected Broadcast from W6DEF reaches W6ABC and
   check(!logHas(A, /Net tonight/), 'N3LO (out of range) did not get it');
 });
 
+// (p018 round 2) The Comms monitor: GET /api/monitor and the 'monitor' / 'monitor-sn' events.
+scenario('monitor', 'the Comms monitor: our CQ and Broadcast as TX lines, heard ones as CQ / BCST with their S/N (filled in once the reading comes); Heard\'s "Last heard on"', async () => {
+  await ensureOrtoos();
+  const mon = async (st) => { const r = await api(st, 'GET', '/api/monitor'); return Array.isArray(r.json) ? r.json : []; };
+  const a0 = (await mon(A)).length; const w0 = (await mon(R1)).length;
+  check((await api(A, 'POST', '/api/cq')).status === 200, 'N3LO: CQ');
+  await waitFor(async () => (await mon(R1)).slice(w0).some((l) => l.kind === 'CQ'), 10000, 'W6ABC: a CQ line');
+  const tx = (await mon(A)).slice(a0).filter((l) => l.kind === 'TX');
+  check(tx.length === 1 && tx[0].text === 'N3LO: CQ' && tx[0].db === null && Number.isInteger(tx[0].id) && typeof tx[0].ts === 'number', `N3LO: one TX line ${JSON.stringify(tx)}`);
+  const cq = await waitFor(async () => (await mon(R1)).slice(w0).find((l) => l.kind === 'CQ' && l.db !== null), 8000, 'W6ABC: the CQ\'s S/N');
+  check(cq.text === 'N3LO: CQ' && typeof cq.db === 'number', `W6ABC: ${JSON.stringify(cq)}`);
+  const h = ((await api(R1, 'GET', '/api/heard')).json || []).find((x) => x.callsign === 'N3LO');
+  check(h && h.lastOn === 'CQ', `W6ABC's Heard: N3LO last heard on "${h && h.lastOn}"`);
+  // a broadcast from W6DEF: TX there, BCST at W6ABC
+  const r0 = (await mon(R1)).length; const d0 = (await mon(R2)).length;
+  check((await api(R2, 'POST', '/api/broadcast', { text: 'Monitor one\nMonitor two' })).status === 200, 'W6DEF: a 2-line Broadcast');
+  const bc = await waitFor(async () => { const l = (await mon(R1)).slice(r0).filter((x) => x.kind === 'BCST'); return l.length >= 2 && l; }, 15000, 'W6ABC: 2 BCST lines');
+  check(JSON.stringify(bc.map((l) => l.text)) === JSON.stringify(['W6DEF: Monitor one', 'W6DEF: Monitor two']), `W6ABC: ${JSON.stringify(bc.map((l) => l.text))}`);
+  check(await waitFor(async () => (await mon(R1)).slice(r0).filter((x) => x.kind === 'BCST').every((l) => typeof l.db === 'number'), 8000, 'their S/N').then(() => true, () => false), 'W6ABC: both with their S/N');
+  const dtx = (await mon(R2)).slice(d0).filter((l) => l.kind === 'TX').map((l) => l.text);
+  check(JSON.stringify(dtx) === JSON.stringify(['W6DEF: Monitor one', 'W6DEF: Monitor two']), `W6DEF: its 2 TX lines ${JSON.stringify(dtx)}`);
+  const hw = ((await api(R1, 'GET', '/api/heard')).json || []).find((x) => x.callsign === 'W6DEF');
+  check(hw && hw.lastOn === 'Broadcast', `W6ABC's Heard: W6DEF last heard on "${hw && hw.lastOn}"`);
+  const all = await mon(R1);
+  check(all.every((l, i) => !i || (l.id > all[i - 1].id && l.ts >= all[i - 1].ts)), 'ids and times in order');
+  const src = fs.readFileSync(SERVER_JS, 'utf8');
+  check(/const MONITOR_MAX = 500;/.test(src), 'the last 500 lines kept (MONITOR_MAX), in memory only');
+});
+
 scenario('noack', 'files with KISS connected: only in-session ACK/NACK, zero UI frames on the air', async () => {
   await ensureOrtoos();
   // Earlier scenarios' digipeats may still be on their way; start on a quiet net.

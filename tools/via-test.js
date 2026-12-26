@@ -23,7 +23,7 @@
 //                  enabled on 0.3.2
 //   heard-recent   in N3LO's page: Connect → Recent fills Vias only from VardeFM
 //                  connects ("(digipeated)"; a VARA FM-era path: "(target only)"),
-//                  a Heard row with a relay path fills the target only, and the
+//                  On frequency's Connect for a relay path fills the target only, and the
 //                  Connect Via / Send File Via notes say which is which
 //   snr-labels     routed S/N is the last hop's: "RX 12.0 dB (N3LO-7) / TX 9.0 dB
 //                  (last hop)" with tooltips, "S/N with … via … (last hop)" at both
@@ -525,7 +525,7 @@ async function run() {
   const pickRecent = (label) => evalIn(`(() => { const s = document.getElementById('recent-path'); const o = [...s.options].find((x) => x.textContent === ${JSON.stringify(label)}); s.value = o.value; s.dispatchEvent(new Event('change'));
     return ['target', 'via1', 'via2'].map((id) => document.getElementById(id).value); })()`);
 
-  await scenario('heard-recent', 'VardeFM 0.3.2: Heard fills the target only, Recent fills Vias only from VardeFM connects, Connect Via vs Send File Via wording', async () => {
+  await scenario('heard-recent', 'VardeFM 0.3.2: On frequency fills the target only, Recent fills Vias only from VardeFM connects, Connect Via vs Send File Via wording', async () => {
     for (const vias of [['N3LO-7'], ['N3LO-7', 'W6DIG']]) { await routedCall(vias); await hangUp(); }
     await openPage(N3LO);
     await evalIn("document.querySelectorAll('dialog').forEach((d) => { if (d.open) d.close(); }); document.getElementById('m-connect').click()");
@@ -543,16 +543,14 @@ async function run() {
     const sf = await evalIn("(() => { const n = document.getElementById('sf-via-note'); return { shown: !document.getElementById('sf-route').hidden, text: n.textContent }; })()");
     check(sf.shown && /Ortoo stations with relaying on/.test(sf.text) && /stored and forwarded/.test(sf.text) && /nothing special is needed on their modem/.test(sf.text), `Send File Via note: ${JSON.stringify(sf)}`);
     await evalIn("document.getElementById('dlg-sendfile').close()");
-    // A station heard through an Ortoo relay ("Relay broadcasts"): Heard's row fills the target only.
-    await evalIn("document.getElementById('m-heard').click()");
-    await sleep(1000); // the dialog's own reload of the list first
+    // A station heard through an Ortoo relay ("Relay broadcasts"): On frequency's Connect fills the target only (p018 round 2).
     await evalIn(`(() => { const now = new Date().toISOString();
-      heard = [{ callsign: 'W6FAR', firstHeard: now, lastHeard: now, count: 1, lastInfo: 'CQ', path: ['W6REL'], snr: null, theyHearMe: null }]; renderHeard(); })()`);
-    const hint = await evalIn("document.getElementById('heard-hint').textContent");
-    check(/target only: paths heard here are Ortoo relays, not digipeaters/.test(hint), `Heard hint: "${hint}"`);
-    await evalIn("document.querySelector('#heard-body tr .when').click()");
+      heard = [{ callsign: 'W6FAR', firstHeard: now, lastHeard: now, count: 1, lastInfo: 'CQ', lastOn: 'Broadcast', path: ['W6REL'], snr: null, theyHearMe: null }]; renderOnFreq(); })()`);
+    const tip = await evalIn("document.querySelector('#of-body tr .of-connect').title");
+    check(/target only: paths heard here are Ortoo relays, not digipeaters/.test(tip), `On frequency's Connect, on hover: "${tip}"`);
+    await evalIn("document.querySelector('#of-body tr .of-connect').click()");
     got = await evalIn("[document.getElementById('dlg-connect').open, ...['target', 'via1', 'via2'].map((id) => document.getElementById(id).value)]");
-    check(JSON.stringify(got) === '[true,"W6FAR","",""]', `Heard row W6FAR (path W6REL): Connect ${JSON.stringify(got)}`);
+    check(JSON.stringify(got) === '[true,"W6FAR","",""]', `On frequency, W6FAR (path W6REL): Connect ${JSON.stringify(got)}`);
     await evalIn("document.querySelectorAll('dialog').forEach((d) => { if (d.open) d.close(); })");
   });
 

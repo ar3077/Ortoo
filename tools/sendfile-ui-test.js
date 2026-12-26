@@ -1,4 +1,4 @@
-// sendfile-ui-test.js — Send File: Recent stations and Heard's "Send file…",
+// sendfile-ui-test.js — Send File: Recent stations and On frequency's "Send file",
 // in Ortoo's own page (headless Edge).
 //
 //   node tools/sendfile-ui-test.js [workdir]
@@ -10,9 +10,8 @@
 //      - Send File → Recent lists W6ABC, K1XYZ (one entry per station, newest
 //        first); picking one fills To only, the route note follows;
 //      - a station with no Recent paths (W6ABC's page) has no Recent row;
-//      - Heard: a click on the row still opens Connect; "Send file…" in the
-//        row opens Send File with To filled instead, and Enter on it does not
-//        open Connect;
+//      - On frequency (p018 round 2): W6ABC's row has Ping, Connect, Send file;
+//        Connect opens Connect with W6ABC, "Send file" opens Send File with To;
 //      - the file really goes: picked file + Send -> W6ABC saves it.
 //      - delivered Send Files are remembered (settings.recentSendTo) and top
 //        Send File → Recent with their relays: the direct one above, then one
@@ -312,27 +311,20 @@ let mock; let edge; let switched;
       await closeDialogs();
     });
 
-    await scenario('heard-row', 'VardeFM: a click on a Heard row still opens Connect', async () => {
-      await evalIn("document.getElementById('m-heard').click()");
-      await waitFor(() => evalIn("[...document.querySelectorAll('#heard-body tr')].some((tr) => tr.querySelector('.call').textContent === 'W6ABC')"), 5000, 'W6ABC row');
-      const row = "[...document.querySelectorAll('#heard-body tr')].find((tr) => tr.querySelector('.call').textContent === 'W6ABC')";
-      check((await evalIn(`${row}.querySelector('button.heard-sendfile') && ${row}.querySelector('button.heard-sendfile').textContent`)) === 'Send file…', 'the row has a "Send file…" button');
-      check(/Send file… to send it a file/.test(await $v('#heard-hint', 'textContent')), `hint: "${await $v('#heard-hint', 'textContent')}"`);
-      await evalIn(`${row}.querySelector('.when').click()`);
-      check(JSON.stringify(await openDialogs()) === '["dlg-connect"]' && (await $v('#target')) === 'W6ABC', `row click: Connect open with W6ABC (open: ${JSON.stringify(await openDialogs())}, target "${await $v('#target')}")`);
-      await closeDialogs();
-      // Enter on the button: not the row's Enter (that would open Connect).
-      await evalIn("document.getElementById('m-heard').click()");
-      await evalIn(`${row}.querySelector('button.heard-sendfile').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))`);
-      check(JSON.stringify(await openDialogs()) === '["dlg-heard"]', `Enter on "Send file…" does not open Connect (open: ${JSON.stringify(await openDialogs())})`);
+    await scenario('heard-row', 'VardeFM (p018 round 2: On frequency): W6ABC\'s row has Ping, Connect and Send file; Connect opens Connect with W6ABC', async () => {
+      await waitFor(() => evalIn("[...document.querySelectorAll('#of-body tr')].some((tr) => tr.offsetParent !== null && tr.querySelector('.of-call').innerText === 'W6ABC')"), 5000, 'W6ABC row');
+      const row = "[...document.querySelectorAll('#of-body tr')].find((tr) => tr.querySelector('.of-call').innerText === 'W6ABC')";
+      const btns = await evalIn(`[...${row}.querySelectorAll('button')].filter((b) => b.offsetParent !== null).map((b) => b.textContent.trim())`);
+      check(JSON.stringify(btns) === '["Ping","Connect","Send file"]', `the row: ${JSON.stringify(btns)}`);
+      await evalIn(`${row}.querySelector('.of-connect').click()`);
+      check(JSON.stringify(await openDialogs()) === '["dlg-connect"]' && (await $v('#target')) === 'W6ABC', `Connect: Connect open with W6ABC (open: ${JSON.stringify(await openDialogs())}, target "${await $v('#target')}")`);
       await closeDialogs();
     });
 
-    await scenario('heard-sendfile', 'VardeFM: Heard → "Send file…" opens Send File with To, and the file goes', async () => {
-      const row = "[...document.querySelectorAll('#heard-body tr')].find((tr) => tr.querySelector('.call').textContent === 'W6ABC')";
-      await evalIn("document.getElementById('m-heard').click()");
-      await evalIn(`${row}.querySelector('button.heard-sendfile').click()`);
-      check(JSON.stringify(await openDialogs()) === '["dlg-sendfile"]', `Heard closed, Send File open (open: ${JSON.stringify(await openDialogs())})`);
+    await scenario('heard-sendfile', 'VardeFM: On frequency → "Send file" opens Send File with To, and the file goes', async () => {
+      const row = "[...document.querySelectorAll('#of-body tr')].find((tr) => tr.querySelector('.of-call').innerText === 'W6ABC')";
+      await evalIn(`${row}.querySelector('.of-sendfile').click()`);
+      check(JSON.stringify(await openDialogs()) === '["dlg-sendfile"]', `Send File open (open: ${JSON.stringify(await openDialogs())})`);
       check((await $v('#sf-to')) === 'W6ABC' && (await $v('#sf-via1')) === '' && (await $v('#sf-via2')) === '', `To W6ABC, no Via ("${await $v('#sf-to')}")`);
       check(/calls W6ABC, sends the file and hangs up/.test(await $v('#sf-route-note', 'textContent')), `route note: "${await $v('#sf-route-note', 'textContent')}"`);
       const f = path.join(workdir, 'heard-pick.txt');

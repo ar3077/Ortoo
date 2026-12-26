@@ -53,7 +53,7 @@
 // stucktx     the Full Guide's section 12 entry for the grey dot ("TX?" / "Audio?"): the radio
 //             interface dropped out; check the radio is not transmitting; Stop, then Start
 // leveltest   "Send level test bursts": the Full Guide's method A steps 1 and 3 (the S/N on the Level
-//             test line, or in Heard), section 5 step 2, the Quick Start's 4. and section 12's entry
+//             test line, or in On frequency), section 5 step 2, the Quick Start's 4. and section 12's entry
 // relayrow    the Full Guide's section 12 entry for a sent file's "Relaying via" row
 // relay       (relay docs) the Full Guide's section 9 "Relays and digipeaters (Via)": in the contents
 //             (and 10-12 after it); the two kinds of Via and their settings (the operator of a
@@ -111,7 +111,7 @@
 //             number and a word; good 16 dB or more (4 bars from 19), fair 8 to under 16 (review 8),
 //             poor below 8, not
 //             known with dashed bars; the old "green 10 dB or more, amber 5 to 10, red below 5" gone.
-// ping-docs  (Ping stage 3) Help's Ping entry (after Connect), Heard's Ping, Connect's ask-first list
+// ping-docs  (Ping stage 3) Help's Ping entry (after Connect), On frequency's Ping, Connect's ask-first list
 //             with Ping; the Full Guide, 9: "Ping: check a path first" (the wait counted once linked;
 //             last hop only: each end measures the hop next to it, Via 1 to Via 2 not measured; the
 //             far station needs nothing new); the Quick Start's line under 5. MAKE A CONTACT.
@@ -454,7 +454,7 @@ scenario('bars-docs', '(p018 step 2) the top bar, the toolbar, Clear in the chat
   const help = (html.match(/<dialog id="dlg-help">(.*?)<\/dialog>/) || [])[1] || '';
   for (const w of [
     'the first dot in the status bar, before the modem line, shows the link to the modem.',
-    '<em>Top bar</em>: Settings, Help, the time (UTC and local), your call sign and <em>Stop Ortoo</em>. <em>Toolbar</em>: Connect, CQ, Broadcast, Send File, Winlink, Heard and Deliveries.',
+    '<em>Top bar</em>: Settings, Help, <em>Comms Monitor</em>, the time (UTC and local), your call sign and <em>Stop Ortoo</em>. <em>Toolbar</em>: Connect, CQ, Broadcast, Send File, Winlink and Deliveries.',
     // (p018 step 3) the Deliveries panel: beside the messages (under them in a narrow window), resized; (p018 look) the toolbar's button
     '<dt>Deliveries</dt><dd>The list of files sent and received today, newest first, with each one\'s progress and state. It sits beside the messages, or under them in a window under 900 pixels wide. Drag the border between them to resize it, or press Tab to reach the border and use the arrow keys; double-click the border for the usual size. The <em>Deliveries</em> button on the toolbar shows or hides it.',
     // (p018 look) the bar above the messages, Send
@@ -466,7 +466,7 @@ scenario('bars-docs', '(p018 step 2) the top bar, the toolbar, Clear in the chat
   check(!/thin strip|folds Deliveries/i.test(help), 'Help: no "thin strip" (p018 look: no strip)');
   const s6 = flat(section(readText(GUIDE), 6));
   for (const w of [
-    "Ortoo's window: the top bar has Settings, Help, the time (UTC and local), your call sign and Stop Ortoo. The toolbar under it has Connect, CQ, Broadcast, Send File, Winlink, Heard and Deliveries.",
+    "Ortoo's window: the top bar has Settings, Help, Comms Monitor, the time (UTC and local), your call sign and Stop Ortoo. The toolbar under it has Connect, CQ, Broadcast, Send File, Winlink and Deliveries.",
     'Deliveries, beside the messages (under them in a window under 900 pixels wide), lists the files sent and received today. Drag the border between them to resize it, or press Tab to reach the border and use the arrow keys; double-click the border for the usual size. The Deliveries button on the toolbar shows or hides it.',
     'The bar above the messages shows the station you are linked with, how long, and the S/N both ways ("I hear them", "They hear me"); otherwise "Not connected" or "Calling K1ABC...". Type in the box under the messages and press Enter or click Send.',
     'Clear, in the bar above the messages, empties the messages on screen in every Ortoo window. It asks first. With "Save log file" on (Settings > Chat Setup...), the lines stay in today\'s log file; with it off, they are gone. Deliveries and files are not changed.',
@@ -507,7 +507,7 @@ scenario('leveltest', '"Send level test bursts": the Full Guide\'s method A (ste
   const s4 = flat(section(g, 4));
   const a1 = '1. Start Ortoo. Agree with another station. You open Settings > Audio Level Check..., choose 1 min and click "Send level test bursts": Ortoo sends a short Broadcast every 10 s. They read your S/N.';
   check(s4.includes(a1), `Full Guide, 4, method A step 1: "${a1}"`);
-  const a3 = '3. Raise your transmit level one step. Wait for your next burst. They read your S/N again: on the Level test line, or in Heard. (After 1 minute, click the button again.)';
+  const a3 = '3. Raise your transmit level one step. Wait for your next burst. They read your S/N again: on the Level test line, or in On frequency. (After 1 minute, click the button again.)';
   check(s4.includes(a3), `Full Guide, 4, method A step 3: "${a3}"`);
   check(!s4.includes('you send a Broadcast every 15-20 s'), 'Full Guide, 4: no "you send a Broadcast every 15-20 s" left');
   const s5 = flat(section(g, 5));
@@ -615,7 +615,7 @@ scenario('digiactive', 'digi indicator: the Full Guide, 6 (the status bar and th
   const html = fs.readFileSync(path.join(REPO, 'public', 'index.html'), 'utf8');
   const quietS = Number((/const DIGI_QUIET_MS = envMs\('ORTOO_DIGI_QUIET_MS', (\d+) \* 1000\);/.exec(srv) || [])[1]);
   check(quietS === 30, `server.js: DIGI_QUIET_MS 30 s (${quietS})`);
-  check(app.includes("'Digipeater: repeating now'"), 'app.js: the status bar says "Digipeater: repeating now"');
+  check(app.includes("state.digiActive ? 'repeating now' : 'on'") && app.includes('`Digipeater: ${digi} · '), 'app.js: the status bar says "Digipeater: repeating now" (at its right end, p018 round 2)');
   check(srv.includes("addLog('sys', 'Repeating for other stations (digipeater)')"), 'server.js: "Repeating for other stations (digipeater)"');
   check(/addLog\('sys', `Repeating ended: \$\{[^`]*repeat/.test(srv), 'server.js: "Repeating ended: <n> repeats over <time>"');
   check(srv.includes('Your station is repeating for other stations right now'), 'server.js: the refusal "Your station is repeating for other stations right now"');
@@ -784,12 +784,13 @@ scenario('gh-case', '(2h 2 follow-up) github.com/ar3077/Ortoo with a capital O e
   check(!low.length, `no lower-case github.com/ar3077/ortoo (${low.join(', ') || 'none'})`);
 });
 
-scenario('snr-help', '(Ping stage 1) Help, Heard: the one S/N rule (bars, number, word; 16 / 8 dB, 4 bars from 19); the old 10 / 5 gone', () => {
+scenario('snr-help', '(Ping stage 1; p018 round 2: On frequency) Help, On frequency: the one S/N rule (bars, number, word; 16 / 8 dB, 4 bars from 19); the old 10 / 5 gone', () => {
   const html = flat(readText(path.join(REPO, 'public', 'index.html')));
-  const RULE = 'Each S/N shows signal bars, the number and a word: <em>good</em> (green, 16 dB or more: the fastest speeds; 3 bars, 4 from 19 dB), <em>fair</em> (yellow, 8 to under 16 dB: 2 bars), <em>poor</em> (red, below 8 dB: 1 bar), or <em>not known</em> (dashed bars) when there is no reading. The bar above the messages shows both while connected (<em>I hear them</em> / <em>They hear me</em>).';
-  const heard = (html.match(/<dt>Heard<\/dt><dd>(.*?)<\/dd>/) || [])[1] || '';
-  check(heard.length > 0, `Help has its Heard entry (${heard.length} chars)`);
-  check(heard.endsWith(RULE), `Help, Heard ends: "${RULE}"`);
+  const RULE = 'Each S/N shows signal bars, the number and a word (here, when you point at it): <em>good</em> (green, 16 dB or more: the fastest speeds; 3 bars, 4 from 19 dB), <em>fair</em> (yellow, 8 to under 16 dB: 2 bars), <em>poor</em> (red, below 8 dB: 1 bar), or <em>not known</em> (dashed bars) when there is no reading. The bar above the messages shows both while connected (<em>I hear them</em> / <em>They hear me</em>).';
+  const heard = (html.match(/<dt>On frequency<\/dt><dd>(.*?)<\/dd>/) || [])[1] || '';
+  check(heard.length > 0, `Help has its On frequency entry (${heard.length} chars)`);
+  check(heard.endsWith(RULE), `Help, On frequency ends: "${RULE}"`);
+  check(!/<dt>Heard<\/dt>/.test(html), 'Help: no Heard entry (the dialog is gone)');
   check(!/10 dB or more|amber 5 to 10|red below 5/.test(html), 'Help: no "10 dB or more" / "amber 5 to 10" / "red below 5"');
 });
 
@@ -799,30 +800,52 @@ scenario('ping-docs', '(Ping stage 3) Help: the Ping entry, Heard\'s Ping, Conne
   check(ping.length > 0, `Help has a Ping entry (${ping.length} chars)`);
   check(/<dt>Connect<\/dt><dd>(?:(?!<dt>).)*<\/dd>\s*<dt>Ping<\/dt>/.test(html), 'Help: Ping right after Connect');
   for (const w of ['a short call, an S/N report each way, a polite hang-up', '<em>Ping K1ABC: I hear them 18.2 dB good, they hear me 12.0 dB fair (direct)</em>',
-    'in the Connect dialog (between Cancel and Connect, with <em>Via 1</em> / <em>Via 2</em>) or in a Heard row (always direct)',
+    'in the Connect dialog (between Cancel and Connect, with <em>Via 1</em> / <em>Via 2</em>) or in an On frequency row (always direct, at once)',
     '<em>Pinging K1ABC…</em> while it runs. Once linked, it waits up to 10 s for their report, 8 s more for each Via.',
     'each end measures only the hop next to it (<em>last hop only</em>)', 'With two Vias, the hop from Via 1 to Via 2 is not measured.',
     'The far station needs nothing new', 'Disconnect stops a ping at once: the link closes on the next clear channel, and anything still going is cut', 'queued files wait until it is over']) {
     check(ping.includes(w), `Help, Ping: "${w}"`);
   }
-  const heard = (html.match(/<dt>Heard<\/dt><dd>(.*?)<\/dd>/) || [])[1] || '';
-  check(heard.includes('<em>Ping</em> in its row pings it, direct.'), 'Help, Heard: "<em>Ping</em> in its row pings it, direct."');
+  const heard = (html.match(/<dt>On frequency<\/dt><dd>(.*?)<\/dd>/) || [])[1] || '';
+  check(heard.includes('<em>Ping</em> in its row pings it at once, direct.'), 'Help, On frequency: "<em>Ping</em> in its row pings it at once, direct."');
   check(html.includes('Connect, Ping, Send File, CQ, Broadcast and level test bursts ask first'), 'Help, Connect: "Connect, Ping, Send File, CQ, Broadcast and level test bursts ask first"');
   const g = readText(GUIDE);
   const s9 = flat(section(g, 9));
   const block = s9.slice(s9.indexOf('Ping: check a path first'), s9.indexOf('Settings at the station in the middle'));
   check(s9.indexOf('Ping: check a path first') > s9.indexOf('Which one?') && block.length > 0, 'Full Guide, 9: "Ping: check a path first", after "Which one?"');
   for (const w of ['Ping makes a short call, swaps S/N reports both ways, hangs up politely and writes one line, for example "Ping K1ABC: I hear them 18.2 dB good, they hear me 12.0 dB fair (direct)".',
-    '1. Connect: Call station, and Via 1 / Via 2 if needed. Click Ping (between Cancel and Connect). Or click Ping in a Heard row (always direct).',
+    '1. Connect: Call station, and Via 1 / Via 2 if needed. Click Ping (between Cancel and Connect). Or click Ping in an On frequency row (always direct).',
     '2. The status bar says "Pinging K1ABC..." until it is done. Once linked, it waits up to 10 seconds for their report, 8 more for each Via.',
     'Through a Via, each end measures only the hop next to it: how well you hear Via 1, and how well the far station hears the last Via ("last hop only"). With two Vias, the hop from Via 1 to Via 2 is not measured.',
     'The far station needs nothing new: it sees a short link.', 'Disconnect stops a ping at once: the link closes on the next clear channel, and anything still going is cut. Queued files wait until it is over.']) {
     check(block.includes(w), `Full Guide, 9, Ping: "${w}"`);
   }
   const qs = readText(QS);
-  const ql = '   - Ping (in Connect, or in a Heard row): checks the S/N both ways.';
+  const ql = '   - Ping (in Connect, or in an On frequency row): checks the S/N both ways.';
   const c5 = qs.slice(qs.indexOf('5. MAKE A CONTACT'), qs.indexOf('6. STOP'));
   check(c5.split(/\r?\n/).includes(ql), `Quick Start, 5. MAKE A CONTACT: "${ql}"`);
+});
+
+scenario('panels-docs', '(p018 round 2) On frequency, the Comms Monitor and the panel sizes: Help, the Full Guide (4, 6) and the Quick Start; no Heard dialog left', () => {
+  const html = flat(readText(path.join(REPO, 'public', 'index.html')));
+  const help = (html.match(/<dialog id="dlg-help">(.*?)<\/dialog>/) || [])[1] || '';
+  for (const w of [
+    '<dt>On frequency</dt><dd>The panel above the messages: the stations heard in the last 30 minutes, newest first; <em>Show older</em> lists the rest. Each row shows the station, when it was last heard, what on (<em>Connection</em>, <em>Ping</em>, <em>Broadcast</em>, <em>CQ</em>, <em>Digipeater</em> for a station heard repeating others, or <em>Other</em>), the path its signal came by (<em>Direct</em>, or through the digipeaters), and both S/N. Point at a row to see how often it was heard. <em>Ping</em> in its row pings it at once, direct. <em>Connect</em> opens the Connect dialog with the station filled in (the station only: a path heard here is Ortoo relays, not digipeaters). <em>Send file</em> opens Send File with the station as <em>To</em>.',
+    '<dt>Comms Monitor</dt><dd>What goes over the air unconnected, under the messages. <em>Comms Monitor</em> in the top bar shows or hides it; Ortoo remembers. Each line: the time with seconds, the kind (<em>BCST</em>: a broadcast heard; <em>CQ</em>: a CQ heard; <em>TX</em>: what your station sent, such as CQ, broadcasts, level test bursts and repeats for other stations), the S/N (— until it is known, and for your own) and the text as it came. Link traffic is not listed. Choose <em>Everything</em>, <em>Broadcasts</em>, <em>CQ</em> or <em>Our TX</em> to show only those. <em>Copy</em> copies the lines shown. Ortoo keeps the last 500 lines while it runs. × hides the monitor.</dd>',
+    '<dt>Panel sizes</dt><dd>Drag the bar under On frequency, or above the Comms Monitor, to resize it, or press Tab to reach the bar and use the arrow keys; double-click the bar for the usual size. Ortoo remembers the sizes. In a small window the Comms Monitor gets smaller first, then On frequency: the messages keep 6 lines and the message box.</dd>',
+  ]) check(help.includes(w), `Help: "${w.slice(0, 90)}..."`);
+  check(!/Heard dialog|opens Heard|in Heard\b|a Heard row|<dt>Heard<\/dt>/.test(html), 'the page: no Heard dialog, nothing pointing to it');
+  const g = readText(GUIDE);
+  const s6 = flat(section(g, 6));
+  for (const w of [
+    'On frequency, above the messages, lists the stations heard in the last 30 minutes, newest first ("Show older" lists the rest): when each was last heard, on what (a connection, a ping, a broadcast, a CQ, or repeating for others as a digipeater), the path its signal came by, and the S/N both ways. Point at a row to see how often it was heard. Ping in a row pings that station at once, direct; Connect and Send file open their dialogs with the station filled in.',
+    'The Comms Monitor, under the messages, lists what goes over the air unconnected: the time with seconds, the kind (BCST a broadcast heard, CQ a CQ heard, TX what your station sent), the S/N and the text as it came. Link traffic is not listed. Comms Monitor in the top bar shows or hides it. The menu shows Everything, Broadcasts, CQ or Our TX; Copy copies the lines shown. Ortoo keeps the last 500 lines while it runs.',
+    'Drag the bar under On frequency, or above the Comms Monitor, to resize it. In a small window the Comms Monitor gets smaller first, then On frequency, so the messages keep 6 lines and the message box.',
+  ]) check(s6.includes(w), `Full Guide, 6: "${w.slice(0, 90)}..."`);
+  const s4 = flat(section(g, 4));
+  const a2 = '2. The OTHER station looks at On frequency in Ortoo. Your S/N is in the "I hear them" column, on your call sign\'s line.';
+  check(s4.includes(a2), `Full Guide, 4, method A step 2: "${a2}"`);
+  for (const [name, f] of [['Full Guide', GUIDE], ['Quick Start', QS]]) check(!/\bHeard\b/.test(readText(f)), `${name}: no "Heard" left`);
 });
 
 scenario('cancel-docs', '(pending cancel) Help, Connect, and the Full Guide, 9: one plain sentence on what Cancel call does now', () => {

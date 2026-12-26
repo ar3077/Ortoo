@@ -5,16 +5,16 @@
 //   node tools/snrbars-ui-test.js [workdir]
 //
 // One Ortoo (HTTP 3356, no modem: scratch ports 9180-9182 only, CDP 9256). The page's own
-// functions draw: renderSnr() (the chat bar's I hear them / They hear me, p018 look), renderHeard() (both S/N columns) and
+// functions draw: renderSnr() (the chat bar's I hear them / They hear me, p018 look), renderOnFreq() (both S/N columns, p018 round 2) and
 // snrView() (the element both use; the message pane's colours for the Ping line to come).
 //
 //   statusbar  (p018 look: in the bar above the messages) "I hear them 21.3 dB good", "They hear me
 //              14.0 dB fair", "I hear them 5.0 dB poor", "They hear me not known", routed "(N3LO-7)" / "(last hop)"; the frame's colours
 //              (--rx / --warn / --tx; for not known its own grey --unknown, stage 3), the same in every scheme,
 //              at least 4.5:1 on the status bar
-//   heard      both columns: "18.9 dB good, 2 min ago" (3 bars), "19.0 dB good" (4),
-//              "7.9 dB poor" (1), "8.0 dB fair" (2), and "not known" for a column never
-//              measured
+//   heard      On frequency's two columns (p018 round 2): "18.9 dB" (3 bars, "good, 2 min ago" on
+//              hover), "19.0 dB" (4), "7.9 dB" (1), "8.0 dB" (2), and "—" (dashed bars) for a
+//              column never measured, its tooltip saying why
 //   bars       lit bars filled in the text's colour (currentColor), unlit ones outlined
 //              and faint, not known: all 4 dashed outlines; the SVG is aria-hidden
 //   <scheme>   black, white, nord and custom (mid-grey #7c7c7c): in the message pane the
@@ -143,7 +143,7 @@ let ortoo; let edge;
     await send('Runtime.enable');
     await waitFor(async () => (await fetch(`http://127.0.0.1:${HTTP}/api/state`)).ok, 20000, 'Ortoo');
     await send('Page.navigate', { url: `http://127.0.0.1:${HTTP}/` });
-    await waitFor(() => evalIn("typeof renderSnr === 'function' && typeof renderHeard === 'function' && !!ui.screen"), 20000, 'page');
+    await waitFor(() => evalIn("typeof renderSnr === 'function' && typeof renderOnFreq === 'function' && !!ui.screen"), 20000, 'page');
     await sleep(1500); // the page's own first state, settings and heard events
 
     const frameVar = (v) => evalIn(`getComputedStyle(document.documentElement).getPropertyValue(${JSON.stringify(v)}).trim()`);
@@ -200,7 +200,7 @@ let ortoo; let edge;
       checkBars('routed TX 19.0', r.tx.v, 4);
     });
 
-    await scenario('heard', 'both Heard columns: bars + number + word, ", n min ago"; "not known" where never measured', async () => {
+    await scenario('heard', '(p018 round 2: On frequency) both S/N columns: bars + number, the word and "n min ago" on hover; "—" where never measured', async () => {
       const h = await evalIn(`(() => {
         const insp = ${INSPECT};
         settings.colorTheme = 'black'; applyDisplay();
@@ -212,14 +212,14 @@ let ortoo; let edge;
           { callsign: 'K6DEF', firstHeard: at, lastHeard: at, count: 1, lastInfo: '', path: [], snr: { db: 15.9, at, kind: 'broadcast', repeatedFrom: null }, theyHearMe: null },
           { callsign: 'W6DEF', firstHeard: at, lastHeard: at, count: 0, lastInfo: '', path: [], snr: null, theyHearMe: { db: 16.0, at } },
         ];
-        renderHeard();
-        return [...$('heard-body').querySelectorAll('tr')].map((tr) => [...tr.querySelectorAll('td.snr')].map((td) => ({ all: td.textContent.trim(), title: td.title, v: insp(td.querySelector('.snr-val')) })));
+        renderOnFreq();
+        return [...$('of-body').querySelectorAll('tr')].filter((tr) => tr.offsetParent !== null).map((tr) => [...tr.querySelectorAll('td.snr')].map((td) => ({ all: td.innerText.trim(), title: td.title, v: insp(td.querySelector('.snr-val')) })));
       })()`);
       const want = [
-        [['18.9 dB good, 2 min ago', 3, 'good'], ['7.9 dB poor, 2 min ago', 1, 'poor']],
-        [['19.0 dB good, 2 min ago', 4, 'good'], ['8.0 dB fair, 2 min ago', 2, 'fair']],
-        [['15.9 dB fair, 2 min ago', 2, 'fair'], ['not known', 0, 'none']],
-        [['not known', 0, 'none'], ['16.0 dB good, 2 min ago', 3, 'good']],
+        [['18.9 dB', 3, 'good'], ['7.9 dB', 1, 'poor']],
+        [['19.0 dB', 4, 'good'], ['8.0 dB', 2, 'fair']],
+        [['15.9 dB', 2, 'fair'], ['—', 0, 'none']],
+        [['—', 0, 'none'], ['16.0 dB', 3, 'good']],
       ];
       check(h.length === 4 && h.every((row) => row.length === 2), `4 rows, 2 S/N cells each (${h.map((r) => r.length).join(',')})`);
       // (review 6) a column never measured says why in its tooltip.
@@ -234,7 +234,7 @@ let ortoo; let edge;
           check(c && c.all === text, `${where}: "${c && c.all}" = "${text}"`);
           check(c && c.v && sameColour(c.v.colour, frame[band]), `${where}: ${band} colour ${frame[band]} (${c && c.v && c.v.colour})`);
           if (c && c.v) checkBars(where, c.v, lit);
-          if (lit) check(c && c.title, `${where}: keeps its tooltip`);
+          if (lit) check(c && c.title.startsWith(`${band}, 2 min ago`), `${where}: the word and how long ago on hover ("${c && c.title}")`);
         }
       }
     });

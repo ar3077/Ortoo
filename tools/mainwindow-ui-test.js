@@ -45,6 +45,18 @@
 //   deliveries-look  "DELIVERIES", "n files" (the counts on hover), rows "↑ To" / "↓ From", the time
 //                "HH:MM", the status at the right
 //   deliveries-button  the toolbar's Deliveries shows / hides the panel (remembered); no strip
+//   (p018 round 2: the panels On frequency and the Comms monitor)
+//   small-fixes  the S/N bars 8 px or more from their numbers; the file links' underline below the
+//                underscores
+//   onfreq       On frequency above the chat, the full width: the last 30 min, newest first, "Show
+//                older (n)"; Station, Last (HH:MM), Last heard on, Path ("Direct" or the way the frame
+//                came), both S/N (bars + "dB", the word on hover); the count on hover
+//   onfreq-actions  Ping at once (direct), Connect / Send file open their dialogs filled in; Ping only
+//                while idle and online
+//   monitor      the Comms monitor: off by default, the top bar's toggle (remembered), under the chat;
+//                HH:MM:SS, kind, S/N ("—" until known), raw text; the filter; the last 500; Copy; ×
+//   panel-sizes  both resize by dragging (remembered, 5-60 %); a small window: the monitor first, then
+//                On frequency; the chat 6 lines and its input row; under 900 px top to bottom
 
 'use strict';
 
@@ -277,13 +289,14 @@ let edge;
       check(/UTC/.test(title) && /local/i.test(title), `its tooltip: "${title}"`);
     });
 
-    await scenario('toolbar', 'the toolbar: Connect, CQ, Broadcast, Send File, Winlink, Heard, Deliveries (p018 look); no Stop, no Clear', async () => {
+    await scenario('toolbar', 'the toolbar: Connect, CQ, Broadcast, Send File, Winlink, Deliveries (p018 round 2: no Heard, On frequency took its place); no Stop, no Clear', async () => {
       const ids = await barIds('.toolbar');
-      check(JSON.stringify(ids) === JSON.stringify(['m-connect', 'm-cq', 'm-broadcast', 'm-sendfile', 'm-pat', 'm-heard', 'm-deliveries']), `in order: ${ids.join(', ')}`);
+      check(JSON.stringify(ids) === JSON.stringify(['m-connect', 'm-cq', 'm-broadcast', 'm-sendfile', 'm-pat', 'm-deliveries']), `in order: ${ids.join(', ')}`);
       const labels = await evalIn("[...document.querySelectorAll('.toolbar > button')].filter((b) => b.offsetParent !== null).map((b) => b.innerText.trim())");
-      check(JSON.stringify(labels) === JSON.stringify(['Connect', 'CQ', 'Broadcast', 'Send File', 'Winlink', 'Heard', 'Deliveries']), `labels: ${labels.join(' | ')}`);
+      check(JSON.stringify(labels) === JSON.stringify(['Connect', 'CQ', 'Broadcast', 'Send File', 'Winlink', 'Deliveries']), `labels: ${labels.join(' | ')}`);
+      check(await evalIn("!document.getElementById('m-heard') && !document.getElementById('dlg-heard')"), 'no Heard button, no Heard dialog (p018 round 2)');
       check(await evalIn("!!document.getElementById('m-deliveries') && document.getElementById('m-deliveries').hasAttribute('aria-pressed')"), 'Deliveries: a toggle button (aria-pressed), p018 look');
-      const dead = await evalIn("[...document.querySelectorAll('.topbar button, .toolbar button')].filter((b) => b.offsetParent !== null && /^(Forms|Comms Monitor)$/.test(b.textContent.trim())).map((b) => b.textContent.trim())");
+      const dead = await evalIn("[...document.querySelectorAll('.topbar button, .toolbar button')].filter((b) => b.offsetParent !== null && /^(Forms)$/.test(b.textContent.trim())).map((b) => b.textContent.trim())");
       check(dead.length === 0, `no button for a panel that does not exist yet (${dead.join(', ') || 'none'})`);
       const stops = await evalIn("[...document.querySelectorAll('.topbar button, .toolbar button')].filter((b) => b.offsetParent !== null && b.textContent.trim() === 'Stop').length");
       check(stops === 0 && !(await evalIn("!!document.getElementById('m-stop')")), `no general Stop button (${stops})`);
@@ -344,7 +357,7 @@ let edge;
         state = { ...state, vara: 'online', ...${JSON.stringify(patch)} }; serverUp = true; renderState();
         const t = (id) => (document.getElementById(id) || {}).textContent;
         const c = (id) => (document.getElementById(id) || {}).className;
-        const r = { busy: c('dot-busy'), busyText: t('st-busy').trim(), tx: c('dot-rxtx'), txText: t('lbl-rxtx'), mode: t('st-mode'), modeShown: !document.getElementById('st-mode').hidden, flags: t('st-flags') };
+        const r = { busy: c('dot-busy'), busyText: t('st-busy').trim(), tx: c('dot-rxtx'), txText: t('lbl-rxtx'), mode: t('st-mode'), modeShown: !document.getElementById('st-mode').hidden, flags: t('st-flags'), line: t('status') };
         state = was; serverUp = wasUp; renderState();
         return r;
       })()`);
@@ -368,6 +381,10 @@ let edge;
       // (review) repeating for other stations: the flag says so (the modem line may be cut short)
       s = await look({ digi: 'N3LO-7', digiActive: { since: Date.now() - 5000, repeats: 2 } });
       check(s.flags === 'Digipeater: repeating now · Relay files: on · Relay broadcasts: on', `flags while repeating: "${s.flags}"`);
+      // (p018 round 2) "Digipeater" only at the right: the modem line no longer ends with it
+      check(!/Digipeater/.test(s.line), `while repeating, the modem line says no "Digipeater" ("${s.line}")`);
+      s = await look({ digi: 'N3LO-7' });
+      check(!/Digipeater/.test(s.line) && s.flags.startsWith('Digipeater: on · '), `the modem a digipeater: only the right end says so ("${s.line}" / "${s.flags}")`);
       // (review) the modem offline: the digipeater is not known to be on
       s = await look({ digi: 'N3LO-7', vara: 'offline' });
       check(s.flags.startsWith('Digipeater: off · '), `flags, the modem offline: "${s.flags}"`);
@@ -985,6 +1002,206 @@ let edge;
       startOrtoo();
       await waitFor(async () => !!(await apiState()), 20000, 'Ortoo again');
       await load(`http://127.0.0.1:${HTTP}/`);
+    });
+
+    // ---- (p018 round 2) small fixes, On frequency, the Comms monitor, the panels' sizes ----
+    await scenario('small-fixes', 'the S/N bars clear of their numbers; underscores show in underlined file names (the chat and Deliveries)', async () => {
+      await VIEW(1440, 900);
+      const g = await withState({ session: 'connected', peer: 'N3LO-5', snr: { rx: 18.4, tx: 12.6, txAt: new Date().toISOString() } }, "() => { const gap = (id) => { const b = document.querySelector('#' + id + ' .snr-bars').getBoundingClientRect(); const v = document.querySelector('#' + id + ' .snr-val').getBoundingClientRect(); return v.left - b.right; }; return [gap('snr-rx'), gap('snr-tx')]; }");
+      check(g.every((x) => x >= 8), `the chat bar: ${g.map((x) => x.toFixed(1)).join(' / ')} px between the bars and the number (8 or more)`);
+      const u = await evalIn(`(() => {
+        const a = fileLink('Ortoo_test_file.json', 'x'); ui.screen.append(a);
+        const d = fileLink('Ortoo_test_file.json', 'y'); d.classList.add('dl-name'); document.querySelector('#deliveries .dl-list, #deliveries').append(d);
+        const r = [a, d].map((e) => { const s = getComputedStyle(e); return { off: parseFloat(s.textUnderlineOffset), size: parseFloat(s.fontSize), line: s.textDecorationLine }; });
+        a.remove(); d.remove(); return r;
+      })()`);
+      check(u.every((x) => x.line === 'underline' && x.off / x.size >= 0.25), `the underline below the underscores: offset ${u.map((x) => `${x.off}px of ${x.size}px`).join(', ')} (a quarter of the font or more)`);
+    });
+
+    // Heard entries (server.js heardList) for On frequency: minutes ago -> ISO.
+    const ofList = (now) => {
+      const iso = (min) => new Date(now - min * 60000).toISOString();
+      const snr = (db, min, extra = {}) => ({ db, at: iso(min), kind: 'session', repeatedFrom: null, ...extra });
+      return [
+        { callsign: 'W6ABC', firstHeard: iso(60), lastHeard: iso(19), count: 3, lastInfo: 'Net check-in open', lastOn: 'Broadcast', path: ['N3LO-7'], snr: null, theyHearMe: null },
+        { callsign: 'N3LO-5', firstHeard: iso(90), lastHeard: iso(1), count: 12, lastInfo: '', lastOn: 'Connection', path: [], snr: snr(18.4, 1), theyHearMe: { db: 12.6, at: iso(1) } },
+        { callsign: 'K6DEF', firstHeard: iso(200), lastHeard: iso(45), count: 2, lastInfo: '', lastOn: 'CQ', path: [], snr: null, theyHearMe: null },
+        { callsign: 'N3LO-7', firstHeard: iso(60), lastHeard: iso(8), count: 0, lastInfo: '', lastOn: 'Digipeater', path: [], snr: snr(27.8, 8, { kind: 'broadcast', repeatedFrom: 'W6ABC' }), theyHearMe: { db: 19.4, at: iso(8) } },
+        { callsign: 'N3LO-1', firstHeard: iso(40), lastHeard: iso(24), count: 1, lastInfo: '', lastOn: 'Ping', path: [], snr: snr(16.0, 24), theyHearMe: { db: 22.7, at: iso(24) } },
+        { callsign: 'K1OLD', firstHeard: iso(300), lastHeard: iso(125), count: 5, lastInfo: '', lastOn: 'Broadcast', path: ['N3LO-8', 'N3LO-7'], snr: null, theyHearMe: null },
+      ];
+    };
+    const OF_READ = `(() => [...document.querySelectorAll('#of-body tr')].filter((tr) => tr.offsetParent !== null).map((tr) => {
+      const q = (s) => (tr.querySelector(s) || {}).innerText; const snr = [...tr.querySelectorAll('td.snr')];
+      return { call: q('.of-call'), last: q('.of-last'), on: q('.of-on'), path: q('.of-path'), routed: tr.querySelector('.of-path').classList.contains('routed'),
+        rx: snr[0] && snr[0].innerText.trim(), tx: snr[1] && snr[1].innerText.trim(), rxTip: snr[0] && snr[0].title, title: tr.title,
+        btns: [...tr.querySelectorAll('button')].filter((b) => b.offsetParent !== null).map((b) => b.textContent.trim()) };
+    }))()`;
+    const hm = (t) => { const d = new Date(t); return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`; };
+
+    await scenario('onfreq', 'On frequency above the chat, the full width: heard in the last 30 min, newest first, "Show older" for the rest; Station, Last, Last heard on, Path, both S/N; the count on hover', async () => {
+      await VIEW(1440, 900);
+      await postSettings({ showDeliveries: true, deliveriesWidthPct: 30 });
+      await becomes(() => evalIn('settings.showDeliveries === true && settings.deliveriesWidthPct === 30'), 2000);
+      const now = Date.now();
+      await evalIn(`(() => { heard = ${JSON.stringify(ofList(now))}; renderOnFreq(); return true; })()`);
+      await sleep(200);
+      const of = await R('onfreq'); const chat = await R('chat'); const dl = await R('deliveries'); const tb = await evalIn("document.querySelector('.toolbar').getBoundingClientRect().bottom");
+      check(of && chat && dl && of.t >= tb && of.b < chat.t && near(of.l, chat.l, 1) && near(of.r, dl.r, 1), `above the chat and Deliveries, their full width (${JSON.stringify({ of, chatT: chat && chat.t, chatL: chat && chat.l, dlR: dl && dl.r })})`);
+      const head = await evalIn("({ t: document.querySelector('#onfreq .panel-title').innerText.trim(), s: document.querySelector('#onfreq .panel-sub').innerText.trim(), th: [...document.querySelectorAll('#of-table thead th')].map((th) => th.innerText.trim()) })");
+      check(head.t === 'ON FREQUENCY' && head.s === 'heard in the last 30 min', `header: "${head.t}" "${head.s}"`);
+      check(JSON.stringify(head.th) === JSON.stringify(['Station', 'Last', 'Last heard on', 'Path', 'I hear them', 'They hear me', '']), `columns: ${head.th.join(' | ')}`);
+      let rows = await evalIn(OF_READ);
+      check(JSON.stringify(rows.map((r) => r.call)) === JSON.stringify(['N3LO-5', 'N3LO-7', 'W6ABC', 'N3LO-1']), `the last 30 min, newest first: ${rows.map((r) => r.call).join(', ')}`);
+      const [r5, r7, rw, r1] = rows;
+      check(r5.last === hm(now - 60000) && r5.on === 'Connection' && r5.path === 'Direct' && !r5.routed, `N3LO-5: ${JSON.stringify(r5)}`);
+      check(r5.rx === '18.4 dB' && r5.tx === '12.6 dB' && /good/.test(r5.rxTip), `N3LO-5's S/N: "${r5.rx}" / "${r5.tx}", the word on hover ("${r5.rxTip}")`);
+      check(rw.path === 'W6ABC → N3LO-7 → N3LO' && rw.routed && rw.on === 'Broadcast' && rw.rx === '—' && rw.tx === '—', `W6ABC, through N3LO-7: ${JSON.stringify(rw)}`);
+      check(r7.on === 'Digipeater' && r1.on === 'Ping', `"Last heard on": ${r7.on}, ${r1.on}`);
+      check(/Heard 12 times/.test(r5.title) && /Heard 1 time\b/.test(r1.title) && /Heard only repeating other stations/.test(r7.title) && /Net check-in open/.test(rw.title), `the count on hover ("${r5.title.split('\n')[0]}", "${r1.title.split('\n')[0]}", "${r7.title.split('\n')[0]}")`);
+      check(rows.every((r) => JSON.stringify(r.btns) === JSON.stringify(['Ping', 'Connect', 'Send file'])), `each row: Ping, Connect, Send file (${JSON.stringify(rows[0].btns)})`);
+      const gap = await evalIn("(() => { const td = document.querySelector('#of-body tr td.snr'); const b = td.querySelector('.snr-bars').getBoundingClientRect(); const v = td.querySelector('.snr-val').getBoundingClientRect(); return v.left - b.right; })()");
+      check(gap >= 8, `the bars clear of the number (${gap.toFixed(1)} px)`);
+      // Show older
+      let older = await evalIn("(() => { const b = document.getElementById('of-older'); return b && b.offsetParent !== null ? b.textContent.trim() : null; })()");
+      check(older === 'Show older (2)', `"${older}"`);
+      await evalIn("document.getElementById('of-older').click(), true");
+      rows = await evalIn(OF_READ);
+      check(JSON.stringify(rows.map((r) => r.call)) === JSON.stringify(['N3LO-5', 'N3LO-7', 'W6ABC', 'N3LO-1', 'K6DEF', 'K1OLD']), `older shown: ${rows.map((r) => r.call).join(', ')}`);
+      check(rows[5].path === 'K1OLD → N3LO-7 → N3LO-8 → N3LO', `two digipeaters in the order the frame came: "${rows[5].path}"`);
+      older = await evalIn("document.getElementById('of-older').textContent.trim()");
+      check(older === 'Show only the last 30 min', `then: "${older}"`);
+      await evalIn("document.getElementById('of-older').click(), true");
+      check((await evalIn(OF_READ)).length === 4, 'and back to the last 30 min');
+      // nothing heard lately
+      await evalIn(`(() => { heard = ${JSON.stringify(ofList(now).filter((h) => ['K6DEF', 'K1OLD'].includes(h.callsign)))}; renderOnFreq(); return true; })()`);
+      const empty = await evalIn("(() => { const e = document.getElementById('of-empty'); return e && e.offsetParent !== null ? e.textContent.trim() : null; })()");
+      check(empty === 'No stations heard in the last 30 min.' && (await evalIn(OF_READ)).length === 0, `none in 30 min: "${empty}", "Show older (2)" still there: ${await evalIn("document.getElementById('of-older').textContent.trim()")}`);
+      // the server's 'heard' event redraws it
+      await evalIn(`(() => { heard = ${JSON.stringify(ofList(now))}; renderOnFreq(); return true; })()`);
+    });
+
+    await scenario('onfreq-actions', 'On frequency: Ping starts at once (direct), Connect and Send file open their dialogs filled in; Ping only while idle and online', async () => {
+      await VIEW(1440, 900);
+      const now = Date.now();
+      const r = await evalIn(`(() => {
+        heard = ${JSON.stringify(ofList(now))}; renderOnFreq();
+        const row = (c) => [...document.querySelectorAll('#of-body tr')].find((tr) => tr.querySelector('.of-call').innerText === c);
+        const was = state; const wasUp = serverUp; const wasApi = api; const pings = [];
+        api = (u, b) => { if (u === '/api/ping') { pings.push(b); return Promise.resolve({ ok: true }); } return wasApi(u, b); };
+        state = { ...state, vara: 'online', session: 'idle', ping: null, levelTest: null }; serverUp = true; renderState();
+        const on = !row('W6ABC').querySelector('.of-ping').disabled;
+        row('W6ABC').querySelector('.of-ping').click();
+        return new Promise((res) => setTimeout(() => {
+          const open = [...document.querySelectorAll('dialog[open]')].map((d) => d.id);
+          state = { ...state, session: 'connected', peer: 'N3LO-5' }; renderState();
+          const linked = { off: row('W6ABC').querySelector('.of-ping').disabled, tip: row('W6ABC').querySelector('.of-ping').title };
+          state = { ...state, session: 'idle', vara: 'offline' }; renderState();
+          const offline = row('W6ABC').querySelector('.of-ping').disabled;
+          api = wasApi; state = was; serverUp = wasUp; renderState();
+          res({ on, pings, open, linked, offline });
+        }, 300));
+      })()`);
+      check(r.on && r.pings.length === 1 && r.pings[0].target === 'W6ABC' && !r.pings[0].via1 && !r.pings[0].via2 && r.open.length === 0, `Ping: one /api/ping to W6ABC, direct, no dialog (${JSON.stringify(r)})`);
+      check(r.linked.off && /link/i.test(r.linked.tip) && r.offline, `Ping off while linked ("${r.linked.tip}") and with the modem offline`);
+      await evalIn("[...document.querySelectorAll('#of-body tr')].find((tr) => tr.querySelector('.of-call').innerText === 'N3LO-5').querySelector('.of-connect').click(), true");
+      await sleep(200);
+      const c = await evalIn("({ open: [...document.querySelectorAll('dialog[open]')].map((d) => d.id), target: document.getElementById('target').value })");
+      check(JSON.stringify(c.open) === '["dlg-connect"]' && c.target === 'N3LO-5', `Connect: the Connect dialog, N3LO-5 filled in (${JSON.stringify(c)})`);
+      await evalIn("document.getElementById('dlg-connect').close(), true");
+      await evalIn("[...document.querySelectorAll('#of-body tr')].find((tr) => tr.querySelector('.of-call').innerText === 'W6ABC').querySelector('.of-sendfile').click(), true");
+      await sleep(200);
+      const s = await evalIn("({ open: [...document.querySelectorAll('dialog[open]')].map((d) => d.id), to: (document.getElementById('sf-to') || {}).value })");
+      check(JSON.stringify(s.open) === '["dlg-sendfile"]' && s.to === 'W6ABC', `Send file: Send File, To W6ABC (${JSON.stringify(s)})`);
+      await evalIn("document.getElementById('dlg-sendfile').close(), true");
+    });
+
+    // A Comms monitor line, as the server sends it ('monitor' event).
+    const monLine = (id, at, kind, db, text) => ({ id, ts: at, kind, db, text });
+    await scenario('monitor', 'the Comms monitor: off by default; the top bar toggles it (remembered); under the chat; time with seconds, kind, S/N, raw text; filter; S/N filled in later; the last 500; Copy; × closes it', async () => {
+      await VIEW(1440, 900);
+      check(readSettings().showMonitor === undefined && (await evalIn('settings.showMonitor')) === false, `off by default (settings.json: ${readSettings().showMonitor}, page: ${await evalIn('settings.showMonitor')})`);
+      const tog = () => evalIn("(() => { const b = document.getElementById('m-monitor'); return b ? { text: b.innerText.trim(), pressed: b.getAttribute('aria-pressed'), inTop: !!b.closest('.menubar'), dot: getComputedStyle(b.querySelector('.dot')).backgroundColor } : null; })()");
+      let t = await tog();
+      check(t && t.text === 'Comms Monitor' && t.pressed === 'false' && t.inTop && !(await R('monitor')), `the top bar's "Comms Monitor", not pressed, no panel (${JSON.stringify(t)})`);
+      await evalIn("document.getElementById('m-monitor').click(), true");
+      await sleep(300);
+      t = await tog();
+      const m = await R('monitor'); const chat = await R('chat');
+      check(t.pressed === 'true' && t.dot === C.green && m && m.t > chat.b && near(m.l, chat.l, 1) && near(m.r, chat.r, 1), `on: under the chat, its width; the dot green (${JSON.stringify({ t, m, chat })})`);
+      check(await becomes(() => readSettings().showMonitor === true, 3000), 'saved: showMonitor true');
+      await reloadPage();
+      check(!!(await R('monitor')) && (await tog()).pressed === 'true', 'after a reload: still on');
+      const at = new Date(2026, 11, 25, 13, 51, 20).getTime();
+      const L = [monLine(1, at, 'BCST', 21.4, 'W6ABC via N3LO-7: Net check-in open on this frequency'), monLine(2, at + 45000, 'BCST', null, 'N3LO-7: Checked in, digipeater is on'),
+        monLine(3, at + 412000, 'CQ', 6.2, 'K6DEF: CQ'), monLine(4, at + 500000, 'TX', null, 'N3LO: CQ')];
+      const lines = await evalIn(`(() => { monLines = []; for (const l of ${JSON.stringify(L)}) monitorIn(l);
+        return [...document.querySelectorAll('#mon-list .mon-line')].map((e) => ({ time: e.querySelector('.mon-time').textContent, kind: e.querySelector('.mon-kind').textContent, kc: getComputedStyle(e.querySelector('.mon-kind')).color, snr: e.querySelector('.mon-snr').textContent.trim(), text: e.querySelector('.mon-text').textContent, font: getComputedStyle(e).fontFamily })); })()`);
+      check(lines.length === 4 && lines[0].time === '13:51:20' && lines[0].kind === 'BCST' && lines[0].snr === '21.4 dB' && lines[0].text === 'W6ABC via N3LO-7: Net check-in open on this frequency', `a line: ${JSON.stringify(lines[0])}`);
+      check(lines[1].snr === '—' && lines[3].kind === 'TX' && lines[3].snr === '—' && lines[2].kind === 'CQ' && lines[2].snr === '6.2 dB', `no reading: "—"; CQ, TX (${lines.map((l) => `${l.kind} ${l.snr}`).join(', ')})`);
+      check(lines[0].kc === C.amber && lines[2].kc === C.cyan && /Consolas|monospace/i.test(lines[0].font), `BCST amber, CQ teal, monospace (${lines[0].kc}, ${lines[2].kc})`);
+      await evalIn('monitorSn({ id: 2, db: 27.6 }), true');
+      check((await evalIn("document.querySelectorAll('#mon-list .mon-line')[1].querySelector('.mon-snr').textContent.trim()")) === '27.6 dB', 'the S/N filled in when it comes');
+      const opts = await evalIn("[...document.querySelectorAll('#mon-filter option')].map((o) => o.textContent)");
+      check(JSON.stringify(opts) === JSON.stringify(['Everything', 'Broadcasts', 'CQ', 'Our TX']), `filter: ${opts.join(' | ')}`);
+      const shown = async (v) => evalIn(`(() => { const f = document.getElementById('mon-filter'); f.value = ${JSON.stringify(v)}; f.dispatchEvent(new Event('change')); return [...document.querySelectorAll('#mon-list .mon-line')].filter((e) => e.offsetParent !== null).map((e) => e.querySelector('.mon-kind').textContent); })()`);
+      check(JSON.stringify(await shown('BCST')) === '["BCST","BCST"]' && JSON.stringify(await shown('CQ')) === '["CQ"]' && JSON.stringify(await shown('TX')) === '["TX"]', 'Broadcasts, CQ, Our TX: only those');
+      // Copy: the lines shown, as text
+      const cp = await evalIn(`(() => { Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: (t) => { window.__copied = t; return Promise.resolve(); } } });
+        const f = document.getElementById('mon-filter'); f.value = 'all'; f.dispatchEvent(new Event('change'));
+        document.getElementById('mon-copy').click(); return new Promise((res) => setTimeout(() => res(window.__copied), 200)); })()`);
+      const cl = String(cp || '').split('\n');
+      check(cl.length === 4 && cl[0] === '13:51:20  BCST  21.4 dB  W6ABC via N3LO-7: Net check-in open on this frequency' && cl[3] === '13:59:40  TX          —  N3LO: CQ', `Copy: the 4 lines as text (${JSON.stringify(cl)})`);
+      // the last 500
+      const n = await evalIn(`(() => { for (let i = 0; i < 520; i++) monitorIn({ id: 100 + i, ts: Date.now(), kind: 'BCST', db: 10, text: 'line ' + i }); return { mem: monLines.length, dom: document.querySelectorAll('#mon-list .mon-line').length, first: monLines[0].text }; })()`);
+      check(n.mem === 500 && n.dom === 500 && n.first === 'line 20', `the last 500 only (${JSON.stringify(n)})`);
+      // ×: off, saved
+      await evalIn("document.getElementById('mon-close').click(), true");
+      await sleep(300);
+      check(!(await R('monitor')) && (await tog()).pressed === 'false', '×: the monitor closed, the toggle not pressed');
+      check(await becomes(() => readSettings().showMonitor === false, 3000), 'saved: showMonitor false');
+      check((await postSettings({ showMonitor: 'yes' })) === 400, 'POST showMonitor "yes": refused');
+    });
+
+    await scenario('panel-sizes', 'On frequency and the Comms monitor resize by dragging, sizes remembered; in a small window the monitor shrinks first, then On frequency; the chat keeps 6 lines and its input row', async () => {
+      await VIEW(1440, 900);
+      await postSettings({ showMonitor: true });
+      await becomes(() => evalIn('settings.showMonitor === true'), 2000);
+      await sleep(300);
+      const ofH = async () => ((await R('onfreq')) || {}).h; const monH = async () => ((await R('monitor')) || {}).h;
+      const o0 = await ofH();
+      check(near(o0, 900 * 0.25, 2), `On frequency 25 % of the window height (${o0} px)`);
+      await drag('of-splitter', 0, 60);
+      const o1 = await ofH();
+      check(near(o1, o0 + 60, 3), `dragged 60 px down: ${o0} -> ${o1} px`);
+      check(await becomes(() => near(readSettings().onFreqHeightPct, (o1 / 900) * 100, 0.3), 3000), `saved: onFreqHeightPct ${readSettings().onFreqHeightPct}`);
+      await drag('of-splitter', 0, -60);
+      const m0 = await monH();
+      await drag('mon-splitter', 0, -30);
+      const m1 = await monH();
+      check(near(m1, m0 + 30, 3), `the monitor dragged 30 px up: ${m0} -> ${m1} px`);
+      check(await becomes(() => near(readSettings().monitorHeightPct, (m1 / 900) * 100, 0.3), 3000), `saved: monitorHeightPct ${readSettings().monitorHeightPct}`);
+      await reloadPage();
+      check(near(await monH(), m1, 2) && near(await ofH(), o0, 2), `after a reload: the same sizes (${await ofH()}, ${await monH()})`);
+      check((await postSettings({ monitorHeightPct: 3 })) === 400 && (await postSettings({ onFreqHeightPct: 80 })) === 400, 'sizes outside 5-60 %: refused');
+      // small windows: the monitor gives way first, then On frequency; the chat keeps 6 lines and its input row
+      const savedOf = (await evalIn('settings.onFreqHeightPct')) || 25; const savedMon = await evalIn('settings.monitorHeightPct');
+      for (const [w, h] of [[1440, 900], [1035, 690], [1035, 600], [1035, 520], [880, 700]]) {
+        await VIEW(w, h);
+        await sleep(300);
+        const of = await ofH(); const mon = await monH(); const lines = await chatLines();
+        const inBar = await evalIn('(() => { const r = document.querySelector(".inputbar").getBoundingClientRect(); return r.bottom <= innerHeight && r.height > 30; })()');
+        const ofWant = (savedOf / 100) * h; const monWant = (savedMon / 100) * h;
+        check(lines >= 6 && inBar, `${w}x${h}: the chat ${lines} lines, its input row shown`);
+        check(!(of < ofWant - 2 && mon > (await evalIn("document.querySelector('#monitor .panel-head').offsetHeight")) + 4), `${w}x${h}: the monitor gives way first (On frequency ${Math.round(of)}/${Math.round(ofWant)}, monitor ${Math.round(mon)}/${Math.round(monWant)})`);
+      }
+      await VIEW(880, 800);
+      await sleep(300);
+      const o = await R('onfreq'); const c = await R('chat'); const mo = await R('monitor'); const d = await R('deliveries');
+      check(o.b < c.t && c.b < mo.t && mo.b < d.t && near(o.l, d.l, 1), `under 900 px: On frequency, the chat, the monitor, Deliveries, top to bottom (${[o, c, mo, d].map((x) => Math.round(x.t)).join(', ')})`);
+      await VIEW(1440, 900);
+      await postSettings({ showMonitor: false, onFreqHeightPct: null, monitorHeightPct: null });
+      await becomes(() => evalIn('settings.showMonitor === false'), 2000);
     });
 
     if (SHOTS) {

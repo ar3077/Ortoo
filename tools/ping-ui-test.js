@@ -13,10 +13,10 @@
 //                   K1PER VIA W6ABC", the dialog closes, the status bar "Pinging K1PER via
 //                   W6ABC…"; reopened while it runs: no Ping, no Connect
 //   status-heard    a ping from the dialog: "Pinging K1PER…" while it runs (calling, measuring,
-//                   our own close); Heard's row: a Ping button next to Send file…, disabled while
-//                   the ping runs, enabled after; its click pings direct ("CONNECT N0PUI K1PER",
-//                   no VIA) and closes Heard; disabled: "Not while pinging K1PER"; the buttons
-//                   named "Send file to K1PER" / "Ping K1PER" (aria-label); Send file… and the Send
+//                   our own close); On frequency's row (p018 round 2): Ping, Connect, Send file;
+//                   Ping disabled while the ping runs, enabled after; its click pings direct at
+//                   once ("CONNECT N0PUI K1PER", no VIA), no dialog; disabled: "Not while pinging
+//                   K1PER"; named "Ping K1PER" / "Connect to K1PER" / "Send file to K1PER"; Send file and the Send
 //                   File menu item disabled while the ping runs ("Not while pinging K1PER")
 //   lines           the message pane: the ping's result line with bars + coloured number + word
 //                   for each reading (the scheme's --scr-ok / --scr-warn, --scr-muted for "not
@@ -25,13 +25,12 @@
 //                   only on a line the server marked levelTest (a typed look-alike, ours or
 //                   theirs, stays as sent), also through 'log' then 'logupdate'; nothing for
 //                   "Pinging K1PER…", "S/N with ..." or a chat line
-//   repeating       the repeating box for Ping (the dialog's and Heard's): Wait sends nothing more,
+//   repeating       the repeating box for Ping (the dialog's and On frequency's): Wait sends nothing more,
 //                   the Connect dialog stays; Send anyway sends it again with force
-//   heard-states    Heard's Ping disabled, with its reason, on a plain link ("Not while a link is up
+//   heard-states    On frequency's Ping disabled, with its reason, on a plain link ("Not while a link is up
 //                   or being made"), offline ("Modem not connected"), in a level test ("Not during a
-//                   level test"); the same size as Send file…, 4 px or more apart, dimmed when
-//                   disabled; a refusal shown in Heard (#heard-error), Heard open, gone when
-//                   reopened; two presses in flight: one request, every Ping disabled meanwhile
+//                   level test"); the same size as Connect / Send file, 4 px or more apart, dimmed when
+//                   disabled; a refusal in a toast; two presses in flight: one request, every Ping disabled meanwhile
 //   operator-close  Disconnect during a ping (the channel busy): the force close's "Closing the link
 //                   to K1PER when the channel is clear…", not "Pinging"; the link button: "Disconnect"
 //                   with "Stop the ping to K1PER: ..." while it measures, then "Disconnecting…" disabled
@@ -39,7 +38,7 @@
 //                   button "Cancelling…" (enabled, action cancelCall, its title), the status bar
 //                   "Cancelling the call to K1PER: closing it at once if it answers…"; pressed again: ABORT
 //   unknown-grey    "not known" in the frame: its own lighter grey (--unknown), --muted
-//                   unchanged; at least 4.5:1 on the status bar and in Heard; the message pane
+//                   unchanged; at least 4.5:1 on the chat bar and On frequency; the message pane
 //                   keeps --scr-muted
 
 'use strict';
@@ -112,16 +111,16 @@ const sameColour = (a, b) => (String(a).startsWith('color(') || String(b).starts
 // The page, read in one go.
 const pageState = () => evalIn(`(() => ({
   session: state.session, ping: state.ping || null, status: ui.status.textContent,
-  connectOpen: ui.dlgConnect.open, heardOpen: dlgHeard.open, repeatingOpen: $('dlg-repeating').open,
+  connectOpen: ui.dlgConnect.open, repeatingOpen: $('dlg-repeating').open,
   error: $('connect-error').hidden ? '' : $('connect-error').textContent,
   pingBtn: $('btn-ping') ? { hidden: $('btn-ping').hidden, disabled: $('btn-ping').disabled } : null,
   connect: { hidden: $('btn-connect').hidden },
-  heardError: $('heard-error') && !$('heard-error').hidden ? $('heard-error').textContent : '',
+  toast: ui.toast.hidden ? '' : ui.toast.textContent, // (p018 round 2) On frequency's errors: a toast
 }))()`);
-// One Heard row's buttons: [{ cls, text, disabled, title }].
+// One On frequency row's buttons (p018 round 2; Heard before): [{ cls, text, disabled, title }]: Ping, Connect, Send file.
 const heardButtons = (call) => evalIn(`(() => {
-  const tr = [...$('heard-body').querySelectorAll('tr')].find((r) => r.querySelector('td.call') && r.querySelector('td.call').textContent === ${JSON.stringify(call)});
-  return tr ? [...tr.querySelectorAll('td.act button')].map((b) => { const r = b.getBoundingClientRect(); const cs = getComputedStyle(b);
+  const tr = [...$('of-body').querySelectorAll('tr')].find((r) => r.querySelector('.of-call') && r.querySelector('.of-call').textContent === ${JSON.stringify(call)});
+  return tr ? [...tr.querySelectorAll('td.of-act button')].filter((b) => b.offsetParent !== null).map((b) => { const r = b.getBoundingClientRect(); const cs = getComputedStyle(b);
     return { cls: b.className, text: b.textContent, disabled: b.disabled, title: b.title, aria: b.getAttribute('aria-label'), left: r.left, right: r.right, height: r.height, opacity: Number(cs.opacity), fontSize: cs.fontSize }; }) : null;
 })()`);
 
@@ -222,7 +221,7 @@ let ortoo; let edge;
       await toIdle();
     });
 
-    await scenario('status-heard', '"Pinging K1PER…" while it runs; Heard\'s Ping: next to Send file…, disabled while a ping runs, direct', async () => {
+    await scenario('status-heard', '"Pinging K1PER…" while it runs; On frequency\'s Ping (p018 round 2): before Connect and Send file, disabled while a ping runs, direct', async () => {
       await evalIn("openConnect({ callsign: 'K1PER' }); $('btn-ping').click()");
       await waitFor(() => f.calling, 3000, 'CONNECT');
       let p = await waitFor(async () => { const s = await pageState(); return s.ping && s; }, 3000, 'state.ping');
@@ -231,13 +230,12 @@ let ortoo; let edge;
       await waitFor(async () => (await pageState()).ping && (await pageState()).ping.phase === 'measuring', 3000, 'measuring');
       p = await pageState();
       check(p.status === 'Pinging K1PER…', `measuring: "${p.status}"`);
-      await evalIn("$('m-heard').click()");
-      await waitFor(async () => (await heardButtons('K1PER')), 5000, 'K1PER in Heard');
+      await waitFor(async () => (await heardButtons('K1PER')), 5000, 'K1PER on frequency');
       let b = await heardButtons('K1PER');
-      check(b && b.length === 2 && b[0].text === 'Send file…' && b[1].text === 'Ping' && /heard-ping/.test(b[1].cls), `the row's buttons: ${JSON.stringify(b && b.map((x) => x.text))}`);
-      check(b && b[1] && b[1].disabled && b[1].title === 'Not while pinging K1PER', `Ping disabled while the ping runs: "${b && b[1] && b[1].title}"`);
-      check(b && b[0].aria === 'Send file to K1PER' && b[1].aria === 'Ping K1PER', `named for screen readers: ${JSON.stringify(b && b.map((x) => x.aria))}`);
-      check(b && b[0].disabled && b[0].title === 'Not while pinging K1PER', `Send file… disabled while the ping runs: "${b && b[0].title}"`);
+      check(b && b.length === 3 && b[0].text === 'Ping' && b[1].text === 'Connect' && b[2].text === 'Send file' && /of-ping/.test(b[0].cls), `the row's buttons: ${JSON.stringify(b && b.map((x) => x.text))}`);
+      check(b && b[0] && b[0].disabled && b[0].title === 'Not while pinging K1PER', `Ping disabled while the ping runs: "${b && b[0] && b[0].title}"`);
+      check(b && b[2].aria === 'Send file to K1PER' && b[0].aria === 'Ping K1PER' && b[1].aria === 'Connect to K1PER', `named for screen readers: ${JSON.stringify(b && b.map((x) => x.aria))}`);
+      check(b && b[2].disabled && b[2].title === 'Not while pinging K1PER', `Send file disabled while the ping runs: "${b && b[2].title}"`);
       const mf = await evalIn("({ disabled: $('m-sendfile').disabled, title: $('m-sendfile').title })");
       check(mf.disabled && mf.title === 'Not while pinging K1PER', `the Send File menu item: ${JSON.stringify(mf)}`);
       await ortooReply('19.5');
@@ -249,16 +247,15 @@ let ortoo; let edge;
       p = await pageState();
       check(!/Pinging/.test(p.status), `over: "${p.status}"`);
       b = await heardButtons('K1PER');
-      check(b && b[1] && !b[1].disabled && /K1PER/.test(b[1].title), `Ping enabled again (${b && b[1] && b[1].title})`);
-      check(b && !b[0].disabled && b[0].title === 'Send a file to K1PER', `Send file… enabled again (${b && b[0].title})`);
+      check(b && b[0] && !b[0].disabled && /K1PER/.test(b[0].title), `Ping enabled again (${b && b[0] && b[0].title})`);
+      check(b && !b[2].disabled && b[2].title === 'Send a file to K1PER', `Send file enabled again (${b && b[2].title})`);
       await sleep(2600);
       f.reset();
       const n0 = f.connects.length;
-      await evalIn(`(() => { const tr = [...$('heard-body').querySelectorAll('tr')].find((r) => r.querySelector('td.call').textContent === 'K1PER'); tr.querySelector('.heard-ping').click(); })()`);
+      await evalIn(`(() => { const tr = [...$('of-body').querySelectorAll('tr')].find((r) => r.querySelector('.of-call').textContent === 'K1PER'); tr.querySelector('.of-ping').click(); })()`);
       await waitFor(() => f.connects.length > n0, 3000, 'CONNECT').catch(() => null);
-      check(lastConnect() && lastConnect().l === `CONNECT ${ME} K1PER`, `Heard's Ping: "${lastConnect() && lastConnect().l}" (direct)`);
-      await waitFor(async () => !(await pageState()).heardOpen, 3000, 'Heard closed').catch(() => null);
-      check(!(await pageState()).heardOpen, 'Heard closed');
+      check(lastConnect() && lastConnect().l === `CONNECT ${ME} K1PER`, `On frequency's Ping: "${lastConnect() && lastConnect().l}" (direct, at once)`);
+      check(JSON.stringify(await evalIn("[...document.querySelectorAll('dialog[open]')].map((d) => d.id)")) === '[]', 'no dialog');
       await toIdle();
     });
 
@@ -354,48 +351,45 @@ let ortoo; let edge;
       calls = await evalIn('window.__pingCalls');
       p = await pageState();
       check(calls.length === 3 && calls[2].force === true && calls[2].target === 'K1PER' && !p.connectOpen, `Send anyway: ${JSON.stringify(calls)}, dialog open ${p.connectOpen}`);
-      // Heard's Ping: the same box.
-      await evalIn("window.__pingCalls = []; $('m-heard').click()");
-      await waitFor(async () => (await heardButtons('K1PER')), 5000, 'K1PER in Heard');
-      await evalIn(`(() => { const tr = [...$('heard-body').querySelectorAll('tr')].find((r) => r.querySelector('td.call').textContent === 'K1PER'); tr.querySelector('.heard-ping').click(); })()`);
+      // On frequency's Ping: the same box.
+      await evalIn("window.__pingCalls = []; renderOnFreq()");
+      await waitFor(async () => (await heardButtons('K1PER')), 5000, 'K1PER on frequency');
+      await evalIn(`(() => { const tr = [...$('of-body').querySelectorAll('tr')].find((r) => r.querySelector('.of-call').textContent === 'K1PER'); tr.querySelector('.of-ping').click(); })()`);
       await waitFor(async () => (await pageState()).repeatingOpen, 3000, 'the box').catch(() => null);
       text = await evalIn("$('rp-text').textContent");
-      check((await pageState()).repeatingOpen, `Heard's Ping: the box ("${text}")`);
+      check((await pageState()).repeatingOpen, `On frequency's Ping: the box ("${text}")`);
       await evalIn("(() => { const d = $('dlg-repeating'); d.returnValue = 'send'; d.close('send'); })()");
       await sleep(400);
       calls = await evalIn('window.__pingCalls');
-      check(calls.length === 2 && calls[1].force === true && !calls[1].via1 && !calls[1].via2, `Heard, Send anyway: ${JSON.stringify(calls)} (direct)`);
-      await evalIn('api = window.__realApi; dlgHeard.close()');
+      check(calls.length === 2 && calls[1].force === true && !calls[1].via1 && !calls[1].via2, `On frequency, Send anyway: ${JSON.stringify(calls)} (direct)`);
+      await evalIn('api = window.__realApi');
     });
 
-    await scenario('heard-states', 'Heard\'s Ping: why it is disabled (a plain link, offline, a level test); its look; a refusal shown in Heard; one request per press', async () => {
+    await scenario('heard-states', 'On frequency\'s Ping: why it is disabled (a plain link, offline, a level test); its look; a refusal in a toast; one request per press', async () => {
       await toIdle();
       // A plain link (no ping): disabled, its reason.
       await apiPost('/api/connect', { callsign: 'K1PER' });
       await waitFor(() => f.calling, 3000, 'CONNECT');
       answer('K1PER');
       await waitFor(async () => (await pageState()).session === 'connected', 5000, 'connected');
-      await evalIn("$('m-heard').click()");
-      await waitFor(async () => (await heardButtons('K1PER')), 5000, 'K1PER in Heard');
+      await waitFor(async () => (await heardButtons('K1PER')), 5000, 'K1PER on frequency');
       let b = await heardButtons('K1PER');
-      check(b && b[1].disabled && b[1].title === 'Not while a link is up or being made', `a plain link: "${b && b[1].title}"`);
-      await evalIn('dlgHeard.close()');
+      check(b && b[0].disabled && b[0].title === 'Not while a link is up or being made', `a plain link: "${b && b[0].title}"`);
       await toIdle();
-      await evalIn("$('m-heard').click()");
-      await waitFor(async () => { const x = await heardButtons('K1PER'); return x && !x[1].disabled; }, 5000, 'enabled');
+      await waitFor(async () => { const x = await heardButtons('K1PER'); return x && !x[0].disabled; }, 5000, 'enabled');
       b = await heardButtons('K1PER');
-      const on = b[1];
+      const on = b[0];
       // Offline and a level test (the page's own state; the server refuses both too).
-      let t = await evalIn("(() => { const v = state.vara; state.vara = 'offline'; syncHeardPing(); const x = document.querySelector('#heard-body .heard-ping'); const r = [x.disabled, x.title]; state.vara = v; syncHeardPing(); return r; })()");
+      let t = await evalIn("(() => { const v = state.vara; state.vara = 'offline'; syncOnFreqPing(); const x = document.querySelector('#of-body .of-ping'); const r = [x.disabled, x.title]; state.vara = v; syncOnFreqPing(); return r; })()");
       check(t[0] && t[1] === 'Modem not connected', `offline: ${JSON.stringify(t)}`);
-      t = await evalIn("(() => { const v = state.levelTest; state.levelTest = { total: 2, sent: 1 }; syncHeardPing(); const x = document.querySelector('#heard-body .heard-ping'); const r = [x.disabled, x.title]; state.levelTest = v; syncHeardPing(); return r; })()");
+      t = await evalIn("(() => { const v = state.levelTest; state.levelTest = { total: 2, sent: 1 }; syncOnFreqPing(); const x = document.querySelector('#of-body .of-ping'); const r = [x.disabled, x.title]; state.levelTest = v; syncOnFreqPing(); return r; })()");
       check(t[0] && t[1] === 'Not during a level test', `a level test: ${JSON.stringify(t)}`);
-      // Its look: the same size as Send file…, a gap between them, dimmed when disabled.
-      check(b[0].height === b[1].height && b[0].fontSize === b[1].fontSize, `same size as Send file…: ${b[0].height}/${b[1].height} px, ${b[0].fontSize}/${b[1].fontSize}`);
-      check(b[1].left - b[0].right >= 4, `a gap of ${b[1].left - b[0].right} px between them`);
-      const off = await evalIn("(() => { const x = document.querySelector('#heard-body .heard-ping'); x.disabled = true; const o = Number(getComputedStyle(x).opacity); syncHeardPing(); return o; })()");
+      // Its look: the same size as Connect and Send file, a gap between them, dimmed when disabled.
+      check(b[0].height === b[1].height && b[0].height === b[2].height && b[0].fontSize === b[2].fontSize, `same size as Connect and Send file: ${b.map((x) => x.height).join('/')} px, ${b[0].fontSize}/${b[2].fontSize}`);
+      check(b[1].left - b[0].right >= 4 && b[2].left - b[1].right >= 4, `gaps of ${b[1].left - b[0].right} and ${b[2].left - b[1].right} px between them`);
+      const off = await evalIn("(() => { const x = document.querySelector('#of-body .of-ping'); x.disabled = true; const o = Number(getComputedStyle(x).opacity); syncOnFreqPing(); return o; })()");
       check(on.opacity === 1 && off <= 0.6, `dimmed when disabled: opacity ${on.opacity} -> ${off}`);
-      // A refusal: in Heard (not behind its backdrop), Heard stays open.
+      // A refusal: a toast (no dialog to put it in).
       await evalIn(`(() => {
         window.__pingCalls = [];
         window.__realApi = window.__realApi || api;
@@ -406,23 +400,19 @@ let ortoo; let edge;
           throw apiError({ error: 'Not during a level test.' }, 409);
         };
       })()`);
-      await evalIn("document.querySelector('#heard-body .heard-ping').click()");
+      await evalIn("document.querySelector('#of-body .of-ping').click()");
       await sleep(400);
       let p = await pageState();
-      check(p.heardOpen && p.heardError === 'Not during a level test.', `refused: Heard open ${p.heardOpen}, its error "${p.heardError}"`);
-      await evalIn("dlgHeard.close(); $('m-heard').click()");
-      await sleep(300);
-      p = await pageState();
-      check(p.heardOpen && p.heardError === '', `reopened: no old error ("${p.heardError}")`);
+      check(p.toast === 'Not during a level test.', `refused: the toast "${p.toast}"`);
       // Two presses while the first is still on its way: one request, the buttons disabled meanwhile.
-      await evalIn("(() => { window.__pingCalls = []; window.__slow = true; const x = document.querySelector('#heard-body .heard-ping'); x.click(); x.click(); })()");
+      await evalIn("(() => { window.__pingCalls = []; window.__slow = true; const x = document.querySelector('#of-body .of-ping'); x.click(); x.click(); })()");
       await sleep(200);
-      t = await evalIn("[...document.querySelectorAll('#heard-body .heard-ping')].every((x) => x.disabled) && $('btn-ping').disabled");
+      t = await evalIn("[...document.querySelectorAll('#of-body .of-ping')].every((x) => x.disabled) && $('btn-ping').disabled");
       check(t, 'every Ping disabled while the request is on its way');
       await sleep(900);
       const calls = await evalIn('window.__pingCalls');
       check(calls.length === 1, `one request: ${calls.length}`);
-      await evalIn('api = window.__realApi; window.__slow = false; if (dlgHeard.open) dlgHeard.close()');
+      await evalIn('api = window.__realApi; window.__slow = false');
     });
 
     await scenario('operator-close', 'Disconnect during a ping: the status bar says the force close, not "Pinging"', async () => {
@@ -476,12 +466,12 @@ let ortoo; let edge;
         const tx = $('snr-tx').querySelector('.snr-val');
         return { unknown: root.getPropertyValue('--unknown').trim(), muted: root.getPropertyValue('--muted').trim(),
           tx: tx ? getComputedStyle(tx).color : '', bar: getComputedStyle(document.querySelector('.chat-head')).backgroundColor, // (p018 look) S/N in the bar above the messages
-          dialog: getComputedStyle(dlgHeard).backgroundColor };
+          dialog: getComputedStyle(document.getElementById('onfreq')).backgroundColor };
       })()`);
       check(v.muted === '#9aa7b4', `--muted the mockup's grey (${v.muted}; p018 look)`);
       check(v.unknown && lum(v.unknown) > lum(v.muted), `--unknown ${v.unknown} lighter than --muted`);
       check(sameColour(v.tx, v.unknown), `chat bar "They hear me not known" in --unknown (${v.tx})`);
-      check(contrast(v.unknown, v.bar) >= 4.5 && contrast(v.unknown, v.dialog) >= 4.5, `${contrast(v.unknown, v.bar).toFixed(2)}:1 on the chat bar, ${contrast(v.unknown, v.dialog).toFixed(2)}:1 in Heard`);
+      check(contrast(v.unknown, v.bar) >= 4.5 && contrast(v.unknown, v.dialog) >= 4.5, `${contrast(v.unknown, v.bar).toFixed(2)}:1 on the chat bar, ${contrast(v.unknown, v.dialog).toFixed(2)}:1 on On frequency`);
       const pane = await evalIn(`(() => {
         const el = snrView(null); ui.screen.append(el); const c = getComputedStyle(el).color; el.remove();
         const m = document.createElement('span'); m.style.color = 'var(--scr-muted)'; ui.screen.append(m); const mc = getComputedStyle(m).color; m.remove();
