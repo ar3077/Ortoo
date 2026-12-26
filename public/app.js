@@ -779,6 +779,7 @@ function applyDisplay() {
   paintScreen($('deliveries'), bg, text, 12, link, ok);
   buildFontMenu();
   buildColourMenu();
+  queueMicrotask(() => applyDeliveriesLayout()); // the chat's least height follows the font (p018 step 3, review)
 }
 
 // Applies at once, then saves to settings.json (the server echoes it back
@@ -2829,14 +2830,18 @@ function chatMinHeight() {
   const lh = parseFloat(cs.lineHeight) || parseFloat(cs.fontSize) * 1.4;
   return document.querySelector('.chat-head').offsetHeight + 6 * lh + parseFloat(cs.paddingTop) + parseFloat(cs.paddingBottom) + 2;
 }
-// Deliveries' least and greatest size (px) along the splitter's axis; the chat wins when both can't fit.
+// Deliveries' least and greatest size (px) along the splitter's axis: its own minimum and the chat's,
+// and the server's 15-70 % of the window (else a saved size would come back changed: the panel would
+// jump; review). The chat wins when both can't fit.
+const DL_PCT = { min: 15, max: 70 }; // server.js DELIVERIES_WIDTH_PCT / DELIVERIES_HEIGHT_PCT
 function dlLimits() {
-  if (dlStacked()) {
-    const max = Math.max(0, workarea.clientHeight - chatMinHeight() - dlSplitter.offsetHeight);
-    return [Math.min(DL_MIN_H, max), max];
-  }
-  const max = Math.max(0, workarea.clientWidth - CHAT_MIN_W - dlSplitter.offsetWidth);
-  return [Math.min(DL_MIN_W, max), max];
+  const win = dlWindowPx();
+  const chatRoom = dlStacked()
+    ? workarea.clientHeight - chatMinHeight() - dlSplitter.offsetHeight
+    : workarea.clientWidth - CHAT_MIN_W - dlSplitter.offsetWidth;
+  const max = Math.max(0, Math.min(chatRoom, (DL_PCT.max / 100) * win));
+  const min = Math.max(dlStacked() ? DL_MIN_H : DL_MIN_W, Math.ceil((DL_PCT.min / 100) * win));
+  return [Math.min(min, max), max];
 }
 const dlPctKey = () => (dlStacked() ? 'deliveriesHeightPct' : 'deliveriesWidthPct');
 const dlWindowPx = () => (dlStacked() ? window.innerHeight : window.innerWidth);
@@ -2847,7 +2852,12 @@ function setDlSize(px) {
   const v = Math.round(Math.min(max, Math.max(min, px)));
   dlPanel.style.width = dlStacked() ? '' : `${v}px`;
   dlPanel.style.height = dlStacked() ? `${v}px` : '';
-  dlSplitter.setAttribute('aria-valuenow', String(Math.round((v / dlWindowPx()) * 100)));
+  // For a screen reader: Deliveries' % of the window, its reachable range, in words too (review).
+  const pct = (px) => Math.round((px / dlWindowPx()) * 100);
+  dlSplitter.setAttribute('aria-valuenow', String(pct(v)));
+  dlSplitter.setAttribute('aria-valuemin', String(pct(min)));
+  dlSplitter.setAttribute('aria-valuemax', String(pct(max)));
+  dlSplitter.setAttribute('aria-valuetext', `Deliveries ${pct(v)} % of the window ${dlStacked() ? 'height' : 'width'}`);
 }
 function applyDeliveriesLayout() {
   const open = !!settings.showDeliveries;
@@ -2861,10 +2871,18 @@ function applyDeliveriesLayout() {
   dlToggle.title = tip;
   dlToggle.setAttribute('aria-label', tip);
   dlToggle.textContent = open ? (stacked ? '▾' : '▸') : (stacked ? '▴' : '◂');
-  if (!open) { dlPanel.style.width = ''; dlPanel.style.height = ''; } else if (!dlSplitter.classList.contains('dragging')) setDlSize((dlSavedPct() / 100) * dlWindowPx());
+  // (not while a drag or a key press is still to be saved: the server's answer to an earlier one must
+  // not put the panel back, review)
+  if (!open) { dlPanel.style.width = ''; dlPanel.style.height = ''; } else if (!dlSplitter.classList.contains('dragging') && !dlSplitter.classList.contains('held')) setDlSize((dlSavedPct() / 100) * dlWindowPx());
   fitAllNames();
 }
 window.addEventListener('resize', () => applyDeliveriesLayout());
+// The work area can change without the window (a bar grows): size again (review).
+let dlWorkSize = '';
+new ResizeObserver(() => {
+  const s = `${workarea.clientWidth}x${workarea.clientHeight}`;
+  if (s !== dlWorkSize) { dlWorkSize = s; applyDeliveriesLayout(); }
+}).observe(workarea);
 
 // Once: no percentage saved yet. Older versions saved a pixel width; keep it
 // if it is at least 30% of the window, else start at 35%.
@@ -2888,7 +2906,10 @@ dlToggle.addEventListener('click', () => setDeliveriesShown(!settings.showDelive
 // sizes is after it (to its right, or below it): moving the splitter left or up makes the panel bigger.
 //   axis(): 'x' (a vertical splitter) or 'y'; size(): the panel's px; set(px): size it (limits are
 //   set's job); save(): keep the size; reset(): the usual size.
+// While dragging it has class "dragging", and "held" while key presses wait to be saved (one save,
+// SPLIT_SAVE_MS after the last press): the panel's own layout leaves the size alone meanwhile.
 const SPLIT_STEP = 20;
+const SPLIT_SAVE_MS = 300;
 function makeSplitter({ el, axis, size, set, save, reset }) {
   el.addEventListener('pointerdown', (e) => {
     if (e.button !== 0) return;
@@ -2899,21 +2920,30 @@ function makeSplitter({ el, axis, size, set, save, reset }) {
     const start = x ? e.clientX : e.clientY;
     const s0 = size();
     let moved = false;
+    let done = false;
     const move = (ev) => { moved = true; set(s0 + (start - (x ? ev.clientX : ev.clientY))); };
+    // Released, or cancelled by the browser (a touch or pen pans): let go either way (review).
     const up = () => {
+      if (done) return;
+      done = true;
       el.removeEventListener('pointermove', move);
       el.classList.remove('dragging');
       if (moved) save();
     };
     el.addEventListener('pointermove', move);
     el.addEventListener('pointerup', up, { once: true });
+    el.addEventListener('pointercancel', up, { once: true });
+    el.addEventListener('lostpointercapture', up, { once: true });
   });
+  let keyTimer = null;
   el.addEventListener('keydown', (e) => {
     const step = axis() === 'x' ? { ArrowLeft: SPLIT_STEP, ArrowRight: -SPLIT_STEP }[e.key] : { ArrowUp: SPLIT_STEP, ArrowDown: -SPLIT_STEP }[e.key];
     if (!step) return;
     e.preventDefault();
+    el.classList.add('held');
     set(size() + step);
-    save();
+    clearTimeout(keyTimer);
+    keyTimer = setTimeout(() => { keyTimer = null; el.classList.remove('held'); save(); }, SPLIT_SAVE_MS);
   });
   el.addEventListener('dblclick', () => reset());
 }

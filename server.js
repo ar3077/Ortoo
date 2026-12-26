@@ -176,7 +176,7 @@ const dedupe = (list, same) => list.filter((x, i) => list.findIndex((y) => same(
 const QUIET_KEYS = [...DISPLAY_KEYS, 'broadcastVias', 'showDeliveries', 'deliveriesWidthPct', 'deliveriesHeightPct', 'relayFiles', 'relayBroadcasts', 'openIn', 'stillRunningBox'];
 const DELIVERIES_WIDTH_PCT = { min: 15, max: 70 };
 // (p018 step 3) Deliveries under the chat (a narrow window): its height, % of the window's; missing = 30.
-const DELIVERIES_HEIGHT_PCT = { min: 15, max: 70 };
+const DELIVERIES_HEIGHT_PCT = { min: 15, max: 70 }; // app.js DL_PCT keeps the page inside both
 const MAX_BROADCAST_VIAS = 2;
 
 // ------------------------------------------------------- data-link framing --
@@ -8376,7 +8376,7 @@ const routes = {
       next.deliveriesWidthPct = Math.min(DELIVERIES_WIDTH_PCT.max, Math.max(DELIVERIES_WIDTH_PCT.min, n));
     }
     if (body.deliveriesHeightPct !== undefined) {
-      const n = typeof body.deliveriesHeightPct === 'number' ? Math.round(body.deliveriesHeightPct * 10) / 10 : NaN;
+      const n = Math.round(Number(body.deliveriesHeightPct) * 10) / 10; // as deliveriesWidthPct
       if (!Number.isFinite(n)) return sendJson(res, 400, { error: 'Invalid Deliveries height' });
       next.deliveriesHeightPct = Math.min(DELIVERIES_HEIGHT_PCT.max, Math.max(DELIVERIES_HEIGHT_PCT.min, n));
     }
