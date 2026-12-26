@@ -365,7 +365,7 @@ const DIGIRIG_HELP = 'Plug the radio interface (Digirig, SignaLink, AIOC) into t
       await closeDialogs();
     });
 
-    // The status bar's left dot, as the operator sees it.
+    // The status bar's TX dot (p018 step 2), as the operator sees it.
     const dot = () => evalIn("(() => { const d = document.getElementById('dot-rxtx'); return { cls: d.className, title: d.title, label: document.getElementById('lbl-rxtx').textContent }; })()");
     const RADIO = 'Check the radio is not transmitting. Stop Ortoo and Start Ortoo again.';
     await scenario('stuck-dot', 'PTT ON with no PTT OFF: the dot grey, "TX?", the warning as its tooltip; PTT OFF: RX again', async () => {
@@ -379,9 +379,9 @@ const DIGIRIG_HELP = 'Plug the radio interface (Digirig, SignaLink, AIOC) into t
       check(d.cls === 'dot stuck' && d.label === 'TX?', `stuck: class "${d.cls}", label "${d.label}"`);
       check(/^The modem keyed PTT at \d\d:\d\d:\d\d and has not released it \(no PTT OFF after 3 s\): its sound card may have stopped\. /.test(d.title) && d.title.endsWith(RADIO), `tooltip: "${d.title}"`);
       mock.setPtt('N3LO', false);
-      await waitFor(async () => (await dot()).label === 'RX', 3000, 'RX').catch(() => null);
+      await waitFor(async () => { const x = await dot(); return x.cls === 'dot' && x.label === 'TX'; }, 3000, 'the TX dot off').catch(() => null);
       d = await dot();
-      check(d.cls === 'dot' && d.label === 'RX', `PTT OFF: "${d.cls}", "${d.label}"`);
+      check(d.cls === 'dot' && d.label === 'TX', `PTT OFF: "${d.cls}", "${d.label}" (p018 step 2: the TX item, its dot off)`);
     });
 
     await scenario('audio-dot', 'the modem log\'s "audio output error": the dot grey, "Audio?", its tooltip; run.json removed: RX again', async () => {
@@ -396,9 +396,9 @@ const DIGIRIG_HELP = 'Plug the radio interface (Digirig, SignaLink, AIOC) into t
       check(d.cls === 'dot stuck' && d.label === 'Audio?', `audio error: class "${d.cls}", label "${d.label}"`);
       check(d.title === `The modem's sound card may have stopped (audio output error at 06:17:50). ${RADIO}`, `tooltip, local time (14:17:50Z in Los Angeles): "${d.title}"`);
       fs.rmSync(path.join(dir, 'run.json'), { force: true });
-      await waitFor(async () => (await dot()).label === 'RX', 4000, 'RX').catch(() => null);
+      await waitFor(async () => { const x = await dot(); return x.cls === 'dot' && x.label === 'TX'; }, 4000, 'the TX dot off').catch(() => null);
       d = await dot();
-      check(d.cls === 'dot' && d.label === 'RX', `run.json removed: "${d.cls}", "${d.label}"`);
+      check(d.cls === 'dot' && d.label === 'TX', `run.json removed: "${d.cls}", "${d.label}" (p018 step 2)`);
       } finally { fs.rmSync(path.join(dir, 'run.json'), { force: true }); } // never left behind (review)
     });
     // The level test row as the operator sees it.

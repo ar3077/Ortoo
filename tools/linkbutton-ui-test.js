@@ -165,8 +165,8 @@ const COLOUR_HELPERS = `(() => {
   window.__contrast = (a, b) => { const [x, y] = [lum(__rgb(a)), lum(__rgb(b))].sort((p, q) => q - p); return (x + 0.05) / (y + 0.05); };
   window.__bgOf = (el) => { for (let e = el; e; e = e.parentElement) { const c = getComputedStyle(e).backgroundColor; if (__rgb(c).a > 0) return c; } return getComputedStyle(document.body).backgroundColor; };
   window.__varColour = (v) => { const d = document.createElement('span'); d.style.color = 'var(--' + v + ')'; document.body.append(d); const c = getComputedStyle(d).color; d.remove(); return c; };
-  // A plain menu-bar button, enabled or not: what Connect looks like.
-  window.__plain = (disabled) => { const b = document.createElement('button'); b.textContent = 'X'; b.disabled = disabled; document.querySelector('.menubar').append(b);
+  // A plain toolbar button, enabled or not: what Connect looks like (p018 step 2: the toolbar).
+  window.__plain = (disabled) => { const b = document.createElement('button'); b.textContent = 'X'; b.disabled = disabled; document.querySelector('.toolbar').append(b);
     const cs = getComputedStyle(b); const o = { color: cs.color, bg: cs.backgroundColor, weight: cs.fontWeight, border: cs.borderColor }; b.remove(); return o; };
   window.__look = () => { const b = document.getElementById('m-connect'); const sp = b.querySelector('span.on') || b; const cs = getComputedStyle(b);
     return { label: b.innerText.trim(), color: getComputedStyle(sp).color, btnColor: cs.color, bg: cs.backgroundColor, effBg: __bgOf(b), weight: cs.fontWeight, border: cs.borderColor, disabled: b.disabled }; };
@@ -383,7 +383,7 @@ let edge; let fv;
         for (const row of ROWS) {
           lay.push(await evalIn(`(() => {
             __set(${JSON.stringify(row.patch)}, ${row.serverUp !== false});
-            const bar = document.querySelector('.menubar');
+            const bar = document.querySelector('.toolbar'); // (p018 step 2) Connect's row
             const kids = [...bar.children].filter((k) => k.offsetParent !== null);
             const b = document.getElementById('m-connect');
             const after = [...bar.querySelectorAll(':scope > button')].filter((x) => x.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_PRECEDING)
@@ -470,7 +470,7 @@ let edge; let fv;
         const r = await evalIn(`(() => {
           const dts = [...document.querySelectorAll('#dlg-help dt, dialog dt')].map((x) => x.textContent.trim());
           const dds = [...document.querySelectorAll('dialog dd')].map((x) => x.textContent);
-          return { stop: !!document.getElementById('m-stop'), bar: [...document.querySelectorAll('.menubar > button')].map((x) => x.innerText.trim()),
+          return { stop: !!document.getElementById('m-stop'), bar: [...document.querySelectorAll('.menubar > button, .toolbar > button')].map((x) => x.innerText.trim()),
             dts, files: dds.some((t) => /Stop button/.test(t) && /ends the link/.test(t)), connect: dds.find((t) => /Cancel call/.test(t) && /Force disconnect/.test(t)) || '' };
         })()`);
         check(!r.stop && !r.bar.includes('Stop'), `#m-stop ${r.stop ? 'still there' : 'gone'}; main bar: ${r.bar.join(' | ')}`);

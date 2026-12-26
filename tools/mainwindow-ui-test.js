@@ -14,7 +14,21 @@
 //   stillbox-setting Chat Setup: "When the last Ortoo window closes, ask what to do", ticked when
 //                settings.json has none; unticked: stillRunningBox false (as the box's "Don't show
 //                this again"); ticked again: true
-//   shots        (with ORTOO_P018_SHOTS) the window and Chat Setup at the three sizes
+//   (p018 step 2: the top bar, the toolbar, Clear in the chat header, the status bar)
+//   topbar       in order: "Ortoo" + its version (/api/about), Settings, Help, the clock, the call,
+//                Stop Ortoo; no File menu; Help's dropdown inside the window
+//   clock        "HH:MM UTC · HH:MM local", for the time given and for now
+//   toolbar      in order: the link button (Connect), CQ, Broadcast, Send File, Winlink, Heard, and
+//                Deliveries at the right end (this step only); no Stop, no Clear in either bar
+//   clear        Clear in the chat header asks first; the box follows Save log file (off: the lines
+//                are gone; on: they stay in today's log file, <Received>\Logs); Cancel and Esc keep
+//                the lines; Clear empties the messages
+//   statusbar    in order: the modem dot and line, BUSY, TX, Narrow/Wide (station.json), and
+//                "Digipeater: on|off · Relay files: on|off · Relay broadcasts: on|off" at the right
+//                end; BUSY and TX follow the modem; the transfer bar, S/N, relay queue still there
+//   fits         900x600, 1280x720 and 1280x650, Font Size 14 and 20: every bar item inside the
+//                window, no sideways scroll, the message box shown, the messages at least 6 lines
+//   shots        (with ORTOO_P018_SHOTS) the window, Chat Setup and the Clear box at the three sizes
 
 'use strict';
 
@@ -96,6 +110,8 @@ function startOrtoo() {
     httpPort: HTTP, listen: true, modem: 'auto', saveLog: false, downloadDir: path.join(dir, 'files'),
     kissHost: '127.0.0.1', kissPort: 9237,
   }, null, 2));
+  // (step 2) the station's mode, for the status bar's Narrow/Wide
+  fs.writeFileSync(path.join(dir, 'station.json'), JSON.stringify({ callsign: 'N3LO', mode: 'wide', txDelay: 0.25 }, null, 2));
   const o = fs.openSync(path.join(dir, 'server.out'), 'a');
   ortoo = spawn(process.execPath, [path.join(REPO, 'server.js')], { env: { ...process.env, ORTOO_SETTINGS: settingsPath, PORT: String(HTTP) }, stdio: ['ignore', o, o], windowsHide: true });
 }
@@ -208,8 +224,161 @@ let edge;
       check((await postSettings({ stillRunningBox: 'yes' })) === 400, 'not a true/false: 400');
     });
 
+    // ---- (p018 step 2) the top bar, the toolbar, Clear, the status bar ----
+    // The visible children of a bar, each by its id (a menu wrapper: its button's).
+    const barIds = (sel) => evalIn(`[...document.querySelectorAll(${JSON.stringify(sel)} + ' > *')].filter((k) => k.offsetParent !== null && !k.classList.contains('spacer')).map((k) => k.id || (k.querySelector('button') || {}).id || k.className)`);
+
+    await scenario('topbar', 'the top bar: Ortoo + version, Settings, Help, the clock, the call, Stop Ortoo; no File menu', async () => {
+      const about = await (await fetch(`http://127.0.0.1:${HTTP}/api/about`)).json();
+      check(await becomes(async () => (await evalIn("(document.getElementById('app-version') || {}).textContent || ''")) === about.version, 4000),
+        `the version beside "Ortoo": "${await evalIn("(document.getElementById('app-version') || {}).textContent || ''")}" (/api/about ${about.version})`);
+      const brand = await evalIn("(() => { const b = document.getElementById('brand'); return b ? b.textContent.replace(/\\s+/g, ' ').trim() : null; })()");
+      check(brand === `Ortoo ${about.version}`, `brand "${brand}"`);
+      const ids = await barIds('.topbar');
+      check(JSON.stringify(ids) === JSON.stringify(['brand', 'm-settings', 'm-help', 'clock', 'mycall', 'm-stop-ortoo']), `in order: ${ids.join(', ')}`);
+      const file = await evalIn("[...document.querySelectorAll('.topbar button, .toolbar button')].filter((b) => /^File\\b/.test(b.textContent.trim())).length");
+      check(file === 0, `no File menu (${file})`);
+      // Help's dropdown opens inside the window, under Help.
+      await evalIn("document.getElementById('m-help').click(), true");
+      const d = await evalIn("(() => { const r = document.getElementById('help-menu').getBoundingClientRect(); const h = document.getElementById('m-help').getBoundingClientRect(); return { l: r.left, r: r.right, hl: h.left, open: !document.getElementById('help-menu').hidden, w: innerWidth }; })()");
+      check(d.open && d.l >= 0 && d.r <= d.w && Math.abs(d.l - d.hl) <= 12, `Help's dropdown under Help, inside the window (${JSON.stringify(d)})`);
+      await evalIn('closeMenus(), true');
+    });
+
+    await scenario('clock', 'the clock: "HH:MM UTC · HH:MM local"', async () => {
+      const t = Date.UTC(2026, 11, 25, 22, 9, 30);
+      const d = new Date(t);
+      const pad = (n) => String(n).padStart(2, '0');
+      const want = `22:09 UTC · ${pad(d.getHours())}:${pad(d.getMinutes())} local`;
+      const got = await evalIn(`(typeof renderClock === 'function' && (renderClock(new Date(${t})), document.getElementById('clock').textContent)) || ''`);
+      check(got === want, `for 22:09:30 UTC: "${got}" (want "${want}")`);
+      await evalIn('renderClock(new Date()), true');
+      const now = await evalIn("document.getElementById('clock').textContent");
+      const n = new Date();
+      const ok = [0, -60000].some((dt) => { const x = new Date(n.getTime() + dt); return now === `${pad(x.getUTCHours())}:${pad(x.getUTCMinutes())} UTC · ${pad(x.getHours())}:${pad(x.getMinutes())} local`; });
+      check(ok, `now: "${now}"`);
+      const title = await evalIn("document.getElementById('clock').title");
+      check(/UTC/.test(title) && /local/i.test(title), `its tooltip: "${title}"`);
+    });
+
+    await scenario('toolbar', 'the toolbar: Connect, CQ, Broadcast, Send File, Winlink, Heard; Deliveries at the right end; no Stop, no Clear', async () => {
+      const ids = await barIds('.toolbar');
+      check(JSON.stringify(ids) === JSON.stringify(['m-connect', 'm-cq', 'm-broadcast', 'm-sendfile', 'm-pat', 'm-heard', 'm-deliveries']), `in order: ${ids.join(', ')}`);
+      const labels = await evalIn("[...document.querySelectorAll('.toolbar > button')].filter((b) => b.offsetParent !== null).map((b) => b.innerText.trim())");
+      check(JSON.stringify(labels) === JSON.stringify(['Connect', 'CQ', 'Broadcast', 'Send File', 'Winlink', 'Heard', 'Deliveries']), `labels: ${labels.join(' | ')}`);
+      const ends = await evalIn("(() => { const t = document.querySelector('.toolbar').getBoundingClientRect(); const d = document.getElementById('m-deliveries').getBoundingClientRect(); const h = document.getElementById('m-heard').getBoundingClientRect(); return { gap: d.left - h.right, right: t.right - d.right }; })()");
+      check(ends.right <= 16 && ends.gap > 24, `Deliveries at the right end (${JSON.stringify(ends)})`);
+      const stops = await evalIn("[...document.querySelectorAll('.topbar button, .toolbar button')].filter((b) => b.offsetParent !== null && b.textContent.trim() === 'Stop').length");
+      check(stops === 0 && !(await evalIn("!!document.getElementById('m-stop')")), `no general Stop button (${stops})`);
+      check(await evalIn("!document.querySelector('.topbar #m-clear, .toolbar #m-clear')"), 'Clear is in neither bar');
+      check(await evalIn("document.getElementById('m-pat').getAttribute('role') !== 'menuitem' && document.getElementById('m-connect').type === 'button'"), 'toolbar buttons are plain buttons (no menuitem role)');
+    });
+
+    await scenario('clear', 'Clear in the chat header: asks first, the box follows Save log file; Cancel and Esc keep the lines; Clear empties them', async () => {
+      const head = await evalIn("(() => { const b = document.getElementById('m-clear'); const h = b && b.closest('.chat-head'); return { inHead: !!h, text: b ? b.textContent.trim() : null, title: h ? (h.querySelector('.chat-title') || {}).textContent : null, aboveScreen: !!h && h.getBoundingClientRect().bottom <= document.getElementById('screen').getBoundingClientRect().top + 1 }; })()");
+      check(head.inHead && head.text === 'Clear' && head.aboveScreen, `Clear in the chat header, above the messages (${JSON.stringify(head)})`);
+      await fetch(`http://127.0.0.1:${HTTP}/api/own-window`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' }); // a line to clear
+      const lines = () => evalIn("document.querySelectorAll('#screen > *').length");
+      await becomes(async () => (await lines()) > 0, 3000);
+      const n0 = await lines();
+      check(n0 > 0, `lines on screen (${n0})`);
+      const BOX = "(() => { const d = document.getElementById('dlg-clear'); return d ? { open: d.open, text: (document.getElementById('clear-text') || {}).textContent, focus: document.activeElement && document.activeElement.id, buttons: [...d.querySelectorAll('.buttons button')].map((b) => b.textContent.trim()) } : null; })()";
+      // Save log file off (this station's settings.json)
+      await evalIn("document.getElementById('m-clear').click(), true");
+      let b = await evalIn(BOX);
+      const OFF = 'Clear the messages on screen, in every Ortoo window? Save log file is off: they will be gone. Deliveries and files are not changed.';
+      check(b && b.open && b.text === OFF, `Save log file off: "${b && b.text}"`);
+      check(b && JSON.stringify(b.buttons) === JSON.stringify(['Cancel', 'Clear']) && b.focus === 'clear-no', `buttons Cancel, Clear; the focus on Cancel (${JSON.stringify(b)})`);
+      await evalIn("document.getElementById('clear-no').click(), true");
+      await sleep(400);
+      check(!(await evalIn(BOX)).open && (await lines()) === n0, `Cancel: closed, the lines kept (${await lines()})`);
+      // Save log file on: they stay in today's log file
+      check((await postSettings({ saveLog: true })) === 200, 'Save log file on');
+      await becomes(() => evalIn('settings.saveLog === true'), 2000);
+      await evalIn("document.getElementById('m-clear').click(), true");
+      b = await evalIn(BOX);
+      const ON = `Clear the messages on screen, in every Ortoo window? They stay in today's log file (${path.join(dir, 'files')}\\Logs). Deliveries and files are not changed.`;
+      check(b && b.open && b.text === ON, `Save log file on: "${b && b.text}"`);
+      await send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
+      await send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
+      await sleep(400);
+      check(!(await evalIn(BOX)).open && (await lines()) === n0, `Esc: closed, the lines kept (${await lines()})`);
+      await evalIn("document.getElementById('m-clear').click(), true");
+      await evalIn("document.getElementById('clear-yes').click(), true");
+      check(await becomes(async () => (await lines()) === 0, 3000) && !(await evalIn(BOX)).open, `Clear: the messages emptied (${await lines()})`);
+      await postSettings({ saveLog: false });
+    });
+
+    await scenario('statusbar', 'the status bar: modem dot and line, BUSY, TX, Narrow/Wide, Digipeater / Relay files / Relay broadcasts', async () => {
+      const ids = await barIds('.statusbar');
+      const want = ['st-modem', 'st-busy', 'st-tx', 'st-mode', 'st-flags'];
+      check(want.every((x) => ids.includes(x)) && JSON.stringify(ids.filter((x) => want.includes(x))) === JSON.stringify(want), `in order: ${ids.join(', ')}`);
+      check(ids[ids.length - 1] === 'st-flags', `the flags at the right end (${ids[ids.length - 1]})`);
+      const parts = await evalIn("['dot-tcp', 'status', 'transfer', 'transfer-stop', 'snr', 'relayq', 'buffer'].filter((x) => !document.querySelector('.statusbar #' + x))");
+      check(parts.length === 0, `the modem dot, the line, the transfer bar and its Stop, S/N, relay queue, buffer still in it (missing: ${parts.join(', ') || 'none'})`);
+      check(await evalIn("document.getElementById('st-modem').contains(document.getElementById('dot-tcp')) && document.getElementById('st-modem').contains(document.getElementById('status'))"), 'the modem dot leads the modem line');
+      // The page's own state, set and read in one go (the server's events cannot come between).
+      const look = (patch) => evalIn(`(() => {
+        const was = state; const wasUp = serverUp;
+        state = { ...state, vara: 'online', ...${JSON.stringify(patch)} }; serverUp = true; renderState();
+        const t = (id) => (document.getElementById(id) || {}).textContent;
+        const c = (id) => (document.getElementById(id) || {}).className;
+        const r = { busy: c('dot-busy'), busyText: t('st-busy').trim(), tx: c('dot-rxtx'), txText: t('lbl-rxtx'), mode: t('st-mode'), modeShown: !document.getElementById('st-mode').hidden, flags: t('st-flags') };
+        state = was; serverUp = wasUp; renderState();
+        return r;
+      })()`);
+      let s = await look({ busy: false, ptt: false, digi: null });
+      check(s.busy === 'dot' && s.busyText === 'BUSY' && s.tx === 'dot' && s.txText === 'TX', `idle: BUSY and TX dots off (${JSON.stringify(s)})`);
+      s = await look({ busy: true, ptt: false });
+      check(s.busy === 'dot busy' && s.tx === 'dot', `channel busy: BUSY on, TX off (${s.busy}, ${s.tx})`);
+      s = await look({ busy: true, ptt: true });
+      check(s.tx === 'dot tx' && s.txText === 'TX', `transmitting: TX on (${s.tx}, ${s.txText})`);
+      s = await look({ busy: false, ptt: false, vara: 'offline' });
+      check(s.busy === 'dot' && s.tx === 'dot', `modem offline: both off (${s.busy}, ${s.tx})`);
+      check(await becomes(async () => (await look({})).mode === 'Wide', 4000), `station.json mode wide: "Wide" (${(await look({})).mode})`);
+      s = await look({ digi: null });
+      check(s.flags === 'Digipeater: off · Relay files: on · Relay broadcasts: on', `flags, digipeater off: "${s.flags}"`);
+      check((await postSettings({ relayFiles: false })) === 200, 'Relay files off');
+      await becomes(() => evalIn('settings.relayFiles === false'), 2000);
+      s = await look({ digi: 'N3LO-7' });
+      check(s.flags === 'Digipeater: on · Relay files: off · Relay broadcasts: on', `flags, the modem a digipeater, Relay files off: "${s.flags}"`);
+      await postSettings({ relayFiles: true });
+    });
+
+    await scenario('fits', 'fits at 900x600, 1280x720 and 1280x650, Font Size 14 and 20: the bars inside, no sideways scroll, the message box, 6 lines', async () => {
+      for (const [w, h] of [[900, 600], [1280, 720], [1280, 650]]) {
+        for (const size of [14, 20]) {
+          await VIEW(w, h);
+          await evalIn(`(() => { settings.fontSize = ${size}; applyDisplay(); return true; })()`);
+          await sleep(250);
+          const m = await evalIn(`(() => {
+            const out = [];
+            for (const sel of ['.topbar', '.toolbar', '.chat-head', '.statusbar']) {
+              const bar = document.querySelector(sel);
+              if (!bar) { out.push(sel + ' missing'); continue; }
+              for (const k of bar.querySelectorAll('button, span, .menu')) {
+                if (k.offsetParent === null || k.closest('.dropdown')) continue;
+                const r = k.getBoundingClientRect();
+                if (r.width && (r.left < 0 || r.right > innerWidth + 0.5 || r.top < 0 || r.bottom > innerHeight + 0.5)) out.push(sel + ' ' + (k.id || k.className || k.textContent.trim().slice(0, 12)));
+              }
+            }
+            const msg = document.getElementById('message').getBoundingClientRect();
+            const scr = document.getElementById('screen');
+            const lh = parseFloat(getComputedStyle(scr).lineHeight) || parseFloat(getComputedStyle(scr).fontSize) * 1.4;
+            return { out, scrollW: document.documentElement.scrollWidth, scrollH: document.documentElement.scrollHeight, msg: [msg.top, msg.bottom, msg.height], lines: Math.floor(scr.clientHeight / lh) };
+          })()`);
+          const tag = `${w}x${h}, font ${size}`;
+          check(m.out.length === 0 && m.scrollW <= w, `${tag}: every bar item inside, page ${m.scrollW} px wide (${m.out.join(', ') || 'all inside'})`);
+          check(m.msg[2] > 0 && m.msg[0] >= 0 && m.msg[1] <= h + 0.5 && m.scrollH <= h, `${tag}: the message box shown (${m.msg.map(Math.round).join(', ')}), page ${m.scrollH} px high`);
+          check(m.lines >= 6, `${tag}: the messages ${m.lines} lines`);
+        }
+      }
+      await evalIn('(() => { settings.fontSize = 14; applyDisplay(); return true; })()');
+      await VIEW(1280, 720);
+    });
+
     if (SHOTS) {
-      await scenario('shots', 'screenshots: the window and Chat Setup at 900x600, 1280x720 and 1440x900', async () => {
+      await scenario('shots', 'screenshots: the window, Chat Setup and the Clear box at 900x600, 1280x720 and 1440x900', async () => {
         for (const [w, h] of [[900, 600], [1280, 720], [1440, 900]]) {
           await VIEW(w, h);
           await sleep(300);
@@ -219,6 +388,11 @@ let edge;
           await evalIn("document.getElementById('openin-box') && document.getElementById('openin-box').scrollIntoView({ block: 'nearest' }), true");
           await shot(`chat-setup-${w}x${h}`);
           await evalIn("document.getElementById('dlg-settings').close(), true");
+          // (step 2) the Clear box
+          await evalIn("(document.getElementById('m-clear') || { click() {} }).click(), true");
+          await sleep(200);
+          await shot(`clear-box-${w}x${h}`);
+          await evalIn("(document.getElementById('dlg-clear') || { close() {} }).close(), true");
           check(fs.existsSync(path.join(SHOTS, `window-${w}x${h}.png`)), `window-${w}x${h}.png, chat-setup-${w}x${h}.png`);
         }
         await VIEW(1280, 720);

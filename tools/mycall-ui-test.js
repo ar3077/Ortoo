@@ -11,7 +11,7 @@
 //   restart    the server restarts with another call: the page reconnects, both follow
 //   topbar     the call in the menu bar: bold, clearly larger than the menu text,
 //              contrast >= 4.5:1 on the menu bar's background, in each of the 9 schemes
-//   narrow     at 900 px: one row, nothing wraps; the menu buttons sit exactly
+//   narrow     (p018 step 2: Help after Settings, Stop Ortoo last) at 900 px: one row, nothing wraps; the menu buttons sit exactly
 //              where they sit without the call; the Help menu at the right end with
 //              or without it, the call just left of Stop Ortoo and Stop Ortoo just
 //              left of Help (layout B, p014 g)
@@ -226,13 +226,12 @@ let edge;
       check(lay.withCall.barH === lay.without.barH, `bar height ${lay.withCall.barH} px, ${lay.without.barH} px without the call`);
       check(JSON.stringify(lay.withCall.buttons) === JSON.stringify(lay.without.buttons), 'menu buttons in the same place with and without the call');
       check(lay.withCall.call !== null && lay.withCall.call <= 900 && lay.withCall.scrollW <= 900, `call inside the window (right ${Math.round(lay.withCall.call)}, page ${lay.withCall.scrollW} px)`);
-      // Help: the last thing in the bar, in the same place with and without the call. Layout B (p014 g):
-      // the call just left of Stop Ortoo, Stop Ortoo just left of Help.
+      // (p018 step 2) Help right after Settings, in the same place with and without the call; the call
+      // just left of Stop Ortoo, Stop Ortoo at the right end.
       check(lay.withCall.help !== null && JSON.stringify(lay.withCall.help) === JSON.stringify(lay.without.help), `Help at ${lay.withCall.help} with the call, ${lay.without.help} without`);
-      check(lay.withCall.helpRight !== null && lay.barRight - lay.withCall.helpRight <= 12, `Help at the right end (its right ${Math.round(lay.withCall.helpRight)}, the bar's ${lay.barRight})`);
       const w = lay.withCall;
+      check(w.stopRight !== null && lay.barRight - w.stopRight <= 12, `Stop Ortoo at the right end (its right ${Math.round(w.stopRight)}, the bar's ${lay.barRight})`);
       check(w.call !== null && w.stopLeft !== null && w.call <= w.stopLeft + 1 && w.stopLeft - w.call <= 24, `the call just left of Stop Ortoo (call right ${Math.round(w.call)}, Stop Ortoo left ${Math.round(w.stopLeft)})`);
-      check(w.stopRight !== null && w.helpLeft !== null && w.stopRight <= w.helpLeft + 1 && w.helpLeft - w.stopRight <= 24, `Stop Ortoo just left of Help (Stop Ortoo right ${Math.round(w.stopRight)}, Help left ${Math.round(w.helpLeft)})`);
     });
   } catch (err) {
     out(`setup failed: ${err.stack || err.message}`);

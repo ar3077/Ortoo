@@ -259,8 +259,8 @@ const held = [];
     await send('Page.navigate', { url: `http://127.0.0.1:${HTTP}/` });
     await waitFor(() => evalIn("typeof renderState === 'function' && serverUp === true"), 20000, 'page');
 
-    await scenario('button', '"Winlink" in the menu bar, enabled, no modem online', async () => {
-      check(await shown('.menubar #m-pat'), 'shown in the menu bar');
+    await scenario('button', '"Winlink" in the toolbar (p018 step 2), enabled, no modem online', async () => {
+      check(await shown('.toolbar #m-pat'), 'shown in the toolbar');
       // "Winlink", not "Winlink (Pat)": the bar must stay one row at 900 px with a long call (mycall-ui narrow).
       check((await text('#m-pat')).trim() === 'Winlink', `text "${(await text('#m-pat')).trim()}"`);
       check(/^Winlink \(Pat\)/.test(await evalIn("document.getElementById('m-pat').title")), `its tooltip names Winlink (Pat) (${await evalIn("document.getElementById('m-pat').title")})`);

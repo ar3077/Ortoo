@@ -11,8 +11,9 @@
 //              README.txt and QUICK-START.txt (marker text), as {app} of the installer
 //   copies     <w>\<name>\ortoo\ (a copy, no .git) for the docs and .git cases below
 //
-// Layout: the call (#mycall), the Stop Ortoo button (#m-stop-ortoo, p014 g) and then the Help menu (div.menu
-// with #m-help) last in .menubar; Stop and Help stay at the right end with the call hidden too. The call keeps its own width (its "Your call sign" tooltip
+// Layout (p018 step 2): the top bar (.menubar.topbar) has "Ortoo" + version, Settings, the Help menu (div.menu
+// with #m-help) right after Settings, the clock, the call (#mycall) and the Stop Ortoo button (#m-stop-ortoo, p014 g)
+// last; Stop stays at the right end with the call hidden too. The call keeps its own width (its "Your call sign" tooltip
 // only over the call, not the empty bar), and the Help wrapper is not a flex column (it must not share the
 // Help dialog's .help class). CSS that does it: .mycall { margin-left: auto } and Help's wrapper
 // { margin-left: auto }; since p014 g the Stop Ortoo button sits between them: its own margin-left auto
@@ -275,7 +276,7 @@ let edge;
     writeFile(path.join(inst, 'README.txt'), 'ORTOO - HOW TO INSTALL AND START UP\r\ninstalled guide marker\r\n');
     writeFile(path.join(inst, 'QUICK-START.txt'), 'ORTOO QUICK START\r\ninstalled quick start marker\r\n');
 
-    await scenario('menu', 'Help is a menu after the own call, at the right end', async () => {
+    await scenario('menu', '(p018 step 2) Help is a menu right after Settings; the call and Stop Ortoo at the right end', async () => {
       await startOrtoo(REPO, 'menu');
       const s = await evalIn(`(() => {
         const bar = document.querySelector('.menubar');
@@ -283,11 +284,12 @@ let edge;
         const last = kids[kids.length - 1];
         const help = document.getElementById('m-help');
         const menu = document.getElementById('help-menu');
+        const hi = kids.findIndex((k) => !!help && k.contains(help));
         return {
-          lastIsHelp: !!last && !!help && last.contains(help) && last.classList.contains('menu'),
-          beforeIsStop: kids.length > 1 && kids[kids.length - 2].id === 'm-stop-ortoo',
+          helpAfterSettings: hi > 0 && kids[hi].classList.contains('menu') && kids[hi - 1].contains(document.getElementById('m-settings')),
+          lastIsStop: !!last && last.id === 'm-stop-ortoo',
           stopLabel: (document.getElementById('m-stop-ortoo') || {}).textContent,
-          beforeIsCall: kids.length > 2 && kids[kids.length - 3].id === 'mycall',
+          beforeIsCall: kids.length > 1 && kids[kids.length - 2].id === 'mycall',
           popup: help ? help.getAttribute('aria-haspopup') : null,
           role: menu ? menu.getAttribute('role') : null,
           items: menu ? [...menu.querySelectorAll(':scope > button')].map(${itemLabel}) : [],
@@ -296,20 +298,22 @@ let edge;
           hidden: menu ? menu.hidden : null,
         };
       })()`);
-      check(s.lastIsHelp, 'the last item of the top bar is the Help menu (div.menu with #m-help)');
-      check(s.beforeIsStop && s.stopLabel === 'Stop Ortoo', `the Stop Ortoo button (#m-stop-ortoo, "${s.stopLabel}") just before it (p014 g)`);
-      check(s.beforeIsCall, 'the own call (#mycall) just before that');
-      // (p014 g) with the call hidden (no call sign yet): Stop and Help still at the right end, together.
+      check(s.helpAfterSettings, 'the Help menu (div.menu with #m-help) right after Settings (p018 step 2)');
+      check(s.lastIsStop && s.stopLabel === 'Stop Ortoo', `the Stop Ortoo button (#m-stop-ortoo, "${s.stopLabel}") last (p014 g, p018 step 2)`);
+      check(s.beforeIsCall, 'the own call (#mycall) just before it');
+      // (p014 g) with the call hidden (no call sign yet): Stop still at the right end; Help where it was.
       const nh = await evalIn(`(() => {
-        const c = document.getElementById('mycall'); const was = c.hidden; c.hidden = true;
+        const c = document.getElementById('mycall'); const was = c.hidden;
+        const h0 = document.getElementById('m-help').getBoundingClientRect().left;
+        c.hidden = true;
         const bar = document.querySelector('.menubar').getBoundingClientRect();
         const st = document.getElementById('m-stop-ortoo').getBoundingClientRect();
-        const h = document.getElementById('m-help').parentElement.getBoundingClientRect();
+        const h = document.getElementById('m-help').getBoundingClientRect().left;
         c.hidden = was;
-        return { barR: bar.right, stopR: st.right, helpL: h.left, helpR: h.right };
+        return { barR: bar.right, stopR: st.right, helpMoved: h - h0 };
       })()`);
-      check(nh.helpR > nh.barR - 12 && nh.helpL - nh.stopR >= 0 && nh.helpL - nh.stopR <= 8,
-        `call hidden: Help at the right end, Stop right before it (${JSON.stringify(nh)}) (p014 g)`);
+      check(nh.stopR > nh.barR - 12 && nh.helpMoved === 0,
+        `call hidden: Stop at the right end, Help in its place (${JSON.stringify(nh)}) (p014 g, p018 step 2)`);
       check(s.popup === 'menu' && s.role === 'menu', `#m-help aria-haspopup "${s.popup}", #help-menu role "${s.role}"`);
       check(JSON.stringify(s.items) === JSON.stringify(['About Ortoo...', 'Check for updates...', 'Quick Start', 'Full Guide', 'Help topics...', 'Report a problem']), `items: ${s.items.join(' | ')}`);
       check(JSON.stringify(s.ids) === JSON.stringify(['mi-about', 'mi-update', 'mi-quickstart', 'mi-guide', 'mi-topics', 'mi-report']), `item ids: ${s.ids.join(' ')}`);
@@ -412,12 +416,12 @@ let edge;
       const [top0, bottom0] = lay.rows[0];
       check(lay.rows.every(([t, b]) => t < bottom0 && b > top0), `900 px: one row (${lay.rows.map(([t, b]) => `${Math.round(t)}-${Math.round(b)}`).join(' ')})`);
       check(lay.drop[0] >= 0 && lay.drop[1] <= lay.width && lay.scrollW <= lay.width, `900 px: dropdown ${Math.round(lay.drop[0])}-${Math.round(lay.drop[1])}, page ${lay.scrollW} px`);
-      // (p014 g) Stop right of the call, Help right after Stop (the extra CSS rule: no wide gap).
+      // (p014 g, p018 step 2) Stop right of the call, at the right end.
       const sp = await evalIn(`(() => {
         const r = (id) => document.getElementById(id).getBoundingClientRect();
-        return { callR: r('mycall').right, stopL: r('m-stop-ortoo').left, stopR: r('m-stop-ortoo').right, helpL: document.getElementById('m-help').parentElement.getBoundingClientRect().left };
+        return { callR: r('mycall').right, stopL: r('m-stop-ortoo').left, stopR: r('m-stop-ortoo').right, barR: document.querySelector('.menubar').getBoundingClientRect().right };
       })()`);
-      check(sp.stopL >= sp.callR && sp.helpL - sp.stopR >= 0 && sp.helpL - sp.stopR <= 8, `900 px: Stop right of the call, Help within 8 px after it (${JSON.stringify(sp)}) (p014 g)`);
+      check(sp.stopL >= sp.callR && sp.stopL - sp.callR <= 24 && sp.barR - sp.stopR <= 12, `900 px: Stop just right of the call, at the right end (${JSON.stringify(sp)}) (p014 g)`);
       const own = await evalIn(`(() => {
         const c = document.getElementById('mycall'); const w = document.getElementById('m-help').parentElement;
         const r = document.createRange(); r.selectNodeContents(c);

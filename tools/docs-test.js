@@ -425,7 +425,7 @@ scenario('digi', 'digi: the Full Guide has no "Not in this version" (its one ite
   const w3 = 'Did the bundle run the modem as a digipeater (typed by hand)? Its start-modem.ps1 does not say so: tick "Digipeater: repeat for other stations" in Station Setup (section 4).';
   check(s3.includes(w3) && s3.indexOf(w3) > s3.indexOf('Station Setup then opens with the values from the bundle'), `Full Guide, 3: "${w3}", after "Station Setup then opens with the values from the bundle's start-modem.ps1"`);
   const s6 = flat(section(g, 6));
-  const w6 = 'A digipeater (section 4): the modem window says "repeating for [your call]", and each repeat is an "rpt" line. Ortoo\'s status bar ends with "Digipeater". TX lights while the modem repeats for other stations.';
+  const w6 = 'A digipeater (section 4): the modem window says "repeating for [your call]", and each repeat is an "rpt" line. Ortoo\'s modem line in the status bar ends with "Digipeater". TX lights while the modem repeats for other stations.';
   check(s6.includes(w6), `Full Guide, 6: "${w6}"`);
   const s12 = flat(section(g, 12));
   const w11 = 'Start says "the digipeater needs this station\'s call sign", or "the modem takes a digipeater\'s call sign with no SSID or with -1 to -15". Open Station Setup. Enter the call sign, or one with no SSID or -1 to -15. Or untick Digipeater. Then Start Ortoo again.';
@@ -438,15 +438,39 @@ scenario('digi', 'digi: the Full Guide has no "Not in this version" (its one ite
   check(q2.includes(wqb), `Quick Start, 2: "${wqb}"`);
 });
 
-scenario('topbar-stop', '(p014 g) the Stop Ortoo button on the top bar: one sentence in Help (Settings entry) and in the Full Guide\'s "From Ortoo\'s page" paragraph; the Quick Start unchanged', () => {
+scenario('topbar-stop', '(p014 g; p018 step 2: Help no longer after it) the Stop Ortoo button on the top bar: one sentence in Help (Settings entry) and in the Full Guide\'s "From Ortoo\'s page" paragraph; the Quick Start unchanged', () => {
   const html = flat(readText(path.join(REPO, 'public', 'index.html')));
   const dd = (html.match(/<dt>Settings<\/dt><dd>(.*?)<\/dd>/) || [])[1] || '';
-  const wh = 'The same <em>Stop Ortoo</em> button is at the right end of the top bar, before Help.';
+  const wh = 'The same <em>Stop Ortoo</em> button is at the right end of the top bar.';
   check(dd.includes(wh) && dd.indexOf(wh) > dd.indexOf('<em>Stop Ortoo...</em>'), `Help, Settings: "${wh}", after the Stop Ortoo... sentence`);
   const g = flat(readText(GUIDE));
-  const wg = 'Or the Stop Ortoo button at the right end of the top bar, before Help: the same.';
+  const wg = 'Or the Stop Ortoo button at the right end of the top bar: the same.';
   check(g.includes(wg) && g.indexOf(wg) > g.indexOf("From Ortoo's page: Settings > Stop Ortoo...") && g.indexOf(wg) - g.indexOf("From Ortoo's page: Settings > Stop Ortoo...") < 800, `Full Guide: "${wg}", in the "From Ortoo's page" paragraph`);
   check(!/top bar/.test(flat(readText(QS))), 'Quick Start: no top-bar sentence (unchanged)');
+});
+
+scenario('bars-docs', '(p018 step 2) the top bar, the toolbar, Clear in the chat header and the status bar: Help, the Full Guide (6) and the Quick Start', () => {
+  const html = flat(readText(path.join(REPO, 'public', 'index.html')));
+  const help = (html.match(/<dialog id="dlg-help">(.*?)<\/dialog>/) || [])[1] || '';
+  for (const w of [
+    'the first dot in the status bar, before the modem line, shows the link to the modem.',
+    '<em>Top bar</em>: Settings, Help, the time (UTC and local), your call sign and <em>Stop Ortoo</em>. <em>Toolbar</em>: Connect, CQ, Broadcast, Send File, Winlink, Heard and, at the right end, Deliveries.',
+    '<dt>Clear</dt><dd><em>Clear</em>, at the top of the messages, empties the messages on screen in every <span data-app-name>Ortoo</span> window. It asks first. With <em>Save log file</em> on (Chat Setup), the lines stay in today\'s log file; with it off, they are gone. Deliveries and files are not changed.</dd>',
+    'Status bar, from the left: a dot and the modem line (the dot is <span class="c-rx">green</span> when the modem is linked, <span class="c-warn">amber</span> while connecting and <span class="c-tx">red</span> when offline); <em>BUSY</em>, <span class="c-rx">green</span> while the channel is busy; <em>TX</em>, <span class="c-tx">red</span> while transmitting, grey (<em>TX?</em> or <em>Audio?</em>) when the modem seems stuck: its tooltip says what to do; <em>Narrow</em> or <em>Wide</em> (Station Setup). At the right end: <em>Digipeater</em>, <em>Relay files</em> and <em>Relay broadcasts</em>, on or off.',
+  ]) check(help.includes(w), `Help: "${w}"`);
+  check(!/menu bar|right dot|left dot/i.test(help), 'Help: no "menu bar", "right dot" or "left dot"');
+  const s6 = flat(section(readText(GUIDE), 6));
+  for (const w of [
+    "Ortoo's window: the top bar has Settings, Help, the time (UTC and local), your call sign and Stop Ortoo. The toolbar under it has Connect, CQ, Broadcast, Send File, Winlink, Heard and, at the right end, Deliveries.",
+    'Clear, at the top of the messages, empties the messages on screen in every Ortoo window. It asks first. With "Save log file" on (Settings > Chat Setup...), the lines stay in today\'s log file; with it off, they are gone.',
+    'The status bar shows the modem line, BUSY, TX, Narrow or Wide, and at its right end Digipeater, Relay files and Relay broadcasts, on or off.',
+  ]) check(s6.includes(w), `Full Guide, 6: "${w}"`);
+  for (const [name, f] of [['Full Guide', GUIDE], ['Quick Start', QS]]) {
+    check(!/menu bar|right dot|left dot/i.test(flat(readText(f))), `${name}: no "menu bar", "right dot" or "left dot"`);
+  }
+  const q = flat(readText(QS));
+  const wq = 'greyed out until the modem is connected: the first dot in the status bar is green).';
+  check(q.includes(wq), `Quick Start, 4: "${wq}"`);
 });
 
 scenario('desktop-stop', 'the desktop "Stop Ortoo": the install step\'s one box "Desktop shortcuts to start and stop Ortoo"; Stop Ortoo on the desktop too, in the Full Guide\'s Stop step and the Quick Start\'s 6. STOP', () => {
@@ -465,7 +489,7 @@ scenario('desktop-stop', 'the desktop "Stop Ortoo": the install step\'s one box 
 
 scenario('stucktx', 'the Full Guide, 12: the grey dot ("TX?" or "Audio?") after the radio interface dropped out: check the radio is not transmitting, Stop, then Start', () => {
   const s12 = flat(section(readText(GUIDE), 12));
-  const w = 'The left dot in Ortoo\'s status bar is grey ("TX?" or "Audio?"). A message says the modem keyed PTT and has not released it, or that its sound card may have stopped. '
+  const w = 'The TX dot in Ortoo\'s status bar is grey ("TX?" or "Audio?"). A message says the modem keyed PTT and has not released it, or that its sound card may have stopped. '
     + 'The radio interface (for example a Digirig) dropped out for a moment. Check the radio is not transmitting. Stop Ortoo, then Start Ortoo again. '
     + 'If it happens again, check the interface\'s USB cable and port.';
   check(s12.includes(w), `Full Guide, 12: "${w}"`);
@@ -897,7 +921,7 @@ scenario('pat-docs', '(Winlink (Pat)) Help, the Full Guide (13, contents, Where 
   const html = flat(readText(path.join(REPO, 'public', 'index.html')));
   const dd = (html.match(/<dt>Winlink \(Pat\)<\/dt><dd>(.*?)<\/dd>/) || [])[1] || '';
   check(/<dt>Winlink \(Pat\)<\/dt><dd>(?:(?!<dt>).)*<\/dd>\s*<\/dl>/.test(html), 'Help: Winlink (Pat) is the last entry');
-  for (const w of ['<em>Winlink</em> in the top bar opens Pat, a free Winlink email program, in a new tab.',
+  for (const w of ['<em>Winlink</em> in the toolbar opens Pat, a free Winlink email program, in a new tab.',
     'Pat is not part of <span data-app-name>Ortoo</span>: the first time, the button asks for it.',
     "<em>Get Pat for me</em> downloads Pat 1.1.0 for Windows from <em>Pat's Releases page</em> and sets it up in Pat's own folder; if you already have Pat, <em>I already have it: Browse...</em> and choose its pat.exe.",
     'Internet only: Pat reaches Winlink over the internet, and <span data-app-name>Ortoo</span> keeps the radio.',
@@ -919,7 +943,7 @@ scenario('pat-docs', '(Winlink (Pat)) Help, the Full Guide (13, contents, Where 
   check(/^  12\. If something goes wrong\n  13\. Winlink \(Pat\), internet only\n/m.test(g), 'Full Guide contents: 13. Winlink (Pat), internet only');
   check(/^  Winlink \(Pat\):  %LOCALAPPDATA%\\Ortoo-Pat \(only if you use Winlink\)$/m.test(g), 'Full Guide, Where things are: Winlink (Pat)');
   const s13 = flat(section(g, 13));
-  for (const w of ['The Winlink button in Ortoo\'s top bar opens Pat, a free Winlink email program, in a new browser tab.',
+  for (const w of ['The Winlink button in Ortoo\'s toolbar opens Pat, a free Winlink email program, in a new browser tab.',
     'Pat is a separate program, not part of Ortoo; Ortoo can download it for you.',
     '2. Click "Get Pat for me". Ortoo downloads Pat 1.1.0 for Windows from Pat\'s Releases page on GitHub and sets it up in Pat\'s folder. The box shows how far it is; Cancel stops it.',
     'If you already have Pat, click "I already have it: Browse..." instead and choose its pat.exe.',
