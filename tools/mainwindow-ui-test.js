@@ -622,12 +622,17 @@ let edge;
       await sleep(200);
       await evalIn("document.getElementById('dl-splitter').focus(), true");
       const w0 = (await R('deliveries')).w;
+      await evalIn("(() => { window.__sentK = []; const was = api; api = (u, b) => { if (u === '/api/settings') window.__sentK.push(b); return was(u, b); }; return true; })()");
       for (let i = 0; i < 5; i++) {
         await send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'ArrowLeft', code: 'ArrowLeft', windowsVirtualKeyCode: 37 });
         await send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'ArrowLeft', code: 'ArrowLeft', windowsVirtualKeyCode: 37 });
+        // the server's answer to an earlier save arriving now (as on a slower PC): it must not put the panel back
+        if (i === 2) await evalIn('(() => { settings = { ...settings, deliveriesWidthPct: 35 }; applyDeliveriesLayout(); return true; })()');
       }
-      check(near((await R('deliveries')).w, w0 + 100, 2), `5 quick presses: 100 px wider at once (${Math.round(w0)} -> ${Math.round((await R('deliveries')).w)})`);
+      check(near((await R('deliveries')).w, w0 + 100, 2), `5 quick presses, an old answer between them: 100 px wider at once (${Math.round(w0)} -> ${Math.round((await R('deliveries')).w)})`);
       await sleep(1000);
+      const sentK = await evalIn('window.__sentK.length');
+      check(sentK === 1, `one save after the presses (${sentK})`);
       const w1 = (await R('deliveries')).w;
       check(near(w1, w0 + 100, 2), `a second later: still 100 px wider (${Math.round(w1)})`);
       check(near(readSettings().deliveriesWidthPct, Math.round((w1 / 1280) * 1000) / 10, 0.2), `saved ${readSettings().deliveriesWidthPct}`);
