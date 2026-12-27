@@ -3459,9 +3459,10 @@ function dragPanel(which, px) {
   panelAria(ofSplitter, 'On frequency', ofPanel.offsetHeight, ofMaxPx());
   if (monShown()) panelAria(monSplitter, 'Comms Monitor', monPanel.offsetHeight, monMaxPx());
 }
-// Let go (or the keys' pause): the panel's size saved, and the other's when what is on screen would not
-// come back by itself: changed by the drag, shrunk on screen from its size set (a window too small), or
-// never set while the chat is now under 6 lines (review). Two decimals: a restart gives the same pixels.
+// Let go (or the keys' pause): the panel's size saved; the other's only when the drag took room from it or
+// when the layout would not give it back as it is on screen (an automatic size the 6-line rule would
+// shrink); a window too small shrinks it on screen only: the size set is kept (review). Two decimals: a
+// restart gives the same pixels.
 function savePanelDrag(which) {
   const d = panelDrag;
   panelDrag = null;
@@ -3471,16 +3472,18 @@ function savePanelDrag(which) {
   const self = which === 'of' ? ofPanel : monPanel;
   const other = dragOther(which);
   const patch = { [key(self)]: pct(self.offsetHeight) };
-  if (other && !(other === ofPanel && ofNone())) {
-    const h = other.offsetHeight;
-    const set = settings[key(other)];
-    const keep = Math.abs(h - d.other0) > 0.5
-      || (set != null && Math.abs(h - panelWant(set, 0)) > 0.5)
-      || (set == null && $('chat').offsetHeight < chatMinHeight(CHAT_LINES_AUTO) - 0.5);
-    if (keep) patch[key(other)] = pct(h);
-  }
+  const h = other ? other.offsetHeight : 0;
   settings = { ...settings, ...patch };
   applyDeliveriesLayout();
+  if (other && !(other === ofPanel && ofNone())) {
+    const keep = h < d.other0 - 0.5
+      || Math.abs(other.offsetHeight - h) > 0.5;
+    if (keep) {
+      patch[key(other)] = pct(h);
+      settings = { ...settings, [key(other)]: patch[key(other)] };
+      applyDeliveriesLayout();
+    }
+  }
   api('/api/settings', patch).catch((err) => toast(`Could not save: ${err.message}`));
 }
 function savePanelPct(key, px) {
