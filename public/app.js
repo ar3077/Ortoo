@@ -3378,6 +3378,7 @@ function panelAria(el, name, px, maxPx) {
   el.setAttribute('aria-valuetext', `${name} ${pct(px)} % of the window height`);
 }
 function applyPanels() {
+  if (panelDrag) return; // a drag or arrow keys size them (dragPanel); folded ones stay folded (review)
   const mon = monShown();
   monPanel.hidden = !mon; // shown first (a fold below may hide them again): their sizes are needed
   monSplitter.hidden = !mon;
@@ -3390,7 +3391,6 @@ function applyPanels() {
   ofSplitter.classList.toggle('idle', none);
   ofSplitter.tabIndex = none ? -1 : 0;
   ofSplitter.setAttribute('aria-disabled', String(none));
-  if (panelDrag) return; // a drag or arrow keys size them (dragPanel)
   if (none) ofPanel.style.height = '';
   const room = outerRoom();
   const dl = dlStacked() && !dlPanel.hidden;
@@ -3431,6 +3431,7 @@ function applyPanels() {
 // one row (never below where it was); the other gets it back as the bar goes back. panelDrag: the two
 // heights when it began, until it is saved.
 let panelDrag = null;
+const panelKey = (p) => (p === ofPanel ? 'onFreqHeightPct' : 'monitorHeightPct');
 function dragOther(which) {
   if (which === 'of') return monShown() && !monPanel.hidden ? monPanel : null;
   return ofPanel.hidden ? null : ofPanel;
@@ -3439,28 +3440,45 @@ function dragPanel(which, px) {
   const self = which === 'of' ? ofPanel : monPanel;
   const other = dragOther(which);
   const fixed = other === ofPanel && ofNone(); // one line: not resized
-  if (!panelDrag) panelDrag = { self0: self.offsetHeight, other0: other ? other.offsetHeight : 0 };
+  if (!panelDrag) {
+    // (review) the other grows back up to its size set when a window too small had shrunk it on screen
+    const set = other && settings[panelKey(other)] != null ? panelWant(settings[panelKey(other)], 0) : 0;
+    panelDrag = { self0: self.offsetHeight, other0: other ? other.offsetHeight : 0, otherCap: other ? Math.max(other.offsetHeight, set) : 0 };
+  }
+  // (review) within PANEL_PCT of the window, as they are saved: no jump when let go (a very tall window);
+  // never below where they were (a window too small had shrunk them on screen)
+  const lo = (PANEL_PCT.min / 100) * window.innerHeight;
+  const hi = (PANEL_PCT.max / 100) * window.innerHeight;
+  const least = (p, h0) => Math.min(h0, Math.max(lo, p === ofPanel ? ofDragFloor() : monDragFloor()));
   const space = dragSpace();
-  const selfLeast = Math.min(panelDrag.self0, which === 'of' ? ofDragFloor() : monDragFloor());
-  const otherLeast = !other ? 0 : fixed ? other.offsetHeight : Math.min(panelDrag.other0, other === ofPanel ? ofDragFloor() : monDragFloor());
-  const v = Math.round(Math.max(selfLeast, Math.min(px, space - otherLeast)));
+  const selfLeast = least(self, panelDrag.self0);
+  const otherLeast = !other ? 0 : fixed ? other.offsetHeight : least(other, panelDrag.other0);
+  const v = Math.round(Math.min(hi, Math.max(selfLeast, Math.min(px, space - otherLeast))));
   self.style.height = `${v}px`;
-  if (other && !fixed) other.style.height = `${Math.round(Math.max(otherLeast, Math.min(panelDrag.other0, space - v)))}px`;
+  if (other && !fixed) other.style.height = `${Math.round(Math.min(hi, Math.max(otherLeast, Math.min(panelDrag.otherCap, space - v))))}px`;
   panelAria(ofSplitter, 'On frequency', ofPanel.offsetHeight, ofMaxPx());
   if (monShown()) panelAria(monSplitter, 'Comms Monitor', monPanel.offsetHeight, monMaxPx());
 }
-// Let go (or the keys' pause): the panel's size saved, and the other's when the drag changed it or it was
-// never set (what is on screen is what is kept). Two decimals: a restart gives the same pixels.
+// Let go (or the keys' pause): the panel's size saved, and the other's when what is on screen would not
+// come back by itself: changed by the drag, shrunk on screen from its size set (a window too small), or
+// never set while the chat is now under 6 lines (review). Two decimals: a restart gives the same pixels.
 function savePanelDrag(which) {
   const d = panelDrag;
   panelDrag = null;
   if (!d) return;
   const pct = (px) => Math.min(PANEL_PCT.max, Math.max(PANEL_PCT.min, Math.round((px / window.innerHeight) * 10000) / 100));
-  const key = (p) => (p === ofPanel ? 'onFreqHeightPct' : 'monitorHeightPct');
+  const key = panelKey;
   const self = which === 'of' ? ofPanel : monPanel;
   const other = dragOther(which);
   const patch = { [key(self)]: pct(self.offsetHeight) };
-  if (other && !(other === ofPanel && ofNone()) && (settings[key(other)] == null || Math.abs(other.offsetHeight - d.other0) > 0.5)) patch[key(other)] = pct(other.offsetHeight);
+  if (other && !(other === ofPanel && ofNone())) {
+    const h = other.offsetHeight;
+    const set = settings[key(other)];
+    const keep = Math.abs(h - d.other0) > 0.5
+      || (set != null && Math.abs(h - panelWant(set, 0)) > 0.5)
+      || (set == null && $('chat').offsetHeight < chatMinHeight(CHAT_LINES_AUTO) - 0.5);
+    if (keep) patch[key(other)] = pct(h);
+  }
   settings = { ...settings, ...patch };
   applyDeliveriesLayout();
   api('/api/settings', patch).catch((err) => toast(`Could not save: ${err.message}`));
@@ -3511,7 +3529,12 @@ function makeSplitter({ el, axis, size, set, save, reset, before = false }) {
     const s0 = size();
     let moved = false;
     let done = false;
-    const move = (ev) => { moved = true; set(s0 + sign * (start - (x ? ev.clientX : ev.clientY))); };
+    const move = (ev) => {
+      const d = start - (x ? ev.clientX : ev.clientY);
+      if (!moved && Math.abs(d) < 3) return; // (review) a jitter, as between a double-click's clicks: no drag
+      moved = true;
+      set(s0 + sign * d);
+    };
     // Released, or cancelled by the browser (a touch or pen pans): let go either way (review).
     const up = () => {
       if (done) return;
