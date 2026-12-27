@@ -2252,17 +2252,21 @@ function syncOnFreqPing() {
       : state.levelTest ? 'Not during a level test'
         : state.session !== 'idle' ? 'Not while a link is up or being made'
           : pingSending ? 'A ping is on its way' : '';
-  // Send file: not during a ping either (server.js refuses it, R1).
+  // Send file: not during a ping either (server.js refuses it, R1). (p019 new26) Nor with the modem not
+  // connected: the toolbar's Send File rule and reason (the row exists only where it has a To field).
+  const sendWhy = state.ping ? `Not while pinging ${state.ping.target}` : !online ? 'Modem not connected' : '';
   for (const b of document.querySelectorAll('#of-body .of-sendfile')) {
-    b.disabled = !!state.ping;
-    b.title = state.ping ? `Not while pinging ${state.ping.target}` : `Send a file to ${b.dataset.call}`;
+    b.disabled = !!sendWhy;
+    b.title = sendWhy || `Send a file to ${b.dataset.call}`;
   }
   for (const b of document.querySelectorAll('#of-body .of-ping')) {
     b.disabled = !!why;
     b.title = why || `Ping ${b.dataset.call}: a short call that measures the S/N both ways, then hangs up (direct)`;
   }
-  // (p018 round 3) Connect: greyed while linked or calling, as the server would refuse it.
-  const linkWhy = state.session === 'connecting' ? `Not while calling ${state.peer} (Cancel call first)`
+  // (p018 round 3) Connect: greyed while linked or calling, as the server would refuse it. (p019 new26)
+  // Also with Ortoo not answering or the modem not connected: the toolbar's Connect reasons (linkButton).
+  const linkWhy = !serverUp ? `${appName} server not reachable` : state.vara !== 'online' ? 'Modem not connected'
+    : state.session === 'connecting' ? `Not while calling ${state.peer} (Cancel call first)`
     : state.session === 'connected' ? `Not while linked with ${state.peer} (Disconnect first)`
       : state.session === 'disconnecting' ? `Not while the link with ${state.peer} is closing` : '';
   for (const b of document.querySelectorAll('#of-body .of-connect')) {
