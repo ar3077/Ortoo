@@ -1802,6 +1802,7 @@ let edge;
       check(b && b.pressed === 'true' && b.dot === C.green && b.title === 'Hide On Frequency' && !!(await R('onfreq')), `missing = shown: pressed, the dot green, "Hide On Frequency", the panel there (${JSON.stringify(b)})`);
       await fillHeard();
       const before = { of: await R('onfreq'), chat: await R('chat') };
+      const saved0 = await linesWith('Settings saved');
       await ofToggle();
       b = await evalIn(OFB);
       const chat = await R('chat');
@@ -1810,6 +1811,7 @@ let edge;
       check(near(chat.t, before.of.t, 2) && near(chat.h, before.chat.h + (before.chat.t - before.of.t), 3),
         `the chat gets the room: its top ${Math.round(before.chat.t)} -> ${Math.round(chat.t)} px (the panel's was ${Math.round(before.of.t)}), ${Math.round(before.chat.h)} -> ${Math.round(chat.h)} px high`);
       check(await becomes(() => readSettings().showOnFreq === false, 3000), `saved: showOnFreq false (${readSettings().showOnFreq})`);
+      check((await linesWith('Settings saved')) === saved0, `saved quietly, as the Monitor's: no "Settings saved" line (${(await linesWith('Settings saved')) - saved0} new)`);
       await evalIn('(() => { heard = []; renderOnFreq(); return true; })()');
       await sleep(250);
       check(await ofGone(), 'nobody heard: the one-line panel not shown either');
