@@ -85,10 +85,12 @@
 //   still-repeat Stop Ortoo while the station repeats: the page's question, Wait / Stop anyway; Wait:
 //               nothing run; Stop anyway: Stop runs
 //
-// (p019 A) Ortoo's own window closes by itself after its own Stop. Each in a window of its own (a new
-// tab of the test's Edge, opened at about:blank so that window.close() is watched first: a binding
-// records each call with the banner then; with window.__refuseClose the call is not passed on, as
-// Edge refuses a window with more than one history entry). The test's main page is blank meanwhile.
+// (p019 A) Ortoo's own window closes by itself after its own Stop. Each in a window of its own: a new
+// tab of the test's Edge opened at its address, so with one history entry, as Start's --app window
+// (a tab first at about:blank, then sent on, has two, and Edge refuses its close). window.close() is
+// watched from the start: a binding records each call with the banner then; with
+// window.__refuseClose the call is not passed on, as Edge refuses a window with more than one history
+// entry. The test's main page is blank meanwhile.
 //   close-own    /?window=app, Stop Ortoo + Yes: the stub runs with -BoxUnlessClean as before (Stop's
 //               box after an unclean stop); Ortoo gone: "Ortoo stopped." at once, the window open
 //               ~1 s later, then window.close() (about 1.5 s after) and the window gone; no still
@@ -1190,12 +1192,13 @@ const t = setInterval(() => {
       await announce();
     });
     // ---------------------------------------------- (p019 A) the own window closes after its Stop --
-    const CLOSE_SPY = "{ const real = window.close.bind(window); window.close = () => { let b = null; try { const e = document.getElementById('stop-banner'); b = e && !e.hidden ? e.textContent.trim() : null; __closeSpy(JSON.stringify({ at: Date.now(), banner: b })); } catch { /* no binding */ } if (!window.__refuseClose) real(); }; }";
+    const CLOSE_SPY = "if (!window.__closeWatched) { window.__closeWatched = true; const real = window.close.bind(window); window.close = () => { let b = null; try { const e = document.getElementById('stop-banner'); b = e && !e.hidden ? e.textContent.trim() : null; __closeSpy(JSON.stringify({ at: Date.now(), banner: b })); } catch { /* no binding */ } if (!window.__refuseClose) real(); }; }";
     const targets = async () => (await (await fetch(`http://127.0.0.1:${CDP}/json/list`)).json()).filter((t) => t.type === 'page');
     const opened = [];
-    // A window of its own: a new tab, window.close() watched, then the address.
+    // A window of its own: a new tab at its address (one history entry, as Start's window), then
+    // window.close() watched (in this page, and in the next after a reload).
     async function openWin(url) {
-      const t = await (await fetch(`http://127.0.0.1:${CDP}/json/new?about:blank`, { method: 'PUT' })).json();
+      const t = await (await fetch(`http://127.0.0.1:${CDP}/json/new?${url}`, { method: 'PUT' })).json();
       const w = { id: t.id, calls: [], n: 0, pend: new Map(), closed: false, closedAt: 0, ws: new WebSocket(t.webSocketDebuggerUrl) };
       opened.push(w);
       await new Promise((r, j) => { w.ws.onopen = r; w.ws.onerror = j; });
@@ -1221,8 +1224,8 @@ const t = setInterval(() => {
       await w.send('Page.enable');
       await w.send('Runtime.addBinding', { name: '__closeSpy' });
       await w.send('Page.addScriptToEvaluateOnNewDocument', { source: CLOSE_SPY });
-      await w.send('Page.navigate', { url });
       await waitFor(() => w.eval("typeof renderState === 'function' && serverUp === true && !!settings.callsign && !!state.modem"), 20000, 'the window');
+      await w.eval(`(() => { ${CLOSE_SPY} return true; })()`);
       await sleep(500);
       return w;
     }
@@ -1268,7 +1271,7 @@ const t = setInterval(() => {
     await scenario('close-own', "(p019 A) Ortoo's own window, Stop Ortoo + Yes: Stop runs as before (-BoxUnlessClean); Ortoo gone: \"Ortoo stopped.\", then the window closes by itself (about 1.5 s); no still running box", async () => {
       await freshStart();
       const w = await openWin(`http://127.0.0.1:${HTTP}/?window=app`);
-      check(await w.eval('ownWindow === true'), "opened as Start opens it (/?window=app): Ortoo's own window");
+      check(await w.eval('ownWindow === true && history.length === 1'), "opened as Start opens it (/?window=app, one history entry): Ortoo's own window");
       const s0 = stillCalls().length;
       const before = stubCalls().length;
       await stopIn(w);
