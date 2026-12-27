@@ -1612,9 +1612,10 @@ let edge;
       // 1c. room taken from a Monitor with a size set: its new size saved
       await VIEW(1440, 900);
       await setSizes({ onFreqHeightPct: 25, monitorHeightPct: 30 });
-      r = await hold('of-splitter', 600);
+      const b0 = await H();
+      r = await hold('of-splitter', b0.chat - 180 + 100); // the chat to 2 lines, then about 100 px from the Monitor
       a = await H();
-      check(r.held.mon < 0.3 * 900 - 10 && near(readSettings().monitorHeightPct, (a.mon / 900) * 100, 0.2), `On frequency's bar into the Monitor: its new size saved (${a.mon} px, ${readSettings().monitorHeightPct} %)`);
+      check(r.held.mon < 0.3 * 900 - 50 && r.held.mon > 110 && near(readSettings().monitorHeightPct, (a.mon / 900) * 100, 0.2), `On frequency's bar into the Monitor: its new size saved (${a.mon} px, ${readSettings().monitorHeightPct} %)`);
       // 2. a 1 px jitter on the Monitor's bar (as between the two clicks of a double-click): nothing saved
       await VIEW(1440, 900);
       await setSizes({ onFreqHeightPct: null, monitorHeightPct: null });
