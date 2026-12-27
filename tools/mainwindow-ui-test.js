@@ -1907,7 +1907,7 @@ let edge;
       await becomes(() => evalIn('settings.showMonitor === false && settings.onFreqHeightPct === null'), 2000);
     });
 
-    await scenario('onfreq-narrow', '(p019 B) the top bar at 900x600, 1035x690 and 1440x900, On Frequency and the Monitor on and off, Font Size 14 and 20: every item inside, one row, none over another; under 1000 px wide the clock shows UTC only', async () => {
+    await scenario('onfreq-narrow', '(p019 B) the top bar at 800x600, 820x600, 900x600, 1035x690 and 1440x900, On Frequency and the Monitor on and off, Font Size 14 and 20: every item inside, one row, none over another; under 1000 px wide the clock shows UTC only, under 860 px no version', async () => {
       const TOPFIT = `(() => {
         const bar = document.querySelector('.topbar').getBoundingClientRect();
         const ks = [...document.querySelectorAll('.topbar > *')].filter((k) => k.offsetParent !== null && !k.classList.contains('spacer') && k.getBoundingClientRect().width > 0);
@@ -1918,7 +1918,7 @@ let edge;
         const ids = rs.map((x) => x.id);
         return { out, over, ids };
       })()`;
-      for (const [w, h] of [[900, 600], [1035, 690], [1440, 900]]) {
+      for (const [w, h] of [[800, 600], [820, 600], [900, 600], [1035, 690], [1440, 900]]) {
         const bad = [];
         for (const of of [true, false]) {
           for (const mon of [false, true]) {
@@ -1936,6 +1936,10 @@ let edge;
       const clockAt = async (w) => { await VIEW(w, 700); await sleep(150); return evalIn("document.getElementById('clock').innerText.trim()"); };
       for (const w of [900, 999]) check(/^\d\d:\d\d UTC$/.test(await clockAt(w)), `${w} px wide: the clock UTC only ("${await clockAt(w)}")`);
       for (const w of [1000, 1035]) check(/^\d\d:\d\d UTC · \d\d:\d\d local$/.test(await clockAt(w)), `${w} px wide: UTC and local ("${await clockAt(w)}")`);
+      // still short with UTC only (review: under 860 px Stop Ortoo went past the edge): the version goes too
+      const verAt = async (w) => { await VIEW(w, 700); await sleep(150); return evalIn("(() => { const v = document.getElementById('app-version'); return !!v.textContent.trim() && v.getBoundingClientRect().width > 0; })()"); };
+      for (const w of [860, 900, 1035]) check(await verAt(w), `${w} px wide: the version shown`);
+      for (const w of [800, 859]) check(!(await verAt(w)), `${w} px wide: the version hidden (room for Stop Ortoo)`);
       await evalIn('(() => { settings.fontSize = 14; settings.showOnFreq = true; settings.showMonitor = false; applyDisplay(); applyDeliveriesLayout(); return true; })()');
       await VIEW(1280, 720);
     });
