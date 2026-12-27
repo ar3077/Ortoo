@@ -1639,7 +1639,8 @@ window.addEventListener('pageshow', (e) => {
 // 'stopped' (Ortoo gone: the EventSource closed for good, no reconnect, also not back from the
 // back/forward cache).
 const STOP_TIP = 'Stops Ortoo and the modem, as Stop Ortoo in the Start menu';
-const stoppingText = () => `${appName} is stopping... You can close this tab.`;
+// (p019 new26) Ortoo's own window closes by itself once Ortoo is gone: no "You can close" there
+const stoppingText = () => (ownWindow ? `${appName} is stopping...` : `${appName} is stopping... You can close this tab.`);
 const stoppedText = () => ownStopText || `${appName} stopped. You can close this tab. To start it again: Start ${appName} (Start menu or desktop).`;
 // (p019 A) Ortoo's own window (ownWindow) whose Stop Ortoo + Yes was clicked: once Ortoo is gone (also
 // when it went late, after "did not stop"), "Ortoo stopped." for STOP_CLOSE_MS, then window.close().

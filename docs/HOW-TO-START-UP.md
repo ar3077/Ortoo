@@ -354,7 +354,8 @@ Stop:
 
 From Ortoo's page: Settings > Stop Ortoo... Ortoo asks first. Or the Stop
 Ortoo button at the right end of the top bar: the same. The page
-then says "Ortoo is stopping... You can close this tab." In Ortoo's own
+then says "Ortoo is stopping... You can close this tab."; in Ortoo's own
+window just "Ortoo is stopping...", as it closes by itself. In Ortoo's own
 window, once Ortoo has stopped, it says "Ortoo stopped." and the window
 closes by itself; a browser tab stays open. If all went well
 there is no box. If something did not stop, a box says so, as in step 3, and
