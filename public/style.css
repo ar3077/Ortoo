@@ -100,6 +100,8 @@ button, input { font: inherit; color: inherit; }
 .clock { padding: 0 18px; font: 14px var(--mono); color: var(--text2); }
 /* (p019 B) a window under 1000 px: the clock UTC only (room for On Frequency in the top bar) */
 @media (max-width: 999px) { .clock-local { display: none; } }
+/* (p019 B review) still short with UTC only: the version goes too (the top bar fits down to 800 px) */
+@media (max-width: 859px) { .brand-version { display: none; } }
 /* The link button (app.js applyLinkButton): every label in one grid cell, only
    the current one visible, so the button keeps the widest label's width. */
 #m-connect { display: inline-grid; justify-items: center; align-items: center; }
