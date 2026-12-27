@@ -1129,7 +1129,7 @@ scenario('onfreq-docs', '(p019 B) On Frequency in the top bar, or the × in the 
 scenario('close-docs', '(p019 A) after Stop Ortoo in Ortoo\'s own window: "Ortoo stopped." and the window closes by itself; a browser tab stays: Help (Settings), the Full Guide (6)', () => {
   const html = flat(readText(path.join(REPO, 'public', 'index.html')));
   const dd = (html.match(/<dt>Settings<\/dt><dd>(.*?)<\/dd>/) || [])[1] || '';
-  const h = 'In <span data-app-name>Ortoo</span>\'s own window, once <span data-app-name>Ortoo</span> has stopped, the window says <em>Ortoo stopped.</em> and closes by itself; a browser tab stays open.';
+  const h = 'In <span data-app-name>Ortoo</span>\'s own window, once <span data-app-name>Ortoo</span> has stopped, the window says <em><span data-app-name>Ortoo</span> stopped.</em> and closes by itself; a browser tab stays open.'; // (review) the name as the page shows it
   const at = dd.indexOf(h);
   check(at > dd.indexOf('one run by hand stops with Ctrl+C in its window.'), `Help, Settings, after the Stop Ortoo sentences: "${h}"`);
   const s6 = flat(section(readText(GUIDE), 6));
