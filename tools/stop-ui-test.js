@@ -1386,8 +1386,12 @@ const t = setInterval(() => {
           await sleep(3500);
           const tag = `${late ? 'after a Stop that did not stop, ' : ''}${name}`;
           check(w.calls.length === 0 && !w.closed && !(await gone(w)), `${tag}: Ortoo gone: no close (${w.calls.length} calls)`);
+          const down = await w.eval("({ up: serverUp, stop: stopPhase, banner: (() => { const e = document.getElementById('stop-banner'); return e && !e.hidden ? e.textContent.trim() : null; })() })").catch(() => null);
+          check(!!down && down.up === false && down.stop === null && !/^Ortoo (stopped\.|is stopping|did not stop)/.test(down.banner || ''), `${tag}: meanwhile Ortoo not answering, as for any update or Station Setup (no Stop text) (${J(down)})`);
           await startOrtoo({ navigate: false });
           check(await becomes(() => w.eval('serverUp === true'), 15000), `${tag}: Ortoo back: the window back`);
+          await sleep(1500);
+          check((await pagesNow()) === 1, `${tag}: Ortoo back: one page, the window's (${await pagesNow()})`);
           await w.eval(end).catch(() => {});
         }
       }
