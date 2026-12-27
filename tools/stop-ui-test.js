@@ -201,6 +201,7 @@ const T_NO_SCRIPT = 'Stop Ortoo is not part of this copy of Ortoo (no bin\\ortoo
 const T_LINE = 'Stop Ortoo: Ortoo and the modem stop now.';
 const T_BOX = 'Stop Ortoo and the modem now? The modem releases PTT itself. To use Ortoo again: Start Ortoo (Start menu or desktop).';
 const T_STOPPING = 'Ortoo is stopping... You can close this tab.';
+const T_OWN_STOPPING = 'Ortoo is stopping...'; // (p019 new26) Ortoo's own window: it closes by itself
 const T_TIP = 'Stops Ortoo and the modem, as Stop Ortoo in the Start menu';
 const T_NO_ANSWER = "Ortoo is not answering (stopped, or starting again). Try again when it's back.";
 const T_STOPPED = 'Ortoo stopped. You can close this tab. To start it again: Start Ortoo (Start menu or desktop).';
@@ -1244,7 +1245,12 @@ const t = setInterval(() => {
       await w.eval("document.getElementById('m-stop-ortoo').click(), true");
       await waitFor(() => w.eval("document.getElementById('dlg-stop').open"), 5000, 'the box');
       await w.eval("document.getElementById('stop-yes').click(), true");
-      await waitFor(async () => (await w.eval(BANNER)) === T_STOPPING, 5000, 'stopping');
+      // (p019 new26) the own window: just "Ortoo is stopping..." (it closes by itself); a tab: as before
+      const want = (await w.eval('ownWindow')) ? T_OWN_STOPPING : T_STOPPING;
+      let seen = null;
+      const ok = await becomes(async () => { seen = await w.eval(BANNER); return seen === want; }, 5000);
+      const top = await w.eval(TOP);
+      check(ok && top && top.disabled && top.title === want, `stopping: the banner and the top bar's Stop Ortoo title "${want}" (${J(seen)}, ${J(top)})`);
     }
     const bannerIn = (w) => w.eval(BANNER).catch(() => 'closed');
     // Ortoo up, the main page blank: only the test's windows are Ortoo's pages.

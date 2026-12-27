@@ -1002,7 +1002,7 @@ scenario('stop-docs', '(0.1.3 item 8) Settings > Stop Ortoo...: Help (Settings),
   check(qs6.includes(q), `Quick Start, 6: "${q}" (${JSON.stringify(qs6.trim())})`);
   const s6 = flat(section(readText(GUIDE), 6));
   for (const w of ["From Ortoo's page: Settings > Stop Ortoo... Ortoo asks first.",
-    'The page then says "Ortoo is stopping... You can close this tab."',
+    'The page then says "Ortoo is stopping... You can close this tab."; in Ortoo\'s own window just "Ortoo is stopping...", as it closes by itself.', // (p019 new26) the own window's shorter text
     'If all went well there is no box. If something did not stop, a box says so, as in step 3, and stop.log has it.',
     'Not while a call, a link, a file, a queued delivery, a ping, a level test or an update is going.',
     'While your station is repeating for other stations (digipeater), it asks first: Wait or Stop anyway.',
@@ -1135,7 +1135,7 @@ scenario('close-docs', '(p019 A) after Stop Ortoo in Ortoo\'s own window: "Ortoo
   const s6 = flat(section(readText(GUIDE), 6));
   const g = 'In Ortoo\'s own window, once Ortoo has stopped, it says "Ortoo stopped." and the window closes by itself; a browser tab stays open.';
   const gi = s6.indexOf(g);
-  check(gi > s6.indexOf('The page then says "Ortoo is stopping... You can close this tab."') && gi < s6.indexOf('If all went well there is no box.'), `Full Guide, 6, after "The page then says ...": "${g}"`);
+  check(gi > s6.indexOf('The page then says "Ortoo is stopping... You can close this tab."; in Ortoo\'s own window just "Ortoo is stopping...", as it closes by itself.') && gi < s6.indexOf('If all went well there is no box.'), `Full Guide, 6, after "The page then says ...": "${g}"`);
   check(s6.includes("4. Ortoo's window (or browser tab) stays open. Close it."), 'Full Guide, 6: Stop from the Start menu still says the window stays open');
 });
 
