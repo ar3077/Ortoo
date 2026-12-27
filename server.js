@@ -178,7 +178,7 @@ const sameVias = (a, b) => a.length === b.length && a.every((v, i) => sameCall(v
 // First entry wins (the lists are newest first).
 const dedupe = (list, same) => list.filter((x, i) => list.findIndex((y) => same(x, y)) === i);
 // Settings saved without touching the modem (no MYCALL/LISTEN resend, no "Settings saved" line).
-const QUIET_KEYS = [...DISPLAY_KEYS, 'broadcastVias', 'showDeliveries', 'deliveriesWidthPct', 'deliveriesHeightPct', 'showMonitor', 'onFreqHeightPct', 'monitorHeightPct', 'relayFiles', 'relayBroadcasts', 'openIn', 'stillRunningBox'];
+const QUIET_KEYS = [...DISPLAY_KEYS, 'broadcastVias', 'showDeliveries', 'deliveriesWidthPct', 'deliveriesHeightPct', 'showMonitor', 'onFreqHeightPct', 'monitorHeightPct', 'relayFiles', 'relayBroadcasts', 'openIn', 'stillRunningBox', 'showOnFreq'];
 const DELIVERIES_WIDTH_PCT = { min: 15, max: 70 };
 // (p018 step 3) Deliveries under the chat (a narrow window): its height, % of the window's; missing = 30.
 const DELIVERIES_HEIGHT_PCT = { min: 15, max: 70 }; // app.js DL_PCT keeps the page inside both
@@ -8494,6 +8494,12 @@ const routes = {
     if (body.showMonitor !== undefined) {
       if (typeof body.showMonitor !== 'boolean') return sendJson(res, 400, { error: 'Invalid showMonitor' });
       next.showMonitor = body.showMonitor;
+    }
+    // (p019 B) On frequency shown (the top bar's On Frequency, or the x in its header); missing = shown,
+    // as stillRunningBox: not in the defaults, so a settings.json from before has none.
+    if (body.showOnFreq !== undefined) {
+      if (typeof body.showOnFreq !== 'boolean') return sendJson(res, 400, { error: 'Invalid showOnFreq' });
+      next.showOnFreq = body.showOnFreq;
     }
     for (const [k, what] of [['onFreqHeightPct', 'On frequency height'], ['monitorHeightPct', 'Comms monitor height']]) {
       if (body[k] === undefined) continue;

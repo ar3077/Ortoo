@@ -284,9 +284,10 @@ restarts it, when Windows shuts down, or with "Open Ortoo in: my browser".
 If you do not answer, Ortoo keeps running. The box closes by itself when
 Ortoo's window opens again.
 
-Ortoo's window: the top bar has Settings, Help, Comms Monitor, the time
-(UTC and local), your call sign and Stop Ortoo. The toolbar under it has
-Connect, CQ, Broadcast, Send File, Forms, Winlink and Deliveries.
+Ortoo's window: the top bar has Settings, Help, On Frequency, Comms
+Monitor, the time (UTC and local; in a window under 1000 pixels wide, UTC
+only), your call sign and Stop Ortoo. The toolbar under it has Connect, CQ,
+Broadcast, Send File, Forms, Winlink and Deliveries.
 On frequency, above the messages, lists the stations heard in the last 30
 minutes, newest first ("Show older" lists the rest): when each was last
 heard, on what (a connection, a ping, a broadcast, a CQ, or repeating for
@@ -294,6 +295,9 @@ others as a digipeater), the path its signal came by, and the S/N both
 ways. Point at a row to see how often it was heard. Ping in a row pings
 that station at once, direct; Connect and Send file open their dialogs with
 the station filled in. Connect is greyed while you are linked or calling.
+On Frequency in the top bar, or the x in its header, shows or hides it;
+Ortoo remembers. While it is hidden, the messages get its room and Ortoo
+still notes the stations it hears.
 The Comms Monitor, under the messages, lists what goes over the air
 unconnected: the time with seconds, the kind (BCST a broadcast heard, CQ a
 CQ heard, TX what your station sent), the S/N and the text as it came. Every

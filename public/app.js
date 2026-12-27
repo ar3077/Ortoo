@@ -1137,9 +1137,11 @@ async function loadStationMode() {
 }
 
 // The clock in the top bar (p018 step 2): "HH:MM UTC · HH:MM local".
+// (p019 B) Two parts: a window under 1000 px shows the UTC one only (style.css .clock-local).
 function renderClock(d = new Date()) {
   const p = (n) => String(n).padStart(2, '0');
-  $('clock').textContent = `${p(d.getUTCHours())}:${p(d.getUTCMinutes())} UTC · ${p(d.getHours())}:${p(d.getMinutes())} local`;
+  const part = (cls, text) => Object.assign(document.createElement('span'), { className: cls, textContent: text });
+  $('clock').replaceChildren(part('clock-utc', `${p(d.getUTCHours())}:${p(d.getUTCMinutes())} UTC`), part('clock-local', ` · ${p(d.getHours())}:${p(d.getMinutes())} local`));
 }
 renderClock();
 setInterval(() => renderClock(), 1000);
@@ -2331,6 +2333,15 @@ function setMonitorShown(show) {
 }
 $('m-monitor').addEventListener('click', () => setMonitorShown(!settings.showMonitor));
 $('mon-close').addEventListener('click', () => setMonitorShown(false));
+// (p019 B) On frequency shown / hidden: the top bar's On Frequency, or the × in its header (which goes
+// with the panel: the focus moves to the button). settings.showOnFreq, missing = shown (ofShown).
+function setOnFreqShown(show) {
+  settings = { ...settings, showOnFreq: show };
+  applyDeliveriesLayout();
+  api('/api/settings', { showOnFreq: show }).catch((err) => toast(`Could not save: ${err.message}`));
+}
+$('m-onfreq').addEventListener('click', () => setOnFreqShown(!ofShown()));
+$('of-close').addEventListener('click', () => { setOnFreqShown(false); $('m-onfreq').focus(); });
 
 $('form-connect').addEventListener('submit', async (e) => {
   e.preventDefault();
@@ -3341,6 +3352,7 @@ const ofSplitter = $('of-splitter');
 const monPanel = $('monitor');
 const monSplitter = $('mon-splitter');
 const monShown = () => !!settings.showMonitor;
+const ofShown = () => settings.showOnFreq !== false; // (p019 B) hidden only by the top bar's On Frequency or its ×
 const ofNone = () => ofPanel.classList.contains('of-none'); // nobody heard (renderOnFreq)
 const panelFloor = (p) => p.querySelector('.panel-head').offsetHeight + 2; // its header and border
 // (fix2) The least a drag leaves: On frequency's header, its table's head and one row; the Comms
@@ -3380,49 +3392,54 @@ function panelAria(el, name, px, maxPx) {
 function applyPanels() {
   if (panelDrag) return; // a drag or arrow keys size them (dragPanel); folded ones stay folded (review)
   const mon = monShown();
+  // (p019 B) hidden by the top bar's On Frequency: gone with its bar (the one line too), never sized or
+  // folded here, its size set kept; a fold (a window too small) is another thing and never shows it
+  const ofOn = ofShown();
   monPanel.hidden = !mon; // shown first (a fold below may hide them again): their sizes are needed
   monSplitter.hidden = !mon;
-  ofPanel.hidden = false;
-  ofSplitter.hidden = false;
+  ofPanel.hidden = !ofOn;
+  ofSplitter.hidden = !ofOn;
   $('m-monitor').setAttribute('aria-pressed', String(mon));
   $('m-monitor').title = mon ? 'Hide the Comms Monitor' : 'Show the Comms Monitor';
+  $('m-onfreq').setAttribute('aria-pressed', String(ofOn));
+  $('m-onfreq').title = ofOn ? 'Hide On Frequency' : 'Show On Frequency';
   // (fix2) nobody heard: On frequency one line high, its bar not draggable (the size set is kept)
-  const none = ofNone();
+  const none = ofOn && ofNone();
   ofSplitter.classList.toggle('idle', none);
   ofSplitter.tabIndex = none ? -1 : 0;
   ofSplitter.setAttribute('aria-disabled', String(none));
   if (none) ofPanel.style.height = '';
   const room = outerRoom();
   const dl = dlStacked() && !dlPanel.hidden;
-  let of = none ? ofPanel.offsetHeight : panelWant(settings.onFreqHeightPct, OF_DEFAULT_PCT);
+  let of = !ofOn ? 0 : none ? ofPanel.offsetHeight : panelWant(settings.onFreqHeightPct, OF_DEFAULT_PCT);
   let m = !mon ? 0 : panelWant(settings.monitorHeightPct, MON_DEFAULT_PCT);
   let dlH = dl ? dlPanel.offsetHeight : 0;
-  const ofSet = !none && settings.onFreqHeightPct != null;
+  const ofSet = ofOn && !none && settings.onFreqHeightPct != null;
   const monSet = mon && settings.monitorHeightPct != null;
-  const splits = ofSplitter.offsetHeight + (mon ? monSplitter.offsetHeight : 0) + (dl ? dlSplitter.offsetHeight : 0);
+  const splits = (ofOn ? ofSplitter.offsetHeight : 0) + (mon ? monSplitter.offsetHeight : 0) + (dl ? dlSplitter.offsetHeight : 0);
   const overFor = (lines) => of + m + dlH - (room - splits - chatMinHeight(lines));
   let over = 0;
   const take = (have, least) => { const cut = Math.min(over, Math.max(0, have - least)); over -= cut; return have - cut; };
   // sizes never dragged leave the chat 6 lines: the Comms monitor gives way first, then On frequency
   over = overFor(CHAT_LINES_AUTO);
   if (over > 0 && mon && !monSet) m = take(m, panelFloor(monPanel));
-  if (over > 0 && !none && !ofSet) of = take(of, panelFloor(ofPanel));
+  if (over > 0 && ofOn && !none && !ofSet) of = take(of, panelFloor(ofPanel));
   // a window too small for them: smaller on screen only (the sizes set are kept), the chat 2 lines when a
   // size was dragged (else 6); then Deliveries under the chat; then the folds
   over = overFor(ofSet || monSet ? CHAT_LINES_DRAG : CHAT_LINES_AUTO);
   if (over > 0 && mon) m = take(m, panelFloor(monPanel));
-  if (over > 0 && !none) of = take(of, panelFloor(ofPanel));
+  if (over > 0 && ofOn && !none) of = take(of, panelFloor(ofPanel));
   if (over > 0 && dl && !splitBusy(dlSplitter)) { dlH = take(dlH, dlLimits()[0]); setDlSize(dlH); }
   const monFold = over > 0 && mon;
   if (monFold) over -= m + monSplitter.offsetHeight;
-  const ofFold = over > 0;
+  const ofFold = over > 0 && ofOn;
   monPanel.hidden = !mon || monFold;
   monSplitter.hidden = !mon || monFold;
-  ofPanel.hidden = ofFold;
-  ofSplitter.hidden = ofFold;
-  ofPanel.style.height = none ? '' : `${Math.round(of)}px`;
+  ofPanel.hidden = !ofOn || ofFold;
+  ofSplitter.hidden = !ofOn || ofFold;
+  ofPanel.style.height = !ofOn || none ? '' : `${Math.round(of)}px`;
   monPanel.style.height = mon ? `${Math.round(m)}px` : '';
-  panelAria(ofSplitter, 'On frequency', of, ofMaxPx());
+  if (ofOn) panelAria(ofSplitter, 'On frequency', of, ofMaxPx());
   if (mon) panelAria(monSplitter, 'Comms Monitor', m, monMaxPx());
   if (!monPanel.hidden && monFollow) { const l = $('mon-list'); l.scrollTop = l.scrollHeight; } // shown again: the newest in view
 }

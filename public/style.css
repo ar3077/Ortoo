@@ -98,6 +98,8 @@ button, input { font: inherit; color: inherit; }
 .brand-icon { width: 24px; height: 24px; flex: none; align-self: center; color: var(--accent); margin-right: 4px; }
 .brand-version { font: 400 12px var(--sans); color: var(--muted); }
 .clock { padding: 0 18px; font: 14px var(--mono); color: var(--text2); }
+/* (p019 B) a window under 1000 px: the clock UTC only (room for On Frequency in the top bar) */
+@media (max-width: 999px) { .clock-local { display: none; } }
 /* The link button (app.js applyLinkButton): every label in one grid cell, only
    the current one visible, so the button keeps the widest label's width. */
 #m-connect { display: inline-grid; justify-items: center; align-items: center; }
@@ -237,7 +239,7 @@ button, input { font: inherit; color: inherit; }
 .panel-head button:hover, .panel-head select:hover { border-color: #4a5868; }
 .panel-head button:focus-visible, .panel-head select:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .monitor .panel-head { min-height: 42px; padding: 6px 10px 6px 14px; border-bottom: 1px solid var(--border); }
-#mon-close { width: 30px; padding: 3px 0; font-size: 15px; line-height: 1; }
+#mon-close, #of-close { width: 30px; padding: 3px 0; font-size: 15px; line-height: 1; }
 /* On frequency: a table, its rows 32 px; calls, times and paths in the monospace font */
 .of-scroll { flex: 1; min-height: 0; overflow: auto; padding: 0 12px 6px 14px; --scr-faint: color-mix(in srgb, var(--text) 22%, var(--chrome)); } /* (fix2) the thumb's colour (it had none) */
 .of-table { width: 100%; border-collapse: collapse; font: 14px var(--sans); color: var(--text2); white-space: nowrap; }
