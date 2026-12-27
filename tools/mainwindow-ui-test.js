@@ -1456,6 +1456,30 @@ let edge;
       check(!opened, 'a greyed Connect opens nothing');
     });
 
+    await scenario('row-offline', "(p019 new26) On frequency: the rows' Connect and Send file greyed under the toolbar's rules (modem offline or connecting, Ortoo not answering), with the toolbar's reasons", async () => {
+      await VIEW(1440, 900);
+      const r = await evalIn(`(() => {
+        heard = ${JSON.stringify(ofList(Date.now()))}; renderOnFreq();
+        const row = (c) => [...document.querySelectorAll('#of-body tr')].find((tr) => tr.querySelector('.of-call').innerText === c);
+        const was = state; const wasUp = serverUp;
+        const b = (el) => ({ off: el.disabled, tip: el.title });
+        const read = () => { const r = row('W6ABC'); return { connect: b(r.querySelector('.of-connect')), send: b(r.querySelector('.of-sendfile')), tConnect: b(document.getElementById('m-connect')), tSend: b(document.getElementById('m-sendfile')) }; };
+        const out = {};
+        for (const [k, up, s] of [['offline', true, { vara: 'offline' }], ['modemConnecting', true, { vara: 'connecting' }], ['noServer', false, { vara: 'online' }], ['online', true, { vara: 'online' }]]) {
+          serverUp = up; state = { ...state, session: 'idle', ping: null, levelTest: null, transfer: null, ...s }; renderState(); out[k] = read();
+        }
+        state = was; serverUp = wasUp; renderState();
+        return out;
+      })()`);
+      for (const k of ['offline', 'modemConnecting', 'noServer']) {
+        const x = r[k];
+        check(x.tConnect.off && x.connect.off && x.connect.tip === x.tConnect.tip, `${k}: the row's Connect greyed with the toolbar's reason ("${x.connect.tip}" / "${x.tConnect.tip}")`);
+        check(x.tSend.off && x.send.off && x.send.tip === x.tSend.tip, `${k}: the row's Send file greyed with the toolbar's reason ("${x.send.tip}" / "${x.tSend.tip}")`);
+      }
+      check(r.noServer.connect.tip === 'Ortoo server not reachable' && r.offline.connect.tip === 'Modem not connected', `the reasons: "${r.offline.connect.tip}", "${r.noServer.connect.tip}"`);
+      check(!r.online.connect.off && !r.online.send.off && r.online.send.tip === 'Send a file to W6ABC', `back online: both on, their own tips (${JSON.stringify([r.online.connect, r.online.send])})`);
+    });
+
     // ------------------------------------------------------------ p018 fix2 --
     await scenario('monitor-scheme', "(fix2) the Comms Monitor's text area follows the scheme, as the messages; On frequency's and the Monitor's scrollbar thumb has a colour", async () => {
       await VIEW(1440, 900);
