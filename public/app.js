@@ -1649,7 +1649,10 @@ const stoppedText = () => ownStopText || `${appName} stopped. You can close this
 const STOP_CLOSE_MS = 1500;
 const CLOSE_CHECK_MS = 500;
 let ownStopText = ''; // the own window's stopped text, while it has one
-const restarting = () => !!readUpdating() || setupActive();
+let stopAt = 0; // when this page's Stop started
+// An update or Change... started after this page's Stop (review: one from before, Change... that never
+// stopped Ortoo or an update still remembered, is not what took Ortoo away)
+const restarting = () => { const u = readUpdating(); return (!!u && u.at >= stopAt) || (setupActive() && setupAt >= stopAt); };
 function stopBanner(text) {
   const b = $('stop-banner');
   b.textContent = text || '';
@@ -1716,6 +1719,7 @@ $('stop-yes').addEventListener('click', async () => {
 });
 function stopStarted(waitMs, log) {
   stopPhase = 'stopping';
+  stopAt = Date.now();
   stopBanner(stoppingText());
   setStopItems(true, stoppingText());
   clearTimeout(stopTimer);
