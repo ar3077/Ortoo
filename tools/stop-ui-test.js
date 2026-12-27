@@ -1259,13 +1259,13 @@ const t = setInterval(() => {
     async function goAndWatch(w) {
       const at = Date.now();
       await stopOrtoo();
-      let banner = null;
-      await becomes(async () => { banner = await bannerIn(w); return banner === T_OWN_STOPPED; }, 1000);
+      let banner = null; let seenAt = 0;
+      await becomes(async () => { banner = await bannerIn(w); if (banner === T_OWN_STOPPED && !seenAt) seenAt = Date.now(); return banner === T_OWN_STOPPED; }, 1000);
       await sleep(Math.max(0, at + 1100 - Date.now()));
       const early = w.closed || (await gone(w));
       await becomes(async () => w.closed && (await gone(w)), 3500);
       const spy = w.calls[0] || null;
-      return { at, banner, early, closed: w.closed && (await gone(w)), closedAfter: w.closedAt ? w.closedAt - at : null, spy };
+      return { at, banner, early, closed: w.closed && (await gone(w)), closedAfter: w.closedAt ? w.closedAt - at : null, sinceSeen: w.closedAt && seenAt ? w.closedAt - seenAt : null, spy };
     }
 
     await scenario('close-own', "(p019 A) Ortoo's own window, Stop Ortoo + Yes: Stop runs as before (-BoxUnlessClean); Ortoo gone: \"Ortoo stopped.\", then the window closes by itself (about 1.5 s); no still running box", async () => {
@@ -1282,6 +1282,7 @@ const t = setInterval(() => {
       check(r.banner === T_OWN_STOPPED, `Ortoo gone: "${T_OWN_STOPPED}" at once (${J(r.banner)})`);
       check(!r.early, 'still open about 1 s after');
       check(r.closed && r.closedAfter >= 1300 && r.closedAfter <= 3500, `then the window closes by itself, ${r.closedAfter} ms after Ortoo went (about 1.5 s)`);
+      check(r.sinceSeen !== null && r.sinceSeen >= 1200, `the close comes about 1.5 s after "${T_OWN_STOPPED}" showed, not sooner (${r.sinceSeen} ms)`);
       check(r.spy && r.spy.banner === T_OWN_STOPPED, `window.close() called with "${T_OWN_STOPPED}" on screen (${J(r.spy)})`);
       await sleep(STILL_MS + 1000);
       check(stillCalls().length === s0, `no still running box (${stillCalls().length - s0})`);
@@ -1394,6 +1395,22 @@ const t = setInterval(() => {
           check((await pagesNow()) === 1, `${tag}: Ortoo back: one page, the window's (${await pagesNow()})`);
           await w.eval(end).catch(() => {});
         }
+      }
+    });
+
+    await scenario('close-before', '(p019 A review) Change... (Station Setup) that never stopped Ortoo, or an update remembered, before the Stop: Ortoo gone after the Stop: the window still closes', async () => {
+      const cases = [
+        ['Change... (Station Setup) a moment before', '(setupStopped = true, setupAt = Date.now(), setupDown = false, true)'],
+        ['an update remembered from before', "(rememberUpdating({ latest: { version: '9.9.9' }, log: 'C:\\\\x\\\\setup.log', backMs: 180000 }), true)"],
+      ];
+      for (const [name, before] of cases) {
+        await freshStart();
+        const w = await openWin(`http://127.0.0.1:${HTTP}/?window=app`);
+        await w.eval(before);
+        await sleep(500);
+        await stopIn(w);
+        const r = await goAndWatch(w);
+        check(r.banner === T_OWN_STOPPED && !r.early && r.closed && r.closedAfter >= 1300, `${name}, then Stop: Ortoo gone: "${J(r.banner)}", closed ${r.closedAfter} ms after`);
       }
     });
 
