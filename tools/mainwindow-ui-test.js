@@ -74,6 +74,9 @@
 //                lines and the input row), then from the other panel (down to its header and one
 //                row); the sizes kept, also after a restart, the chat under 6 lines; a window too small
 //                shrinks them for display only; a double-click: automatic, the chat 6 lines
+//   resize-review (fix2 review) a drag in a window too small for the sizes set: no jump on release; a
+//                1 px jitter saves nothing; a very tall window: no jump at the 5 % / 90 % limits; a
+//                folded Monitor stays folded during a drag; the arrow keys resize and save
 
 'use strict';
 
@@ -1579,6 +1582,65 @@ let edge;
       await VIEW(1440, 900);
       await postSettings({ showMonitor: false, onFreqHeightPct: null, monitorHeightPct: null });
       await becomes(() => evalIn('settings.showMonitor === false && settings.onFreqHeightPct === null'), 2000);
+    });
+
+    await scenario('resize-review', '(fix2 review) a drag in a window too small for the sizes set: no jump; a 1 px jitter saves nothing; a tall window: no jump at the limits; a folded Monitor stays folded during a drag; arrow keys', async () => {
+      const H = async () => { const g = async (id) => Math.round((((await R(id)) || {}).h || 0) * 10) / 10; return { of: await g('onfreq'), mon: await g('monitor'), chat: await g('chat') }; };
+      const same = (a, b, d = 1) => near(a.of, b.of, d) && near(a.mon, b.mon, d) && near(a.chat, b.chat, d);
+      const hold = async (id, dy, during) => {
+        const s = await R(id); const x = s.l + s.w / 2; const y = s.t + s.h / 2;
+        await mouse('mousePressed', x, y);
+        for (let i = 1; i <= 8; i++) await mouse('mouseMoved', x, y + (dy * i) / 8);
+        await sleep(100);
+        const mid = during ? await during() : null;
+        const held = await H();
+        await mouse('mouseReleased', x, y + dy);
+        await sleep(600);
+        return { held, mid };
+      };
+      const setSizes = async (p) => { await postSettings({ showMonitor: true, ...p }); await becomes(() => evalIn(`settings.showMonitor === true && settings.onFreqHeightPct === ${JSON.stringify(p.onFreqHeightPct)} && settings.monitorHeightPct === ${JSON.stringify(p.monitorHeightPct)}`), 2000); await fillHeard(); await sleep(300); };
+      // 1. sizes set in a big window, Ortoo in a small one: the Monitor shrunk on screen; On frequency's bar
+      //    dragged up: what is on screen when let go stays
+      await VIEW(1440, 900);
+      await setSizes({ onFreqHeightPct: 40, monitorHeightPct: 30 });
+      await VIEW(1280, 650);
+      await sleep(300);
+      let r = await hold('of-splitter', -40);
+      let a = await H();
+      check(same(r.held, a), `a window too small for the sizes set, On frequency's bar up: no jump on release (${JSON.stringify(r.held)} -> ${JSON.stringify(a)})`);
+      // 2. a 1 px jitter on the Monitor's bar (as between the two clicks of a double-click): nothing saved
+      await VIEW(1440, 900);
+      await setSizes({ onFreqHeightPct: null, monitorHeightPct: null });
+      const sp = await R('mon-splitter'); const sx = sp.l + sp.w / 2; const sy = sp.t + sp.h / 2;
+      await mouse('mousePressed', sx, sy); await mouse('mouseMoved', sx, sy + 1); await mouse('mouseReleased', sx, sy + 1);
+      await sleep(600);
+      check(readSettings().onFreqHeightPct == null && readSettings().monitorHeightPct == null, `a 1 px jitter: both sizes still automatic (${readSettings().onFreqHeightPct}, ${readSettings().monitorHeightPct})`);
+      // 3. a very tall window: the Monitor down to its least, then On frequency far down: no jump at 5 % / 90 %
+      await VIEW(1440, 2000);
+      await setSizes({ onFreqHeightPct: null, monitorHeightPct: null });
+      r = await hold('mon-splitter', 3000);
+      a = await H();
+      check(same(r.held, a), `2000 px tall, the Monitor's bar far down: no jump (${JSON.stringify(r.held)} -> ${JSON.stringify(a)})`);
+      r = await hold('of-splitter', 3000);
+      a = await H();
+      check(same(r.held, a), `2000 px tall, On frequency's bar far down: no jump (${JSON.stringify(r.held)} -> ${JSON.stringify(a)})`);
+      // 4. a window where the Monitor is folded away: a redraw during a drag of On frequency's bar keeps it folded
+      await VIEW(1035, 520);
+      await setSizes({ onFreqHeightPct: null, monitorHeightPct: null });
+      const folded = !(await R('monitor'));
+      r = await hold('of-splitter', 20, () => evalIn("(() => { applyPanels(); return document.getElementById('monitor').hidden; })()"));
+      check(folded && r.mid === true, `1035x520: the Monitor folded (${folded}); a redraw during the drag keeps it folded (${r.mid})`);
+      // 5. the arrow keys: the Monitor's bar, Up 3 times: 60 px bigger, saved once
+      await VIEW(1440, 900);
+      await setSizes({ onFreqHeightPct: null, monitorHeightPct: null });
+      const m0 = (await H()).mon;
+      await evalIn("document.getElementById('mon-splitter').focus(), true");
+      for (let i = 0; i < 3; i++) await send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'ArrowUp', code: 'ArrowUp', windowsVirtualKeyCode: 38 });
+      await sleep(800);
+      const m1 = (await H()).mon;
+      check(near(m1, m0 + 60, 2) && near(readSettings().monitorHeightPct, (m1 / 900) * 100, 0.2), `arrow keys: Up 3 times, the Monitor ${m0} -> ${m1} px, saved ${readSettings().monitorHeightPct} %`);
+      await postSettings({ showMonitor: false, onFreqHeightPct: null, monitorHeightPct: null });
+      await becomes(() => evalIn('settings.showMonitor === false && settings.monitorHeightPct === null'), 2000);
     });
 
     await scenario('dl-search', '(p018 round 3) Deliveries search: the box, station, Both ways / Received / Sent, Today / Last 7 days / All days, Reset search always shown; "None today, 2 in older days" and its button', async () => {
