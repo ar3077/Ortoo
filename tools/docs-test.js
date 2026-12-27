@@ -113,6 +113,8 @@
 //             known with dashed bars; the old "green 10 dB or more, amber 5 to 10, red below 5" gone.
 // onfreq-docs (p019 B) On Frequency in the top bar (or the x in the panel's header) shows or hides
 //             On frequency: Help (On frequency) and the Full Guide (6)
+// close-docs  (p019 A) after Stop Ortoo in Ortoo's own window: "Ortoo stopped.", the window closes by
+//             itself, a browser tab stays: Help (Settings) and the Full Guide (6)
 // ping-docs  (Ping stage 3) Help's Ping entry (after Connect), On frequency's Ping, Connect's ask-first list
 //             with Ping; the Full Guide, 9: "Ping: check a path first" (the wait counted once linked;
 //             last hop only: each end measures the hop next to it, Via 1 to Via 2 not measured; the
@@ -1121,6 +1123,20 @@ scenario('onfreq-docs', '(p019 B) On Frequency in the top bar, or the × in the 
   const g = 'On Frequency in the top bar, or the x in its header, shows or hides it; Ortoo remembers. While it is hidden, the messages get its room and Ortoo still notes the stations it hears.';
   const at = s6.indexOf(g);
   check(at > s6.indexOf('Connect is greyed while you are linked or calling.') && at < s6.indexOf('The Comms Monitor, under the messages'), `Full Guide, 6, after the On frequency paragraph: "${g}"`);
+});
+
+// (p019 A) Ortoo's own window closes by itself after its own Stop: Help (Settings) and the Full Guide (6).
+scenario('close-docs', '(p019 A) after Stop Ortoo in Ortoo\'s own window: "Ortoo stopped." and the window closes by itself; a browser tab stays: Help (Settings), the Full Guide (6)', () => {
+  const html = flat(readText(path.join(REPO, 'public', 'index.html')));
+  const dd = (html.match(/<dt>Settings<\/dt><dd>(.*?)<\/dd>/) || [])[1] || '';
+  const h = 'In <span data-app-name>Ortoo</span>\'s own window, once <span data-app-name>Ortoo</span> has stopped, the window says <em>Ortoo stopped.</em> and closes by itself; a browser tab stays open.';
+  const at = dd.indexOf(h);
+  check(at > dd.indexOf('one run by hand stops with Ctrl+C in its window.'), `Help, Settings, after the Stop Ortoo sentences: "${h}"`);
+  const s6 = flat(section(readText(GUIDE), 6));
+  const g = 'In Ortoo\'s own window, once Ortoo has stopped, it says "Ortoo stopped." and the window closes by itself; a browser tab stays open.';
+  const gi = s6.indexOf(g);
+  check(gi > s6.indexOf('The page then says "Ortoo is stopping... You can close this tab."') && gi < s6.indexOf('If all went well there is no box.'), `Full Guide, 6, after "The page then says ...": "${g}"`);
+  check(s6.includes("4. Ortoo's window (or browser tab) stays open. Close it."), 'Full Guide, 6: Stop from the Start menu still says the window stays open');
 });
 
 console.log('');

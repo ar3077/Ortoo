@@ -84,6 +84,28 @@
 //   still-refuse Stop Ortoo while Ortoo is calling: a message box with the page's reason, nothing run
 //   still-repeat Stop Ortoo while the station repeats: the page's question, Wait / Stop anyway; Wait:
 //               nothing run; Stop anyway: Stop runs
+//
+// (p019 A) Ortoo's own window closes by itself after its own Stop. Each in a window of its own (a new
+// tab of the test's Edge, opened at about:blank so that window.close() is watched first: a binding
+// records each call with the banner then; with window.__refuseClose the call is not passed on, as
+// Edge refuses a window with more than one history entry). The test's main page is blank meanwhile.
+//   close-own    /?window=app, Stop Ortoo + Yes: the stub runs with -BoxUnlessClean as before (Stop's
+//               box after an unclean stop); Ortoo gone: "Ortoo stopped." at once, the window open
+//               ~1 s later, then window.close() (about 1.5 s after) and the window gone; no still
+//               running box, also after Ortoo starts again
+//   close-late   Stop that does not stop Ortoo: "Ortoo did not stop. ...", the window stays; Ortoo
+//               going after all: "Ortoo stopped.", then it closes
+//   close-refused the close refused: "Ortoo stopped. You can close this window. To start it again:
+//               Start Ortoo." 0.5 s later; no reconnect
+//   close-reload the window reloaded (still Ortoo's own window), then Stop: it closes
+//   close-tab    a plain tab: as before ("Ortoo stopped. You can close this tab. ..."), no close
+//   close-other  two own windows, Stop in one: that one closes; the other as before (Ortoo not
+//               answering, back when Ortoo is)
+//   close-outside Ortoo gone without the page's Stop (Stop from the Start menu, Ctrl+C): no close,
+//               back when Ortoo is
+//   close-update Stop that did not stop, then an update starting, or Change... (Station Setup): Ortoo
+//               gone: no close, back when Ortoo is; an update or Change... alone: no close
+//   close-forms  a form opened from the window stays open when the window closes
 
 'use strict';
 
@@ -181,6 +203,9 @@ const T_TIP = 'Stops Ortoo and the modem, as Stop Ortoo in the Start menu';
 const T_NO_ANSWER = "Ortoo is not answering (stopped, or starting again). Try again when it's back.";
 const T_STOPPED = 'Ortoo stopped. You can close this tab. To start it again: Start Ortoo (Start menu or desktop).';
 const T_DID_NOT = `Ortoo did not stop. Use Stop Ortoo in the Start menu. Details: ${path.join(dataDir, 'stop.log')}`;
+// (p019 A) the own window after its own Stop
+const T_OWN_STOPPED = 'Ortoo stopped.';
+const T_CLOSE_SELF = 'Ortoo stopped. You can close this window. To start it again: Start Ortoo.';
 const T_REPEATING_RE = /^Your station is repeating for other stations right now \(last repeat \d+ s ago\)\. Stopping Ortoo now would interrupt them\.$/;
 
 function writeStation(extra = {}) {
@@ -1164,6 +1189,222 @@ const t = setInterval(() => {
       await startOrtoo();
       await announce();
     });
+    // ---------------------------------------------- (p019 A) the own window closes after its Stop --
+    const CLOSE_SPY = "{ const real = window.close.bind(window); window.close = () => { let b = null; try { const e = document.getElementById('stop-banner'); b = e && !e.hidden ? e.textContent.trim() : null; __closeSpy(JSON.stringify({ at: Date.now(), banner: b })); } catch { /* no binding */ } if (!window.__refuseClose) real(); }; }";
+    const targets = async () => (await (await fetch(`http://127.0.0.1:${CDP}/json/list`)).json()).filter((t) => t.type === 'page');
+    const opened = [];
+    // A window of its own: a new tab, window.close() watched, then the address.
+    async function openWin(url) {
+      const t = await (await fetch(`http://127.0.0.1:${CDP}/json/new?about:blank`, { method: 'PUT' })).json();
+      const w = { id: t.id, calls: [], n: 0, pend: new Map(), closed: false, closedAt: 0, ws: new WebSocket(t.webSocketDebuggerUrl) };
+      opened.push(w);
+      await new Promise((r, j) => { w.ws.onopen = r; w.ws.onerror = j; });
+      w.ws.onmessage = (e) => {
+        const m = JSON.parse(e.data);
+        if (m.method === 'Runtime.bindingCalled' && m.params.name === '__closeSpy') w.calls.push({ ...JSON.parse(m.params.payload), seen: Date.now() });
+        if (m.id && w.pend.has(m.id)) { w.pend.get(m.id)(m.result || { exceptionDetails: m.error }); w.pend.delete(m.id); }
+      };
+      w.ws.onclose = () => { if (!w.closed) { w.closed = true; w.closedAt = Date.now(); } };
+      w.send = (method, params = {}) => new Promise((res) => {
+        if (w.closed) { res({ exceptionDetails: 'the window is closed' }); return; }
+        const i = ++w.n;
+        w.pend.set(i, res);
+        w.ws.send(JSON.stringify({ id: i, method, params }));
+        setTimeout(() => { if (w.pend.has(i)) { w.pend.delete(i); res({ exceptionDetails: 'no answer' }); } }, 5000);
+      });
+      w.eval = async (expr) => {
+        const r = await w.send('Runtime.evaluate', { expression: expr, returnByValue: true, awaitPromise: true });
+        if (r.exceptionDetails) throw new Error(`eval: ${JSON.stringify(r.exceptionDetails).slice(0, 200)}`);
+        return r.result.value;
+      };
+      await w.send('Runtime.enable');
+      await w.send('Page.enable');
+      await w.send('Runtime.addBinding', { name: '__closeSpy' });
+      await w.send('Page.addScriptToEvaluateOnNewDocument', { source: CLOSE_SPY });
+      await w.send('Page.navigate', { url });
+      await waitFor(() => w.eval("typeof renderState === 'function' && serverUp === true && !!settings.callsign && !!state.modem"), 20000, 'the window');
+      await sleep(500);
+      return w;
+    }
+    // Gone from Edge's list of pages (the tab closed itself).
+    const gone = async (w) => !(await targets()).some((t) => t.id === w.id);
+    async function closeAll() {
+      for (const w of opened.splice(0)) {
+        try { w.ws.close(); } catch { /* closed */ }
+        if (!(await gone(w))) await fetch(`http://127.0.0.1:${CDP}/json/close/${w.id}`).catch(() => {});
+      }
+      for (const t of await targets()) if (/\/forms\/new\//.test(t.url)) await fetch(`http://127.0.0.1:${CDP}/json/close/${t.id}`).catch(() => {});
+    }
+    // Stop Ortoo + Yes in window w (the top bar's button).
+    async function stopIn(w) {
+      await waitFor(async () => !(await w.eval("document.getElementById('m-stop-ortoo').disabled")), 8000, 'Stop Ortoo enabled');
+      await w.eval("document.getElementById('m-stop-ortoo').click(), true");
+      await waitFor(() => w.eval("document.getElementById('dlg-stop').open"), 5000, 'the box');
+      await w.eval("document.getElementById('stop-yes').click(), true");
+      await waitFor(async () => (await w.eval(BANNER)) === T_STOPPING, 5000, 'stopping');
+    }
+    const bannerIn = (w) => w.eval(BANNER).catch(() => 'closed');
+    // Ortoo up, the main page blank: only the test's windows are Ortoo's pages.
+    async function freshStart() {
+      await closeAll();
+      await send('Page.navigate', { url: 'about:blank' });
+      await startOrtoo({ navigate: false });
+      await waitFor(async () => (await pagesNow()) === 0, 5000, 'no page');
+    }
+    // Ortoo goes (the stub stands in for Stop: the test ends it); then watch w: "Ortoo stopped." at
+    // once, still open a second later, closed within 3.5 s. { at, banner, early, closedAfter, spy }
+    async function goAndWatch(w) {
+      const at = Date.now();
+      await stopOrtoo();
+      let banner = null;
+      await becomes(async () => { banner = await bannerIn(w); return banner === T_OWN_STOPPED; }, 1000);
+      await sleep(Math.max(0, at + 1100 - Date.now()));
+      const early = w.closed || (await gone(w));
+      await becomes(async () => w.closed && (await gone(w)), 3500);
+      const spy = w.calls[0] || null;
+      return { at, banner, early, closed: w.closed && (await gone(w)), closedAfter: w.closedAt ? w.closedAt - at : null, spy };
+    }
+
+    await scenario('close-own', "(p019 A) Ortoo's own window, Stop Ortoo + Yes: Stop runs as before (-BoxUnlessClean); Ortoo gone: \"Ortoo stopped.\", then the window closes by itself (about 1.5 s); no still running box", async () => {
+      await freshStart();
+      const w = await openWin(`http://127.0.0.1:${HTTP}/?window=app`);
+      check(await w.eval('ownWindow === true'), "opened as Start opens it (/?window=app): Ortoo's own window");
+      const s0 = stillCalls().length;
+      const before = stubCalls().length;
+      await stopIn(w);
+      const c = stubCalls().slice(-1)[0] || {};
+      check(stubCalls().length === before + 1 && J(c.argv) === J(['-File', STOP_PS1, '-BoxUnlessClean']), `Stop ran as before, once, with -BoxUnlessClean (its box after an unclean stop): ${J(c.argv)}`);
+      check(!w.closed && w.calls.length === 0, `stopping: the window stays open, no close yet (${w.calls.length})`);
+      const r = await goAndWatch(w);
+      check(r.banner === T_OWN_STOPPED, `Ortoo gone: "${T_OWN_STOPPED}" at once (${J(r.banner)})`);
+      check(!r.early, 'still open about 1 s after');
+      check(r.closed && r.closedAfter >= 1300 && r.closedAfter <= 3500, `then the window closes by itself, ${r.closedAfter} ms after Ortoo went (about 1.5 s)`);
+      check(r.spy && r.spy.banner === T_OWN_STOPPED, `window.close() called with "${T_OWN_STOPPED}" on screen (${J(r.spy)})`);
+      await sleep(STILL_MS + 1000);
+      check(stillCalls().length === s0, `no still running box (${stillCalls().length - s0})`);
+      await startOrtoo({ navigate: false });
+      await sleep(STILL_MS + 1500);
+      check(stillCalls().length === s0 && (await pagesNow()) === 0, `Ortoo started again: still no box, no page (${stillCalls().length - s0}, pages ${await pagesNow()})`);
+    });
+
+    await scenario('close-late', '(p019 A) a Stop that does not stop Ortoo: "Ortoo did not stop. ...", the window stays; Ortoo going after all: "Ortoo stopped.", then it closes', async () => {
+      await freshStart();
+      const w = await openWin(`http://127.0.0.1:${HTTP}/?window=app`);
+      await stopIn(w);
+      check(await becomes(async () => (await bannerIn(w)) === T_DID_NOT, WAIT_MS + 3000), `"${T_DID_NOT}" (${J(await bannerIn(w))})`);
+      await sleep(1500);
+      check(!w.closed && !(await gone(w)) && w.calls.length === 0, `the window stays open (${w.calls.length} close calls)`);
+      const r = await goAndWatch(w);
+      check(r.banner === T_OWN_STOPPED && !r.early && r.closed && r.closedAfter >= 1300, `Ortoo going after all: "${r.banner}", then closed ${r.closedAfter} ms after`);
+    });
+
+    await scenario('close-refused', '(p019 A) the close refused (Edge: a window with more than one history entry): "Ortoo stopped. You can close this window. To start it again: Start Ortoo."; no reconnect', async () => {
+      await freshStart();
+      const w = await openWin(`http://127.0.0.1:${HTTP}/?window=app`);
+      await w.eval('window.__refuseClose = true');
+      await stopIn(w);
+      const at = Date.now();
+      await stopOrtoo();
+      check(await becomes(() => w.calls.length > 0, 3500), `window.close() called (${J(w.calls[0])})`);
+      const t = w.calls[0] ? w.calls[0].seen : Date.now();
+      await sleep(Math.max(0, t + 250 - Date.now()));
+      check((await bannerIn(w)) === T_OWN_STOPPED, `just after: still "${T_OWN_STOPPED}" (${J(await bannerIn(w))})`);
+      check(await becomes(async () => (await bannerIn(w)) === T_CLOSE_SELF, 1500), `0.5 s later: "${T_CLOSE_SELF}" (${J(await bannerIn(w))}; ${w.calls[0] ? w.calls[0].seen - at : '?'} ms after Ortoo went)`);
+      check((await w.eval(STATUS)) === T_CLOSE_SELF, `the status line too (${J(await w.eval(STATUS))})`);
+      await startOrtoo({ navigate: false });
+      await sleep(5000);
+      check((await pagesNow()) === 0 && (await w.eval('serverUp')) === false && w.calls.length === 1, `Ortoo back: no reconnect, no second close (pages ${await pagesNow()}, ${w.calls.length} calls)`);
+    });
+
+    await scenario('close-reload', "(p019 A) the window reloaded (still Ortoo's own window), then Stop: it closes", async () => {
+      await freshStart();
+      const w = await openWin(`http://127.0.0.1:${HTTP}/?window=app`);
+      await w.send('Page.reload');
+      await sleep(500);
+      await waitFor(() => w.eval("typeof renderState === 'function' && serverUp === true && !!state.modem"), 20000, 'reloaded');
+      check(await w.eval("ownWindow === true && location.search === ''"), "after a reload: still Ortoo's own window (the plain address)");
+      await stopIn(w);
+      const r = await goAndWatch(w);
+      check(r.banner === T_OWN_STOPPED && r.closed && r.closedAfter >= 1300, `Ortoo gone: "${r.banner}", closed ${r.closedAfter} ms after`);
+    });
+
+    await scenario('close-tab', '(p019 A) a plain tab: as before, "Ortoo stopped. You can close this tab. ...", no close', async () => {
+      await freshStart();
+      const w = await openWin(`http://127.0.0.1:${HTTP}/`);
+      check(await w.eval('ownWindow === false'), 'a plain tab');
+      await stopIn(w);
+      await stopOrtoo();
+      check(await becomes(async () => (await bannerIn(w)) === T_STOPPED, 3000), `"${T_STOPPED}" (${J(await bannerIn(w))})`);
+      await sleep(3000);
+      check(w.calls.length === 0 && !w.closed && !(await gone(w)) && (await bannerIn(w)) === T_STOPPED, `no close, the tab stays as before (${w.calls.length} calls)`);
+      await startOrtoo({ navigate: false });
+      await sleep(5000);
+      check((await pagesNow()) === 0, `Ortoo back: no reconnect, as before (pages ${await pagesNow()})`);
+    });
+
+    await scenario('close-other', '(p019 A) two own windows, Stop in one: that one closes; the other as before (Ortoo not answering, back when Ortoo is)', async () => {
+      await freshStart();
+      const a = await openWin(`http://127.0.0.1:${HTTP}/?window=app`);
+      const b = await openWin(`http://127.0.0.1:${HTTP}/?window=app`);
+      await stopIn(a);
+      const r = await goAndWatch(a);
+      check(r.closed && r.closedAfter >= 1300, `the one whose Stop was clicked closes (${r.closedAfter} ms)`);
+      check(b.calls.length === 0 && !b.closed && !(await gone(b)), `the other: no close (${b.calls.length} calls)`);
+      check((await b.eval(BANNER)) === null && (await b.eval(TOP)).title === T_NO_ANSWER, `the other: no banner, Stop Ortoo greyed "${T_NO_ANSWER}" (${J(await b.eval(TOP))})`);
+      await startOrtoo({ navigate: false });
+      check(await becomes(() => b.eval('serverUp === true'), 15000) && (await pagesNow()) === 1, `Ortoo back: the other window back (pages ${await pagesNow()})`);
+    });
+
+    await scenario('close-outside', "(p019 A) Ortoo gone without the page's Stop (Stop from the Start menu, Ctrl+C): no close; back when Ortoo is", async () => {
+      await freshStart();
+      const w = await openWin(`http://127.0.0.1:${HTTP}/?window=app`);
+      await stopOrtoo();
+      await sleep(4000);
+      check(w.calls.length === 0 && !w.closed && !(await gone(w)) && (await bannerIn(w)) === null, `no close, no banner (${w.calls.length} calls, ${J(await bannerIn(w))})`);
+      await startOrtoo({ navigate: false });
+      check(await becomes(() => w.eval('serverUp === true'), 15000), 'Ortoo back: the window back');
+    });
+
+    await scenario('close-update', '(p019 A) a Stop that did not stop, then an update starting, or Change... (Station Setup): Ortoo gone: no close, back when Ortoo is; an update or Change... alone: no close', async () => {
+      const cases = [
+        ['an update starting', "(rememberUpdating({ latest: { version: '9.9.9' }, log: 'C:\\\\x\\\\setup.log', backMs: 180000 }), renderUpdating(), true)", "(forgetUpdating(), renderUpdating(), true)"],
+        ['Change... (Station Setup)', '(setupStopped = true, setupAt = Date.now(), setupDown = false, true)', '(setupStopped = false, true)'],
+      ];
+      for (const [name, start, end] of cases) {
+        for (const late of [true, false]) {
+          await freshStart();
+          const w = await openWin(`http://127.0.0.1:${HTTP}/?window=app`);
+          if (late) {
+            await stopIn(w);
+            await waitFor(async () => (await bannerIn(w)) === T_DID_NOT, WAIT_MS + 3000, 'did not stop');
+          }
+          await w.eval(start);
+          await stopOrtoo();
+          await sleep(3500);
+          const tag = `${late ? 'after a Stop that did not stop, ' : ''}${name}`;
+          check(w.calls.length === 0 && !w.closed && !(await gone(w)), `${tag}: Ortoo gone: no close (${w.calls.length} calls)`);
+          await startOrtoo({ navigate: false });
+          check(await becomes(() => w.eval('serverUp === true'), 15000), `${tag}: Ortoo back: the window back`);
+          await w.eval(end).catch(() => {});
+        }
+      }
+    });
+
+    await scenario('close-forms', '(p019 A) a form opened from the window stays open when the window closes', async () => {
+      await freshStart();
+      const w = await openWin(`http://127.0.0.1:${HTTP}/?window=app`);
+      await waitFor(() => w.eval('Array.isArray(formList) && formList.length > 0').catch(() => false), 10000, 'the forms').catch(() => {});
+      await w.send('Runtime.evaluate', { expression: "openBlankForm({ file: 'LAXNORTHEAST_ICS213.html', form: 'ICS 213' }), true", userGesture: true });
+      const form = await waitFor(async () => (await targets()).find((t) => /\/forms\/new\/LAXNORTHEAST_ICS213\.html/.test(t.url)), 8000, 'the form window').catch(() => null);
+      check(!!form, `the form opened in a window of its own (${form ? form.url.slice(0, 80) : 'none'})`);
+      await stopIn(w);
+      const r = await goAndWatch(w);
+      check(r.closed, `Ortoo's window closed (${r.closedAfter} ms)`);
+      await sleep(1000);
+      check(!!form && (await targets()).some((t) => t.id === form.id), 'the form window still open');
+    });
+    await closeAll();
+    await send('Page.navigate', { url: 'about:blank' });
   } catch (err) {
     out(`setup failed: ${err.stack || err.message}`);
     results.push({ name: 'setup', title: err.message, ok: false });
