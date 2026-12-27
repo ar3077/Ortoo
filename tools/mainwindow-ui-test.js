@@ -1608,6 +1608,7 @@ let edge;
       let r = await hold('of-splitter', -40);
       let a = await H();
       check(same(r.held, a), `a window too small for the sizes set, On frequency's bar up: no jump on release (${JSON.stringify(r.held)} -> ${JSON.stringify(a)})`);
+      check(readSettings().monitorHeightPct === 30, `the Monitor shrunk on screen only: its size set kept (${readSettings().monitorHeightPct} %)`);
       // 2. a 1 px jitter on the Monitor's bar (as between the two clicks of a double-click): nothing saved
       await VIEW(1440, 900);
       await setSizes({ onFreqHeightPct: null, monitorHeightPct: null });
@@ -1624,12 +1625,21 @@ let edge;
       r = await hold('of-splitter', 3000);
       a = await H();
       check(same(r.held, a), `2000 px tall, On frequency's bar far down: no jump (${JSON.stringify(r.held)} -> ${JSON.stringify(a)})`);
+      // 3b. 4000 px tall, the Monitor off: On frequency's bar far down stops at 90 %, as saved: no jump
+      await VIEW(1440, 4000);
+      await postSettings({ showMonitor: false, onFreqHeightPct: null, monitorHeightPct: null });
+      await becomes(() => evalIn('settings.showMonitor === false && settings.onFreqHeightPct === null'), 2000);
+      await sleep(300);
+      r = await hold('of-splitter', 3800);
+      a = await H();
+      check(near(r.held.of, 3600, 1) && same(r.held, a) && readSettings().onFreqHeightPct === 90, `4000 px tall: On frequency's bar far down stops at 90 % (${JSON.stringify(r.held)} -> ${JSON.stringify(a)}, saved ${readSettings().onFreqHeightPct} %)`);
       // 4. a window where the Monitor is folded away: a redraw during a drag of On frequency's bar keeps it folded
       await VIEW(1035, 520);
       await setSizes({ onFreqHeightPct: null, monitorHeightPct: null });
       const folded = !(await R('monitor'));
-      r = await hold('of-splitter', 20, () => evalIn("(() => { applyPanels(); return document.getElementById('monitor').hidden; })()"));
-      check(folded && r.mid === true, `1035x520: the Monitor folded (${folded}); a redraw during the drag keeps it folded (${r.mid})`);
+      r = await hold('of-splitter', 20, () => evalIn("(() => { const o = document.getElementById('onfreq'); const h0 = o.offsetHeight; applyPanels(); return { hidden: document.getElementById('monitor').hidden, h0, h1: o.offsetHeight }; })()"));
+      check(folded && r.mid.hidden === true, `1035x520: the Monitor folded (${folded}); a redraw during the drag keeps it folded (${r.mid.hidden})`);
+      check(r.mid.h0 === r.mid.h1, `a redraw during the drag leaves On frequency as dragged (${r.mid.h0} -> ${r.mid.h1} px)`);
       // 5. the arrow keys: the Monitor's bar, Up 3 times: 60 px bigger, saved once
       await VIEW(1440, 900);
       await setSizes({ onFreqHeightPct: null, monitorHeightPct: null });
