@@ -77,6 +77,22 @@
 //   resize-review (fix2 review) a drag in a window too small for the sizes set: no jump on release; a
 //                1 px jitter saves nothing; a very tall window: no jump at the 5 % / 90 % limits; a
 //                folded Monitor stays folded during a drag; the arrow keys resize and save
+//   (p019 B: "On Frequency" in the top bar)
+//   onfreq-button  before Comms Monitor, the same toggle and green dot; shown when settings.json has
+//                no showOnFreq; off: the panel and its bar gone (the one-line one too), the chat gets
+//                the room; saved, kept after a reload and a restart; on again at the same size; a bad
+//                value refused
+//   onfreq-close the × in On frequency's header (also on the one line) does what the button does;
+//                Enter / Space on the button; the × hands the focus to the button; Tab: Help, On
+//                Frequency, Comms Monitor; the hidden bar takes no focus
+//   onfreq-heard hidden, the heard list still kept: a station heard meanwhile is there when shown
+//   onfreq-sizes On frequency's size set kept while hidden and used again; a Comms Monitor drag while
+//                hidden takes only from the chat and leaves On frequency's size alone
+//   onfreq-narrow the top bar at 900x600, 1035x690 and 1440x900, On Frequency and the Monitor on and
+//                off, Font Size 14 and 20: every item inside, one row, none over another; under 1000
+//                px wide the clock shows UTC only
+//   shots-p019   (with ORTOO_P019_SHOTS=<folder>) the window with On Frequency on and off at 1440x900,
+//                1035x690 and 900x600
 
 'use strict';
 
@@ -283,7 +299,7 @@ let edge;
       const brand = await evalIn("(() => { const b = document.getElementById('brand'); return b ? b.textContent.replace(/\\s+/g, ' ').trim() : null; })()");
       check(brand === `Ortoo ${about.version}`, `brand "${brand}"`);
       const ids = await barIds('.topbar');
-      check(JSON.stringify(ids) === JSON.stringify(['brand', 'm-settings', 'm-help', 'm-monitor', 'clock', 'mycall', 'm-stop-ortoo']), `in order: ${ids.join(', ')}`);
+      check(JSON.stringify(ids) === JSON.stringify(['brand', 'm-settings', 'm-help', 'm-onfreq', 'm-monitor', 'clock', 'mycall', 'm-stop-ortoo']), `in order: ${ids.join(', ')}`);
       const file = await evalIn("[...document.querySelectorAll('.topbar button, .toolbar button')].filter((b) => /^File\\b/.test(b.textContent.trim())).length");
       check(file === 0, `no File menu (${file})`);
       // Help's dropdown opens inside the window, under Help.
@@ -1752,6 +1768,198 @@ let edge;
       for (const [k] of rows) fs.rmSync(path.join(dir, `deliveries-${dayOf(noon(k))}.json`), { force: true });
       await reloadPage();
     });
+
+    // ---- (p019 B) "On Frequency" in the top bar: On frequency shown / hidden (settings.showOnFreq,
+    // missing = shown); the × in its header does the same ----
+    const OFB = "(() => { const b = document.getElementById('m-onfreq'); if (!b) return null; const d = b.querySelector('.dot'); return { text: b.innerText.trim(), pressed: b.getAttribute('aria-pressed'), controls: b.getAttribute('aria-controls'), title: b.title, cls: b.className, inTop: !!b.closest('.menubar'), next: (b.nextElementSibling || {}).id, dot: d ? getComputedStyle(d).backgroundColor : null }; })()";
+    const OF_FOCUS = 'document.activeElement ? document.activeElement.id : null';
+    const ofGone = async () => !(await R('onfreq')) && !(await R('of-splitter'));
+    const ofToggle = async () => { await evalIn("document.getElementById('m-onfreq').click(), true"); await sleep(300); };
+    const restartWith = async (s) => {
+      await stopOrtoo();
+      startOrtoo(s);
+      await waitFor(async () => !!(await apiState()), 20000, 'Ortoo again');
+      await load(`http://127.0.0.1:${HTTP}/`);
+      await sleep(500);
+    };
+    const press = async (k) => {
+      const d = { Enter: [13, 'Enter', '\r'], ' ': [32, 'Space', ' '], Tab: [9, 'Tab', ''] }[k];
+      await send('Input.dispatchKeyEvent', { type: 'keyDown', key: k, code: d[1], windowsVirtualKeyCode: d[0], ...(d[2] ? { text: d[2] } : {}) });
+      await send('Input.dispatchKeyEvent', { type: 'keyUp', key: k, code: d[1], windowsVirtualKeyCode: d[0] });
+      await sleep(150);
+    };
+
+    await scenario('onfreq-button', '(p019 B) "On Frequency" in the top bar, before Comms Monitor, the same toggle and green dot: shown when settings.json has none; off: the panel and its bar gone (the one-line one too), the chat gets the room; saved, kept after a reload and a restart; on again at the same size', async () => {
+      await VIEW(1440, 900);
+      await postSettings({ showMonitor: false, onFreqHeightPct: null, monitorHeightPct: null });
+      // a settings.json without showOnFreq (an update from 0.1.8, a new install)
+      const s0 = readSettings();
+      delete s0.showOnFreq;
+      await restartWith(s0);
+      check(!('showOnFreq' in readSettings()), `settings.json has no showOnFreq (${JSON.stringify(readSettings().showOnFreq)})`);
+      let b = await evalIn(OFB);
+      check(b && b.text === 'On Frequency' && b.inTop && b.next === 'm-monitor' && b.cls.split(' ').includes('tb-toggle') && b.controls === 'onfreq', `the top bar's "On Frequency", just before Comms Monitor, a toggle like it (${JSON.stringify(b)})`);
+      check(b && b.pressed === 'true' && b.dot === C.green && b.title === 'Hide On Frequency' && !!(await R('onfreq')), `missing = shown: pressed, the dot green, "Hide On Frequency", the panel there (${JSON.stringify(b)})`);
+      await fillHeard();
+      const before = { of: await R('onfreq'), chat: await R('chat') };
+      await ofToggle();
+      b = await evalIn(OFB);
+      const chat = await R('chat');
+      check(await ofGone(), 'off: the panel and its bar gone');
+      check(b.pressed === 'false' && b.dot !== C.green && b.title === 'Show On Frequency', `the button not pressed, the dot not green, "Show On Frequency" (${JSON.stringify(b)})`);
+      check(near(chat.t, before.of.t, 2) && near(chat.h, before.chat.h + (before.chat.t - before.of.t), 3),
+        `the chat gets the room: its top ${Math.round(before.chat.t)} -> ${Math.round(chat.t)} px (the panel's was ${Math.round(before.of.t)}), ${Math.round(before.chat.h)} -> ${Math.round(chat.h)} px high`);
+      check(await becomes(() => readSettings().showOnFreq === false, 3000), `saved: showOnFreq false (${readSettings().showOnFreq})`);
+      await evalIn('(() => { heard = []; renderOnFreq(); return true; })()');
+      await sleep(250);
+      check(await ofGone(), 'nobody heard: the one-line panel not shown either');
+      await reloadPage();
+      check(await ofGone() && (await evalIn(OFB)).pressed === 'false', 'after a reload: still off');
+      await restartWith(readSettings());
+      check(await ofGone() && (await evalIn(OFB)).pressed === 'false', 'after a restart: still off');
+      await fillHeard();
+      check(await ofGone(), 'stations heard while off: still not shown');
+      await ofToggle();
+      const back = await R('onfreq');
+      check(back && !!(await R('of-splitter')) && near(back.h, before.of.h, 2) && near((await R('chat')).h, before.chat.h, 3) && (await evalIn(OFB)).pressed === 'true',
+        `on again: the panel and its bar back at the same size (${back && Math.round(back.h)} px, was ${Math.round(before.of.h)}; the chat ${Math.round((await R('chat')).h)}, was ${Math.round(before.chat.h)})`);
+      check(await becomes(() => readSettings().showOnFreq === true, 3000), 'saved: showOnFreq true');
+      check((await postSettings({ showOnFreq: 'yes' })) === 400 && (await postSettings({ showOnFreq: 1 })) === 400, 'POST showOnFreq "yes" or 1: refused');
+    });
+
+    await scenario('onfreq-close', "(p019 B) the × in On frequency's header does what the button does; Enter and Space on the button; the × hands the focus to the button; Tab: Help, On Frequency, Comms Monitor; the hidden bar takes no focus", async () => {
+      await VIEW(1440, 900);
+      await fillHeard();
+      const X = "(() => { const x = document.getElementById('of-close'); if (!x) return null; const p = document.getElementById('onfreq').getBoundingClientRect(); const r = x.getBoundingClientRect(); return { text: x.textContent.trim(), aria: x.getAttribute('aria-label'), title: x.title, inHead: !!x.closest('#onfreq .panel-head'), right: Math.round(p.right - r.right), shown: r.width > 0, inside: r.top >= p.top - 0.5 && r.bottom <= p.bottom + 0.5 }; })()";
+      let x = await evalIn(X);
+      check(x && x.text === '×' && x.aria === 'Close On Frequency' && x.title === 'Hide On Frequency' && x.inHead && x.shown && x.inside && x.right < 40, `the × at the right of the header (${JSON.stringify(x)})`);
+      await evalIn('(() => { heard = []; renderOnFreq(); return true; })()');
+      await sleep(250);
+      x = await evalIn(X);
+      const one = await R('onfreq');
+      check(x && x.shown && x.inside && one && one.h <= 44, `nobody heard: the × on the one line (${one && Math.round(one.h)} px; ${JSON.stringify(x)})`);
+      await fillHeard();
+      await evalIn("document.getElementById('of-close').focus(), true");
+      await press('Enter');
+      await sleep(300);
+      check(await ofGone() && await becomes(() => readSettings().showOnFreq === false, 3000), `× (Enter): the panel and its bar gone, saved off (${readSettings().showOnFreq})`);
+      check((await evalIn(OF_FOCUS)) === 'm-onfreq' && (await evalIn(OFB)).pressed === 'false', `the focus on the top bar's On Frequency, not pressed (${await evalIn(OF_FOCUS)})`);
+      check((await evalIn("(() => { const s = document.getElementById('of-splitter'); s.focus(); return document.activeElement === s; })()")) === false, 'the hidden bar cannot take the focus');
+      await evalIn("document.getElementById('m-onfreq').focus(), true");
+      await press(' ');
+      await sleep(300);
+      check(!!(await R('onfreq')) && (await evalIn(OFB)).pressed === 'true' && (await evalIn(OF_FOCUS)) === 'm-onfreq', 'Space on the button: shown again, the focus stays on it');
+      await press('Enter');
+      await sleep(300);
+      check(await ofGone() && (await evalIn(OF_FOCUS)) === 'm-onfreq', 'Enter on the button: hidden again, the focus stays on it');
+      await evalIn("document.getElementById('m-help').focus(), true");
+      await press('Tab');
+      const t1 = await evalIn(OF_FOCUS);
+      await press('Tab');
+      const t2 = await evalIn(OF_FOCUS);
+      check(t1 === 'm-onfreq' && t2 === 'm-monitor', `Tab from Help: ${t1}, then ${t2}`);
+      await ofToggle();
+      check(!!(await R('onfreq')) && await becomes(() => readSettings().showOnFreq === true, 3000), 'shown again (saved)');
+    });
+
+    await scenario('onfreq-heard', '(p019 B) hidden, the heard list is still kept: a station heard meanwhile is there when On Frequency is shown again', async () => {
+      await VIEW(1440, 900);
+      const { identifier } = await send('Page.addScriptToEvaluateOnNewDocument', { source: 'window.__es = []; { const E = window.EventSource; window.EventSource = class extends E { constructor(...a) { super(...a); window.__es.push(this); } }; }' });
+      try {
+        await postSettings({ showOnFreq: false });
+        await reloadPage();
+        await becomes(() => evalIn('window.__es.length > 0 && window.__es[window.__es.length - 1].readyState === 1'), 5000);
+        check(await ofGone(), 'hidden');
+        const at = new Date(Date.now() - 60000).toISOString();
+        await evalIn(`(() => { const es = window.__es[window.__es.length - 1]; es.dispatchEvent(new MessageEvent('heard', { data: ${JSON.stringify(JSON.stringify([{ callsign: 'K7HID', firstHeard: at, lastHeard: at, count: 1, lastInfo: '', lastOn: 'CQ', path: [], snr: null, theyHearMe: null }]))} })); return true; })()`);
+        await sleep(300);
+        check(await ofGone() && await evalIn("heard.some((h) => h.callsign === 'K7HID')"), "a 'heard' event while hidden: kept, the panel still hidden");
+        await ofToggle();
+        check(await becomes(() => evalIn("[...document.querySelectorAll('#of-body .of-call')].some((c) => c.textContent === 'K7HID')"), 2000), 'shown again: K7HID in its row');
+      } finally {
+        await send('Page.removeScriptToEvaluateOnNewDocument', { identifier });
+        await postSettings({ showOnFreq: true });
+        await reloadPage();
+      }
+    });
+
+    await scenario('onfreq-sizes', "(p019 B) On frequency's size set kept while hidden and used again; a Comms Monitor drag while hidden takes only from the chat and leaves On frequency's size alone", async () => {
+      await VIEW(1440, 900);
+      await postSettings({ showMonitor: true, onFreqHeightPct: 30, monitorHeightPct: 20, showOnFreq: true });
+      await becomes(() => evalIn('settings.onFreqHeightPct === 30 && settings.monitorHeightPct === 20 && settings.showMonitor === true'), 2000);
+      await fillHeard();
+      check(near((await R('onfreq')).h, 270, 2) && near((await R('monitor')).h, 180, 2), `shown: On frequency 30 %, the Monitor 20 % (${Math.round((await R('onfreq')).h)}, ${Math.round((await R('monitor')).h)} px)`);
+      await ofToggle();
+      await becomes(() => readSettings().showOnFreq === false, 3000);
+      check(await ofGone() && near((await R('monitor')).h, 180, 2), `hidden: the Monitor keeps its 20 % (${Math.round(((await R('monitor')) || {}).h)} px)`);
+      check(readSettings().onFreqHeightPct === 30, `hidden: On frequency's 30 % kept (${readSettings().onFreqHeightPct})`);
+      const c0 = (await R('chat')).h;
+      await drag('mon-splitter', 0, -60);
+      await becomes(() => readSettings().monitorHeightPct > 21, 3000);
+      const s = readSettings();
+      check(near(s.monitorHeightPct, (240 / 900) * 100, 0.4), `a Monitor drag up 60 px: its size saved (${s.monitorHeightPct} %)`);
+      check(s.onFreqHeightPct === 30 && near((await R('chat')).h, c0 - 60, 3), `the room came from the chat only (${Math.round(c0)} -> ${Math.round((await R('chat')).h)} px); On frequency's size untouched (${s.onFreqHeightPct} %)`);
+      await ofToggle();
+      check(near((await R('onfreq')).h, 270, 2) && readSettings().onFreqHeightPct === 30, `shown again: back at its 30 % (${Math.round(((await R('onfreq')) || {}).h)} px)`);
+      await postSettings({ showMonitor: false, onFreqHeightPct: null, monitorHeightPct: null, showOnFreq: true });
+      await becomes(() => evalIn('settings.showMonitor === false && settings.onFreqHeightPct === null'), 2000);
+    });
+
+    await scenario('onfreq-narrow', '(p019 B) the top bar at 900x600, 1035x690 and 1440x900, On Frequency and the Monitor on and off, Font Size 14 and 20: every item inside, one row, none over another; under 1000 px wide the clock shows UTC only', async () => {
+      const TOPFIT = `(() => {
+        const bar = document.querySelector('.topbar').getBoundingClientRect();
+        const ks = [...document.querySelectorAll('.topbar > *')].filter((k) => k.offsetParent !== null && !k.classList.contains('spacer') && k.getBoundingClientRect().width > 0);
+        const rs = ks.map((k) => ({ id: k.id || k.className, r: k.getBoundingClientRect() }));
+        const out = rs.filter((x) => x.r.left < 0 || x.r.right > innerWidth + 0.5 || x.r.top < bar.top - 0.5 || x.r.bottom > bar.bottom + 0.5).map((x) => x.id);
+        const over = [];
+        for (let i = 1; i < rs.length; i++) if (rs[i].r.left < rs[i - 1].r.right - 0.5) over.push(rs[i - 1].id + '/' + rs[i].id);
+        const ids = rs.map((x) => x.id);
+        return { out, over, ids };
+      })()`;
+      for (const [w, h] of [[900, 600], [1035, 690], [1440, 900]]) {
+        const bad = [];
+        for (const of of [true, false]) {
+          for (const mon of [false, true]) {
+            for (const size of [14, 20]) {
+              await VIEW(w, h);
+              await evalIn(`(() => { settings.fontSize = ${size}; settings.showOnFreq = ${of}; settings.showMonitor = ${mon}; applyDisplay(); applyDeliveriesLayout(); return true; })()`);
+              await sleep(150);
+              const m = await evalIn(TOPFIT);
+              if (m.out.length || m.over.length || !m.ids.includes('m-onfreq') || !m.ids.includes('clock')) bad.push(`On Frequency ${of ? 'on' : 'off'}, Monitor ${mon ? 'on' : 'off'}, font ${size}: ${JSON.stringify(m)}`);
+            }
+          }
+        }
+        check(bad.length === 0, `${w}x${h}: the top bar fits, one row, nothing over anything (${bad.join('; ') || 'all 8 ways'})`);
+      }
+      const clockAt = async (w) => { await VIEW(w, 700); await sleep(150); return evalIn("document.getElementById('clock').innerText.trim()"); };
+      for (const w of [900, 999]) check(/^\d\d:\d\d UTC$/.test(await clockAt(w)), `${w} px wide: the clock UTC only ("${await clockAt(w)}")`);
+      for (const w of [1000, 1035]) check(/^\d\d:\d\d UTC · \d\d:\d\d local$/.test(await clockAt(w)), `${w} px wide: UTC and local ("${await clockAt(w)}")`);
+      await evalIn('(() => { settings.fontSize = 14; settings.showOnFreq = true; settings.showMonitor = false; applyDisplay(); applyDeliveriesLayout(); return true; })()');
+      await VIEW(1280, 720);
+    });
+
+    const P019 = process.env.ORTOO_P019_SHOTS || '';
+    if (P019) {
+      await scenario('shots-p019', '(p019 B) screenshots: the window with On Frequency on and off at 1440x900, 1035x690 and 900x600', async () => {
+        await postSettings({ showMonitor: false, onFreqHeightPct: null, monitorHeightPct: null, showOnFreq: true });
+        await becomes(() => evalIn('settings.showOnFreq !== false'), 2000);
+        fs.mkdirSync(P019, { recursive: true });
+        for (const [w, h] of [[1440, 900], [1035, 690], [900, 600]]) {
+          await VIEW(w, h);
+          await fillHeard();
+          for (const on of [true, false]) {
+            if ((await evalIn("document.getElementById('m-onfreq').getAttribute('aria-pressed')")) !== String(on)) await ofToggle();
+            await sleep(300);
+            const r = await send('Page.captureScreenshot', { format: 'png' });
+            const f = path.join(P019, `onfreq-${on ? 'on' : 'off'}-${w}x${h}.png`);
+            fs.writeFileSync(f, Buffer.from(r.data, 'base64'));
+            check(fs.existsSync(f), path.basename(f));
+          }
+          if ((await evalIn("document.getElementById('m-onfreq').getAttribute('aria-pressed')")) !== 'true') await ofToggle();
+        }
+        await VIEW(1280, 720);
+      });
+    }
 
     if (SHOTS) {
       await scenario('shots', 'screenshots: the window, Chat Setup and the Clear box at 900x600, 1280x720 and 1440x900', async () => {

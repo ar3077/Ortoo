@@ -111,6 +111,8 @@
 //             number and a word; good 16 dB or more (4 bars from 19), fair 8 to under 16 (review 8),
 //             poor below 8, not
 //             known with dashed bars; the old "green 10 dB or more, amber 5 to 10, red below 5" gone.
+// onfreq-docs (p019 B) On Frequency in the top bar (or the x in the panel's header) shows or hides
+//             On frequency: Help (On frequency) and the Full Guide (6)
 // ping-docs  (Ping stage 3) Help's Ping entry (after Connect), On frequency's Ping, Connect's ask-first list
 //             with Ping; the Full Guide, 9: "Ping: check a path first" (the wait counted once linked;
 //             last hop only: each end measures the hop next to it, Via 1 to Via 2 not measured; the
@@ -454,7 +456,7 @@ scenario('bars-docs', '(p018 step 2) the top bar, the toolbar, Clear in the chat
   const help = (html.match(/<dialog id="dlg-help">(.*?)<\/dialog>/) || [])[1] || '';
   for (const w of [
     'the first dot in the status bar, before the modem line, shows the link to the modem.',
-    '<em>Top bar</em>: Settings, Help, <em>Comms Monitor</em>, the time (UTC and local), your call sign and <em>Stop Ortoo</em>. <em>Toolbar</em>: Connect, CQ, Broadcast, Send File, Forms, Winlink and Deliveries.',
+    '<em>Top bar</em>: Settings, Help, <em>On Frequency</em>, <em>Comms Monitor</em>, the time (UTC and local; in a window under 1000 pixels wide, UTC only), your call sign and <em>Stop Ortoo</em>. <em>Toolbar</em>: Connect, CQ, Broadcast, Send File, Forms, Winlink and Deliveries.',
     // (p018 step 3) the Deliveries panel: beside the messages (under them in a narrow window), resized; (p018 look) the toolbar's button
     '<dt>Deliveries</dt><dd>The list of files sent and received today, newest first, with each one\'s progress and state. It sits beside the messages, or under them in a window under 900 pixels wide. Drag the border between them to resize it, or press Tab to reach the border and use the arrow keys; double-click the border for the usual size. The <em>Deliveries</em> button on the toolbar shows or hides it.',
     // (p018 look) the bar above the messages, Send
@@ -466,7 +468,7 @@ scenario('bars-docs', '(p018 step 2) the top bar, the toolbar, Clear in the chat
   check(!/thin strip|folds Deliveries/i.test(help), 'Help: no "thin strip" (p018 look: no strip)');
   const s6 = flat(section(readText(GUIDE), 6));
   for (const w of [
-    "Ortoo's window: the top bar has Settings, Help, Comms Monitor, the time (UTC and local), your call sign and Stop Ortoo. The toolbar under it has Connect, CQ, Broadcast, Send File, Forms, Winlink and Deliveries.",
+    "Ortoo's window: the top bar has Settings, Help, On Frequency, Comms Monitor, the time (UTC and local; in a window under 1000 pixels wide, UTC only), your call sign and Stop Ortoo. The toolbar under it has Connect, CQ, Broadcast, Send File, Forms, Winlink and Deliveries.",
     'Deliveries, beside the messages (under them in a window under 900 pixels wide), lists the files sent and received today. Drag the border between them to resize it, or press Tab to reach the border and use the arrow keys; double-click the border for the usual size. The Deliveries button on the toolbar shows or hides it.',
     'The bar above the messages shows the station you are linked with, how long, and the S/N both ways ("I hear them", "They hear me"); otherwise "Not connected" or "Calling K1ABC...". Type in the box under the messages and press Enter or click Send.',
     'Clear, in the bar above the messages, empties the messages on screen in every Ortoo window. It asks first. With "Save log file" on (Settings > Chat Setup...), the lines stay in today\'s log file; with it off, they are gone. Deliveries and files are not changed.',
@@ -1107,6 +1109,18 @@ scenario('own-window-docs', '(p018 step 1) Ortoo in its own window: Quick Start 
     '<em>Don\'t show this again</em> turns it off; <em>Chat Setup</em> turns it back on (<em>When the last Ortoo window closes, ask what to do</em>).']) {
     check(dd.includes(w), `Help, Settings: "${w}"`);
   }
+});
+
+// (p019 B) "On Frequency" in the top bar: Help (On frequency) and the Full Guide (6) say what it does.
+scenario('onfreq-docs', '(p019 B) On Frequency in the top bar, or the × in the panel\'s header, shows or hides On frequency: Help and the Full Guide (6)', () => {
+  const html = flat(readText(path.join(REPO, 'public', 'index.html')));
+  const dd = (html.match(/<dt>On frequency<\/dt><dd>(.*?)<\/dd>/) || [])[1] || '';
+  const h = '<em>On Frequency</em> in the top bar, or the × in its header, shows or hides it; Ortoo remembers. While it is hidden, the messages get its room and Ortoo still notes the stations it hears.';
+  check(dd.includes(h), `Help, On frequency: "${h}"`);
+  const s6 = flat(section(readText(GUIDE), 6));
+  const g = 'On Frequency in the top bar, or the x in its header, shows or hides it; Ortoo remembers. While it is hidden, the messages get its room and Ortoo still notes the stations it hears.';
+  const at = s6.indexOf(g);
+  check(at > s6.indexOf('Connect is greyed while you are linked or calling.') && at < s6.indexOf('The Comms Monitor, under the messages'), `Full Guide, 6, after the On frequency paragraph: "${g}"`);
 });
 
 console.log('');
