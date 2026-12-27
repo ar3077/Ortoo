@@ -1609,6 +1609,12 @@ let edge;
       let a = await H();
       check(same(r.held, a), `a window too small for the sizes set, On frequency's bar up: no jump on release (${JSON.stringify(r.held)} -> ${JSON.stringify(a)})`);
       check(readSettings().monitorHeightPct === 30, `the Monitor shrunk on screen only: its size set kept (${readSettings().monitorHeightPct} %)`);
+      // 1c. room taken from a Monitor with a size set: its new size saved
+      await VIEW(1440, 900);
+      await setSizes({ onFreqHeightPct: 25, monitorHeightPct: 30 });
+      r = await hold('of-splitter', 600);
+      a = await H();
+      check(r.held.mon < 0.3 * 900 - 10 && near(readSettings().monitorHeightPct, (a.mon / 900) * 100, 0.2), `On frequency's bar into the Monitor: its new size saved (${a.mon} px, ${readSettings().monitorHeightPct} %)`);
       // 2. a 1 px jitter on the Monitor's bar (as between the two clicks of a double-click): nothing saved
       await VIEW(1440, 900);
       await setSizes({ onFreqHeightPct: null, monitorHeightPct: null });
