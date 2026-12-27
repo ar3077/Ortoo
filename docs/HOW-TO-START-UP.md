@@ -354,7 +354,9 @@ Stop:
 
 From Ortoo's page: Settings > Stop Ortoo... Ortoo asks first. Or the Stop
 Ortoo button at the right end of the top bar: the same. The page
-then says "Ortoo is stopping... You can close this tab." If all went well
+then says "Ortoo is stopping... You can close this tab." In Ortoo's own
+window, once Ortoo has stopped, it says "Ortoo stopped." and the window
+closes by itself; a browser tab stays open. If all went well
 there is no box. If something did not stop, a box says so, as in step 3, and
 stop.log has it. Not while a call, a link, a file, a queued delivery, a ping,
 a level test or an update is going. While your station is repeating for other

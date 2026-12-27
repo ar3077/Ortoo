@@ -1608,7 +1608,12 @@ function connectEvents() {
   es.addEventListener('level', (e) => onLevel(JSON.parse(e.data)));
   es.addEventListener('rxpeak', (e) => onRxPeak(JSON.parse(e.data)));
   es.onerror = () => {
-    if (stopPhase === 'stopping' || stopPhase === 'late') { stopGone(); return; } // Stop Ortoo: gone for good, no reconnect
+    if (stopPhase === 'stopping' || stopPhase === 'late') {
+      // (p019 A) the own window, an update or Change... meanwhile (after a Stop that did not stop):
+      // Ortoo comes back, so the window waits for it as for any update or Station Setup
+      if (ownWindow && restarting()) { stopPhase = null; clearTimeout(stopTimer); stopBanner(''); }
+      else { stopGone(); return; } // Stop Ortoo: gone for good, no reconnect
+    }
     if (setupActive()) setupDown = true; // gone in time after Yes: Station Setup's doing, until Ortoo is back
     serverUp = false; renderState(); renderUpdating(); renderSetupStopped();
     // Nothing to stop while Ortoo does not answer (p014 g review): greyed, so a click cannot mark the
@@ -1635,7 +1640,16 @@ window.addEventListener('pageshow', (e) => {
 // back/forward cache).
 const STOP_TIP = 'Stops Ortoo and the modem, as Stop Ortoo in the Start menu';
 const stoppingText = () => `${appName} is stopping... You can close this tab.`;
-const stoppedText = () => `${appName} stopped. You can close this tab. To start it again: Start ${appName} (Start menu or desktop).`;
+const stoppedText = () => ownStopText || `${appName} stopped. You can close this tab. To start it again: Start ${appName} (Start menu or desktop).`;
+// (p019 A) Ortoo's own window (ownWindow) whose Stop Ortoo + Yes was clicked: once Ortoo is gone (also
+// when it went late, after "did not stop"), "Ortoo stopped." for STOP_CLOSE_MS, then window.close().
+// Refused (Edge refuses a window with more than one history entry): CLOSE_CHECK_MS later the longer
+// text. Never when an update or Change... is bringing Ortoo back (the window then waits for it, as
+// before). A plain tab, another window and any other way of stopping: as before. Form windows stay.
+const STOP_CLOSE_MS = 1500;
+const CLOSE_CHECK_MS = 500;
+let ownStopText = ''; // the own window's stopped text, while it has one
+const restarting = () => !!readUpdating() || setupActive();
 function stopBanner(text) {
   const b = $('stop-banner');
   b.textContent = text || '';
@@ -1716,8 +1730,19 @@ function stopGone() {
   clearTimeout(stopTimer);
   if (events) { events.close(); events = null; }
   serverUp = false;
+  if (ownWindow) ownStopText = `${appName} stopped.`; // (p019 A) then it closes itself
   stopBanner(stoppedText());
   renderState();
+  if (ownWindow) setTimeout(closeOwnWindow, STOP_CLOSE_MS);
+}
+function closeOwnWindow() {
+  window.close();
+  setTimeout(() => {
+    if (window.closed) return;
+    ownStopText = `${appName} stopped. You can close this window. To start it again: Start ${appName}.`;
+    stopBanner(stoppedText());
+    renderState();
+  }, CLOSE_CHECK_MS);
 }
 
 // ---- Winlink (Pat), internet only (server.js "Winlink (Pat)") ----
