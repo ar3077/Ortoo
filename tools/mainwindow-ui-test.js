@@ -1119,6 +1119,10 @@ let edge;
       await evalIn(`(() => { heard = ${JSON.stringify(ofList(now))}; renderOnFreq(); return true; })()`);
     });
 
+    // (p019 new26) the rows' Connect and Send file are greyed with the modem offline (as the toolbar's): the
+    // page's modem online for a click on them (this test has no modem), then back as it was.
+    const OF_ONLINE = "(window.__ofWas = window.__ofWas || { vara: state.vara, up: serverUp }, state = { ...state, vara: 'online' }, serverUp = true, syncOnFreqPing(), true)";
+    const OF_BACK = "(window.__ofWas && (state = { ...state, vara: window.__ofWas.vara }, serverUp = window.__ofWas.up, window.__ofWas = null, renderState()), true)";
     await scenario('onfreq-actions', 'On frequency: Ping starts at once (direct), Connect and Send file open their dialogs filled in; Ping only while idle and online', async () => {
       await VIEW(1440, 900);
       const now = Date.now();
@@ -1142,6 +1146,7 @@ let edge;
       })()`);
       check(r.on && r.pings.length === 1 && r.pings[0].target === 'W6ABC' && !r.pings[0].via1 && !r.pings[0].via2 && r.open.length === 0, `Ping: one /api/ping to W6ABC, direct, no dialog (${JSON.stringify(r)})`);
       check(r.linked.off && /link/i.test(r.linked.tip) && r.offline, `Ping off while linked ("${r.linked.tip}") and with the modem offline`);
+      await evalIn(OF_ONLINE);
       await evalIn("[...document.querySelectorAll('#of-body tr')].find((tr) => tr.querySelector('.of-call').innerText === 'N3LO-5').querySelector('.of-connect').click(), true");
       await sleep(200);
       const c = await evalIn("({ open: [...document.querySelectorAll('dialog[open]')].map((d) => d.id), target: document.getElementById('target').value })");
@@ -1152,6 +1157,7 @@ let edge;
       const s = await evalIn("({ open: [...document.querySelectorAll('dialog[open]')].map((d) => d.id), to: (document.getElementById('sf-to') || {}).value })");
       check(JSON.stringify(s.open) === '["dlg-sendfile"]' && s.to === 'W6ABC', `Send file: Send File, To W6ABC (${JSON.stringify(s)})`);
       await evalIn("document.getElementById('dlg-sendfile').close(), true");
+      await evalIn(OF_BACK);
     });
 
     // A Comms monitor line, as the server sends it ('monitor' event).
@@ -1314,6 +1320,7 @@ let edge;
       // 2. a redraw while the mouse is down on a row's button waits: the click is not lost
       const now = Date.now();
       await evalIn(`(() => { heard = [{ callsign: 'W6ABC', firstHeard: new Date(${now} - 600000).toISOString(), lastHeard: new Date(${now} - 60000).toISOString(), count: 2, lastInfo: '', lastOn: 'CQ', path: [], snr: null, theyHearMe: null }]; renderOnFreq(); window.__b = document.querySelector('#of-body .of-connect'); return true; })()`);
+      await evalIn(OF_ONLINE);
       const b = await evalIn("(() => { const r = window.__b.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()");
       await mouse('mousePressed', b.x, b.y);
       await evalIn('renderOnFreq(), true');
@@ -1325,6 +1332,7 @@ let edge;
       await evalIn("document.getElementById('dlg-connect').close(), true");
       await sleep(100);
       check(!(await evalIn('window.__b.isConnected')), 'redrawn once the mouse is up');
+      await evalIn(OF_BACK);
       await postSettings({ showMonitor: false, onFreqHeightPct: null, monitorHeightPct: null });
       await becomes(() => evalIn('settings.showMonitor === false'), 2000);
     });
@@ -1348,11 +1356,13 @@ let edge;
         await fire('monitor-sn', { id: 9001, db: 12.3 });
         check(await becomes(() => evalIn(`(${ln}.querySelector('.mon-snr') || {}).textContent === '12.3 dB'`), 2000), `'monitor-sn': its S/N filled in ("${await evalIn(`(${ln}.querySelector('.mon-snr') || {}).textContent`)}")`);
         // the keyboard stays on the row's button through a redraw (the list comes again with every reading)
+        await evalIn(OF_ONLINE);
         await evalIn("document.querySelector('#of-body tr[data-call=\"K7EVT\"] .of-connect').focus(), true");
         await fire('heard', [{ callsign: 'K7EVT', firstHeard: at, lastHeard: at, count: 2, lastInfo: '', lastOn: 'CQ', path: [], snr: null, theyHearMe: null }]);
         await sleep(200);
         const f = await evalIn("(() => { const a = document.activeElement; return a && a.closest('#of-body tr') ? `${a.closest('tr').dataset.call} ${a.className}` : (a && (a.id || a.tagName)); })()");
         check(f === 'K7EVT of-connect', `a redraw: the focus still on K7EVT's Connect (${f})`);
+        await evalIn(OF_BACK);
       } finally {
         await send('Page.removeScriptToEvaluateOnNewDocument', { identifier });
         await postSettings({ showMonitor: false });
