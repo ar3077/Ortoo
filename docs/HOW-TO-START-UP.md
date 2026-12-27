@@ -303,9 +303,14 @@ Link traffic is not listed. Comms Monitor in the top bar shows or hides it. The
 menu shows Everything, Broadcasts, CQ or Our TX; Copy copies the lines
 shown. Ortoo keeps the last 500 lines while it runs.
 Drag the bar under On frequency, or above the Comms Monitor, to resize it.
-In a small window the Comms Monitor gets smaller first, then On frequency,
-so the messages keep 6 lines and the message box. When the messages get
-smaller, they stay on the newest line, unless you scrolled back to read.
+A bar you drag takes room from the messages first, down to 2 lines and the
+message box, then from the other panel, down to its header and one row.
+Ortoo keeps the sizes you set, also after a restart. Double-click the bar
+to size it automatically again: automatic sizes leave the messages 6 lines.
+In a window too small for the sizes, the Comms Monitor gets smaller first,
+then On frequency, only on screen. On frequency is one line high while
+nobody was heard. When the messages get smaller, they stay on the newest
+line, unless you scrolled back to read.
 Deliveries, beside the messages (under them in a window under 900 pixels
 wide), lists the files sent and received today. Drag the border between
 them to resize it, or press Tab to reach the border and use the arrow keys;
@@ -314,7 +319,8 @@ toolbar shows or hides it.
 The search at the top of Deliveries finds files of every day: words in any
 order (part of a file name, a call sign, or a form's name such as "ics
 213"), a station, Both ways / Received / Sent, and Today / Last 7 days / All
-days. Reset search goes back to today's list.
+days. Reset search goes back to today's list. The station list has only
+the stations with a file in the days chosen.
 The bar above the messages shows the station you are linked with, how
 long, and the S/N both ways ("I hear them", "They hear me"); otherwise "Not
 connected" or "Calling K1ABC...". Type in the box under the messages and
@@ -387,11 +393,15 @@ its own window or tab. Fill it in and click the form's own Save JSON. Ortoo
 saves the file in Documents\Ortoo\Filled forms and shows "saved" with
 Send... (Send File with the file in it) and Show folder. Send... is greyed
 when Send File is.
+After saving, the form's own bar has Send... and Show folder too. Open
+Filled forms folder, in the Forms menu, opens that folder (and makes it if
+it is not there yet).
 If Ortoo's window was closed after the form opened, the file goes to
 Downloads instead: send it with Send File. A reloaded Ortoo page still saves
 it.
 Closing a form with entries not saved asks first. Print Form prints it. A
 form opened from Ortoo cannot reach the internet (no HamDB lookup).
+ICS 214's Live File Autosave does not work in Ortoo: use Save JSON.
 
 A form file (.json) you send or receive opens in its form, read-only: click its
 name in Deliveries.

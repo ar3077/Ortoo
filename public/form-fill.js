@@ -8,7 +8,9 @@
 //     window closed, the click goes on at once: a normal download. If Ortoo does not answer within
 //     ANSWER_MS (SAVE_MS once it said it has the file) or cannot save it, the click goes on then
 //     (the browser may ask first).
-//   - says where it went in a bar at the bottom (not printed);
+//   - says where it went in a bar at the bottom (not printed); (p018 fix2) once Ortoo saved it, the
+//     bar also has Send... (Send File in Ortoo's window, with the file in it) and Show folder (Explorer
+//     with it selected): Ortoo does them for the file saved from this window only;
 //   - asks before the window closes while entries typed in it are not saved.
 // It runs sandboxed: an opaque origin with no network (server.js FORM_NEW_CSP).
 (() => {
@@ -73,16 +75,31 @@
     });
   }
 
-  // The bar: where the file went. Hidden when printed.
+  // (fix2) The bar's Send... and Show folder: Ortoo's answer ({ ok } or { ok: false, error }), or null.
+  function actInOrtoo(action, name) {
+    const w = ortooWindow();
+    if (!w) return Promise.resolve(null);
+    try { w.focus(); } catch { /* the browser decides */ }
+    const id = `act-${Date.now().toString(36)}-${++seq}`;
+    return new Promise((resolve) => {
+      const done = (v) => { window.removeEventListener('message', onAnswer); clearTimeout(timer); resolve(v); };
+      const onAnswer = (e) => { if (e.source === w && e.data && e.data.id === id && e.data.type === 'ortoo-form-acted') done(e.data); };
+      window.addEventListener('message', onAnswer);
+      const timer = setTimeout(() => done(null), ANSWER_MS);
+      try { w.postMessage({ type: 'ortoo-form-action', id, action, name }, location.origin); } catch { done(null); }
+    });
+  }
+
+  // The bar: where the file went; actions: [label, onClick] buttons before its × (fix2). Hidden when printed.
   let bar = null;
-  function say(text, warn) {
+  function say(text, warn, actions = []) {
     if (!bar) {
       const css = document.createElement('style');
       css.textContent = '#ortoo-fill-bar{position:fixed;left:0;right:0;bottom:0;z-index:2147483647;display:flex;align-items:center;gap:12px;'
         + 'padding:8px 14px;font:14px/1.4 "Segoe UI",system-ui,sans-serif;background:#0f2a2e;color:#e6f2f2;border-top:2px solid #2bb3b1;'
         + 'box-shadow:0 -2px 8px rgb(0 0 0/.35)}#ortoo-fill-bar[hidden]{display:none}#ortoo-fill-bar.warn{background:#3a2a0c;border-top-color:#e0a030}'
         + '#ortoo-fill-bar .t{flex:1}#ortoo-fill-bar button{font:inherit;padding:0 8px;background:none;color:inherit;border:1px solid currentColor;border-radius:4px;cursor:pointer}'
-        + '#ortoo-fill-bar button::after{content:"\\00d7"}@media print{#ortoo-fill-bar{display:none!important}}';
+        + '#ortoo-fill-bar button.x::after{content:"\\00d7"}#ortoo-fill-bar button.act{padding:2px 10px}@media print{#ortoo-fill-bar{display:none!important}}';
       document.head.append(css);
       bar = document.createElement('div');
       bar.id = 'ortoo-fill-bar';
@@ -91,6 +108,7 @@
       t.className = 't';
       const x = document.createElement('button');
       x.type = 'button';
+      x.className = 'x';
       x.setAttribute('aria-label', 'Close');
       x.addEventListener('click', () => { bar.hidden = true; });
       bar.append(t, x);
@@ -98,7 +116,34 @@
     }
     bar.querySelector('.t').textContent = text;
     bar.classList.toggle('warn', !!warn);
+    for (const b of bar.querySelectorAll('button.act')) b.remove();
+    const x = bar.querySelector('button.x');
+    for (const [label, onClick] of actions) {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'act';
+      b.textContent = label;
+      b.addEventListener('click', onClick);
+      bar.insertBefore(b, x);
+    }
     bar.hidden = false;
+  }
+
+  // (fix2) Saved by Ortoo: the bar with Send... and Show folder for that file.
+  function savedBar(name, text, warn) {
+    const again = (t, w) => savedBar(name, t, w);
+    say(text, warn, [
+      ['Send...', async () => {
+        const r = await actInOrtoo('send', name);
+        if (r && r.ok) again(`Send File is open in Ortoo's window with ${name}.`);
+        else again(r ? `Not opened: ${r.error}.` : "Ortoo's window does not answer: send it from there with Send File.", true);
+      }],
+      ['Show folder', async () => {
+        const r = await actInOrtoo('folder', name);
+        if (r && r.ok) again(`Shown in Explorer: Documents\\Ortoo\\Filled forms\\${name}.`);
+        else again(r ? `Not shown: ${r.error}.` : "Ortoo's window does not answer.", true);
+      }],
+    ]);
   }
 
   // The form's Save JSON: a click on a download link to one of its Blobs.
@@ -118,7 +163,7 @@
       .then((r) => {
         unsaved = false;
         if (r && r.ok) {
-          say(`Saved in Ortoo: ${r.name} (Documents\\Ortoo\\Filled forms). Send it from Ortoo's window: Send...`);
+          savedBar(r.name, `Saved in Ortoo: ${r.name} (Documents\\Ortoo\\Filled forms).`);
           return;
         }
         click.call(link);

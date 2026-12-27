@@ -764,9 +764,10 @@ const FONT_SIZES = [10, 11, 12, 14, 16, 18, 20];
 // the theme's text (never green/red/amber: those are the delivery tones);
 // all at least 5.9:1 against the background. ok: the OK/success colour
 // ("✓ Delivered", the word "Connected" of a link-up line), at least 4.5:1.
-// (p018 look) Ortoo: the approved mockup's colours, the default for new installs (settings.default.json;
-// a scheme saved before is kept). Its own colours for the sent lines (tx), the warn / fail tones,
-// broadcasts (bc), and Deliveries' panel (panel; the others draw Deliveries on their bg).
+// (p018 look) Ortoo: the approved mockup's colours (p018 fix2: a choice; new installs start with Dark
+// Blue, settings.default.json; a scheme saved before is never changed). Its own colours for the sent
+// lines (tx), the warn / fail tones, broadcasts (bc), and Deliveries' panel (panel; the others draw
+// Deliveries on their bg).
 const THEMES = [
   { id: 'ortoo', name: 'Ortoo', bg: '#0b0f14', text: '#e6edf3', link: ['#5fd0db', '#9be6ec'], ok: '#3fb950', warn: '#e3b341', fail: '#f85149', tx: '#5fd0db', bc: '#f2c46d', panel: '#161c24' },
   { id: 'black', name: 'Black', bg: '#000000', text: '#ffffff', link: ['#a5b4fc', '#c7d2fe'], ok: '#4dff88' },
@@ -788,7 +789,7 @@ function currentFontSize() {
 }
 function activeTheme() {
   if (settings.colorTheme === 'custom') return 'custom';
-  return THEMES.some((t) => t.id === settings.colorTheme) ? settings.colorTheme : 'ortoo';
+  return THEMES.some((t) => t.id === settings.colorTheme) ? settings.colorTheme : 'dark-blue'; // (fix2) as a new install
 }
 function currentColours() {
   if (activeTheme() === 'custom') return { bg: settings.customBg || '#000000', text: settings.customText || '#ffffff' };
@@ -845,9 +846,12 @@ function applyDisplay() {
   paintScreen(ui.screen, bg, text, currentFontSize(), link, ok, c);
   // Deliveries panel: same theme and status colours as the display (Ortoo: on its panel colour), own font size.
   paintScreen($('deliveries'), c.panel || bg, text, 13, link, ok, c);
+  // (fix2) The Comms Monitor's text area: the scheme's colours too, as the messages (its own 13 px).
+  paintScreen($('monitor'), bg, text, 13, link, ok, c);
   // The scheme's own line look (style.css .screen[data-scheme="ortoo"]).
   ui.screen.dataset.scheme = activeTheme();
   $('deliveries').dataset.scheme = activeTheme();
+  $('monitor').dataset.scheme = activeTheme();
   buildFontMenu();
   buildColourMenu();
   queueMicrotask(() => applyDeliveriesLayout()); // the chat's least height follows the font (p018 step 3, review)
@@ -2182,6 +2186,12 @@ function renderOnFreq() {
   ob.textContent = ofOlder ? `Show only the last ${OF_RECENT_MIN} min` : `Show older (${older})`;
   $('of-table').hidden = rows.length === 0;
   $('of-empty').hidden = rows.length > 0;
+  // (fix2) nobody heard (in the rows shown): one line high, the size set kept; sized again (applyPanels)
+  const of = $('onfreq');
+  if (of.classList.contains('of-none') !== (rows.length === 0)) {
+    of.classList.toggle('of-none', rows.length === 0);
+    queueMicrotask(() => applyPanels());
+  }
   syncOnFreqPing();
   if (keep) {
     const tr = [...$('of-body').children].find((r) => r.dataset.call === keep.call);
@@ -2823,6 +2833,7 @@ const FORMS_REPO = 'https://github.com/K6OLI/LAXNORTHEAST-FORMS';
 let formList = [];
 const formWindows = new WeakMap(); // a window opened here → its forms.json entry (closed ones drop out)
 let formSaved = null; // the last form saved: { name, text }
+const formFiles = new WeakMap(); // (fix2) a form window → the file saved from it last ({ name, text }), for its bar's buttons
 
 function buildFormsMenu() {
   const items = formList.map((f) => {
@@ -2839,11 +2850,15 @@ function buildFormsMenu() {
     none.setAttribute('role', 'menuitem');
     items.push(none);
   }
+  // (fix2) the folder the forms are saved in: made if it is not there yet (server.js)
+  const folder = Object.assign(document.createElement('button'), { type: 'button', id: 'forms-folder', textContent: 'Open Filled forms folder', title: 'Documents\\Ortoo\\Filled forms (made if it is not there yet)' });
+  folder.setAttribute('role', 'menuitem');
+  folder.addEventListener('click', () => { closeMenus(); api('/api/forms/open-folder', {}).catch((err) => toast(err.message)); });
   const note = Object.assign(document.createElement('p'), { className: 'forms-note', textContent: 'Forms by Oliver K6OLI. Each form opens in its own window or tab.' });
   const link = Object.assign(document.createElement('a'), { id: 'forms-github', href: FORMS_REPO, target: '_blank', rel: 'noopener', textContent: 'github.com/K6OLI/LAXNORTHEAST-FORMS' });
   link.setAttribute('role', 'menuitem');
   link.addEventListener('click', () => closeMenus());
-  formsMenu.replaceChildren(...items, document.createElement('hr'), note, link);
+  formsMenu.replaceChildren(...items, document.createElement('hr'), folder, note, link);
 }
 function loadForms() {
   return api('/api/forms').then((l) => { formList = Array.isArray(l) ? l : []; buildFormsMenu(); }).catch(() => {});
@@ -2892,10 +2907,11 @@ window.addEventListener('message', async (e) => {
   const d = e.data;
   // (review) only from a form's page: sandboxed, so an opaque origin ("null"); a page a form opened
   // out of its sandbox (Verify on Map), or a form tab gone to another page, has a real origin
-  if (!d || d.type !== 'ortoo-form-save' || !e.source || e.origin !== 'null') return;
+  if (!d || (d.type !== 'ortoo-form-save' && d.type !== 'ortoo-form-action') || !e.source || e.origin !== 'null') return;
   const opened = formWindowEntry(e.source);
   if (!opened) return; // not a window of ours: no answer (a form downloads the file itself)
   const src = e.source;
+  if (d.type === 'ortoo-form-action') { formAction(src, d); return; }
   const reply = (r) => { try { src.postMessage({ type: 'ortoo-form-saved', id: d.id, ...r }, '*'); } catch { /* closed */ } };
   const name = typeof d.name === 'string' ? d.name.slice(0, 200) : '';
   const text = typeof d.text === 'string' ? d.text : null;
@@ -2905,6 +2921,7 @@ window.addEventListener('message', async (e) => {
   try { src.postMessage({ type: 'ortoo-form-received', id: d.id }, '*'); } catch { /* closed */ }
   try {
     const r = await api('/api/forms/save', { name, text });
+    formFiles.set(src, { name: r.name, text });
     reply({ ok: true, name: r.name });
     const own = formList.find((f) => f.file === d.file) || opened; // a form opened by a form: its own name
     showFormSaved(own.name, r.name, text, r.folder);
@@ -2923,14 +2940,29 @@ $('fs-folder').addEventListener('click', () => {
   if (formSaved) api('/api/forms/show-folder', { name: formSaved.name }).catch((err) => toast(err.message));
 });
 // Send...: Send File with the saved file in it (the same bytes as on disk).
-$('fs-send').addEventListener('click', () => {
-  if (!formSaved) return;
+function sendFormFile(f) {
   openSendFile();
   const dt = new DataTransfer();
-  dt.items.add(new File([formSaved.text], formSaved.name, { type: 'application/json' }));
+  dt.items.add(new File([f.text], f.name, { type: 'application/json' }));
   $('sf-file').files = dt.files;
   $('sf-file').dispatchEvent(new Event('change'));
-});
+}
+$('fs-send').addEventListener('click', () => { if (formSaved) sendFormFile(formSaved); });
+// (p018 fix2) The form's own bar (form-fill.js): Send... and Show folder, as the card's, for the file
+// saved from that window only; Send... only when Send File may open (else its reason goes back).
+async function formAction(src, d) {
+  const reply = (r) => { try { src.postMessage({ type: 'ortoo-form-acted', id: d.id, ...r }, '*'); } catch { /* closed */ } };
+  const f = formFiles.get(src);
+  if (!f || d.name !== f.name) return reply({ ok: false, error: 'not the file saved from this form' });
+  if (d.action === 'folder') {
+    try { await api('/api/forms/show-folder', { name: f.name }); return reply({ ok: true }); } catch (err) { return reply({ ok: false, error: err.message }); }
+  }
+  if (d.action !== 'send') return reply({ ok: false, error: 'unknown action' });
+  if ($('m-sendfile').disabled) return reply({ ok: false, error: $('m-sendfile').title || 'Send File is not available now' });
+  try { window.focus(); } catch { /* the browser decides */ }
+  sendFormFile(f);
+  return reply({ ok: true });
+}
 
 // --------------------------------------------------------- Deliveries --
 //
@@ -3221,12 +3253,15 @@ const workOuter = document.querySelector('.workarea');
 const workarea = document.querySelector('.work-main');
 const dlButton = $('m-deliveries');
 const dlStacked = () => window.innerWidth < STACK_PX;
-// The chat's least height: its bar, 6 message lines, the display's padding, the input row (in the
-// chat panel since p018 look) and the panel's border.
-function chatMinHeight() {
+// The chat's least height: its bar, `lines` message lines, the display's padding, the input row (in the
+// chat panel since p018 look) and the panel's border. (p018 fix2) 6 lines for sizes never dragged; a
+// dragged size may leave it 2.
+const CHAT_LINES_AUTO = 6;
+const CHAT_LINES_DRAG = 2;
+function chatMinHeight(lines = CHAT_LINES_AUTO) {
   const cs = getComputedStyle(ui.screen);
   const lh = parseFloat(cs.lineHeight) || parseFloat(cs.fontSize) * 1.4;
-  return document.querySelector('.chat-head').offsetHeight + 6 * lh + parseFloat(cs.paddingTop) + parseFloat(cs.paddingBottom)
+  return document.querySelector('.chat-head').offsetHeight + lines * lh + parseFloat(cs.paddingTop) + parseFloat(cs.paddingBottom)
     + document.querySelector('.inputbar').offsetHeight + 4;
 }
 // The work area's room inside its margin (p018 look: padding around the panels).
@@ -3292,35 +3327,49 @@ new ResizeObserver(() => {
 
 // (p018 round 2) On frequency (above) and the Comms monitor (under the chat): their heights are % of
 // the window's (settings.onFreqHeightPct / monitorHeightPct; null: OF_DEFAULT_PCT / MON_DEFAULT_PCT),
-// so they follow window resizes. A window too small for all takes from the Comms monitor first,
-// then from On frequency, down to their headers: the chat keeps chatMinHeight() (6 lines and its
-// input row). Deliveries under the chat keeps its size until then, and then goes down to its least;
-// a window smaller still folds the Comms monitor away, then On frequency (the chat always wins).
+// so they follow window resizes. (p018 fix2) The sizes set by a drag win: kept as they are, also when
+// the chat then has under 6 lines; the 6-line rule is only for sizes never dragged (null): those give
+// way first (the Comms monitor, then On frequency, down to their headers). A window too small for the
+// sizes set makes them smaller on screen only, the chat down to 2 lines: the Comms monitor first, then
+// On frequency; then Deliveries under the chat goes down to its least; a window smaller still folds the
+// Comms monitor away, then On frequency. With nobody heard, On frequency is one line high (.of-none).
 const OF_DEFAULT_PCT = 25;
 const MON_DEFAULT_PCT = 22;
-const PANEL_PCT = { min: 5, max: 60 }; // server.js PANEL_HEIGHT_PCT
-const PANEL_MIN = 90;                  // a drag stops here: the header and a few lines
+const PANEL_PCT = { min: 5, max: 90 }; // server.js PANEL_HEIGHT_PCT (fix2: 60 before)
 const ofPanel = $('onfreq');
 const ofSplitter = $('of-splitter');
 const monPanel = $('monitor');
 const monSplitter = $('mon-splitter');
 const monShown = () => !!settings.showMonitor;
+const ofNone = () => ofPanel.classList.contains('of-none'); // nobody heard (renderOnFreq)
 const panelFloor = (p) => p.querySelector('.panel-head').offsetHeight + 2; // its header and border
+// (fix2) The least a drag leaves: On frequency's header, its table's head and one row; the Comms
+// monitor's header and one line (with their padding and border).
+function ofDragFloor() {
+  const th = ofPanel.querySelector('thead');
+  const row = $('of-body').firstElementChild;
+  return panelFloor(ofPanel) + (th ? th.offsetHeight : 0) + (row ? row.offsetHeight : 32) + 6;
+}
+function monDragFloor() {
+  const cs = getComputedStyle($('mon-list'));
+  return panelFloor(monPanel) + (parseFloat(cs.lineHeight) || 20) + parseFloat(cs.paddingTop) + parseFloat(cs.paddingBottom);
+}
 const panelWant = (pct, def) => ((Number(pct) || def) / 100) * window.innerHeight;
 const splitBusy = (s) => s.classList.contains('dragging') || s.classList.contains('held');
 function outerRoom() {
   const cs = getComputedStyle(workOuter);
   return workOuter.clientHeight - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom);
 }
-// What the two panels must leave: the chat's least height, the splitters, Deliveries under the chat.
-function panelsNeed() {
-  let n = chatMinHeight() + ofSplitter.offsetHeight + (monShown() ? monSplitter.offsetHeight : 0);
-  if (dlStacked() && settings.showDeliveries) n += Math.max(DL_MIN_H, dlPanel.offsetHeight) + dlSplitter.offsetHeight;
+// (fix2) Room for On frequency and the Comms monitor together while the chat keeps 2 lines: a drag's limit.
+function dragSpace() {
+  const mon = monShown() && !monPanel.hidden;
+  let n = outerRoom() - chatMinHeight(CHAT_LINES_DRAG) - ofSplitter.offsetHeight - (mon ? monSplitter.offsetHeight : 0);
+  if (dlStacked() && !dlPanel.hidden) n -= dlPanel.offsetHeight + dlSplitter.offsetHeight;
   return n;
 }
 // For a screen reader: the panel's % of the window height, and the range it can reach now (review).
-const ofMaxPx = () => Math.min((PANEL_PCT.max / 100) * window.innerHeight, Math.max(PANEL_MIN, outerRoom() - panelsNeed() - (monShown() ? panelFloor(monPanel) : 0)));
-const monMaxPx = () => Math.min((PANEL_PCT.max / 100) * window.innerHeight, Math.max(PANEL_MIN, outerRoom() - panelsNeed() - ofPanel.offsetHeight));
+const ofMaxPx = () => Math.max(ofPanel.offsetHeight, dragSpace() - (monShown() && !monPanel.hidden ? Math.min(monPanel.offsetHeight, monDragFloor()) : 0));
+const monMaxPx = () => Math.max(monPanel.offsetHeight, dragSpace() - (ofNone() ? ofPanel.offsetHeight : Math.min(ofPanel.offsetHeight, ofDragFloor())));
 function panelAria(el, name, px, maxPx) {
   const pct = (v) => Math.round((v / window.innerHeight) * 100);
   el.setAttribute('aria-valuenow', String(pct(px)));
@@ -3336,16 +3385,33 @@ function applyPanels() {
   ofSplitter.hidden = false;
   $('m-monitor').setAttribute('aria-pressed', String(mon));
   $('m-monitor').title = mon ? 'Hide the Comms Monitor' : 'Show the Comms Monitor';
+  // (fix2) nobody heard: On frequency one line high, its bar not draggable (the size set is kept)
+  const none = ofNone();
+  ofSplitter.classList.toggle('idle', none);
+  ofSplitter.tabIndex = none ? -1 : 0;
+  ofSplitter.setAttribute('aria-disabled', String(none));
+  if (panelDrag) return; // a drag or arrow keys size them (dragPanel)
+  if (none) ofPanel.style.height = '';
   const room = outerRoom();
   const dl = dlStacked() && !dlPanel.hidden;
-  let of = splitBusy(ofSplitter) ? ofPanel.offsetHeight : panelWant(settings.onFreqHeightPct, OF_DEFAULT_PCT);
-  let m = !mon ? 0 : splitBusy(monSplitter) ? monPanel.offsetHeight : panelWant(settings.monitorHeightPct, MON_DEFAULT_PCT);
+  let of = none ? ofPanel.offsetHeight : panelWant(settings.onFreqHeightPct, OF_DEFAULT_PCT);
+  let m = !mon ? 0 : panelWant(settings.monitorHeightPct, MON_DEFAULT_PCT);
   let dlH = dl ? dlPanel.offsetHeight : 0;
-  const fixed = chatMinHeight() + ofSplitter.offsetHeight + (mon ? monSplitter.offsetHeight : 0) + (dl ? dlSplitter.offsetHeight : 0);
-  let over = of + m + dlH - (room - fixed);
+  const ofSet = !none && settings.onFreqHeightPct != null;
+  const monSet = mon && settings.monitorHeightPct != null;
+  const splits = ofSplitter.offsetHeight + (mon ? monSplitter.offsetHeight : 0) + (dl ? dlSplitter.offsetHeight : 0);
+  const overFor = (lines) => of + m + dlH - (room - splits - chatMinHeight(lines));
+  let over = 0;
   const take = (have, least) => { const cut = Math.min(over, Math.max(0, have - least)); over -= cut; return have - cut; };
+  // sizes never dragged leave the chat 6 lines: the Comms monitor gives way first, then On frequency
+  over = overFor(CHAT_LINES_AUTO);
+  if (over > 0 && mon && !monSet) m = take(m, panelFloor(monPanel));
+  if (over > 0 && !none && !ofSet) of = take(of, panelFloor(ofPanel));
+  // a window too small for them: smaller on screen only (the sizes set are kept), the chat 2 lines when a
+  // size was dragged (else 6); then Deliveries under the chat; then the folds
+  over = overFor(ofSet || monSet ? CHAT_LINES_DRAG : CHAT_LINES_AUTO);
   if (over > 0 && mon) m = take(m, panelFloor(monPanel));
-  if (over > 0) of = take(of, panelFloor(ofPanel));
+  if (over > 0 && !none) of = take(of, panelFloor(ofPanel));
   if (over > 0 && dl && !splitBusy(dlSplitter)) { dlH = take(dlH, dlLimits()[0]); setDlSize(dlH); }
   const monFold = over > 0 && mon;
   if (monFold) over -= m + monSplitter.offsetHeight;
@@ -3354,22 +3420,50 @@ function applyPanels() {
   monSplitter.hidden = !mon || monFold;
   ofPanel.hidden = ofFold;
   ofSplitter.hidden = ofFold;
-  ofPanel.style.height = `${Math.round(of)}px`;
+  ofPanel.style.height = none ? '' : `${Math.round(of)}px`;
   monPanel.style.height = mon ? `${Math.round(m)}px` : '';
   panelAria(ofSplitter, 'On frequency', of, ofMaxPx());
   if (mon) panelAria(monSplitter, 'Comms Monitor', m, monMaxPx());
   if (!monPanel.hidden && monFollow) { const l = $('mon-list'); l.scrollTop = l.scrollHeight; } // shown again: the newest in view
 }
-// A drag or arrow key: On frequency may take from the Comms monitor (down to its header), never from the chat.
-function setOfHeight(px) {
-  const max = ofMaxPx(); // (at most PANEL_PCT.max: else it would jump back when saved; review)
-  ofPanel.style.height = `${Math.round(Math.min(max, Math.max(PANEL_MIN, px)))}px`;
-  applyPanels();
+// (p018 fix2) A drag or arrow key on On frequency's or the Comms monitor's bar: the panel takes room from
+// the chat first, down to its 2 lines and the input row, then from the other panel, down to its header and
+// one row (never below where it was); the other gets it back as the bar goes back. panelDrag: the two
+// heights when it began, until it is saved.
+let panelDrag = null;
+function dragOther(which) {
+  if (which === 'of') return monShown() && !monPanel.hidden ? monPanel : null;
+  return ofPanel.hidden ? null : ofPanel;
 }
-function setMonHeight(px) {
-  const max = monMaxPx();
-  monPanel.style.height = `${Math.round(Math.min(max, Math.max(PANEL_MIN, px)))}px`;
-  panelAria(monSplitter, 'Comms Monitor', monPanel.offsetHeight, max);
+function dragPanel(which, px) {
+  const self = which === 'of' ? ofPanel : monPanel;
+  const other = dragOther(which);
+  const fixed = other === ofPanel && ofNone(); // one line: not resized
+  if (!panelDrag) panelDrag = { self0: self.offsetHeight, other0: other ? other.offsetHeight : 0 };
+  const space = dragSpace();
+  const selfLeast = Math.min(panelDrag.self0, which === 'of' ? ofDragFloor() : monDragFloor());
+  const otherLeast = !other ? 0 : fixed ? other.offsetHeight : Math.min(panelDrag.other0, other === ofPanel ? ofDragFloor() : monDragFloor());
+  const v = Math.round(Math.max(selfLeast, Math.min(px, space - otherLeast)));
+  self.style.height = `${v}px`;
+  if (other && !fixed) other.style.height = `${Math.round(Math.max(otherLeast, Math.min(panelDrag.other0, space - v)))}px`;
+  panelAria(ofSplitter, 'On frequency', ofPanel.offsetHeight, ofMaxPx());
+  if (monShown()) panelAria(monSplitter, 'Comms Monitor', monPanel.offsetHeight, monMaxPx());
+}
+// Let go (or the keys' pause): the panel's size saved, and the other's when the drag changed it or it was
+// never set (what is on screen is what is kept). Two decimals: a restart gives the same pixels.
+function savePanelDrag(which) {
+  const d = panelDrag;
+  panelDrag = null;
+  if (!d) return;
+  const pct = (px) => Math.min(PANEL_PCT.max, Math.max(PANEL_PCT.min, Math.round((px / window.innerHeight) * 10000) / 100));
+  const key = (p) => (p === ofPanel ? 'onFreqHeightPct' : 'monitorHeightPct');
+  const self = which === 'of' ? ofPanel : monPanel;
+  const other = dragOther(which);
+  const patch = { [key(self)]: pct(self.offsetHeight) };
+  if (other && !(other === ofPanel && ofNone()) && (settings[key(other)] == null || Math.abs(other.offsetHeight - d.other0) > 0.5)) patch[key(other)] = pct(other.offsetHeight);
+  settings = { ...settings, ...patch };
+  applyDeliveriesLayout();
+  api('/api/settings', patch).catch((err) => toast(`Could not save: ${err.message}`));
 }
 function savePanelPct(key, px) {
   const pct = px === null ? null : Math.min(PANEL_PCT.max, Math.max(PANEL_PCT.min, Math.round((px / window.innerHeight) * 1000) / 10));
@@ -3455,16 +3549,16 @@ makeSplitter({
   axis: () => 'y',
   before: true, // On frequency is above it: down makes it bigger
   size: () => ofPanel.offsetHeight,
-  set: setOfHeight,
-  save: () => savePanelPct('onFreqHeightPct', ofPanel.offsetHeight),
+  set: (px) => { if (!ofNone()) dragPanel('of', px); }, // (fix2) one line while nobody was heard: no drag
+  save: () => savePanelDrag('of'),
   reset: () => savePanelPct('onFreqHeightPct', null),
 });
 makeSplitter({
   el: monSplitter,
   axis: () => 'y',
   size: () => monPanel.offsetHeight,
-  set: setMonHeight,
-  save: () => savePanelPct('monitorHeightPct', monPanel.offsetHeight),
+  set: (px) => dragPanel('mon', px),
+  save: () => savePanelDrag('mon'),
   reset: () => savePanelPct('monitorHeightPct', null),
 });
 makeSplitter({

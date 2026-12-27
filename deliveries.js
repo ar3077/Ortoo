@@ -118,7 +118,8 @@ function localDay(ts) {
 //   station  exact (peer, to or dest); dir: both | rx | tx (rx: received, tx: sent; relayed rows
 //            only under both); days: today | 7 (today and the 6 before) | all.
 // Answer: the rows found, newest first (at most SEARCH_MAX: total says how many), older: how many
-// the days choice hides, stations: every station of every day read, for the station picker.
+// the days choice hides, stations: the stations with a file in the days chosen (fix2; whatever the
+// words, station and direction), sorted, for the station picker.
 const SEARCH_MAX = 500;
 const SEARCH_DAYS_MAX = 400; // day files read, newest first
 const DAY_FILE_RE = /^deliveries-(\d{4}-\d{2}-\d{2})\.json$/;
@@ -298,8 +299,9 @@ function createDeliveries({ dir, onChange = () => {}, log = () => {} }) {
     const stations = new Set();
     const found = [];
     let older = 0;
+    const inDays = (e) => !from || String(e.day || localDay(e.ts)) >= from;
     for (const e of rows) {
-      stationsOf(e).forEach((c) => stations.add(c));
+      if (inDays(e)) stationsOf(e).forEach((c) => stations.add(c));
       if (st && !stationsOf(e).includes(st)) continue;
       if (way === 'rx' && e.dir !== 'rx') continue;
       if (way === 'tx' && e.dir !== 'tx') continue;
@@ -307,7 +309,7 @@ function createDeliveries({ dir, onChange = () => {}, log = () => {} }) {
         const h = haystack(e, forms);
         if (!want.every((w) => wordMatches(w, h))) continue;
       }
-      if (from && String(e.day || localDay(e.ts)) < from) { older++; continue; }
+      if (!inDays(e)) { older++; continue; }
       found.push(e);
     }
     found.sort((a, b) => b.ts - a.ts);

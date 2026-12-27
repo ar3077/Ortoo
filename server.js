@@ -84,7 +84,7 @@ const DEFAULT_SETTINGS = {
   // are taken from settings.default.json (below); the values here are only
   // used if that file is missing or unreadable.
   fontSize: 16,
-  colorTheme: 'ortoo',     // (p018 look) the approved mockup's scheme; a saved one is kept
+  colorTheme: 'dark-blue', // (p018 fix2) new installs: the old blue scheme again; a saved one (Ortoo too) is kept
   customBg: '#000000',
   customText: '#ffffff',
   // Connect dialog → Recent: last successful outgoing connects, newest first
@@ -183,7 +183,8 @@ const DELIVERIES_WIDTH_PCT = { min: 15, max: 70 };
 // (p018 step 3) Deliveries under the chat (a narrow window): its height, % of the window's; missing = 30.
 const DELIVERIES_HEIGHT_PCT = { min: 15, max: 70 }; // app.js DL_PCT keeps the page inside both
 // (p018 round 2) On frequency's and the Comms monitor's heights, % of the window's (app.js PANEL_PCT).
-const PANEL_HEIGHT_PCT = { min: 5, max: 60 };
+// (fix2) up to 90: a drag may leave the chat 2 lines (60 before)
+const PANEL_HEIGHT_PCT = { min: 5, max: 90 };
 const MAX_BROADCAST_VIAS = 2;
 
 // ------------------------------------------------------- data-link framing --
@@ -8717,6 +8718,15 @@ const routes = {
     showInExplorer(p, 'forms');
     return sendJson(res, 200, { ok: true });
   },
+  // (p018 fix2) The Forms menu's Open Filled forms folder: the folder made if it is not there yet, then
+  // opened in Explorer.
+  'POST /api/forms/open-folder': async (req, res) => {
+    const dir = filledFormsDir();
+    try { fs.mkdirSync(dir, { recursive: true }); } catch (err) { return sendJson(res, 500, { error: `Could not make ${dir}: ${err.message}` }); }
+    debug(`forms: open the folder ${dir}`);
+    showInExplorer(dir, 'forms', false);
+    return sendJson(res, 200, { ok: true, folder: dir });
+  },
 
   // alert() from a form frame: debug log only. The text comes from the
   // (untrusted) received file's page, so it is never shown in the UI.
@@ -8771,14 +8781,16 @@ const routes = {
 
 const VIEW_MAX_BYTES = 2 * 1024 * 1024;
 const SELECT_IN_EXPLORER_PS = 'Start-Process -FilePath explorer.exe -ArgumentList (\'/select,"\' + $env:ORTOO_SELECT + \'"\')';
-// Explorer with this file selected (Deliveries' Open folder, a saved form's Show folder). The path
-// reaches PowerShell in an environment variable, so it can't inject code. ORTOO_EXPLORER_CMD (tests
-// only): a node script run with the path in Explorer's place.
-function showInExplorer(p, what) {
+const OPEN_IN_EXPLORER_PS = 'Start-Process -FilePath explorer.exe -ArgumentList (\'"\' + $env:ORTOO_SELECT + \'"\')';
+// Explorer with this file selected (Deliveries' Open folder, a saved form's Show folder), or with
+// select false this folder opened (fix2: Open Filled forms folder). The path reaches PowerShell in an
+// environment variable, so it can't inject code. ORTOO_EXPLORER_CMD (tests only): a node script run
+// with the path in Explorer's place.
+function showInExplorer(p, what, select = true) {
   const fake = process.env.ORTOO_EXPLORER_CMD;
   const [cmd, argv, env] = fake
     ? [process.execPath, [fake, p], process.env]
-    : ['powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', SELECT_IN_EXPLORER_PS], { ...process.env, ORTOO_SELECT: p }];
+    : ['powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', select ? SELECT_IN_EXPLORER_PS : OPEN_IN_EXPLORER_PS], { ...process.env, ORTOO_SELECT: p }];
   execFile(cmd, argv, { env, windowsHide: true }, (err) => { if (err) debug(`${what}: open folder failed: ${err.message}`); });
 }
 // (p018 round 3) Filled forms: Documents\Ortoo\Filled forms, the real Documents as for Received's

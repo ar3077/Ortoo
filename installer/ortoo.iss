@@ -668,6 +668,7 @@ end;
 
 function TestFaultDir(Param: String): String;
 begin
+  Result := ''; // never used (the exception below stops the copy); set so that ISCC gives no hint
   Log('test fault: the copy stopped');
   RaiseException('test fault: the copy stopped');
 end;

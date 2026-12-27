@@ -13,7 +13,7 @@
   "relayFiles": true,
   "relayBroadcasts": true,
   "fontSize": 16,
-  "colorTheme": "ortoo",
+  "colorTheme": "dark-blue",
   "customBg": "#000000",
   "customText": "#ffffff",
   "showDeliveries": true,
