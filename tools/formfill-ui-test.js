@@ -36,6 +36,13 @@
 //   slow-save    (review) Ortoo slow to write the file (ORTOO_FORM_SAVE_DELAY_FILE: 5 s): the form
 //                waits once Ortoo has it, so it is saved once, in Filled forms, and not downloaded
 //   send-rules   (review) the "saved" card's Send... greyed as Send File is, with its reason
+//   (p018 fix2)
+//   menu         also "Open Filled forms folder" after the forms, above the K6OLI link: the folder made
+//                if it is not there, Explorer opens it; POST /api/forms/open-folder only from Ortoo
+//   bar-actions  after saving, the form's own bar has Send... and Show folder: Show folder selects the
+//                file in Explorer, Send... opens Ortoo's Send File with it (refused with the reason when
+//                Send File is not allowed); only for the file saved from that form; nothing for a page
+//                the form opened out of its sandbox; none in the bar when it went to Downloads
 
 'use strict';
 
@@ -256,6 +263,9 @@ let edge; let modem;
       check(JSON.stringify(m.items) === JSON.stringify(REG.map((f) => [f.name, f.file])), `the six forms by name, in forms.json's order: ${m.items.map((x) => x[0]).join(', ')}`);
       check(m.note === 'Forms by Oliver K6OLI. Each form opens in its own window or tab.', `the line: "${m.note}"`);
       check(m.link && m.link[0] === 'https://github.com/K6OLI/LAXNORTHEAST-FORMS' && m.link[1] === '_blank' && /noopener/.test(m.link[2]), `the link ${JSON.stringify(m.link)}`);
+      const fo = await ev(P, `(() => { const d = document.getElementById('forms-menu'); const b = d.querySelector('#forms-folder'); const a = d.querySelector('a#forms-github'); const last = [...d.querySelectorAll('.mi-form')].pop();
+        return b ? { text: b.textContent.trim(), role: b.getAttribute('role'), aboveLink: !!(b.compareDocumentPosition(a) & Node.DOCUMENT_POSITION_FOLLOWING), afterForms: !!(last.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING) } : null; })()`);
+      check(fo && fo.text === 'Open Filled forms folder' && fo.role === 'menuitem' && fo.aboveLink && fo.afterForms, `"Open Filled forms folder" after the forms, above the K6OLI link (${JSON.stringify(fo)})`);
       const inside = await ev(P, "(() => { const r = document.getElementById('forms-menu').getBoundingClientRect(); return r.left >= 0 && r.right <= innerWidth && r.bottom <= innerHeight; })()");
       check(inside, 'inside the window');
       await ev(P, "document.querySelector('#forms-menu .mi-form').focus(), true");
@@ -269,6 +279,18 @@ let edge; let modem;
       await ev(P, "document.getElementById('m-forms').click(), true");
       await ev(P, "document.querySelector('.chat-head').dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })), true");
       check(await ev(P, "document.getElementById('forms-menu').hidden"), 'a click elsewhere closes it');
+      // (fix2) Open Filled forms folder: made if it is not there, opened in Explorer
+      check(!fs.existsSync(FILLED), 'no Filled forms folder yet');
+      await ev(P, "(() => { document.getElementById('m-forms').click(); document.getElementById('forms-folder').click(); return true; })()");
+      check(await becomes(() => fs.existsSync(FILLED) && fs.statSync(FILLED).isDirectory(), 5000), 'Open Filled forms folder: Documents\\Ortoo\\Filled forms made');
+      check(await becomes(() => shownInExplorer().includes(FILLED), 5000), `Explorer asked to open it (${JSON.stringify(shownInExplorer())})`);
+      check(await ev(P, "document.getElementById('forms-menu').hidden"), 'the menu closes');
+      let r = await post('/api/forms/open-folder', {});
+      check(r.status === 200, `POST /api/forms/open-folder (${r.status})`);
+      for (const origin of ['null', 'http://example.com']) {
+        r = await post('/api/forms/open-folder', {}, { Origin: origin });
+        check(r.status === 403, `open-folder from Origin ${origin}: refused (${r.status})`);
+      }
     });
 
     await scenario('route', 'GET /forms/new/<file>: the form as on disk plus one script; no network, no posts, sandboxed; unknown 404', async () => {
@@ -459,6 +481,7 @@ let edge; let modem;
         check(filled().length === f0, `Ortoo ${how}: nothing in Filled forms`);
         const bar = await waitFor(() => barText(sid), 5000, 'the bar').catch(() => '');
         check(bar === 'Saved to Downloads: send it with Send File.', `the form's bar: "${bar}"`);
+        check((await ev(sid, "document.querySelectorAll('#ortoo-fill-bar button').length")) === 1, "no Send... or Show folder in it (only ×): Ortoo's window is gone");
         check(!(await warnsOnClose(sid)), 'downloaded: no warning');
         // a second save downloads too: at once, in the click (a late one is refused as automatic). The
         // same file name: the test browser writes over the first, so look for the new entry in it
@@ -531,6 +554,64 @@ let edge; let modem;
         fs.rmSync(saveDelayFile, { force: true });
         await closeForms();
       }
+    });
+
+    await scenario('bar-actions', "(fix2) after saving, the form's own bar has Send... and Show folder; only for the file saved from that form; Send... as Send File allows", async () => {
+      const ics = REG.find((f) => f.token === 'ICS213');
+      const { sid } = await openForm(ics.file);
+      const saved = await fillAndSave(ics, sid, `bar ${Date.now().toString(36)}`);
+      check(!!saved, `saved: ${saved && saved.name}`);
+      if (!saved) { await closeForms(); return; }
+      await waitFor(() => barText(sid), 5000, 'the bar').catch(() => '');
+      const btns = await ev(sid, "[...document.querySelectorAll('#ortoo-fill-bar button')].map((b) => b.textContent.trim() || b.getAttribute('aria-label'))");
+      check(JSON.stringify(btns) === JSON.stringify(['Send...', 'Show folder', 'Close']), `the bar's buttons: ${JSON.stringify(btns)}`);
+      // Show folder: Explorer with that file selected
+      const e0 = shownInExplorer().length;
+      check(await clickButton(sid, 'Show folder'), 'Show folder clicked in the form');
+      check(await becomes(() => shownInExplorer().slice(e0).includes(path.join(FILLED, saved.name)), 5000), `Explorer with the file selected (${JSON.stringify(shownInExplorer().slice(e0))})`);
+      // Send...: Ortoo's Send File with the file in it
+      check(await clickButton(sid, 'Send...'), 'Send... clicked in the form');
+      const sf = await waitFor(() => ev(P, "(() => { const f = document.getElementById('sf-file').files[0]; return document.getElementById('dlg-sendfile').open && f ? { name: f.name, size: f.size } : null; })()"), 5000, 'Send File').catch(() => null);
+      check(sf && sf.name === saved.name && sf.size === Buffer.byteLength(saved.text), `Ortoo: Send File with the file in it ${JSON.stringify(sf)}`);
+      check(sf && (await ev(P, "document.getElementById('sf-file').files[0].text()")) === saved.text, 'the same bytes as the saved file');
+      const said = await waitFor(async () => { const t = await barText(sid); return /^Send File is open/.test(t) ? t : null; }, 3000, 'the bar').catch(() => barText(sid));
+      check(/^Send File is open in Ortoo's window with /.test(said) && said.includes(saved.name), `the form's bar: "${said}"`);
+      await ev(P, "document.getElementById('dlg-sendfile').close(), true");
+      // Send File not allowed now (a ping): nothing opens, the bar says why
+      await ev(P, "(() => { window.__keep = state; state = { ...state, ping: { target: 'K1PER' } }; renderState(); return true; })()");
+      check(await clickButton(sid, 'Send...'), 'Send... clicked during a ping');
+      const why = await waitFor(async () => { const t = await barText(sid); return /K1PER/.test(t) ? t : null; }, 3000, 'the reason').catch(() => barText(sid));
+      check(/Not while pinging K1PER/.test(why) && !(await ev(P, "document.getElementById('dlg-sendfile').open")), `refused: Send File not opened; the bar: "${why}"`);
+      await ev(P, '(() => { state = window.__keep; renderState(); return true; })()');
+      // only the file saved from this form: another file in Filled forms is refused
+      fs.writeFileSync(path.join(FILLED, 'someone_else.json'), '{}');
+      const other = await ev(sid, `new Promise((res) => {
+        addEventListener('message', (e) => { if (e.data && e.data.id === 'act1') res(e.data); });
+        opener.postMessage({ type: 'ortoo-form-action', id: 'act1', action: 'folder', name: 'someone_else.json' }, location.origin);
+        setTimeout(() => res(null), 2000);
+      })`);
+      await sleep(500);
+      check(!(other && other.ok) && !shownInExplorer().includes(path.join(FILLED, 'someone_else.json')), `another file's name: refused, nothing shown (${JSON.stringify(other)})`);
+      // a page the form opened out of its sandbox: no answer, nothing done
+      const before = new Set((await pages()).map((x) => x.targetId));
+      await ev(sid, `window.open(${JSON.stringify(`${base}/api/state`)}, '_blank'), true`);
+      const pt = await waitFor(async () => (await pages()).find((x) => !before.has(x.targetId) && x.url.includes('/api/state')), 10000, 'the page the form opened').catch(() => null);
+      check(!!pt, 'the form opened a page out of its sandbox');
+      if (pt) {
+        const ps = await attach(pt.targetId);
+        await waitFor(() => ev(ps, "document.readyState === 'complete'"), 10000, 'it loaded');
+        const e1 = shownInExplorer().length;
+        const ans = await ev(ps, `new Promise((res) => {
+          addEventListener('message', (e) => { if (e.data && e.data.id === 'act2') res(e.data); });
+          opener.opener.postMessage({ type: 'ortoo-form-action', id: 'act2', action: 'folder', name: ${JSON.stringify(saved.name)} }, '*');
+          setTimeout(() => res(null), 2000);
+        })`);
+        await sleep(500);
+        check(ans === null && shownInExplorer().length === e1, `no answer, nothing shown (${JSON.stringify(ans)})`);
+        await send('Target.closeTarget', { targetId: pt.targetId });
+      }
+      fs.rmSync(path.join(FILLED, 'someone_else.json'), { force: true });
+      await closeForms();
     });
 
     await scenario('send-rules', 'the "saved" card\'s Send...: greyed as Send File is, with its reason', async () => {

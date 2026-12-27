@@ -93,8 +93,6 @@ const SENDFILE_SWAPS = [
 ];
 const WHY_FILE = 'with no modem detected a Send File with To is queued as on VardeFM (store-and-forward), not refused as on VARA FM; without To: "Enter the station…"';
 const stateWith = (x, y, f) => x.length === 1 && y.length === 1 && JSON.stringify(f(JSON.parse(x[0]))) === y[0];
-// (p018 look) the new default colour scheme: a settings answer may differ in exactly that.
-const WHY_ORTOO = 'p018 look: the default colour scheme is now "Ortoo" (a station that saved one keeps it)';
 // (p018 round 2) settings answers also carry the Comms monitor and the panel heights, at their defaults.
 const WHY_PANELS = 'p018 round 2: settings answers also carry showMonitor (false), onFreqHeightPct and monitorHeightPct (null), page-only keys; each heard station has lastOn (what it was last heard on, for On frequency)';
 const LAST_ON = ['Connection', 'Ping', 'Broadcast', 'CQ', 'Digipeater', 'Other'];
@@ -109,12 +107,11 @@ const panelKeys = (x, y) => x.length === y.length && x.some((v, i) => v !== y[i]
   if (!a || !b || v.split(' -> ')[0] !== y[i].split(' -> ')[0]) return false;
   if (Object.entries(PANEL_DEFAULTS).some(([k, d]) => !(k in b) || b[k] !== d || k in a)) return false;
   const rest = { ...b }; for (const k of Object.keys(PANEL_DEFAULTS)) delete rest[k];
-  const was = a.colorTheme === 'dark-blue' ? { ...a, colorTheme: 'ortoo' } : a; // (p018 look, WHY_ORTOO)
-  return JSON.stringify(rest) === JSON.stringify(was);
+  return JSON.stringify(rest) === JSON.stringify(a); // (fix2) the default scheme Dark Blue again, as in VardeFM's
 });
 const EXPECTED = [
-  { session: 'kiss', part: 'api', why: `${WHY_ORTOO}; ${WHY_PANELS}`, match: panelKeys },
-  { session: 'via', part: 'api', why: `${WHY_ORTOO}; ${WHY_PANELS}`, match: panelKeys },
+  { session: 'kiss', part: 'api', why: WHY_PANELS, match: panelKeys },
+  { session: 'via', part: 'api', why: WHY_PANELS, match: panelKeys },
   { session: 'offline', part: 'api', why: `VardeFM wording and answers when no modem was ever detected; ${WHY_FILE}`,
     match: (x, y) => changed([
       [x[0], x[0] && x[0].split(VARA_REFUSED).join(VARDE_NOT_LISTENING)],

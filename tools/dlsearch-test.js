@@ -13,7 +13,8 @@
 //   callsigns    a call sign word: exact or by its start ("n3lo" finds N3LO-5 and N3LO-7, "n3lo-5"
 //                only N3LO-5), never misspelled ("n3l0", "k6abd" nothing), never from its middle
 //   filters      the station picker (exact), Both ways / Received / Sent, Today / Last 7 days / All
-//                days; the stations list (every day); newest first; older: what the days hide
+//                days; the stations list (fix2: only those with a file in the period chosen, whatever
+//                the words, station or direction; a new install none); newest first; older: what the days hide
 //   route        GET /api/deliveries/search in Ortoo: the same answers; bad values refused (400);
 //                an older day's row can be viewed and its folder shown (ORTOO_EXPLORER_CMD)
 
@@ -158,7 +159,15 @@ async function wordChecks(find) {
   check(same(names(r), []) && r.older === 1, `"havebed" today: none, 1 in older days (${names(r)}, older ${r && r.older})`);
   r = await find({ q: '', days: 'all' });
   check(r.older === 0 && (r.items || []).length === 6, `All days: 6, older 0 (${(r.items || []).length}, older ${r.older})`);
-  check(same(r.stations, ['K6ABC', 'N3LO-5', 'N3LO-7', 'W6ABC']), `the stations, every day: ${JSON.stringify(r.stations)}`);
+  check(same(r.stations, ['K6ABC', 'N3LO-5', 'N3LO-7', 'W6ABC']), `the stations, All days: ${JSON.stringify(r.stations)}`);
+  // (fix2) only the stations with a file in the period chosen, sorted; the words, the station and the
+  // direction chosen do not change the list
+  r = await find({ q: '', days: 'today' });
+  check(same(r.stations, ['N3LO-5', 'W6ABC']), `the stations, Today: ${JSON.stringify(r.stations)}`);
+  r = await find({ q: 'havebed', station: 'N3LO-7', dir: 'rx', days: 'today' });
+  check(same(r.stations, ['N3LO-5', 'W6ABC']), `Today with words, a station and Received chosen: still Today's stations (${JSON.stringify(r.stations)})`);
+  r = await find({ q: '', days: '7' });
+  check(same(r.stations, ['K6ABC', 'N3LO-5', 'N3LO-7', 'W6ABC']), `the stations, Last 7 days: ${JSON.stringify(r.stations)}`);
   check(!(r.items || []).some((e) => /stray/.test(e.name)), 'a file not named deliveries-YYYY-MM-DD.json is not read');
 }
 
@@ -180,6 +189,16 @@ let ortoo;
       check(same(names(r), ['t1']), `a row changed today is found by its new status (${names(r)})`);
       check(dl.find(ID.o3) && dl.find(ID.o3).name === ROWS.o3[2].name, 'find(): a row of an older day, by its id');
       check(dl.find('nope') === null && dl.find('zz-1') === null, 'find(): an unknown id, null');
+      // (fix2) a file sent today: its station in Today's list at once
+      dl.add({ dir: 'tx', peer: 'K7NEW', name: 'new_today.json', size: 10, status: 'queued' });
+      const t = dl.search({ forms: REG, days: 'today' });
+      check(same(t.stations, ['K7NEW', 'N3LO-5', 'W6ABC']), `a file sent to K7NEW today: in Today's stations (${JSON.stringify(t.stations)})`);
+      // (fix2) a new install: no files, no stations
+      const fresh = path.join(workdir, 'fresh');
+      fs.mkdirSync(fresh, { recursive: true });
+      const nd = createDeliveries({ dir: fresh, log: () => {} });
+      const nr = ['today', '7', 'all'].map((days) => nd.search({ forms: REG, days }));
+      check(nr.every((x) => same(x.stations, []) && x.items.length === 0 && x.older === 0), `a new install: no stations, no files (${JSON.stringify(nr.map((x) => x.stations))})`);
     });
 
     await scenario('route', 'GET /api/deliveries/search in Ortoo: the same answers; bad values refused; an older row viewed, its folder shown', async () => {

@@ -30,8 +30,9 @@
 //                window, no sideways scroll, the message box shown, the messages at least 6 lines
 //   shots        (with ORTOO_P018_SHOTS) the window, Chat Setup and the Clear box at the three sizes
 //   (p018 look: the approved mockup, C:\temp\ortoo-target-1440.png / -1035.png)
-//   scheme-ortoo Settings > Colour: "Ortoo" first, the default (settings.default.json); Black still
-//                works; a scheme saved before (Dark Blue) is kept
+//   scheme-default (fix2) a new install: the old blue scheme, Dark Blue (settings.default.json);
+//                "Ortoo" still first in Settings > Colour; a scheme saved before (Ortoo, Black, Dark
+//                Blue) is never changed. (The other scenarios run with Ortoo saved: startOrtoo.)
 //   frame-look   the mockup's colours: page, bars, rounded panels with a border, toolbar buttons,
 //                the link button (teal Connect, amber Disconnect), Stop Ortoo; the splitter's grip;
 //                no web fonts (Segoe UI)
@@ -65,6 +66,14 @@
 //                tooltip; Send file as before
 //   dl-search    the search box, station, Both ways / Received / Sent, Today / Last 7 days / All days,
 //                Reset search; "None today, n in older days" and Show all days; older rows' dates
+//   (p018 fix2, the last fix round before 0.1.8)
+//   monitor-scheme the Comms Monitor's text area in the scheme's colours, as the messages (background,
+//                text, time, kinds); On frequency's and the Monitor's scrollbar thumb has a colour
+//   onfreq-none  On frequency one line high while nobody was heard; back to its size when someone is
+//   resize-fix2  real drags at 1035x690, 1280x650 and 1440x900: a bar takes from the chat (down to 2
+//                lines and the input row), then from the other panel (down to its header and one
+//                row); the sizes kept, also after a restart, the chat under 6 lines; a window too small
+//                shrinks them for display only; a double-click: automatic, the chat 6 lines
 
 'use strict';
 
@@ -144,7 +153,7 @@ function startOrtoo(extra = {}) {
   fs.writeFileSync(settingsPath, JSON.stringify({
     callsign: 'N3LO', varaHost: '127.0.0.1', varaCmdPort: 9235, varaDataPort: 9236,
     httpPort: HTTP, listen: true, modem: 'auto', saveLog: false, downloadDir: path.join(dir, 'files'),
-    kissHost: '127.0.0.1', kissPort: 9237, ...extra,
+    kissHost: '127.0.0.1', kissPort: 9237, colorTheme: 'ortoo', ...extra, // (fix2) Ortoo saved; scheme-default: none
   }, null, 2));
   // (step 2) the station's mode, for the status bar's Narrow/Wide
   fs.writeFileSync(path.join(dir, 'station.json'), JSON.stringify({ callsign: 'N3LO', mode: 'wide', txDelay: 0.25 }, null, 2));
@@ -983,32 +992,33 @@ let edge;
       await evalIn('(() => { document.activeElement.blur(); deliveries.clear(); for (const [k, v] of window.__wasDl) deliveries.set(k, v); renderDeliveries(); return true; })()');
     });
 
-    await scenario('scheme-ortoo', 'Settings > Colour: "Ortoo" first, the default; Black still works; a scheme saved before is kept', async () => {
+    await scenario('scheme-default', '(fix2) a new install: the old blue scheme (Dark Blue); "Ortoo" still first in Settings > Colour; a scheme saved before is never changed', async () => {
       await VIEW(1440, 900);
       const def = JSON.parse(fs.readFileSync(path.join(REPO, 'settings.default.json'), 'utf8'));
-      check(def.colorTheme === 'ortoo', `settings.default.json: colorTheme "${def.colorTheme}"`);
-      check(await evalIn("activeTheme() === 'ortoo'"), `none chosen on this station: Ortoo (${await evalIn('activeTheme()')})`);
-      const menu = await evalIn("(buildColourMenu(), [...document.querySelectorAll('#colour-menu [role=\"menuitemradio\"]')].map((b) => ({ label: b.querySelector('.label').textContent, on: b.getAttribute('aria-checked') === 'true' })))");
-      check(menu[0] && menu[0].label === 'Ortoo' && menu[0].on, `Colour: "Ortoo" first, ticked (${menu.map((m) => m.label + (m.on ? '*' : '')).join(', ')})`);
-      check(['Black', 'White', 'Dark Blue', 'Nord'].every((n) => menu.some((m) => m.label === n)), 'the other schemes still listed');
+      check(def.colorTheme === 'dark-blue', `settings.default.json: colorTheme "${def.colorTheme}"`);
       const bg = () => evalIn("getComputedStyle(document.getElementById('screen')).backgroundColor");
+      const restart = async (extra) => {
+        await stopOrtoo();
+        startOrtoo(extra);
+        await waitFor(async () => !!(await apiState()), 20000, 'Ortoo again');
+        await load(`http://127.0.0.1:${HTTP}/`);
+        await sleep(500);
+      };
+      await restart({ colorTheme: undefined }); // a new install: settings.json names none
+      check((await evalIn('activeTheme()')) === 'dark-blue' && (await evalIn('settings.colorTheme')) === 'dark-blue' && (await bg()) === 'rgb(10, 10, 46)', `none chosen: Dark Blue (${await evalIn('activeTheme()')}, ${await bg()})`);
+      const menu = await evalIn("(buildColourMenu(), [...document.querySelectorAll('#colour-menu [role=\"menuitemradio\"]')].map((b) => ({ label: b.querySelector('.label').textContent, on: b.getAttribute('aria-checked') === 'true' })))");
+      check(menu[0] && menu[0].label === 'Ortoo' && !menu[0].on && menu.some((m) => m.label === 'Dark Blue' && m.on), `Colour: "Ortoo" still first, Dark Blue ticked (${menu.map((m) => m.label + (m.on ? '*' : '')).join(', ')})`);
+      check(['Black', 'White', 'Dark Blue', 'Nord'].every((n) => menu.some((m) => m.label === n)), 'the other schemes still listed');
+      await evalIn("[...document.querySelectorAll('#colour-menu [role=\"menuitemradio\"]')].find((b) => b.querySelector('.label').textContent === 'Ortoo').click(), true");
+      check(await becomes(() => readSettings().colorTheme === 'ortoo', 3000), `Ortoo chosen: saved (${readSettings().colorTheme})`);
       check((await bg()) === C.bar, `Ortoo: the messages on ${await bg()}`);
-      await evalIn("[...document.querySelectorAll('#colour-menu [role=\"menuitemradio\"]')].find((b) => b.querySelector('.label').textContent === 'Black').click(), true");
-      check(await becomes(() => readSettings().colorTheme === 'black', 3000), `Black chosen: saved (${readSettings().colorTheme})`);
-      check((await bg()) === 'rgb(0, 0, 0)', `Black: the messages on ${await bg()}`);
+      // a scheme saved before is never changed (Ortoo as new24 saved it, Black, Dark Blue)
+      for (const [id, want] of [['ortoo', C.bar], ['black', 'rgb(0, 0, 0)'], ['dark-blue', 'rgb(10, 10, 46)']]) {
+        await restart({ colorTheme: id });
+        check((await evalIn('activeTheme()')) === id && (await bg()) === want && readSettings().colorTheme === id, `${id} saved before: kept (${await evalIn('activeTheme()')}, ${await bg()}, settings.json ${readSettings().colorTheme})`);
+      }
       check((await postSettings({ colorTheme: 'ortoo' })) === 200 && readSettings().colorTheme === 'ortoo', 'POST colorTheme "ortoo": accepted, saved');
-      // a station that had chosen Dark Blue keeps it
-      await stopOrtoo();
-      startOrtoo({ colorTheme: 'dark-blue' });
-      await waitFor(async () => !!(await apiState()), 20000, 'Ortoo again');
-      await load(`http://127.0.0.1:${HTTP}/`);
-      await sleep(500);
-      check((await evalIn('activeTheme()')) === 'dark-blue' && (await bg()) === 'rgb(10, 10, 46)', `Dark Blue saved before: kept (${await evalIn('activeTheme()')}, ${await bg()})`);
-      check(readSettings().colorTheme === 'dark-blue', 'settings.json unchanged');
-      await stopOrtoo();
-      startOrtoo();
-      await waitFor(async () => !!(await apiState()), 20000, 'Ortoo again');
-      await load(`http://127.0.0.1:${HTTP}/`);
+      await restart({});
     });
 
     // ---- (p018 round 2) small fixes, On frequency, the Comms monitor, the panels' sizes ----
@@ -1045,6 +1055,8 @@ let edge;
         btns: [...tr.querySelectorAll('button')].filter((b) => b.offsetParent !== null).map((b) => b.textContent.trim()) };
     }))()`;
     const hm = (t) => { const d = new Date(t); return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`; };
+    // (fix2) On frequency with stations in it: with nobody heard it is one line high (a reload empties it)
+    const fillHeard = async () => { await evalIn(`(() => { heard = ${JSON.stringify(ofList(Date.now()))}; renderOnFreq(); return true; })()`); await sleep(200); };
 
     await scenario('onfreq', 'On frequency above the chat, the full width: heard in the last 30 min, newest first, "Show older" for the rest; Station, Last, Last heard on, Path, both S/N; the count on hover', async () => {
       await VIEW(1440, 900);
@@ -1146,7 +1158,7 @@ let edge;
         return [...document.querySelectorAll('#mon-list .mon-line')].map((e) => ({ time: e.querySelector('.mon-time').textContent, kind: e.querySelector('.mon-kind').textContent, kc: getComputedStyle(e.querySelector('.mon-kind')).color, snr: e.querySelector('.mon-snr').textContent.trim(), text: e.querySelector('.mon-text').textContent, font: getComputedStyle(e).fontFamily })); })()`);
       check(lines.length === 4 && lines[0].time === '13:51:20' && lines[0].kind === 'BCST' && lines[0].snr === '21.4 dB' && lines[0].text === 'W6ABC via N3LO-7: Net check-in open on this frequency', `a line: ${JSON.stringify(lines[0])}`);
       check(lines[1].snr === '—' && lines[3].kind === 'TX' && lines[3].snr === '—' && lines[2].kind === 'CQ' && lines[2].snr === '6.2 dB', `no reading: "—"; CQ, TX (${lines.map((l) => `${l.kind} ${l.snr}`).join(', ')})`);
-      check(lines[0].kc === C.amber && lines[2].kc === C.cyan && /Consolas|monospace/i.test(lines[0].font), `BCST amber, CQ teal, monospace (${lines[0].kc}, ${lines[2].kc})`);
+      check(lines[0].kc === C.bc && lines[2].kc === C.cyan && /Consolas|monospace/i.test(lines[0].font), `BCST amber as broadcasts in the messages, CQ teal, monospace (${lines[0].kc}, ${lines[2].kc})`);
       await evalIn('monitorSn({ id: 2, db: 27.6 }), true');
       check((await evalIn("document.querySelectorAll('#mon-list .mon-line')[1].querySelector('.mon-snr').textContent.trim()")) === '27.6 dB', 'the S/N filled in when it comes');
       const opts = await evalIn("[...document.querySelectorAll('#mon-filter option')].map((o) => o.textContent)");
@@ -1174,6 +1186,7 @@ let edge;
       await VIEW(1440, 900);
       await postSettings({ showMonitor: true });
       await becomes(() => evalIn('settings.showMonitor === true'), 2000);
+      await fillHeard();
       await sleep(300);
       const ofH = async () => ((await R('onfreq')) || {}).h; const monH = async () => ((await R('monitor')) || {}).h;
       const o0 = await ofH();
@@ -1190,18 +1203,23 @@ let edge;
       check(near(m1, m0 - 30, 3), `the monitor dragged 30 px down: ${m0} -> ${m1} px`);
       check(await becomes(() => near(readSettings().monitorHeightPct, (m1 / 900) * 100, 0.3), 3000), `saved: monitorHeightPct ${readSettings().monitorHeightPct}`);
       await reloadPage();
+      await fillHeard();
       check(near(await monH(), m1, 2) && near(await ofH(), o0, 2), `after a reload: the same sizes (${await ofH()}, ${await monH()})`);
-      check((await postSettings({ monitorHeightPct: 3 })) === 400 && (await postSettings({ onFreqHeightPct: 80 })) === 400, 'sizes outside 5-60 %: refused');
-      // small windows: the monitor gives way first, then On frequency; the chat keeps 6 lines and its input row
-      const savedOf = (await evalIn('settings.onFreqHeightPct')) || 25; const savedMon = await evalIn('settings.monitorHeightPct');
-      for (const [w, h] of [[1440, 900], [1035, 690], [1035, 600], [1035, 520], [880, 700]]) {
-        await VIEW(w, h);
-        await sleep(300);
-        const of = await ofH(); const mon = await monH(); const lines = await chatLines();
-        const inBar = await evalIn('(() => { const r = document.querySelector(".inputbar").getBoundingClientRect(); return r.bottom <= innerHeight && r.height > 30; })()');
-        const ofWant = (savedOf / 100) * h; const monWant = (savedMon / 100) * h;
-        check(lines >= 6 && inBar, `${w}x${h}: the chat ${lines} lines, its input row shown`);
-        check(!(of < ofWant - 2 && mon > (await evalIn("document.querySelector('#monitor .panel-head').offsetHeight")) + 4), `${w}x${h}: the monitor gives way first (On frequency ${Math.round(of)}/${Math.round(ofWant)}, monitor ${Math.round(mon)}/${Math.round(monWant)})`);
+      check((await postSettings({ monitorHeightPct: 3 })) === 400 && (await postSettings({ onFreqHeightPct: 95 })) === 400, 'sizes outside 5-90 %: refused (fix2: a drag may leave the chat 2 lines)');
+      // small windows: the monitor gives way first, then On frequency; sizes dragged (fix2) leave the chat 2
+      // lines and its input row, automatic ones 6
+      for (const auto of [false, true]) {
+        if (auto) { await postSettings({ onFreqHeightPct: null, monitorHeightPct: null }); await becomes(() => evalIn('settings.monitorHeightPct === null'), 2000); }
+        const savedOf = (await evalIn('settings.onFreqHeightPct')) || 25; const savedMon = (await evalIn('settings.monitorHeightPct')) || 22;
+        for (const [w, h] of [[1440, 900], [1035, 690], [1035, 600], [1035, 520], [880, 700]]) {
+          await VIEW(w, h);
+          await sleep(300);
+          const of = await ofH(); const mon = await monH(); const lines = await chatLines();
+          const inBar = await evalIn('(() => { const r = document.querySelector(".inputbar").getBoundingClientRect(); return r.bottom <= innerHeight && r.height > 30; })()');
+          const ofWant = (savedOf / 100) * h; const monWant = (savedMon / 100) * h;
+          check(lines >= (auto ? 6 : 2) && inBar, `${auto ? 'automatic' : 'dragged'} sizes, ${w}x${h}: the chat ${lines} lines (${auto ? 6 : 2} or more), its input row shown`);
+          check(!(of < ofWant - 2 && mon > (await evalIn("document.querySelector('#monitor .panel-head').offsetHeight")) + 4), `${w}x${h}: the monitor gives way first (On frequency ${Math.round(of)}/${Math.round(ofWant)}, monitor ${Math.round(mon)}/${Math.round(monWant)})`);
+        }
       }
       await VIEW(880, 800);
       await sleep(300);
@@ -1216,6 +1234,7 @@ let edge;
       await VIEW(1440, 900);
       await postSettings({ showMonitor: false, onFreqHeightPct: null, monitorHeightPct: null });
       await becomes(() => evalIn('settings.showMonitor === false'), 2000);
+      await fillHeard();
       // 1. lines come while hidden; shown: the newest in view, and it keeps following
       await evalIn("(() => { monLines = []; renderMonitor(); for (let i = 1; i <= 60; i++) monitorIn({ id: 1000 + i, ts: Date.now(), kind: 'BCST', db: 10, text: 'hidden ' + i }); return true; })()");
       await evalIn("document.getElementById('m-monitor').click(), true");
@@ -1229,9 +1248,9 @@ let edge;
       const av = (id) => evalIn(`(() => { const s = document.getElementById('${id}'); return { now: s.getAttribute('aria-valuenow'), min: s.getAttribute('aria-valuemin'), max: s.getAttribute('aria-valuemax') }; })()`);
       for (const [id, panel] of [['of-splitter', 'onfreq'], ['mon-splitter', 'monitor']]) {
         const a = await av(id); const h = (await R(panel)).h;
-        check(a.now !== null && Math.abs(Number(a.now) - Math.round((h / 900) * 100)) <= 1 && Number(a.min) === 5 && Number(a.max) <= 60 && Number(a.max) >= Number(a.now), `${id}: value ${a.now} (${Math.round(h)} px), range ${a.min}-${a.max}`);
+        check(a.now !== null && Math.abs(Number(a.now) - Math.round((h / 900) * 100)) <= 1 && Number(a.min) === 5 && Number(a.max) <= 90 && Number(a.max) >= Number(a.now), `${id}: value ${a.now} (${Math.round(h)} px), range ${a.min}-${a.max}`);
       }
-      // 4. a drag past 60 % stops there: no jump when it is saved
+      // 4. a drag far down stops where the chat keeps 2 lines (fix2; 60 % before): no jump when it is saved
       await postSettings({ showMonitor: false });
       await becomes(() => evalIn('settings.showMonitor === false'), 2000);
       await VIEW(1440, 1400);
@@ -1243,7 +1262,8 @@ let edge;
       await mouse('mouseReleased', sx, sy + 1000);
       await sleep(800);
       const d2 = (await R('onfreq')).h;
-      check(d1 <= 1400 * 0.6 + 1 && Math.abs(d2 - d1) <= 1, `dragged far down: ${Math.round(d1)} px, at most 60 % (${1400 * 0.6}), then ${Math.round(d2)} px`);
+      const lines4 = await chatLines();
+      check(lines4 === 2 && Math.abs(d2 - d1) <= 1, `dragged far down: ${Math.round(d1)} px, the chat ${lines4} lines (2), then ${Math.round(d2)} px`);
       await postSettings({ onFreqHeightPct: null });
       await VIEW(1440, 900);
       await sleep(300);
@@ -1353,6 +1373,7 @@ let edge;
       await VIEW(1440, 1200); // tall: the chat has room to give at each step
       await postSettings({ showMonitor: false, onFreqHeightPct: null, monitorHeightPct: null });
       await becomes(() => evalIn('settings.showMonitor === false'), 2000);
+      await fillHeard();
       await evalIn("(() => { for (let i = 0; i < 60; i++) appendLine({ id: 996000 + i, ts: Date.now(), kind: 'sys', text: 'stick line ' + i }); ui.screen.scrollTop = ui.screen.scrollHeight; return true; })()");
       await sleep(200);
       const gap = () => evalIn('Math.round(ui.screen.scrollHeight - ui.screen.scrollTop - ui.screen.clientHeight)');
@@ -1416,6 +1437,150 @@ let edge;
       check(!opened, 'a greyed Connect opens nothing');
     });
 
+    // ------------------------------------------------------------ p018 fix2 --
+    await scenario('monitor-scheme', "(fix2) the Comms Monitor's text area follows the scheme, as the messages; On frequency's and the Monitor's scrollbar thumb has a colour", async () => {
+      await VIEW(1440, 900);
+      await postSettings({ showMonitor: true });
+      await becomes(() => evalIn('settings.showMonitor === true'), 2000);
+      await sleep(300);
+      const READ = `(() => {
+        const probe = (el, v) => { const s = document.createElement('span'); s.style.color = 'var(' + v + ')'; el.append(s); const c = getComputedStyle(s).color; s.remove(); return c; };
+        const scr = document.getElementById('screen'); const list = document.getElementById('mon-list');
+        const k = (kind) => getComputedStyle(list.querySelector('.mon-line[data-kind="' + kind + '"] .mon-kind')).color;
+        return { bg: getComputedStyle(list).backgroundColor, scrBg: getComputedStyle(scr).backgroundColor,
+          text: getComputedStyle(list.querySelector('.mon-text')).color, snr: getComputedStyle(list.querySelector('.mon-snr')).color, scrText: getComputedStyle(scr).color,
+          time: getComputedStyle(list.querySelector('.mon-time')).color, scrMuted: probe(scr, '--scr-muted'),
+          bc: k('BCST'), cq: k('CQ'), tx: k('TX'), link: probe(scr, '--scr-link'), txc: probe(scr, '--scr-tx'), warn: probe(scr, '--scr-warn') };
+      })()`;
+      await evalIn("(() => { monLines = []; renderMonitor(); [['BCST', 21.4, 'W6ABC: net'], ['CQ', 6.2, 'K6DEF: CQ'], ['TX', null, 'N3LO: CQ']].forEach(([kind, db, text], i) => monitorIn({ id: 7000 + i, ts: Date.now(), kind, db, text })); return true; })()");
+      for (const th of ['ortoo', 'black', 'white', 'dark-blue', 'nord']) {
+        const r = await evalIn(`(() => { settings = { ...settings, colorTheme: '${th}' }; applyDisplay(); return ${READ}; })()`);
+        check(r.bg === r.scrBg && r.text === r.scrText && r.snr === r.scrText, `${th}: the monitor on the messages' background, in their text colour (${r.bg}, ${r.text}; the messages ${r.scrBg}, ${r.scrText})`);
+        check(r.time === r.scrMuted, `${th}: the time in the messages' time colour (${r.time} / ${r.scrMuted})`);
+        check(r.cq === r.link && r.tx === r.txc && r.bc === (th === 'ortoo' ? C.bc : r.warn), `${th}: CQ in the scheme's link colour, TX in its sent colour, BCST ${th === 'ortoo' ? 'as broadcasts in the messages' : 'in its amber'} (${r.cq}, ${r.tx}, ${r.bc})`);
+      }
+      const e = await evalIn("(() => { settings = { ...settings, colorTheme: 'white' }; applyDisplay(); monLines = []; renderMonitor(); return { bg: getComputedStyle(document.getElementById('mon-empty')).backgroundColor, scr: getComputedStyle(document.getElementById('screen')).backgroundColor }; })()");
+      check(e.bg === e.scr, `"Nothing on the air yet." on the messages' background too (${e.bg})`);
+      // the thumb's colour is --scr-faint: it must be there on both lists (round 3 left it undefined: no thumb)
+      const faint = await evalIn("['.of-scroll', '#mon-list'].map((s) => getComputedStyle(document.querySelector(s)).getPropertyValue('--scr-faint').trim())");
+      check(faint.every((v) => v !== ''), `--scr-faint on On frequency's and the Monitor's lists: ${JSON.stringify(faint)}`);
+      await evalIn("(() => { settings = { ...settings, colorTheme: 'ortoo' }; applyDisplay(); return true; })()");
+      await postSettings({ showMonitor: false });
+      await becomes(() => evalIn('settings.showMonitor === false'), 2000);
+    });
+
+    await scenario('onfreq-none', '(fix2) On frequency: one line while nobody was heard, back to its size when someone is; the size set is kept', async () => {
+      await VIEW(1440, 900);
+      await postSettings({ showMonitor: false, onFreqHeightPct: 30, monitorHeightPct: null });
+      await becomes(() => evalIn('settings.onFreqHeightPct === 30'), 2000);
+      const now = Date.now();
+      const set = async (list) => { await evalIn(`(() => { ofOlder = false; heard = ${JSON.stringify(list)}; renderOnFreq(); return true; })()`); await sleep(250); };
+      const ONE = `(() => { const p = document.getElementById('onfreq'); const pr = p.getBoundingClientRect(); const s = document.getElementById('of-splitter');
+        const inside = (id) => { const r = document.getElementById(id).getBoundingClientRect(); return r.height > 0 && r.top >= pr.top - 0.5 && r.bottom <= pr.bottom + 0.5 && r.right <= pr.right; };
+        return { h: Math.round(pr.height), empty: inside('of-empty'), text: document.getElementById('of-empty').textContent, older: !document.getElementById('of-older').hidden && inside('of-older'), tab: s.tabIndex, pe: getComputedStyle(s).pointerEvents }; })()`;
+      await set([]);
+      const one = await evalIn(ONE);
+      check(one.h <= 44 && one.empty, `nobody heard: one line, ${one.h} px, "${one.text}" in it`);
+      check(one.tab === -1 && one.pe === 'none', `its bar: nothing to drag (tabIndex ${one.tab}, pointer-events ${one.pe})`);
+      const chatNone = (await R('chat')).h;
+      await set(ofList(now));
+      const back = (await R('onfreq')).h;
+      check(near(back, 900 * 0.3, 2) && (await R('chat')).h < chatNone - 150, `a station heard: back to its 30 % (${back} px); the chat gave the room back (${chatNone} -> ${(await R('chat')).h} px)`);
+      check(await evalIn("document.getElementById('of-splitter').tabIndex === 0 && getComputedStyle(document.getElementById('of-splitter')).pointerEvents !== 'none'"), 'its bar: draggable again');
+      check(readSettings().onFreqHeightPct === 30, `the size set kept (${readSettings().onFreqHeightPct} %)`);
+      // heard only longer ago: one line still, with "Show older" on it; shown: back to its size
+      const iso = (min) => new Date(now - min * 60000).toISOString();
+      await set([{ callsign: 'K6OLD', firstHeard: iso(120), lastHeard: iso(90), count: 1, lastInfo: '', lastOn: 'CQ', path: [], snr: null, theyHearMe: null }]);
+      const old = await evalIn(ONE);
+      check(old.h <= 44 && old.empty && old.older, `only older stations: one line, ${old.h} px, with "Show older" on it (${JSON.stringify(old)})`);
+      await evalIn("document.getElementById('of-older').click(), true");
+      await sleep(250);
+      check(near((await R('onfreq')).h, 900 * 0.3, 2), `"Show older": back to its size (${(await R('onfreq')).h} px)`);
+      await set([]);
+      await postSettings({ onFreqHeightPct: null });
+      await becomes(() => evalIn('settings.onFreqHeightPct === null'), 2000);
+    });
+
+    await scenario('resize-fix2', '(fix2) real drags at 1035x690, 1280x650, 1440x900: a bar takes from the chat (down to 2 lines and the input row), then from the other panel (down to its header and one row); kept, also after a restart, the chat under 6 lines; a window too small: smaller for display only; a double-click: automatic (6 lines)', async () => {
+      const H = async () => { const g = async (id) => Math.round((((await R(id)) || {}).h || 0) * 10) / 10; return { of: await g('onfreq'), mon: await g('monitor'), chat: await g('chat') }; };
+      // the least sizes, measured here: the chat's 2 lines (its bar, the input row, the border), On frequency's
+      // header, its table's head and one row, the Monitor's header and one line
+      const floors = () => evalIn(`(() => { const q = (s) => document.querySelector(s); const scr = q('#screen'); const cs = getComputedStyle(scr); const lh = parseFloat(cs.lineHeight);
+        const chat = q('#chat'); const ml = getComputedStyle(q('#mon-list'));
+        return { chat2: q('.chat-head').offsetHeight + q('.inputbar').offsetHeight + 2 * lh + parseFloat(cs.paddingTop) + parseFloat(cs.paddingBottom) + (chat.offsetHeight - chat.clientHeight),
+          of: q('#onfreq .panel-head').offsetHeight + q('#of-table thead').offsetHeight + q('#of-body tr').offsetHeight,
+          mon: q('#monitor .panel-head').offsetHeight + parseFloat(ml.lineHeight) }; })()`);
+      const inBar = () => evalIn('(() => { const r = document.querySelector(".inputbar").getBoundingClientRect(); return r.bottom <= innerHeight && r.height > 30; })()');
+      // pressed, moved in steps, the sizes read while still held, then let go
+      const hold = async (id, dy) => {
+        const s = await R(id); const x = s.l + s.w / 2; const y = s.t + s.h / 2;
+        await mouse('mousePressed', x, y);
+        for (let i = 1; i <= 8; i++) await mouse('mouseMoved', x, y + (dy * i) / 8);
+        await sleep(100);
+        const held = await H();
+        await mouse('mouseReleased', x, y + dy);
+        await sleep(600);
+        return held;
+      };
+      const same = (a, b, d = 1) => near(a.of, b.of, d) && near(a.mon, b.mon, d) && near(a.chat, b.chat, d);
+      for (const [w, h] of [[1035, 690], [1280, 650], [1440, 900]]) {
+        const L = `${w}x${h}`;
+        await VIEW(w, h);
+        await postSettings({ showMonitor: true, onFreqHeightPct: null, monitorHeightPct: null });
+        await becomes(() => evalIn('settings.showMonitor === true && settings.onFreqHeightPct === null && settings.monitorHeightPct === null'), 2000);
+        await fillHeard();
+        await sleep(300);
+        const f = await floors(); const a = await H();
+        check((await chatLines()) >= 6, `${L}: sizes never dragged: the chat ${await chatLines()} lines (6 or more)`);
+        // 1. the Monitor's bar up, a little less than the chat has over its 2 lines: only the chat gives
+        const d1 = Math.max(10, Math.floor(a.chat - f.chat2) - 30);
+        await hold('mon-splitter', -d1);
+        const b = await H();
+        check(near(b.of, a.of, 1) && near(b.mon, a.mon + d1, 3) && near(b.chat, a.chat - d1, 3), `${L}: the Monitor's bar ${d1} px up: from the chat only (chat ${a.chat} -> ${b.chat}, On frequency ${a.of} -> ${b.of}, Monitor ${a.mon} -> ${b.mon})`);
+        // 2. on up: the chat at 2 lines and its input row, then On frequency down to its header and one row
+        const held = await hold('mon-splitter', -1500);
+        const c = await H();
+        check((await chatLines()) === 2 && c.chat >= f.chat2 - 1 && c.chat <= f.chat2 + 6 && await inBar(), `${L}: on up: the chat 2 lines (${await chatLines()}; ${c.chat} px, least ${f.chat2}), its input row shown`);
+        check(c.of >= f.of && c.of <= f.of + 12, `${L}: then On frequency down to its header and one row (${c.of} px; header + row ${f.of})`);
+        check(same(held, c), `${L}: let go: no jump (${JSON.stringify(held)} -> ${JSON.stringify(c)})`);
+        await becomes(() => near(readSettings().monitorHeightPct, (c.mon / h) * 100, 0.2) && near(readSettings().onFreqHeightPct, (c.of / h) * 100, 0.2), 3000);
+        const s = readSettings();
+        check(near(s.monitorHeightPct, (c.mon / h) * 100, 0.2) && near(s.onFreqHeightPct, (c.of / h) * 100, 0.2), `${L}: both sizes saved (On frequency ${s.onFreqHeightPct} %, Monitor ${s.monitorHeightPct} %)`);
+        // 3. a restart: the same sizes, the chat still under 6 lines
+        await stopOrtoo();
+        startOrtoo(s);
+        await waitFor(async () => !!(await apiState()), 20000, 'Ortoo again');
+        await load(`http://127.0.0.1:${HTTP}/`);
+        await sleep(500);
+        await fillHeard();
+        const r = await H();
+        check(same(r, c, 2) && (await chatLines()) < 6, `${L}: after a restart: the same sizes (${JSON.stringify(r)}), the chat ${await chatLines()} lines`);
+        // 4. the window too small for them: smaller for display only, the sizes kept
+        await VIEW(w, h - 120);
+        await sleep(300);
+        check(await inBar(), `${L}: the window 120 px lower: the input row still shown`);
+        check(readSettings().onFreqHeightPct === s.onFreqHeightPct && readSettings().monitorHeightPct === s.monitorHeightPct, 'the sizes in settings.json unchanged');
+        await VIEW(w, h);
+        await sleep(300);
+        const g = await H();
+        check(same(g, c, 2), `${L}: back to ${L}: the sizes as set (${JSON.stringify(g)})`);
+        // 5. a double-click on the Monitor's bar: automatic again, the chat 6 lines
+        await evalIn("document.getElementById('mon-splitter').dispatchEvent(new MouseEvent('dblclick', { bubbles: true })), true");
+        await becomes(() => readSettings().monitorHeightPct === null, 3000);
+        await sleep(300);
+        check(readSettings().monitorHeightPct === null && (await chatLines()) >= 6, `${L}: double-click: the Monitor automatic (${readSettings().monitorHeightPct}), the chat ${await chatLines()} lines`);
+        // 6. On frequency's bar down: the chat to 2 lines, then the Monitor down to its header and one line
+        const held2 = await hold('of-splitter', 1500);
+        const k = await H();
+        check((await chatLines()) === 2 && await inBar(), `${L}: On frequency's bar far down: the chat 2 lines (${await chatLines()}), its input row shown`);
+        check(k.mon >= f.mon && k.mon <= f.mon + 18, `${L}: then the Monitor down to its header and one line (${k.mon} px; header + line ${f.mon})`);
+        check(same(held2, k), `${L}: let go: no jump (${JSON.stringify(held2)} -> ${JSON.stringify(k)})`);
+      }
+      await VIEW(1440, 900);
+      await postSettings({ showMonitor: false, onFreqHeightPct: null, monitorHeightPct: null });
+      await becomes(() => evalIn('settings.showMonitor === false && settings.onFreqHeightPct === null'), 2000);
+    });
+
     await scenario('dl-search', '(p018 round 3) Deliveries search: the box, station, Both ways / Received / Sent, Today / Last 7 days / All days, Reset search always shown; "None today, 2 in older days" and its button', async () => {
       await VIEW(1440, 900);
       // two older days on disk (deliveries-YYYY-MM-DD.json beside the debug log); nothing today
@@ -1438,7 +1603,7 @@ let edge;
       let u = await waitFor(async () => { const x = await ui(); return x.empty.startsWith('None today') && x; }, 5000, 'the empty line').catch(async () => ui());
       check(u.reset === 'Reset search' && u.box === 'Search call sign or file name', `Reset search and the box shown (${u.reset}, "${u.box}")`);
       check(JSON.stringify(u.dir) === '["Both ways","Received","Sent"]' && JSON.stringify(u.days) === '["Today","Last 7 days","All days"]', `the pickers: ${u.dir.join('/')}, ${u.days.join('/')}`);
-      check(JSON.stringify(u.station) === '["All stations","N3LO-7","W6ABC"]', `the stations, from every day: ${u.station.join(', ')}`);
+      check(JSON.stringify(u.station) === '["All stations"]', `(fix2) Today, no file today: only "All stations" (${u.station.join(', ')})`);
       check(u.empty.startsWith('None today, 2 in older days') && u.older === 'Show all days' && u.rows.length === 0, `nothing today: "${u.empty}" with "${u.older}"`);
       await evalIn("document.getElementById('dl-older').click(), true");
       u = await waitFor(async () => { const x = await ui(); return x.rows.length === 2 && x; }, 5000, 'all days').catch(async () => ui());
@@ -1446,6 +1611,7 @@ let edge;
       check(u.vals[3] === 'all' && JSON.stringify(u.rows.map((x) => x[1])) === JSON.stringify(rows.map((x) => x[1].name)), `Show all days: All days, both files, newest first (${JSON.stringify(u.rows)})`);
       check(u.rows[0][0] === `${md(2)} 12:30` && u.rows[1][0] === `${md(12)} 12:30`, `an older day's row shows its date (${u.rows.map((x) => x[0]).join(', ')})`);
       check(u.count === '2 files', `"${u.count}"`);
+      check(JSON.stringify(u.station) === '["All stations","N3LO-7","W6ABC"]', `(fix2) All days: their stations, by call sign (${u.station.join(', ')})`);
       const typeQ = async (t) => { await evalIn(`(() => { const q = document.getElementById('dl-q'); q.value = ${JSON.stringify(t)}; q.dispatchEvent(new Event('input', { bubbles: true })); return true; })()`); };
       const pick = async (sel, v) => { await evalIn(`(() => { const s = document.getElementById(${JSON.stringify(sel)}); s.value = ${JSON.stringify(v)}; s.dispatchEvent(new Event('change', { bubbles: true })); return true; })()`); };
       const shows = async (names) => becomes(async () => JSON.stringify((await ui()).rows.map((x) => x[1])) === JSON.stringify(names), 4000);
@@ -1456,6 +1622,14 @@ let edge;
       await typeQ('');
       await pick('dl-station', 'W6ABC');
       check(await shows([rows[1][1].name]), 'station W6ABC');
+      // (fix2) W6ABC chosen, then a period without files for it: still chosen, still listed; the empty line as before
+      await pick('dl-days', 'today');
+      u = await waitFor(async () => { const x = await ui(); return x.empty.startsWith('None today') && x; }, 5000, 'today').catch(async () => ui());
+      check(u.vals[1] === 'W6ABC' && JSON.stringify(u.station) === '["All stations","W6ABC"]' && u.empty.startsWith('None today, 1 in older days'), `W6ABC chosen, Today: still chosen and listed (${u.station.join(', ')}), "${u.empty}"`);
+      await pick('dl-days', '7');
+      u = await waitFor(async () => { const x = await ui(); return x.empty.startsWith('None in the last 7 days') && x; }, 5000, '7 days').catch(async () => ui());
+      check(u.vals[1] === 'W6ABC' && JSON.stringify(u.station) === '["All stations","N3LO-7","W6ABC"]' && u.empty.startsWith('None in the last 7 days, 1 in older days'), `Last 7 days: N3LO-7's file brings it in, W6ABC kept (${u.station.join(', ')}), "${u.empty}"`);
+      await pick('dl-days', 'all');
       await pick('dl-station', '');
       await pick('dl-dir', 'rx');
       check(await shows([rows[0][1].name]), 'Received');
@@ -1470,12 +1644,13 @@ let edge;
         window.__extraDl = [{ id: 'live-1', ts: Date.now(), day: dd(new Date()), dir: 'rx', peer: 'N3LO-7', name: 'HAvBED_live_N3LO-7.json', size: 900, status: 'saved', text: 'Saved', tone: 'ok' },
           { id: 'old-q', ts: old.getTime() + 60000, day: dd(old), dir: 'tx', peer: 'N3LO-7', name: 'HAvBED_waiting_N3LO.json', size: 900, status: 'queued', text: 'Waiting', tone: 'warn' }];
         window.__wasApiDl = api;
-        api = (u, b) => { const p = window.__wasApiDl(u, b); return window.__liveOn && u.startsWith('/api/deliveries/search') ? p.then((r) => ({ ...r, items: [...window.__extraDl, ...(r.items || [])] })) : p; };
+        api = (u, b) => { const p = window.__wasApiDl(u, b); return window.__liveOn && u.startsWith('/api/deliveries/search') ? p.then((r) => ({ ...r, items: [...window.__extraDl, ...(r.items || [])], stations: [...(r.stations || []), 'K7NEW'].sort() })) : p; };
         window.__liveOn = true;
         events.dispatchEvent(new MessageEvent('delivery', { data: JSON.stringify(window.__extraDl[0]) }));
         return true; })()`);
       const live = await becomes(async () => (await ui()).rows.some((x) => x[1] === 'HAvBED_live_N3LO-7.json'), 3000);
       check(live, `a file arriving while searching: the search runs again, it is listed (${JSON.stringify((await ui()).rows.map((x) => x[1]))})`);
+      check((await ui()).station.includes('K7NEW'), `(fix2) and the station list follows (${(await ui()).station.join(', ')})`);
       const oldBtns = await evalIn("(() => { const r = [...document.querySelectorAll('#dl-body .dl-row')].find((x) => x.querySelector('.dl-name').dataset.full === 'HAvBED_waiting_N3LO.json'); return r ? [...r.querySelectorAll('button')].map((b) => b.textContent.trim()) : null; })()");
       check(Array.isArray(oldBtns) && !oldBtns.some((t) => /Retry|Cancel|Stop/.test(t)), `an older day's waiting row: no Retry now, Cancel or Stop (${JSON.stringify(oldBtns)})`);
       await evalIn("(() => { api = window.__wasApiDl; window.__liveOn = false; deliveries.delete('live-1'); return true; })()");
@@ -1485,6 +1660,7 @@ let edge;
       await evalIn("document.getElementById('dl-reset').click(), true");
       u = await waitFor(async () => { const x = await ui(); return x.empty.startsWith('None today') && x; }, 5000, 'reset').catch(async () => ui());
       check(JSON.stringify(u.vals) === '["","","both","today"]' && u.empty.startsWith('None today, 2 in older days'), `Reset search: all back (${JSON.stringify(u.vals)}), "${u.empty}"`);
+      check(JSON.stringify(u.station) === '["All stations"]', `(fix2) Reset search: All stations, Today's list of stations (${u.station.join(', ')})`);
       for (const [vw, vh] of [[1035, 690], [880, 700]]) {
         await VIEW(vw, vh);
         await sleep(300);

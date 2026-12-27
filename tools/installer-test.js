@@ -296,6 +296,9 @@ async function run() {
     const r = runBuild(['-Test', '-WorkDir', wd]);   // the real installer\ortoo.iss
     say(r.text);
     check(r.code === 0, `exit 0 (${r.code})`);
+    // (fix2) ISCC compiles the -Test script without hints or warnings (it said: unused 'Result', line 669)
+    const hints = r.text.split(/\r?\n/).filter((l) => /\[Hint\]|Warning: Line \d+/.test(l));
+    check(hints.length === 0, `ISCC: no hints or warnings (${JSON.stringify(hints)})`);
 
     const outDir = path.join(wd, 'output');
     const setup = path.join(outDir, `Ortoo-${ver}-Setup.exe`);
@@ -321,6 +324,13 @@ async function run() {
     }
     const leftOver = fs.existsSync(path.join(wd, 'payload')) ? fs.readdirSync(path.join(wd, 'payload')) : [];
     check(JSON.stringify(leftOver) === '["files"]', `nothing else left in the payload folder: no sources, no fork export (${JSON.stringify(leftOver)})`);
+
+    // (fix2) a new install starts empty: no Deliveries, settings, station, heard or log files of a test run in
+    // the payload, and settings.default.json names no calls (Recent, Ortoo peers, Broadcast Vias)
+    const stray = files.filter((f) => /(^|\/)(deliveries-[^/]*\.json|settings\.json|station\.json|run\.json|port\.txt|relay[^/]*\.json)$|\.log$/i.test(f));
+    check(stray.length === 0, `no data of a test run in the payload (${JSON.stringify(stray)})`);
+    let defs = {}; try { defs = JSON.parse(fs.readFileSync(path.join(pay, 'app', 'settings.default.json'), 'utf8')); } catch { /* checked below */ }
+    check(defs.callsign === 'N0CALL' && !['recentPaths', 'recentSendTo', 'ortooPeers', 'broadcastVias'].some((k) => Array.isArray(defs[k]) && defs[k].length), `settings.default.json: N0CALL, no saved calls (${JSON.stringify({ callsign: defs.callsign, recentPaths: defs.recentPaths, recentSendTo: defs.recentSendTo })})`);
 
     // node\
     const nodeFiles = files.filter((f) => f.startsWith('node/'));

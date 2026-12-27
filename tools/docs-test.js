@@ -832,7 +832,8 @@ scenario('panels-docs', '(p018 round 2) On frequency, the Comms Monitor and the 
   for (const w of [
     '<dt>On frequency</dt><dd>The panel above the messages: the stations heard in the last 30 minutes, newest first; <em>Show older</em> lists the rest. Each row shows the station, when it was last heard, what on (<em>Connection</em>, <em>Ping</em>, <em>Broadcast</em>, <em>CQ</em>, <em>Digipeater</em> for a station heard repeating others, or <em>Other</em>), the path its signal came by (<em>Direct</em>, or the stations that relayed it), and both S/N (dashed bars and — when there is no reading). Point at a row to see how often it was heard. <em>Ping</em> in its row pings it at once, direct. <em>Connect</em> opens the Connect dialog with the station filled in (the station only: a path heard here is Ortoo relays, not digipeaters). <em>Send file</em> opens Send File with the station as <em>To</em>.',
     '<dt>Comms Monitor</dt><dd>What goes over the air unconnected, under the messages. <em>Comms Monitor</em> in the top bar shows or hides it; Ortoo remembers. Each line: the time with seconds, the kind (<em>BCST</em>: a broadcast heard; <em>CQ</em>: a CQ heard; <em>TX</em>: what your station sent, such as CQ, broadcasts, level test bursts and repeats for other stations), the S/N (— until it is known, and for your own) and the text as it came. Every copy heard is a line of its own, also a repeat by another path, each with its path; * marks the stations that had repeated that copy (the messages show it once). Link traffic is not listed. Choose <em>Everything</em>, <em>Broadcasts</em>, <em>CQ</em> or <em>Our TX</em> to show only those. <em>Copy</em> copies the lines shown. Ortoo keeps the last 500 lines while it runs. × hides the monitor.</dd>',
-    '<dt>Panel sizes</dt><dd>Drag the bar under On frequency, or above the Comms Monitor, to resize it, or press Tab to reach the bar and use the arrow keys; double-click the bar for the usual size. Ortoo remembers the sizes. In a small window the Comms Monitor gets smaller first, then On frequency: the messages keep 6 lines and the message box. When the messages get smaller, they stay on the newest line, unless you scrolled back to read.</dd>',
+    // (fix2) a dragged size wins; automatic ones leave the messages 6 lines; On frequency one line when nobody was heard
+    '<dt>Panel sizes</dt><dd>Drag the bar under On frequency, or above the Comms Monitor, to resize it, or press Tab to reach the bar and use the arrow keys. A bar you drag takes room from the messages first, down to 2 lines and the message box, then from the other panel, down to its header and one row. Ortoo keeps the sizes you set, also after a restart. Double-click the bar to size it automatically again: automatic sizes leave the messages 6 lines. In a window too small for the sizes, the Comms Monitor gets smaller first, then On frequency, only on screen: the sizes you set are kept. On frequency is one line high while nobody was heard. When the messages get smaller, they stay on the newest line, unless you scrolled back to read.</dd>',
   ]) check(help.includes(w), `Help: "${w.slice(0, 90)}..."`);
   check(!/Heard dialog|opens Heard|in Heard\b|a Heard row|<dt>Heard<\/dt>/.test(html), 'the page: no Heard dialog, nothing pointing to it');
   const g = readText(GUIDE);
@@ -840,7 +841,7 @@ scenario('panels-docs', '(p018 round 2) On frequency, the Comms Monitor and the 
   for (const w of [
     'On frequency, above the messages, lists the stations heard in the last 30 minutes, newest first ("Show older" lists the rest): when each was last heard, on what (a connection, a ping, a broadcast, a CQ, or repeating for others as a digipeater), the path its signal came by, and the S/N both ways. Point at a row to see how often it was heard. Ping in a row pings that station at once, direct; Connect and Send file open their dialogs with the station filled in.',
     'The Comms Monitor, under the messages, lists what goes over the air unconnected: the time with seconds, the kind (BCST a broadcast heard, CQ a CQ heard, TX what your station sent), the S/N and the text as it came. Every copy heard is its own line, also a repeat by another path, each with its path (* marks the stations that had repeated it); the messages show it once. Link traffic is not listed. Comms Monitor in the top bar shows or hides it. The menu shows Everything, Broadcasts, CQ or Our TX; Copy copies the lines shown. Ortoo keeps the last 500 lines while it runs.',
-    'Drag the bar under On frequency, or above the Comms Monitor, to resize it. In a small window the Comms Monitor gets smaller first, then On frequency, so the messages keep 6 lines and the message box.',
+    'Drag the bar under On frequency, or above the Comms Monitor, to resize it. A bar you drag takes room from the messages first, down to 2 lines and the message box, then from the other panel, down to its header and one row. Ortoo keeps the sizes you set, also after a restart. Double-click the bar to size it automatically again: automatic sizes leave the messages 6 lines. In a window too small for the sizes, the Comms Monitor gets smaller first, then On frequency, only on screen. On frequency is one line high while nobody was heard.',
   ]) check(s6.includes(w), `Full Guide, 6: "${w.slice(0, 90)}..."`);
   const s4 = flat(section(g, 4));
   const a2 = '2. The OTHER station looks at On frequency in Ortoo. Your S/N is in the "I hear them" column, on your call sign\'s line.';
@@ -883,6 +884,31 @@ scenario('round3-docs', '(p018 round 3) Forms, the Deliveries search, the Comms 
   const qs = flat(readText(QS));
   const qw = '- Forms: pick one, fill it in, click its Save JSON, then Send... in Ortoo.';
   check(qs.includes(qw), `Quick Start: "${qw}"`);
+});
+
+scenario('fix2-docs', '(p018 fix2) Forms: the form\'s own Send... and Show folder, Open Filled forms folder, ICS 214\'s Live File Autosave; the scheme; the Deliveries stations: Help and the Full Guide (6, 8)', () => {
+  const html = flat(readText(path.join(REPO, 'public', 'index.html')));
+  const help = (html.match(/<dialog id="dlg-help">(.*?)<\/dialog>/) || [])[1] || '';
+  const forms = (help.match(/<dt>Forms<\/dt><dd>(.*?)<\/dd>/) || [])[1] || '';
+  for (const w of [
+    "After saving, the form's own bar has <em>Send...</em> and <em>Show folder</em> too. <em>Open Filled forms folder</em>, in the Forms menu, opens that folder (and makes it if it is not there yet).",
+    "ICS 214's <em>Live File Autosave</em> does not work in <span data-app-name>Ortoo</span>: use <em>Save JSON</em>.",
+  ]) check(forms.includes(w), `Help, Forms: "${w.slice(0, 100)}..."`);
+  const set = (help.match(/<dt>Settings<\/dt><dd>(.*?)<\/dd>/) || [])[1] || '';
+  const sw = '<em>Font Size</em> and <em>Colour</em>: how the message display looks; <em>Colour</em> also colours Deliveries and the Comms Monitor. A new install starts with Dark Blue.';
+  check(set.includes(sw), `Help, Settings: "${sw}"`);
+  const dl = (help.match(/<dt>Deliveries<\/dt><dd>(.*?)<\/dd>/) || [])[1] || '';
+  const dw = 'The station list has only the stations with a file in the days chosen; a station you picked stays in it.';
+  check(dl.includes(dw), `Help, Deliveries: "${dw}"`);
+  const g = readText(GUIDE);
+  const s6 = flat(section(g, 6));
+  const g6 = 'The station list has only the stations with a file in the days chosen.';
+  check(s6.includes(g6), `Full Guide, 6: "${g6}"`);
+  const s8 = flat(section(g, 8));
+  for (const w of [
+    "After saving, the form's own bar has Send... and Show folder too. Open Filled forms folder, in the Forms menu, opens that folder (and makes it if it is not there yet).",
+    "ICS 214's Live File Autosave does not work in Ortoo: use Save JSON.",
+  ]) check(s8.includes(w), `Full Guide, 8: "${w.slice(0, 100)}..."`);
 });
 
 scenario('cancel-docs', '(pending cancel) Help, Connect, and the Full Guide, 9: one plain sentence on what Cancel call does now', () => {
