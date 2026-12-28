@@ -25,6 +25,7 @@
 //               next call is a new line
 //   unknown     CALLS=UNKNOWN: "session 4A (stations unknown)"; CALLS=UNDECODED: "a call (calls
 //               not decoded)"; the same SID with other calls, or direct and routed: lines of their own
+//   traffic     (0.1.9, R9) "traffic" only for Data with NCW > 0
 //   own         a session with our own call (FROM, TO or a Via): no line
 //   linked-own  (0.1.9, R6) while we are linked, a direct session with unknown stations: no line (it may
 //               be ours); routed, undecoded and known calls still listed; after the link, listed again
@@ -338,9 +339,24 @@ const allTexts = [];
       link('DATA 4B DIRECT 0 SN 11.0 CALLS=UNKNOWN NCW=1 LEVEL=3');
       const l = await waitFor(async () => { const c = await callsAfter(after); return c.length >= 4 && c[0].db === 11 ? c : null; }, 3000, 'four lines').catch(async () => callsAfter(after));
       const t = l.map((x) => x.text);
-      check(J(t) === J(['session 4B (stations unknown) · traffic', 'a call (calls not decoded)', 'W1XXX calling W2YYY', 'session 4B (stations unknown) · traffic']), `four lines: direct unknown, undecoded, the known call, routed unknown (${J(t)})`);
+      check(J(t) === J(['session 4B (stations unknown) · traffic', 'a call (calls not decoded)', 'W1XXX calling W2YYY', 'session 4B (stations unknown)']), `four lines: direct unknown, undecoded, the known call, routed unknown (its Data NCW=0: no traffic) (${J(t)})`);
       check(l[0] && l[0].db === 11 && sns(l[0]) === '[]', `the second direct unknown burst updates the first line (S/N 11.0), no station named (${l[0] && l[0].db}, ${l[0] && sns(l[0])})`);
       allTexts.push(...t);
+    });
+
+    await scenario('traffic', '(0.1.9, R9) "traffic" only for Data with NCW > 0: not for NCW=0 or a Data without NCW', async () => {
+      const after = await monitorMax();
+      link('DATA 4C DIRECT 0 SN 6.0 FROM=K4AAA TO=K4BBB NCW=0 LEVEL=0');
+      const a = await lineIs(after, 'K4AAA calling K4BBB');
+      check(!a.missing, `Data NCW=0: "K4AAA calling K4BBB", no traffic${a.missing ? ` (${J(a.seen.map((x) => x.text))})` : ''}`);
+      link('DATA 4C DIRECT 0 SN 6.1 FROM=K4AAA TO=K4BBB LEVEL=0');
+      await sleep(800);
+      const b = await lineIs(after, 'K4AAA calling K4BBB');
+      check(!b.missing && b.db === 6.1, `a Data without NCW: still no traffic (S/N 6.1)${b.missing ? ` (${J(b.seen.map((x) => x.text))})` : ''}`);
+      link('DATA 4C DIRECT 0 SN 6.2 FROM=K4AAA TO=K4BBB NCW=1 LEVEL=0');
+      const c = await lineIs(after, 'K4AAA calling K4BBB · traffic');
+      check(!c.missing && c.id === a.id, `Data NCW=1: "· traffic"${c.missing ? ` (${J(c.seen.map((x) => x.text))})` : ''}`);
+      if (!c.missing) allTexts.push(c.text);
     });
 
     await scenario('own', 'a session with our own call (FROM or TO): no line', async () => {
