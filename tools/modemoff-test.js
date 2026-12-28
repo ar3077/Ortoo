@@ -24,7 +24,7 @@
 //                  stays off with that reason (state.modemOff.note, a line), no connection, the mark
 //                  kept
 //   on-ok          Turn modem on: "starting", a second Turn modem on refused ("starting"), Modem off
-//                  refused meanwhile; the script's exit 0: modemOff null, the mark false, Ortoo
+//                  and Stop Ortoo refused meanwhile; the script's exit 0: modemOff null, the mark false, Ortoo
 //                  connects (command port within 6 s), the "Modem on" line
 //   vara-question  VARAFM.exe running (ORTOO_VARA_EXE_FILE names node.exe here): Turn modem on
 //                  refused with varaFm: true and the question's text, the script not run; with
@@ -80,6 +80,9 @@ const varaFile = path.join(workdir, 'vara-exe.txt');
 const files = path.join(dir, 'files');
 fs.mkdirSync(files, { recursive: true });
 fs.writeFileSync(path.join(dir, 'ortoo-modem.ps1'), '# stands in for bin\\ortoo-modem.ps1: never run (ORTOO_MODEM_CMD is a stub)\r\n');
+// Stop and Station Setup never run for real here (a refusal that failed would start them).
+const noop = path.join(workdir, 'noop.js');
+fs.writeFileSync(noop, "'use strict';\n");
 
 // ------------------------------------------------- the three ports, counted --
 const f = fakeVarde(CMD, { goBox: false });
@@ -113,7 +116,7 @@ function startOrtoo(fresh) {
   proc = spawn(process.execPath, [SERVER_JS], {
     env: { ...process.env, ORTOO_SETTINGS: settingsPath, PORT: String(HTTP), ORTOO_TIME_SCALE: '1',
       ORTOO_MODEM_CMD: STUB, ORTOO_MODEM_PS1: path.join(dir, 'ortoo-modem.ps1'), ORTOO_MODEM_STUB_PLAN: planPath, ORTOO_MODEM_STUB_LOG: stubLog,
-      ORTOO_VARA_EXE_FILE: varaFile, ORTOO_MODEM_POWER_WAIT_MS: '3000', ORTOO_MODEM_REFUSED_RETRY_MS: '3000' },
+      ORTOO_STOP_CMD: noop, ORTOO_SETUP_CMD: noop, ORTOO_VARA_EXE_FILE: varaFile, ORTOO_MODEM_POWER_WAIT_MS: '3000', ORTOO_MODEM_REFUSED_RETRY_MS: '3000' },
     stdio: ['ignore', o, o], windowsHide: true,
   });
   writeRun(proc.pid);
@@ -310,6 +313,8 @@ async function ensureOff() {
     check(r2.status === 409 && /starting/.test(r2.json && r2.json.error), `a second Turn modem on: 409 "... starting ..." (${r2.status} ${r2.body})`);
     const r3 = await api('POST', '/api/modem', { on: false });
     check(r3.status === 409 && /starting/.test(r3.json && r3.json.error), `Modem off meanwhile: 409 (${r3.status} ${r3.body})`);
+    const r4 = await api('POST', '/api/stop', {});
+    check(r4.status === 409 && /starting/.test(r4.json && r4.json.error), `Stop Ortoo meanwhile: 409 "... starting ..." (${r4.status} ${r4.body})`);
     check(none(since(a)), `no connection while it starts (${J(since(a))})`);
     check(await becomes(() => st.state.modemOff === null, 5000), `its result: state.modemOff null (${J(off())})`);
     check(readSettings().modemOff === false, `settings.json: modemOff false (${J(readSettings().modemOff)})`);
