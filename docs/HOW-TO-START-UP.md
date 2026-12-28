@@ -282,7 +282,9 @@ Chat Setup..., "When the last Ortoo window closes, ask what to do". No box
 when you reload the page, while Ortoo stops or updates, while Station Setup
 restarts it, when Windows shuts down, or with "Open Ortoo in: my browser".
 If you do not answer, Ortoo keeps running. The box closes by itself when
-Ortoo's window opens again.
+Ortoo's window opens again. While the modem is off (Modem off only, below),
+the box says "Ortoo is still running. The modem is off: your station is not
+on the air."
 
 Ortoo's window: the top bar has Settings, Help, On Frequency, Comms
 Monitor, the time (UTC and local; in a window under 1000 pixels wide, UTC
@@ -348,12 +350,15 @@ Stop:
 1. Click Stop Ortoo (Start menu or desktop).
 2. It stops Ortoo and the modem. The modem releases PTT itself.
 3. A box says what happened, e.g. "Ortoo stopped. The modem stopped and
-   released PTT." If something went wrong, the box also shows the details.
+   released PTT." Stop Ortoo while the modem is off says "Ortoo stopped.
+   The modem was off." If something went wrong, the box also shows the
+   details.
    Each Stop is written to %LOCALAPPDATA%\Ortoo\stop.log.
 4. Ortoo's window (or browser tab) stays open. Close it.
 
-From Ortoo's page: Settings > Stop Ortoo... Ortoo asks first. Or the Stop
-Ortoo button at the right end of the top bar: the same. The page
+From Ortoo's page: Settings > Stop Ortoo... Or the Stop Ortoo button at
+the right end of the top bar: the same. A box asks "What do you want to
+stop?": Stop Ortoo, Modem off only (see below) or Cancel. The page
 then says "Ortoo is stopping... You can close this tab."; in Ortoo's own
 window just "Ortoo is stopping...", as it closes by itself. In Ortoo's own
 window, once Ortoo has stopped, it says "Ortoo stopped." and the window
@@ -375,6 +380,30 @@ longer than the 60 s Test tone.
 
 If the modem window opens and shows red text, the modem stopped with an error.
 Read the text. Then press Enter to close the window.
+
+Free the radio for another program (VARA FM):
+1. Click Stop Ortoo (the top bar, or Settings > Stop Ortoo...), then Modem
+   off only. Not while a call, a link, a file, a queued delivery, a ping or
+   a level test is going. While your station is repeating for other
+   stations, it asks first: Wait or Turn off anyway.
+2. The modem stops and releases PTT, as Stop does. Ortoo stays open. An
+   amber bar at the top says "Modem off: your station is not on the air.
+   The radio is free for another program." Connect becomes Turn modem on.
+   CQ, Broadcast, Send File, Audio Level Check and the Ping, Connect and
+   Send file buttons in On frequency are greyed ("Modem off"). Forms,
+   Winlink and Deliveries still work; queued deliveries wait.
+3. Start the other program (for example VARA FM) and use the radio.
+4. When you are done: close the other program, then click Turn modem on.
+   If VARA FM is still running, Ortoo asks first: Turn on anyway or Cancel.
+   If the modem cannot start (for example the other program still holds
+   the radio's COM port), the bar says why: "Not turned on: ...".
+The modem stays off while Ortoo runs, also when an update or Station Setup
+restarts Ortoo. Start Ortoo while Ortoo runs only opens its window. After
+Stop Ortoo, a crash or a PC restart, Start Ortoo starts the modem again.
+If the modem does not stop within 5 seconds, it is ended by force, as Stop
+does: check the radio is NOT transmitting (CM108 / AIOC interface: unplug
+its USB plug). If its Ctrl+C cannot be sent, the modem keeps running: press
+Ctrl+C in the modem window.
 
 
 7. ANTIVIRUS MESSAGES

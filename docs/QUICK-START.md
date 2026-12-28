@@ -75,6 +75,8 @@ windows). Setup refuses while it runs.
    - Never close the modem window with its X.
    - Closed Ortoo's window? After a few seconds a box asks: Open Ortoo,
      Stop Ortoo or Leave it running.
+   - Another program (VARA FM) needs the radio? Stop Ortoo > Modem off
+     only. Ortoo stays open; Turn modem on brings the modem back.
 
 GOOD TO KNOW
    - Turn on your radio's time-out timer (about 3 minutes).
