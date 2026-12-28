@@ -46,7 +46,8 @@
 //   hand-on        (review F5) an Ortoo Start did not start (run.json names another pid), with the
 //                  mark set: off from the start; Turn modem on clears the mark and connects, no script
 //                  (its modem is started by hand)
-//   run-unreadable (0.1.9, review N1/N2) run.json cannot be read: Modem off refused with "run.json
+//   run-unreadable (0.1.9, review N1/N2) no run.json: Modem off refused "not started with Start
+//                  Ortoo" as before; run.json cannot be read: Modem off refused with "run.json
 //                  could not be read", not "not started with Start Ortoo", no script, still on;
 //                  while off, Turn modem on refused the same way (not taken as run by hand): the
 //                  mark kept, still off, no "Modem on" line, no connection, no script
@@ -483,6 +484,10 @@ async function ensureOff() {
     const WRONG = /not started with Start|not running|was not running/i;
     try {
       let calls0 = stubCalls().length;
+      // No run.json at all (an Ortoo run by hand): "not started with Start Ortoo", as before.
+      fs.rmSync(runPath, { force: true });
+      const r0 = await api('POST', '/api/modem', { on: false });
+      check(r0.status === 409 && /not started with Start Ortoo/.test(r0.json && r0.json.error), `no run.json: 409 "... not started with Start Ortoo ..." (${r0.status} ${r0.body})`);
       fs.writeFileSync(runPath, '{ broken');
       const r = await api('POST', '/api/modem', { on: false });
       const e = (r.json && r.json.error) || '';
