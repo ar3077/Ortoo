@@ -534,6 +534,7 @@ function renderState() {
 
   applyLinkButton();
   renderModemOff();
+  renderRxLevel();
   const sending = !!(state.transfer && state.transfer.direction === 'tx');
   const needLink = connected ? '' : ' (connect to a station first)';
   const transitional = state.session === 'connecting' || state.session === 'disconnecting';
@@ -1724,6 +1725,19 @@ function openStop() {
   $('stop-message').hidden = true;
   stopBoxText();
   $('dlg-stop').showModal();
+  stopRxRow();
+}
+// (recording level) Under Stop Ortoo, once the other program's level is known: "Also set the recording
+// level to 1 for VARA FM", ticked as rxLevel.autoOff ("without asking"). Its answer goes with Stop
+// (rxOther); hidden, none goes (the server then follows autoOff).
+async function stopRxRow() {
+  $('stop-rx-row').hidden = true;
+  let v;
+  try { v = await api('/api/rxlevel'); } catch { return; }
+  if (!v || !v.active || !Number.isInteger(v.other) || !$('dlg-stop').open) return;
+  $('stop-rx-text').textContent = `Also set the recording level to ${v.other} for ${v.otherName}`;
+  $('stop-rx').checked = v.autoOff === true;
+  $('stop-rx-row').hidden = false;
 }
 // (round 2) The box's text for the modem's phase, also while the box is open (renderModemOff): on;
 // turning off or off (Ortoo stops alone); starting (the modem will stop with it). Modem off only only
@@ -1770,6 +1784,44 @@ async function turnModemOn() {
     modemOnBusy = false;
   }
 }
+// (recording level) The question (state.rxLevel; server.js "Recording level"): Ortoo handed the radio
+// over (dir 'off': the other program's level) or took it back (dir 'on': Ortoo's); the server writes
+// its texts. Set / Keep: POST /api/rxlevel { action: 'answer' }; Esc is Keep. "Do this every time
+// without asking" goes with Set: Keep is greyed while it is ticked. Answered elsewhere (another tab),
+// or over (the radio handed over again): it closes here.
+let rxShown = null;
+function renderRxLevel() {
+  const q = serverUp ? state.rxLevel : null;
+  const d = $('dlg-rxlevel');
+  if (!q) { rxShown = null; if (d.open) d.close(); return; }
+  if (rxShown === q.id) return;
+  rxShown = q.id;
+  $('rx-text').textContent = q.text;
+  $('rx-hint').textContent = q.hint || '';
+  $('rx-hint').hidden = !q.hint;
+  $('rx-set').textContent = q.setLabel;
+  $('rx-keep').textContent = q.keepLabel;
+  $('rx-always').checked = false;
+  rxAlwaysChanged();
+  if (!d.open) d.showModal();
+  $('rx-set').focus();
+}
+function rxAlwaysChanged() {
+  const on = $('rx-always').checked;
+  $('rx-keep').disabled = on;
+  $('rx-keep').title = on ? 'Untick "Do this every time without asking" to keep the level.' : '';
+}
+async function rxAnswer(set) {
+  const id = rxShown;
+  const always = set && $('rx-always').checked;
+  $('dlg-rxlevel').close();
+  try { await api('/api/rxlevel', { action: 'answer', id, set, ...(always ? { always: true } : {}) }); } catch (err) { if (set) toast(err.message); }
+}
+$('rx-set').addEventListener('click', () => rxAnswer(true));
+$('rx-keep').addEventListener('click', () => rxAnswer(false));
+$('rx-always').addEventListener('change', rxAlwaysChanged);
+$('dlg-rxlevel').addEventListener('cancel', (e) => { e.preventDefault(); rxAnswer(false); });
+
 // The amber bar, and Deliveries' note, while the modem is off (state.modemOff: its phase; note: the
 // warning after Modem off, or why Turn modem on did not turn it on).
 const MODEM_OFF_BAR = 'Modem off: your station is not on the air. The radio is free for another program.';
@@ -1789,7 +1841,8 @@ $('stop-yes').addEventListener('click', async () => {
   msg.hidden = true;
   let r;
   try {
-    r = await askIfPatBusy((patForce) => askIfRepeating((force) => api('/api/stop', { ...(force ? { force: true } : {}), ...(patForce ? { patForce: true } : {}) }), 'Stop anyway'), 'Stop anyway');
+    const rx = $('stop-rx-row').hidden ? {} : { rxOther: $('stop-rx').checked }; // (recording level)
+    r = await askIfPatBusy((patForce) => askIfRepeating((force) => api('/api/stop', { ...(force ? { force: true } : {}), ...(patForce ? { patForce: true } : {}), ...rx }), 'Stop anyway'), 'Stop anyway');
   } catch (err) {
     // No answer at all (not a refusal): Ortoo already gone, as Change...'s.
     if (err instanceof TypeError) { $('dlg-stop').close(); stopStarted(0, ''); return; }
@@ -2628,8 +2681,29 @@ function openChatSetup() {
   }
   updateLogPath();
   $('settings-error').hidden = true;
+  rxSettingsShow(null);
+  api('/api/rxlevel').then((v) => { if (ui.dlgSettings.open) rxSettingsShow(v); }).catch(() => {});
   ui.dlgSettings.showModal();
 }
+// (recording level) Chat Setup's group: what was learned for station.json's recording device (null: not
+// known yet, the group greyed), Forget (at once), and the switches (saved with Save).
+let rxView = null;
+function rxSettingsShow(v) {
+  rxView = v;
+  const f = $('form-settings').elements;
+  for (const n of ['rxEnabled', 'rxAutoOff', 'rxAutoOn']) f[n].disabled = !v;
+  f.rxEnabled.checked = !v || v.enabled;
+  f.rxAutoOff.checked = !!(v && v.autoOff);
+  f.rxAutoOn.checked = !!(v && v.autoOn);
+  const learned = v && (Number.isInteger(v.ortoo) || Number.isInteger(v.other));
+  $('rx-forget').disabled = !learned;
+  const lv = (n) => (Number.isInteger(n) ? String(n) : 'not learned yet');
+  $('rx-learned').textContent = !v ? '' : !v.device ? 'No recording device in Station Setup.'
+    : learned ? `${v.device}: ${appName} ${lv(v.ortoo)}, ${v.otherName} ${lv(v.other)}.` : `${v.device}: nothing learned yet.`;
+}
+$('rx-forget').addEventListener('click', async () => {
+  try { rxSettingsShow(await api('/api/rxlevel', { action: 'forget' })); } catch (err) { $('settings-error').textContent = err.message; $('settings-error').hidden = false; }
+});
 
 $('form-settings').addEventListener('submit', async (e) => {
   e.preventDefault();
@@ -2652,6 +2726,7 @@ $('form-settings').addEventListener('submit', async (e) => {
       openIn: f.openIn.value === 'browser' ? 'browser' : 'window',
       stillRunningBox: f.stillRunningBox.checked,
     });
+    if (rxView) await api('/api/rxlevel', { action: 'options', enabled: f.rxEnabled.checked, autoOff: f.rxAutoOff.checked, autoOn: f.rxAutoOn.checked });
     ui.dlgSettings.close();
   } catch (err) {
     $('settings-error').textContent = err.message;
@@ -4081,7 +4156,10 @@ function openLevels() {
   lvTimers.forEach(clearInterval);
   lvTimers = [setInterval(() => lvSend(true), 2000), setInterval(lvRender, 1000)]; // keepalive; the arrow's age
   lvRender();
-  if (!dlgLevels.open) dlgLevels.showModal();
+  if (!dlgLevels.open) {
+    dlgLevels.showModal();
+    api('/api/rxlevel', { action: 'lvOpen', id: lvTab }).catch(() => {}); // (recording level) the level now
+  }
   lvSend(true);
 }
 
@@ -4089,6 +4167,9 @@ dlgLevels.addEventListener('close', () => {
   lvTimers.forEach(clearInterval);
   lvTimers = [];
   lvSend(false);
+  // (recording level) A level set here is learned for Ortoo (server.js rxRequest 'lvClose').
+  api('/api/rxlevel', { action: 'lvClose', id: lvTab })
+    .then((r) => { if (r && Number.isInteger(r.noted)) toast(`Recording level ${r.noted} noted for ${appName}.`); }).catch(() => {});
 });
 // Leaving the page with the dialog open: a beacon, as a fetch may not get out.
 window.addEventListener('pagehide', () => {

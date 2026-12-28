@@ -293,6 +293,15 @@
         <label class="check"><input name="stillRunningBox" type="checkbox"> When the last <span data-app-name>Ortoo</span> window closes, ask what to do</label>
       </fieldset>
 
+      <!-- (recording level) app.js openChatSetup / rxSettingsShow; GET / POST /api/rxlevel -->
+      <fieldset id="rx-settings">
+        <legend>Recording level</legend>
+        <label class="check"><input name="rxEnabled" type="checkbox"> <span>Switch the Windows recording level between <span data-app-name>Ortoo</span> and the other program (VARA FM)</span></label>
+        <p class="hint rx-learned"><span id="rx-learned"></span> <button type="button" id="rx-forget">Forget</button></p>
+        <label class="check"><input name="rxAutoOff" type="checkbox"> <span>Modem off: set the other program's level without asking</span></label>
+        <label class="check"><input name="rxAutoOn" type="checkbox"> <span>Turn modem on, Start <span data-app-name>Ortoo</span>: set <span data-app-name>Ortoo</span>'s level without asking</span></label>
+      </fieldset>
+
       <p class="error" id="settings-error" hidden></p>
       <div class="buttons">
         <button type="button" data-close>Cancel</button>
@@ -589,6 +598,8 @@
         <button type="button" id="stop-yes">Stop Ortoo</button>
         <p class="hint" id="stop-yes-hint">Ortoo and its modem stop. The modem releases PTT itself. To use Ortoo again: Start Ortoo (Start menu or desktop).</p>
       </div>
+      <!-- (recording level) app.js stopRxRow: under Stop Ortoo, once the other program's level is known (GET /api/rxlevel) -->
+      <label class="check stop-rx" id="stop-rx-row" hidden><input type="checkbox" id="stop-rx"> <span id="stop-rx-text"></span></label>
       <div class="stop-choice" id="stop-off-choice">
         <button type="button" id="stop-modem-off">Modem off only</button>
         <p class="hint">Frees the radio for another program. Ortoo stays open.</p>
@@ -596,6 +607,20 @@
       <p id="stop-message" class="error" hidden></p>
       <div class="buttons">
         <button value="cancel" id="stop-no" class="primary" autofocus>Cancel</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- (recording level) Ortoo handed the radio over or took it back (app.js renderRxLevel; state.rxLevel; POST /api/rxlevel) -->
+  <dialog id="dlg-rxlevel">
+    <form method="dialog">
+      <h2>Recording level</h2>
+      <p id="rx-text"></p>
+      <p class="hint" id="rx-hint"></p>
+      <label class="check"><input type="checkbox" id="rx-always"> Do this every time without asking</label>
+      <div class="buttons">
+        <button type="button" id="rx-keep">Keep</button>
+        <button type="button" id="rx-set" class="primary" autofocus>Set</button>
       </div>
     </form>
   </dialog>
