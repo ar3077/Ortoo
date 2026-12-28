@@ -2094,7 +2094,7 @@ async function issText() {
     check(uses.length === 4 && !/(by force|could not be stopped[^']*):' \+ #13#10#13#10 \+ Text \+/.test(iss), `the update's "Continue?" box and refusal, the uninstall's "goes on" and "not uninstalled" boxes use StopText(Text), none shows Stop's Text itself (${uses.length} uses)`);
     // (0.1.9 part 3, item 3) Stop's exit 1 after an unreadable run.json (nothing ended by force): its own
     // heading (StopHeading), in the update's and the uninstall's boxes and the uninstall's log line.
-    const sh = (/^function StopHeading\(const Text: String\): String;[\s\S]*?^end;$/m.exec(iss) || [''])[0];
+    const sh = (/^function StopHeading\(const \w+: String\): String;[\s\S]*?^end;$/m.exec(iss) || [''])[0];
     check(/'run\.json could not be read, so Stop cannot tell'/.test(sh) && /'ended by force'/.test(sh) && /'Stop Ortoo could not tell whether the modem still runs'/.test(sh) && /'Stop Ortoo had to end something by force'/.test(sh)
       && (iss.match(/StopHeading\(Text\) \+ ':' \+ #13#10#13#10 \+ StopText\(Text\)/g) || []).length === 2 && /Log\(StopHeading\(Text\) \+ '; the uninstall goes on\.'\)/.test(iss) && !/MsgBox\('Stop Ortoo had to end something by force:'/.test(iss),
       `StopHeading: "Stop Ortoo could not tell whether the modem still runs" when run.json could not be read and nothing was ended by force, else "Stop Ortoo had to end something by force"; the update's and the uninstall's exit-1 boxes and log line use it (${sh ? 'found' : 'no function StopHeading'})`);

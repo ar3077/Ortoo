@@ -332,6 +332,19 @@ begin
     Result := Result + #13#10 + 'Details: ' + DataDirValue + '\stop.log' + #13#10;
 end;
 
+// (0.1.9 part 3, item 3) The heading of the box after Stop's exit 1. Exit 1 is also run.json not readable
+// with no modem found (one may still run): nothing was ended by force then, so it is not said.
+function StopHeading(const Output: String): String;
+var
+  T: String;
+begin
+  T := StopText(Output);
+  if (Pos('run.json could not be read, so Stop cannot tell', T) > 0) and (Pos('ended by force', T) = 0) then
+    Result := 'Stop Ortoo could not tell whether the modem still runs'
+  else
+    Result := 'Stop Ortoo had to end something by force';
+end;
+
 function Refuse(const Why: String): String;
 begin
   Log('Refused: ' + Why);
@@ -504,7 +517,7 @@ begin
     Restarted := False;   // Back after a refusal, then Install: what THIS Stop stopped is started again (review 3)
     if Code = 1 then
     begin
-      if SuppressibleMsgBox('Stop Ortoo had to end something by force:' + #13#10#13#10 + StopText(Text) + #13#10 + 'Continue with the update?',
+      if SuppressibleMsgBox(StopHeading(Text) + ':' + #13#10#13#10 + StopText(Text) + #13#10 + 'Continue with the update?',
           mbConfirmation, MB_YESNO, IDYES) <> IDYES then
       begin
         Result := RefuseAfterStop('Update cancelled. Nothing was changed.');
@@ -745,9 +758,10 @@ begin
     Code := RunPs(StopPs, '-Quiet', Text);
     if Code = 1 then
     begin
-      // Something was ended by force (for the modem: PTT may still be keyed): say so, then go on.
-      Log('Stop Ortoo had to end something by force; the uninstall goes on.');
-      SuppressibleMsgBox('Stop Ortoo had to end something by force:' + #13#10#13#10 + StopText(Text) + #13#10 + 'The uninstall goes on.', mbError, MB_OK, IDOK);
+      // Something was ended by force (for the modem: PTT may still be keyed), or run.json could not be
+      // read and a modem may still run (StopHeading): say so, then go on.
+      Log(StopHeading(Text) + '; the uninstall goes on.');
+      SuppressibleMsgBox(StopHeading(Text) + ':' + #13#10#13#10 + StopText(Text) + #13#10 + 'The uninstall goes on.', mbError, MB_OK, IDOK);
     end
     else if Code <> 0 then
     begin
