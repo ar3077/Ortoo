@@ -1577,7 +1577,7 @@ $o.closedMs = $w.ElapsedMilliseconds
       `the box has the buttons "Open Station Setup" and "Cancel"; Cancel: Station Setup not opened (${JSON.stringify(r.text.split(/\r?\n/).filter((l) => /buttons|Station Setup/.test(l)))})`);
     const r2 = await runStart(dir, { answer: 'yes', env: { ORTOO_TEST_SETUP_LOG: setupLog } });
     const opened = (readText(setupLog) || '').trim();
-    check(r2.code === 1 && /answer: Open Station Setup\)/.test(r2.text) && opened === `setup: ${path.join(REPO, 'bin', 'ortoo-setup.ps1')}`,
+    check(r2.code === 1 && /answer: Open Station Setup\)/.test(r2.text) && opened.toLowerCase() === `setup: ${path.join(REPO, 'bin', 'ortoo-setup.ps1')}`.toLowerCase(),
       `Open Station Setup: Ortoo Station Setup opened directly, Start exits 1 (${r2.code}, ${JSON.stringify(opened)})`);
     check(!/started \(console/.test(r2.text) && !fs.existsSync(path.join(dir, 'run.json')), 'then nothing else started, no run.json');
   }

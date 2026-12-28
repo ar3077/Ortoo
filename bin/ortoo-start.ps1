@@ -19,7 +19,8 @@
 # ended, so nothing runs that run.json does not name. run.json is written
 # as each one starts; Ortoo's port comes from its port.txt (it moves up from 3000 if that is in use).
 #
-# Problems go to a message box (and the output). For tests: -Answer yes|no answers the question
+# Problems go to a message box (and the output); a device not plugged in to a box with "Open Station
+# Setup" and "Cancel" (0.1.9 part 3). For tests: -Answer yes|no answers the question
 # and turns every message box off; -NoBrowser; -Timeout <s> for each wait (default 20).
 # -NoPageBox: no "Its page is already open" box (Station Setup's "Start Ortoo now?" and the
 # installer's finish page: started from a background process, the box would open behind other
@@ -84,6 +85,55 @@ function Ask([string]$Text) {
     $a -eq 'Yes'
 }
 
+# Ortoo Station Setup, opened now (hidden PowerShell: Setup shows its own dialog). Tests:
+# ORTOO_TEST_SETUP_LOG gets "setup: <ortoo-setup.ps1>" instead; -Answer alone opens nothing.
+function Open-Setup {
+    $setup = Join-Path $OrtooBin 'ortoo-setup.ps1'
+    if ($env:ORTOO_TEST_SETUP_LOG) { [IO.File]::AppendAllText($env:ORTOO_TEST_SETUP_LOG, "setup: $setup`r`n"); Say "Ortoo Station Setup opened: $setup"; return }
+    if ($Unattended) { Say "(-Answer: Ortoo Station Setup not opened: $setup)"; return }
+    Start-Process -FilePath (Get-OrtooPowerShell) -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', ('"' + $setup + '"')) -WindowStyle Hidden
+}
+
+# (0.1.9 part 3, item 1) A refusal that Station Setup can mend: a warning box with "Open Station
+# Setup" (the default) and "Cancel" (also the X and Esc). $true for Open Station Setup. -Answer
+# yes|no answers it without a window.
+function Ask-Setup([string]$Text) {
+    Say $Text
+    if ($Unattended) {
+        Say "(buttons: Open Station Setup | Cancel; answer: $(if ($Answer -eq 'yes') { 'Open Station Setup' } else { 'Cancel' }))"
+        return ($Answer -eq 'yes')
+    }
+    $script:setupChoice = $false
+    try {
+        Add-Type -AssemblyName System.Windows.Forms
+        Add-Type -AssemblyName System.Drawing
+        [System.Windows.Forms.Application]::EnableVisualStyles()
+        $font = [System.Drawing.SystemFonts]::MessageBoxFont
+        $form = New-Object System.Windows.Forms.Form -Property @{
+            Text = 'Start Ortoo'; TopMost = $true; StartPosition = 'CenterScreen'; FormBorderStyle = 'FixedDialog'
+            MaximizeBox = $false; MinimizeBox = $false; ShowInTaskbar = $true; AutoSize = $true; AutoSizeMode = 'GrowAndShrink'; Font = $font
+        }
+        $stack = New-Object System.Windows.Forms.FlowLayoutPanel -Property @{ FlowDirection = 'TopDown'; AutoSize = $true; WrapContents = $false; Padding = New-Object System.Windows.Forms.Padding(16, 16, 16, 12) }
+        $top = New-Object System.Windows.Forms.FlowLayoutPanel -Property @{ FlowDirection = 'LeftToRight'; AutoSize = $true; WrapContents = $false; Margin = New-Object System.Windows.Forms.Padding(0, 0, 0, 14) }
+        $icon = New-Object System.Windows.Forms.PictureBox -Property @{ Image = [System.Drawing.SystemIcons]::Warning.ToBitmap(); SizeMode = 'AutoSize'; Margin = New-Object System.Windows.Forms.Padding(0, 0, 12, 0) }
+        $label = New-Object System.Windows.Forms.Label -Property @{ Text = $Text; AutoSize = $true; MaximumSize = New-Object System.Drawing.Size(460, 0) }
+        $top.Controls.Add($icon); $top.Controls.Add($label)
+        $row = New-Object System.Windows.Forms.FlowLayoutPanel -Property @{ FlowDirection = 'RightToLeft'; AutoSize = $true; WrapContents = $false; Anchor = 'Right' }
+        $cancel = New-Object System.Windows.Forms.Button -Property @{ Text = 'Cancel'; AutoSize = $true; MinimumSize = New-Object System.Drawing.Size(96, 30); DialogResult = 'Cancel' }
+        $open = New-Object System.Windows.Forms.Button -Property @{ Text = 'Open Station Setup'; AutoSize = $true; MinimumSize = New-Object System.Drawing.Size(96, 30); DialogResult = 'OK'; Margin = New-Object System.Windows.Forms.Padding(0, 3, 8, 3) }
+        $row.Controls.Add($cancel); $row.Controls.Add($open)
+        $stack.Controls.Add($top); $stack.Controls.Add($row)
+        $form.Controls.Add($stack)
+        $form.AcceptButton = $open
+        $form.CancelButton = $cancel
+        $form.Add_Shown({ $form.Activate(); $open.Focus() })
+        $script:setupChoice = ($form.ShowDialog() -eq 'OK')
+        $form.Dispose()
+    } catch { }
+    Say "(answer: $(if ($script:setupChoice) { 'Open Station Setup' } else { 'Cancel' }))"
+    $script:setupChoice
+}
+
 $roleName = @{ modem = 'modem'; ortoo = 'Ortoo' }
 
 # The devices station.json names, checked against "vardefm devices". Returns $true to go on.
@@ -96,9 +146,10 @@ function Test-Devices($Read, $Vardefm) {
     # The COM ports there are, by their Windows names (which one is the interface now?).
     $portsNow = if ($chk.PortMissing) { "COM ports now: $(Get-OrtooSerialPortsText @($dev.Serial) (Get-OrtooSerialNames)).`r`n`r`n" } else { '' }
     if ($missing.Count) {
-        Tell ("Not started: the radio interface is not plugged in, or Windows gave it a new name.`r`n`r`n" +
+        $text = "Not started: the radio interface is not plugged in, or Windows gave it a new name.`r`n`r`n" +
             "Not found: $($missing -join '; ').`r`n`r`n" + $portsNow +
-            "Plug it into the same USB port as before, or run Ortoo Station Setup to choose it again.")
+            "Plug it into the same USB port as before, or run Ortoo Station Setup to choose it again."
+        if (Ask-Setup $text) { Open-Setup }
         return $false
     }
     if ($renamed.Count) {
@@ -141,9 +192,7 @@ try {
         # Not set up (station.json missing, or without audioIn / audioOut / ptt): offer Ortoo Station
         # Setup. A station.json that can't be read is not offered it: Setup won't overwrite it.
         if ($read.NeedsSetup -and (Ask "Not started: $($read.Error)`r`n`r`nOpen it now?")) {
-            $setup = Join-Path $OrtooBin 'ortoo-setup.ps1'
-            if ($Unattended) { Say "(-Answer: Ortoo Station Setup not opened: $setup)" }
-            else { Start-Process -FilePath (Get-OrtooPowerShell) -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', ('"' + $setup + '"')) -WindowStyle Hidden }
+            Open-Setup
         } elseif (-not $read.NeedsSetup) { Tell "Not started: $($read.Error)" }
         exit 1
     }
