@@ -7317,9 +7317,12 @@ const MODEM_OFF_TEXT = 'The modem is off. Turn it on first (Turn modem on).';
 const MODEM_OFF_QUEUE_TEXT = 'The modem is off: queued deliveries wait.';
 const MODEM_OFF_START_TEXT = `The modem is off: ${APP_NAME} does not connect to it. To turn it on: Turn modem on.`;
 const modemOffText = () => (state.modemOff ? MODEM_OFF_TEXT : '');
+// (review F2) The script keeps inside these: Start's mutex 10 s at most (-MutexWait); off: then 5 s
+// for the Ctrl+C and 3 s after a force; on: no modem started after 35 s (-StartBy), then up to 20 s
+// for it to listen and 1.5 s more. So no result comes after the wait is over.
 const MODEM_POWER_WAIT_MS = {
   off: Number(process.env.ORTOO_MODEM_POWER_WAIT_MS) || 30000,
-  on: Number(process.env.ORTOO_MODEM_POWER_WAIT_MS) || 60000, // Start's checks, the device list and up to 20 s for the modem to listen
+  on: Number(process.env.ORTOO_MODEM_POWER_WAIT_MS) || 60000,
 };
 const VARA_EXE = 'VARAFM.exe';
 function modemScript() {
@@ -7349,10 +7352,17 @@ function modemPowerBusyText() {
   if (m && m.phase === 'starting') return 'The modem is starting: wait a moment.';
   return '';
 }
+// Returns '' when saved, else why not (the settings in memory are then put back as they were).
 function setModemMark(off) {
+  const was = settings;
   settings = { ...settings, modemOff: off };
-  try { saveSettings(settings); } catch (err) { debug(`modem off: the mark not saved: ${err.message}`); }
+  try { saveSettings(settings); } catch (err) {
+    debug(`modem off: the mark not saved: ${err.message}`);
+    settings = was;
+    return err.message;
+  }
   broadcast('settings', settings);
+  return '';
 }
 // Why the modem can't be turned off (on: false) or on now ('' if it can).
 function modemPowerBlock(on) {
@@ -7379,6 +7389,16 @@ function modemPowerBlock(on) {
 let modemPowerRun = null; // { id, op, at, poll } while the script runs
 // POST /api/modem: { status, body }.
 async function modemPowerRequest({ on, force, anyway }) {
+  // (review F5) An Ortoo run by hand (no run.json entry) with the mark set: there is no script to run
+  // (its modem is started by hand), so Turn modem on only clears the mark and connects.
+  if (on && state.modemOff && state.modemOff.phase === 'off' && !startedByStart()) {
+    const e = setModemMark(false);
+    if (e) return { status: 500, body: { error: `settings.json could not be saved (${e}): the modem stays off.` } };
+    setState({ modemOff: null });
+    addLog('sys', `Modem on: ${APP_NAME} connects to it now.`);
+    connectVara();
+    return { status: 200, body: { ok: true } };
+  }
   const why = modemPowerBlock(on);
   if (why) return { status: 409, body: { error: why } };
   if (!on) {
@@ -7393,7 +7413,9 @@ async function modemPowerRequest({ on, force, anyway }) {
   const id = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
   try { fs.rmSync(modemPowerFile(), { force: true }); } catch { /* left: its id is not ours */ }
   if (!on) {
-    setModemMark(true);
+    // (review F4) The mark must be saved: a Start would otherwise turn on a modem Ortoo shows as off.
+    const e = setModemMark(true);
+    if (e) return { status: 500, body: { error: `settings.json could not be saved (${e}): the modem stays on.` } };
     setState({ modemOff: { phase: 'stopping', since: Date.now(), note: '' } });
     connectVara(); // closes the command and data connections; none again while off
     closeKiss();
@@ -7443,9 +7465,15 @@ function modemPowerDone(run, r) {
     // That sentence from a detail line (not its pid / run.json part), unless the summary has it.
     const press = /Press Ctrl\+C in the modem window/.test(summary) ? ''
       : details.map((l) => (/Press Ctrl\+C in the modem window[^.]*\./.exec(l) || [''])[0]).find(Boolean) || '';
-    const text = r
-      ? `Modem off failed: ${[summary, press].filter(Boolean).join(' ')} The modem is still on.`
-      : `Modem off did not report back within ${secondsText(MODEM_POWER_WAIT_MS.off)}: the modem counts as still on.`;
+    if (!r) {
+      // (review F2) No answer: the script may still be stopping the modem, and VARA FM may come next:
+      // stay off (no connection), the mark kept; Turn modem on finds a modem still running ("on").
+      const note = `Modem off did not report back within ${secondsText(MODEM_POWER_WAIT_MS.off)}: the modem may still be running (look at its window). Turn modem on connects to it again.`;
+      setState({ modemOff: { phase: 'off', since: Date.now(), note } });
+      addLog('sys', note, { tone: 'warn' });
+      return;
+    }
+    const text = `Modem off failed: ${[summary, press].filter(Boolean).join(' ')} The modem is still on.`;
     setModemMark(false);
     setState({ modemOff: null });
     addLog('sys', text, { tone: 'warn' });

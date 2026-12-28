@@ -3,7 +3,10 @@
 # job, hidden, as it runs Stop:
 #
 #   powershell -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File ortoo-modem.ps1 -Off|-On -Id <id>
-#       [-Timeout <s>]
+#       [-Timeout <s>] [-MutexWait <s>] [-StartBy <s>]
+#
+# (review F2) It keeps inside the server's wait (30 s off, 60 s on): Start's mutex -MutexWait s at most
+# (10), and -On starts no modem after -StartBy s from its start (35), then -Timeout s (20) for it to listen.
 #
 # -Off: the modem run.json names, stopped exactly as Stop Ortoo stops it (Stop-OrtooRunProcess): a
 #   real Ctrl+C (vardefm releases PTT and exits) and 5 s; still running then, it is ended by force,
@@ -16,14 +19,17 @@
 #   sound devices and PTT port; then run-modem.ps1 in its own console (conhost, minimized), until the
 #   modem listens on cmdPort. run.json gets it beside Ortoo. A modem that stops at once: the reason
 #   from its log (logs\modem-*.txt), such as a PTT COM port another program holds. A modem that does
-#   not listen in time is stopped again (as -Off), so nothing runs that Ortoo counts as off.
+#   not listen in time is stopped again (as -Off), so nothing runs that Ortoo counts as off. (review F3)
+#   Ortoo ended meanwhile (a Stop from the Start menu, which does not wait for this script): the
+#   modem is stopped again, so none runs without Ortoo.
 # The result: <data>\modem-power.json {id, op, code, summary, details, at} (UTF-8, no BOM), which
 # Ortoo waits for (id: its request's), and the same lines on the output.
 # Exit code (and code): -Off 0 stopped by Ctrl+C (or none was running), 1 ended by force, 2 still
 # running (or this script failed); -On 0 the modem is on, 1 not started (the reason in summary),
 # 2 this script failed.
 
-param([switch]$Off, [switch]$On, [string]$Id = '', [int]$Timeout = 20)
+param([switch]$Off, [switch]$On, [string]$Id = '', [int]$Timeout = 20, [int]$MutexWait = 10, [int]$StartBy = 35)
+$began = Get-Date
 
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'ortoo-common.ps1')
@@ -119,6 +125,11 @@ function Start-Modem($State) {
         return (New-Result 1 "Windows gave the radio interface a new name ($list). Stop Ortoo, then Start Ortoo: Start offers to save the new name.")
     }
 
+    # (review F2) Not after -StartBy: the server's wait would be over before the modem listens.
+    $took = ((Get-Date) - $began).TotalSeconds
+    if ($took -ge $StartBy) { return (New-Result 1 "Turn modem on took too long before the modem could start (more than $StartBy s): try again.") }
+    if ($State.Ortoo.HasExited) { return (New-Result 1 'Ortoo is not running any more: start the modem with Start Ortoo.') }
+
     # As Start: the console inherits Ctrl+C on, the data folder, the Documents folder, the same programs.
     $null = Initialize-OrtooConsole
     $null = [OrtooConsole]::CtrlCOn()
@@ -160,6 +171,16 @@ function Start-Modem($State) {
         if ($r.Code -lt 2) { Write-RunWithoutModem $State.Ortoo }
         return (New-Result 1 "the modem did not listen on port $cmdPort within $Timeout s and was stopped again. See its window.")
     }
+    # (review F3) Ortoo ended while the modem started (Stop does not wait for this script): stopped again.
+    if ($State.Ortoo.HasExited) {
+        Say "Ortoo pid $($State.Ortoo.Id): ended while the modem started; the modem is stopped again"
+        $r = Stop-OrtooRunProcess 'modem' $m.Process 'started now' ${function:Say}
+        if ($r.Code -lt 2) {
+            Remove-OrtooRun $paths
+            return (New-Result 1 'Ortoo stopped while the modem started, so the modem was stopped again.')
+        }
+        return (New-Result 1 "Ortoo stopped while the modem started, and the modem could not be stopped. $(Get-OrtooModemOffSummary $r.Outcome)")
+    }
     New-Result 0 'The modem is on.'
 }
 
@@ -170,7 +191,7 @@ try {
     if ([IO.Directory]::Exists($paths.DataDir)) { $stopLog = Join-Path $paths.DataDir 'stop.log' }
     # One at a time with Start Ortoo (and another Modem off / Turn modem on) for this data folder.
     $mutex = Get-OrtooStartMutex $paths
-    try { $mine = $mutex.WaitOne(60000) } catch [Threading.AbandonedMutexException] { $mine = $true }
+    try { $mine = $mutex.WaitOne($MutexWait * 1000) } catch [Threading.AbandonedMutexException] { $mine = $true }
     if (-not $mine) {
         $code = if ($On) { 1 } else { 2 }
         $summary = 'Start Ortoo for this station is busy: try again in a moment.'
