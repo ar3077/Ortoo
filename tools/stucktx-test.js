@@ -367,10 +367,14 @@ function forkAudioFormats() {
   const ver = /\$VardefmVersion = '([^']+)'/.exec(ps)[1];
   const fork = path.join(REPO, '..', 'vardeFM');
   if (!fs.existsSync(path.join(fork, '.git'))) return { ver, fmts: FORK_AUDIO_FORMATS, from: `the constants (no fork at ${fork})` };
-  const r = spawnSync('git', ['--no-optional-locks', '-C', fork, 'show', `v${ver}:crates/vardefm-audio/src/lib.rs`], { encoding: 'utf8' });
-  if (r.status !== 0) throw new Error(`git show v${ver}:crates/vardefm-audio/src/lib.rs in ${fork}: ${(r.stderr || '').trim()}`);
+  // (0.1.9) The tag v<version>, else (none yet) the fork commit build-installer.ps1 pins for it.
+  const pinned = (/\$VardefmCommit = '([0-9a-f]{40})'/.exec(ps) || [])[1];
+  const tagged = spawnSync('git', ['--no-optional-locks', '-C', fork, 'rev-parse', '--verify', '--quiet', `refs/tags/v${ver}^{commit}`], { encoding: 'utf8' }).status === 0;
+  const ref = tagged || !pinned ? `v${ver}` : pinned;
+  const r = spawnSync('git', ['--no-optional-locks', '-C', fork, 'show', `${ref}:crates/vardefm-audio/src/lib.rs`], { encoding: 'utf8' });
+  if (r.status !== 0) throw new Error(`git show ${ref}:crates/vardefm-audio/src/lib.rs in ${fork}: ${(r.stderr || '').trim()}`);
   const fmts = [...r.stdout.matchAll(/eprintln!\("(audio (input|output) error: )\{e\}"\)/g)].map((m) => ({ which: m[2], prefix: m[1] }));
-  return { ver, fmts, from: `the fork at v${ver}` };
+  return { ver, fmts, from: `the fork at ${ref}` };
 }
 // The Go Box's real modem log, 12-11 (modem-20261211-061556.txt): the Digirig gone, os error
 // -2004287484 = 0x88890004 AUDCLNT_E_DEVICE_INVALIDATED; each stream its own text.

@@ -14,8 +14,10 @@
 //
 // build          build-installer.ps1 -Test on HEAD: Ortoo-<ver>-dev+<hash>-Setup.exe and its
 //                .sha256; the payload: node\ = node.exe (v24.23.0, the bytes from the zip whose
-//                SHA256 is pinned) + LICENSE; modem\ = the fork's dist vardefm.exe (0.3.2-ortoo.6),
-//                LICENSE-MIT / -APACHE and cargo-about's THIRD-PARTY-LICENSES.html; app\ = the
+//                SHA256 is pinned) + LICENSE; modem\ = the vardefm.exe given (0.3.2-ortoo.7: ORTOO_VARDEFM,
+//                else the fork's target\dist one), LICENSE-MIT / -APACHE and cargo-about's
+//                THIRD-PARTY-LICENSES.html from the fork's tag v0.3.2-ortoo.7, or (0.1.9) while it has
+//                none, the pinned commit (build.log and THIRD-PARTY-NOTICES.txt say so); app\ = the
 //                allowlist from HEAD with HEAD's forms\ whole (forms ship 3: K6OLI's LAXNORTHEAST
 //                forms, their licence and pin file, forms.json unstripped; no "Stripped:" in build.log);
 //                bin\ = HEAD's bin\, ASCII; README.txt and QUICK-START.txt when HEAD has the docs (a
@@ -33,7 +35,8 @@
 //                whose package.json version differs (vara-fm-last), no .iss, no ISCC, a vardefm.exe of
 //                another version, one that names vcruntime140 (not a static CRT), a cached Node zip
 //                that is not the pinned one, a commit without installer\THIRD-PARTY-NOTICES.txt (the
-//                template comes from the commit).
+//                template comes from the commit); (0.1.9) a release while the fork has no tag
+//                v<modem version>, and one whose tag is not the pinned commit (a scratch clone).
 // build-tag      a release build: a scratch clone of HEAD gets the tag v<version> and builds itself:
 //                refused without docs\HOW-TO-START-UP.md, without docs\QUICK-START.md, and with either
 //                not ASCII (5 release builds: each refused one still runs the steps before the docs,
@@ -166,7 +169,13 @@ const CACHE = path.join(REPO, 'installer', 'payload', 'cache');
 const NODE_VERSION = '24.23.0';
 const NODE_ZIP = `node-v${NODE_VERSION}-win-x64.zip`;
 const NODE_ZIP_SHA256 = '7f8cb5585b380e593928948c25f94dedea987f5f5a8d51fbbf3b2a1511cc8772';
-const VARDEFM_VERSION = '0.3.2-ortoo.6';
+const VARDEFM_VERSION = '0.3.2-ortoo.7';
+// (0.1.9) The fork's commit for that version, pinned in build-installer.ps1 ($VardefmCommit): until the
+// tag v<version> exists, a -Test build takes the licences from it (a release refuses without the tag).
+const VARDEFM_COMMIT = 'ee699fe33a2410aed3022cd97843c9885720694b';
+const FORK_TAG = `v${VARDEFM_VERSION}`;
+// The modem every build is given (-Vardefm): ORTOO_VARDEFM, else the fork's target\dist one.
+const MODEM_EXE = process.env.ORTOO_VARDEFM || FORK_VARDEFM;
 // app\: these files, and HEAD's forms\ whole (forms ship 3: the LAXNORTHEAST forms ship).
 // (p018 round 3) public/form-fill.js: added to a blank form (GET /forms/new/<file>).
 const APP_ALLOWLIST = ['LICENSE', 'console-writer.js', 'deliveries.js', 'form-loader.js',
@@ -216,6 +225,7 @@ function listFiles(dir, rel = '') {
 // The build, as a person runs it: Windows PowerShell 5.1, -File. PSModulePath is not passed on, so a
 // PowerShell 7 parent's module path can't break 5.1's cmdlets (Get-FileHash, stage 1).
 function runBuild(buildArgs, timeoutMs = 900000, script = BUILD_PS1, extraEnv = {}) {
+  if (!buildArgs.includes('-Vardefm')) buildArgs = [...buildArgs, '-Vardefm', MODEM_EXE];
   const env = { ...process.env, ...extraEnv };
   delete env.PSModulePath;
   const r = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', script, ...buildArgs],
@@ -275,6 +285,17 @@ function forkState() {
   return `${st.stdout}\n${dist.join('\n')}\n${tgt.join('\n')}`;
 }
 
+// (0.1.9) The fork's tag for the modem's version (its commit), or '' while there is none; the commit the
+// build takes the licences from (the tag's, else the pinned one), and how build.log names it.
+const forkTagCommit = () => (gitFork('rev-parse', '--verify', '--quiet', `refs/tags/${FORK_TAG}^{commit}`).stdout || '').trim();
+const forkRef = () => forkTagCommit() || VARDEFM_COMMIT;
+const forkName = () => (forkTagCommit() ? FORK_TAG : `the pinned commit ${VARDEFM_COMMIT}`);
+const reEsc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+// The fork's worktree at the commit the build takes (the tag's, else the pinned one), nothing changed.
+function forkAtRef() {
+  const head = gitFork('rev-parse', 'HEAD').stdout.trim();
+  return !!head && head === forkRef() && gitFork('status', '--porcelain').stdout.trim() === '';
+}
 // The fork's worktree as a release build wants it: HEAD at the modem's tag, nothing changed.
 function forkAtTag() {
   const head = gitFork('rev-parse', 'HEAD').stdout.trim();
@@ -347,12 +368,13 @@ async function run() {
     const modemFiles = files.filter((f) => f.startsWith('modem/'));
     check(JSON.stringify(modemFiles) === JSON.stringify(['modem/LICENSE-APACHE', 'modem/LICENSE-MIT', 'modem/THIRD-PARTY-LICENSES.html', 'modem/vardefm.exe']), `modem\\ (${JSON.stringify(modemFiles)})`);
     const vexe = path.join(pay, 'modem', 'vardefm.exe');
-    check(fs.existsSync(vexe) && sha256(vexe) === sha256(FORK_VARDEFM), "vardefm.exe = the fork's target\\dist one");
+    check(fs.existsSync(vexe) && sha256(vexe) === sha256(MODEM_EXE), `vardefm.exe = the one given (${MODEM_EXE})`);
     const vv = fs.existsSync(vexe) ? (spawnSync(vexe, ['--version'], { encoding: 'utf8' }).stdout || '').trim() : '';
     check(vv === `vardefm ${VARDEFM_VERSION}`, `vardefm --version (${vv})`);
-    const forkTag = `v${VARDEFM_VERSION}`;
+    const forkTag = FORK_TAG;
+    const hasTag = !!forkTagCommit();
     for (const lic of ['LICENSE-MIT', 'LICENSE-APACHE']) {
-      check(noCr(readText(path.join(pay, 'modem', lic))) === noCr(gitFork('show', `${forkTag}:${lic}`).stdout), `modem\\${lic} = the fork's at ${forkTag}`);
+      check(noCr(readText(path.join(pay, 'modem', lic))) === noCr(gitFork('show', `${forkRef()}:${lic}`).stdout), `modem\\${lic} = the fork's at ${forkName()}`);
     }
     const tpl = readText(path.join(pay, 'modem', 'THIRD-PARTY-LICENSES.html')) || '';
     check(/Third-party licenses/.test(tpl) && /Apache License/.test(tpl) && (tpl.match(/<li/g) || []).length >= 5, `THIRD-PARTY-LICENSES.html from cargo-about (${tpl.length} chars)`);
@@ -384,7 +406,7 @@ async function run() {
     check(vre.test(vt), `version.txt (${JSON.stringify(vt)})`);
     const notices = readText(path.join(pay, 'THIRD-PARTY-NOTICES.txt')) || '';
     check(notices && isAscii(Buffer.from(notices, 'utf8')) && !/\{\{|\}\}/.test(notices) &&
-      notices.includes(`Node.js ${NODE_VERSION}`) && notices.includes(`VardeFM ${VARDEFM_VERSION}`) && notices.includes(`tag ${forkTag}`) &&
+      notices.includes(`Node.js ${NODE_VERSION}`) && notices.includes(`VardeFM ${VARDEFM_VERSION}`) && notices.includes(hasTag ? `tag ${forkTag} (commit ${forkRef()})` : `tag ${forkTag} (not tagged yet) (commit ${VARDEFM_COMMIT})`) &&
       notices.includes(head) && notices.includes('GPL-3.0-or-later') && notices.includes('MIT OR Apache-2.0') && notices.includes('THIRD-PARTY-LICENSES.html') && notices.includes('Rust standard library'),
     'THIRD-PARTY-NOTICES.txt: filled in, ASCII, the three parts with versions and sources');
     // (forms ship 3) The forms' entry: by Oliver K6OLI, MIT, his repo, the pinned commit.
@@ -400,13 +422,16 @@ async function run() {
     const unlisted = files.filter((f) => listed.get(`payload/${f}`) !== sha256(path.join(pay, f)));
     check(files.length > 0 && unlisted.length === 0, `build.log: every payload file with its SHA256 (missing or wrong: ${JSON.stringify(unlisted.slice(0, 5))})`);
     check(log.includes(`/DAppVersionNumeric=${pkgVersion} `), `build.log: ISCC gets /DAppVersionNumeric=${pkgVersion} (VersionInfoVersion must be numeric)`);
-    check(log.includes(head) && log.includes(`${NODE_ZIP_SHA256}  ${NODE_ZIP}`) && log.toLowerCase().includes(`${sha256(FORK_VARDEFM)}  ${FORK_VARDEFM}`.toLowerCase()) &&
-      /^ISCC version: Inno Setup \d+\.\d+\.\d+$/m.test(log) && /cargo-about 0\.\d+\.\d+/.test(log) && log.includes(gitFork('rev-parse', `${forkTag}^{commit}`).stdout.trim()),
-    'build.log: the commit, the Node zip, vardefm.exe, the fork tag\'s commit, the ISCC and cargo-about versions');
+    check(log.includes(head) && log.includes(`${NODE_ZIP_SHA256}  ${NODE_ZIP}`) && log.toLowerCase().includes(`${sha256(MODEM_EXE)}  ${MODEM_EXE}`.toLowerCase()) &&
+      /^ISCC version: Inno Setup \d+\.\d+\.\d+$/m.test(log) && /cargo-about 0\.\d+\.\d+/.test(log) && log.includes(forkRef()),
+    'build.log: the commit, the Node zip, vardefm.exe, the fork commit taken, the ISCC and cargo-about versions');
+    // (0.1.9) No tag v<version> in the fork yet: the pinned commit, said so.
+    check(hasTag ? log.includes(`tag ${forkTag} = ${forkRef()}`) : new RegExp(`^VardeFM fork: .*, no tag ${reEsc(forkTag)} yet: the pinned commit ${VARDEFM_COMMIT} \\(a test build; a release needs the tag\\)$`, 'm').test(log),
+      `build.log: ${hasTag ? `the fork's tag ${forkTag}` : `no tag ${forkTag} yet: the pinned commit ${VARDEFM_COMMIT.slice(0, 7)}`}`);
 
-    const atTag = forkAtTag();
-    check(atTag ? new RegExp(`^VardeFM fork worktree: at ${forkTag}, clean$`, 'm').test(log) : new RegExp(`^WARNING: the VardeFM fork's worktree is not at ${forkTag} or not clean`, 'm').test(log),
-      `build.log: the fork's worktree ${atTag ? 'at the tag and clean' : 'NOT at the tag: a warning (a release build refuses)'}`);
+    const atRef = forkAtRef();
+    check(atRef ? new RegExp(`^VardeFM fork worktree: at ${reEsc(forkName())}, clean$`, 'm').test(log) : new RegExp(`^WARNING: the VardeFM fork's worktree is not at ${reEsc(forkName())} or not clean`, 'm').test(log),
+      `build.log: the fork's worktree ${atRef ? `at ${forkName()} and clean` : `NOT at ${forkName()}: a warning (a release build refuses)`}`);
 
     // nothing written where it must not be
     check(git('status', '--porcelain', '--untracked-files=all').stdout === repoBefore, "the repo's git status unchanged");
@@ -425,7 +450,7 @@ async function run() {
     say(r.text);
     check(r.code === 0, `exit 0 (${r.code})`);
     const pay = path.join(wd, 'payload', 'files');
-    const forkTag = `v${VARDEFM_VERSION}`;
+    const forkTag = forkRef(); // (0.1.9) the tag's commit, else the pinned one
     // Each file and its source text (null: checked otherwise below).
     const want = [
       ['LICENSE', git('show', 'HEAD:LICENSE').stdout],
@@ -495,7 +520,7 @@ async function run() {
     // the real one with "VCRUNTIME140.dll" appended (still runs: overlay data)
     const dll = path.join(wd, 'dllcrt', 'vardefm.exe');
     fs.mkdirSync(path.dirname(dll), { recursive: true });
-    fs.writeFileSync(dll, Buffer.concat([fs.readFileSync(FORK_VARDEFM), Buffer.from('\0VCRUNTIME140.dll\0')]));
+    fs.writeFileSync(dll, Buffer.concat([fs.readFileSync(MODEM_EXE), Buffer.from('\0VCRUNTIME140.dll\0')]));
     refused('a vardefm.exe that names vcruntime140', ['-Test', '-Iss', iss, '-Vardefm', dll], /vcruntime140/i);
     // a cached zip that is not the pinned one: refused, not re-downloaded over
     const badCache = path.join(wd, 'badcache');
@@ -503,6 +528,18 @@ async function run() {
     fs.writeFileSync(path.join(badCache, NODE_ZIP), 'not a zip');
     refused('a cached Node zip that is not the pinned one', ['-Test', '-Iss', iss, '-Cache', badCache], /SHA256/);
     check(readText(path.join(badCache, NODE_ZIP)) === 'not a zip', 'the bad cached zip left for a person to look at');
+    // (0.1.9) A release still needs the fork's tag v<modem version> (a -Test build takes the pinned commit).
+    const relIss = minimalIss(wd, false);
+    if (!forkTagCommit()) refused(`a release while the fork has no tag ${FORK_TAG}`, ['-Tag', 'v0.1.8', '-Iss', relIss], new RegExp(`Tag ${reEsc(FORK_TAG)} not found in the VardeFM fork`));
+    else check(true, `the fork has its tag ${FORK_TAG} now: the no-tag refusal is not tried`);
+    // ... and its tag at the pinned commit: a scratch clone of the fork (shared objects: nothing written
+    // into the fork) with the tag one commit before it.
+    const fc = path.join(wd, 'fork-clone');
+    const cl = spawnSync('git', ['clone', '-q', '--no-checkout', '--shared', FORK, fc], { encoding: 'utf8' });
+    const otherCommit = spawnSync('git', ['-C', fc, 'rev-parse', `${VARDEFM_COMMIT}~1`], { encoding: 'utf8' }).stdout.trim();
+    const tg = spawnSync('git', ['-C', fc, 'tag', '-f', FORK_TAG, otherCommit], { encoding: 'utf8' });
+    check(cl.status === 0 && tg.status === 0 && /^[0-9a-f]{40}$/.test(otherCommit), `a scratch clone of the fork, ${FORK_TAG} at ${otherCommit.slice(0, 7)} (${(cl.stderr || '') + (tg.stderr || '')})`);
+    refused(`a release with the fork's ${FORK_TAG} not at the pinned commit`, ['-Tag', 'v0.1.8', '-Iss', relIss, '-VardeFMRepo', fc], new RegExp(`tag ${reEsc(FORK_TAG)} is commit ${otherCommit}, not the pinned ${VARDEFM_COMMIT}`));
   });
 
   // A release build needs a tag v<package.json version>: made in a scratch clone of HEAD (never in this repo),
@@ -2029,7 +2066,7 @@ async function main() {
     if (!fs.existsSync(ISCC)) {
       for (const n of ['build', 'build-crlf', 'build-refused', 'build-tag', 'install-refused', 'install', 'run-installed', 'update', 'update-cancelled', 'update-swap-fails', 'update-swap-stuck', 'update-swap-nofile', 'update-swap-nofile-stuck', 'update-backup-refused', 'update-swap-interactive', 'update-refused', 'update-refused-restart', 'update-check-refused', 'update-killed-restart', 'update-forced', 'update-e2e', 'update-e2e-held', 'update-hand', 'uninstall-refused', 'uninstall', 'uninstall-forced', 'uninstall-fresh-delete', 'uninstall-app-held']) if (!only || only.includes(n)) results.push({ name: n, title: '', skipped: `no ISCC.exe at ${ISCC} (set ORTOO_ISCC)`, ok: false });
     } else {
-      if (!fs.existsSync(FORK_VARDEFM)) throw new Error(`vardefm.exe not found at ${FORK_VARDEFM}`);
+      if (!fs.existsSync(MODEM_EXE)) throw new Error(`vardefm.exe not found at ${MODEM_EXE} (ORTOO_VARDEFM, else the fork's target\\dist)`);
       REAL_BEFORE = realState();
       await cleanupTestInstall();   // one left by an earlier run that failed
       await run();

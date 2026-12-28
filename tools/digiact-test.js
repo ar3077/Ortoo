@@ -270,22 +270,31 @@ async function ensureMock() {
   await sleep(1000);
 }
 
+// (0.1.9) The fork ref the installer ships: its tag v<$VardefmVersion>, else $VardefmCommit (no tag yet).
+function forkRefOf(ps, fork) {
+  const v = /\$VardefmVersion = '([^']+)'/.exec(ps)[1];
+  const c = (/\$VardefmCommit = '([0-9a-f]{40})'/.exec(ps) || [])[1];
+  const tagged = spawnSync('git', ['--no-optional-locks', '-C', fork, 'rev-parse', '--verify', '--quiet', `refs/tags/v${v}^{commit}`], { encoding: 'utf8' }).status === 0;
+  return tagged || !c ? `v${v}` : c;
+}
+
 // ============================================================ Part 1 ==
 
 scenario('fork-format', 'the fork still logs "rpt" / "tx " bursts as these lines (Report::log_line), and prints them unless --quiet', async () => {
   const ps = fs.readFileSync(path.join(REPO, 'installer', 'build-installer.ps1'), 'utf8');
-  const ver = /\$VardefmVersion = '([^']+)'/.exec(ps)[1];
   const fork = path.join(REPO, '..', 'vardeFM');
   if (!fs.existsSync(path.join(fork, '.git'))) { check(true, `no fork at ${fork}: the lines as written here (the 12-13 line: "${REAL_1213}")`); return; }
-  const show = (p) => spawnSync('git', ['--no-optional-locks', '-C', fork, 'show', `v${ver}:${p}`], { encoding: 'utf8' });
+  // (0.1.9) The tag v<version>, else (none yet) the fork commit build-installer.ps1 pins for it.
+  const ver = forkRefOf(ps, fork);
+  const show = (p) => spawnSync('git', ['--no-optional-locks', '-C', fork, 'show', `${ver}:${p}`], { encoding: 'utf8' });
   const eng = show('crates/vardefm-engine/src/engine.rs');
-  check(eng.status === 0, `git show v${ver}:crates/vardefm-engine/src/engine.rs`);
+  check(eng.status === 0, `git show ${ver}:crates/vardefm-engine/src/engine.rs`);
   check(eng.stdout.includes('"{time_s:8.2}s {} {:<10} {:<9} cw {:>2} {:>5} B (resent {:>4}) retry {} air {air_s:.2} s"')
-    && eng.stdout.includes('if *repeat { "rpt" } else { "tx " }'), `v${ver}: Report::log_line writes "{time_s:8.2}s rpt|tx  {kind:<10} ... air {air_s:.2} s"`);
+    && eng.stdout.includes('if *repeat { "rpt" } else { "tx " }'), `${ver}: Report::log_line writes "{time_s:8.2}s rpt|tx  {kind:<10} ... air {air_s:.2} s"`);
   const radio = show('crates/vardefm-tnc/src/radio.rs');
-  check(radio.status === 0 && /if cfg\.verbose \|\| l\.contains\("failed"\) \|\| l\.contains\("watchdog"\) \{\s*println!\("\{l\}"\);/.test(radio.stdout), `v${ver}: radio.rs prints the engine's lines when verbose`);
+  check(radio.status === 0 && /if cfg\.verbose \|\| l\.contains\("failed"\) \|\| l\.contains\("watchdog"\) \{\s*println!\("\{l\}"\);/.test(radio.stdout), `${ver}: radio.rs prints the engine's lines when verbose`);
   const cli = show('crates/vardefm-cli/src/main.rs');
-  check(cli.status === 0 && /verbose: !quiet,/.test(cli.stdout), `v${ver}: verbose unless --quiet`);
+  check(cli.status === 0 && /verbose: !quiet,/.test(cli.stdout), `${ver}: verbose unless --quiet`);
   const sample = burstLine(Date.now(), 'rpt', 'Data', 4.25);
   check(/^\d\d:\d\d:\d\d\.\d{3}Z {1,}\d+\.\d\ds rpt Data {7}QPSK 1\/2 {2}cw {2}1 {3}120 B \(resent {4}0\) retry 0 air 4\.25 s$/.test(sample), `the test's line: "${sample}"`);
 });
