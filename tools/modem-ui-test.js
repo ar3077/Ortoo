@@ -54,6 +54,9 @@ const fs = require('fs');
 const os = require('os');
 const net = require('net');
 const path = require('path');
+// (recording level, 0.1.9) Off for every Ortoo this test starts (a missing script: none): the Ortoo
+// here names a real device (VB-Cable), and no test but scripts-test's rxlevel-real may touch one.
+process.env.ORTOO_RXLEVEL_PS1 = path.join(os.tmpdir(), 'ortoo-no-rxlevel-script.ps1');
 const http = require('http');
 const { spawn } = require('child_process');
 const { launchEdge } = require('./edge');

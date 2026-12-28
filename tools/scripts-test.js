@@ -55,6 +55,9 @@
 //               vardefm.exe listening there); both stopped by Ctrl+C, exit 0.
 // (stop-fallback-strict, stop-32bit, stop-hung-ortoo, stop-noconsole,
 // stop-installed, stop-bundle: see each scenario's title.)
+// rxlevel-real  (recording level, 0.1.9) the one check on a real sound device: bin\ortoo-rxlevel.ps1
+//               on VB-Cable's CABLE Output only: read, -Set, read back, put back exactly (scalar,
+//               mute); CABLE Input (playback) is not found
 // stop-page     (0.1.3 item 8) Settings > Stop Ortoo... in Ortoo's page: POST /api/stop (the page's
 //               Origin, JSON) to the real station (run.json as Start writes it): 202; the server's
 //               real launcher runs the real ortoo-stop.ps1 -BoxUnlessClean outside it: Ortoo
@@ -296,6 +299,9 @@ const net = require('net');
 const path = require('path');
 const http = require('http');
 const { spawn, spawnSync } = require('child_process');
+// (recording level, 0.1.9) Off for every Ortoo this test starts (a missing script: none): the Ortoo
+// here names a real device (VB-Cable), and nothing but the scenario rxlevel-real may touch one.
+process.env.ORTOO_RXLEVEL_PS1 = path.join(os.tmpdir(), 'ortoo-no-rxlevel-script.ps1');
 
 const REPO = path.join(__dirname, '..');
 const SERVER_JS = path.join(REPO, 'server.js');
@@ -1054,6 +1060,44 @@ if (n <= ${failFirst === Infinity ? 'Infinity' : Number(failFirst)}) {
 }
 
 async function run() {
+  // (recording level, 0.1.9) The ONE check on a real sound device: VB-Cable's recording endpoint
+  // (CABLE Output), never a microphone or a radio interface: read, set, read back, then put back
+  // exactly as it was (the scalar Windows had, and mute), also when a check fails.
+  await scenario('rxlevel-real', 'bin\\ortoo-rxlevel.ps1 on Core Audio, on VB-Cable\'s CABLE Output only: read, -Set, read back, put back exactly; CABLE Input (a playback device) is not found', async () => {
+    const d = thisPcDevices();
+    const name = d.in.find((n) => /^CABLE Output \(VB-Audio Virtual Cable\)$/.test(n));
+    if (!name) throw new Skip('no "CABLE Output (VB-Audio Virtual Cable)" listed');
+    if (RADIO_LIKE.test(name)) throw new Error(`refused: ${name} looks like a radio interface`);
+    const rxPs1 = path.join(REPO, 'bin', 'ortoo-rxlevel.ps1');
+    const run1 = (argv) => {
+      const r = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', rxPs1, '-Name', name, ...argv], { encoding: 'utf8', windowsHide: true, timeout: 30000 });
+      let j = null;
+      try { j = JSON.parse(String(r.stdout).trim().split(/\r?\n/).pop()); } catch { j = null; }
+      return { code: r.status, j, text: String(r.stdout).trim() };
+    };
+    const t0r = Date.now();
+    const before = run1([]);
+    check(before.code === 0 && before.j && before.j.ok && before.j.name === name && /^\{0\.0\.1\./.test(before.j.id), `read: ${before.text} (${Date.now() - t0r} ms; a recording endpoint, id {0.0.1.*})`);
+    if (!before.j || !before.j.ok) return;
+    const orig = before.j;
+    cleanups.push(async () => {
+      const back = run1(['-SetScalar', orig.scalar]);
+      out(`   (put back: ${back.text})`);
+    });
+    const target = orig.level === 37 ? 38 : 37;
+    const set = run1(['-Set', String(target)]);
+    check(set.code === 0 && set.j && Math.abs(set.j.level - target) <= 1 && set.j.was === orig.level, `-Set ${target}: ${set.text}`);
+    const again = run1([]);
+    check(again.j && again.j.level === set.j.level && again.j.muted === orig.muted, `read back: ${again.text}`);
+    const back = run1(['-SetScalar', orig.scalar]);
+    check(back.code === 0 && back.j && back.j.scalar === orig.scalar && back.j.muted === orig.muted, `put back exactly: scalar ${back.j && back.j.scalar} = ${orig.scalar}, muted ${back.j && back.j.muted} (${back.text})`);
+    cleanups.pop();
+    const out1 = d.out.find((n) => /^CABLE Input \(VB-Audio Virtual Cable\)$/.test(n));
+    if (out1) {
+      const r = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', rxPs1, '-Name', out1, '-Set', '5'], { encoding: 'utf8', windowsHide: true, timeout: 30000 });
+      check(r.status === 1 && /no recording device named/.test(r.stdout), `-Name "${out1}" (a playback device) -Set 5: "no recording device named ...", nothing set (${String(r.stdout).trim()})`);
+    }
+  });
   await scenario('modem-retry', 'the test station\'s modem start: run-modem.ps1, its output kept; a failed first start retried once, visibly; two failures reported with both outputs', async () => {
     const station = { version: 1, audioIn: 'stand-in input', audioOut: 'stand-in output', ptt: `rigctld:127.0.0.1:${RIG}`, txDelay: 0.25, mode: 'narrow', cmdPort: CMD, kissPort: KISS, extraArgs: [] };
     const isUp = async () => !(await portFree(CMD));
