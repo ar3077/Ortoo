@@ -349,7 +349,7 @@ const kissSocks = new Set();
         await evalIn(FILL_HEARD);
         const rows = await evalIn(ROWS);
         check(rows.length >= 4 && rows.every((r) => r.disabled && r.title === T_WHY), `${when}: On frequency's row buttons greyed "Modem off" (${J(rows)})`);
-        for (const b of ['m-forms', 'm-winlink', 'm-deliveries']) {
+        for (const b of ['m-forms', 'm-pat', 'm-deliveries']) {
           const x = await evalIn(BTN(b));
           check(x && !x.disabled, `${when}: ${b} usable (${J(x)})`);
         }
@@ -413,14 +413,16 @@ const kissSocks = new Set();
       } finally { fs.writeFileSync(VARA_FILE, 'no-such-varafm.exe'); }
     });
 
-    await scenario('refuse', 'Modem off only while linked: the server\'s reason in the box, nothing run', async () => {
+    await scenario('refuse', 'Modem off only while linked: Stop Ortoo greyed with the reason; a box opened before the link shows the server\'s reason, nothing run', async () => {
       await ensureOn();
       const before = stubCalls().length;
+      await openBox(); // opened just before the link comes up
       fv.connected(CALL, 'K1PER');
       await waitFor(async () => (await stateOf()).session === 'connected', 5000, 'linked');
       try {
         const want = ((await request('POST', '/api/modem', { on: false })).json || {}).error;
-        await openBox();
+        const top = await waitFor(async () => { const x = await evalIn(BTN('m-stop-ortoo')); return x.disabled ? x : null; }, 5000, 'Stop Ortoo greyed').catch(() => evalIn(BTN('m-stop-ortoo')));
+        check(top.disabled && top.title && top.title.length > 0, `linked: the top bar's Stop Ortoo greyed, "${top.title}"`);
         await evalIn("document.getElementById('stop-modem-off').click(), true");
         const b = await waitFor(async () => { const x = await evalIn(BOX); return x.message ? x : null; }, 5000, 'the reason').catch(() => evalIn(BOX));
         check(want && b.open && b.message === want, `the box stays with the reason "${b.message}" (server: "${want}")`);
@@ -464,6 +466,7 @@ const kissSocks = new Set();
         repeating = false;
         await pump;
         try { fs.rmSync(MODEM_LOG); } catch { /* none */ }
+        await ensureOn(); // else the restart keeps it off (the mark)
         writeStation();
         await startOrtoo();
       }
