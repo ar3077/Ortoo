@@ -3973,7 +3973,8 @@ async function modemScenarios({ checkStarted }) {
     check(!run || !run.modem, `run.json names no modem (${JSON.stringify(run)})`);
   });
 
-  await scenario('modem-off-keeprun', '(round 2, review F6) run.json is never removed while Ortoo may run: Ortoo\'s entry that does not resolve (another start time) is kept as it is; an unreadable run.json is left alone', async () => {
+  const R1_SUMMARY = 'run.json could not be read, so the modem could not be found: it may still be running. Press Ctrl+C in the modem window.';
+  await scenario('modem-off-keeprun', '(round 2, review F6) run.json is never removed while Ortoo may run: Ortoo\'s entry that does not resolve (another start time) is kept as it is; an unreadable run.json is left alone, and (0.1.9 R1) Modem off then says so and exits 2, never "not running"', async () => {
     const dir = freshDataDir('modem-off-keeprun');
     writeSettings(dir);
     const ortoo = await standInOrtoo(dir);
@@ -3987,7 +3988,12 @@ async function modemScenarios({ checkStarted }) {
     check(run && run.ortoo && JSON.stringify(run.ortoo) === JSON.stringify(entry) && !run.modem && !run.station, `run.json keeps Ortoo's entry as it was, no modem (${JSON.stringify(run)})`);
     fs.writeFileSync(path.join(dir, 'run.json'), '{ broken');
     r = await runModem(dir, 'off', 'keep-2');
-    check(r.code === 0 && readText(path.join(dir, 'run.json')) === '{ broken', `an unreadable run.json: left as it is (exit ${r.code}, ${JSON.stringify(readText(path.join(dir, 'run.json')))})`);
+    check(readText(path.join(dir, 'run.json')) === '{ broken', `an unreadable run.json: left as it is (${JSON.stringify(readText(path.join(dir, 'run.json')))})`);
+    // (0.1.9, review R1) Never "The modem was not running": it cannot tell. Exit 2: the modem counts as still on.
+    const p = r.power || {};
+    check(r.code === 2 && p.code === 2 && p.summary === R1_SUMMARY, `exit 2, "${R1_SUMMARY}" (exit ${r.code}, ${JSON.stringify(p.summary)})`);
+    check(Array.isArray(p.details) && p.details.some((l) => /^run\.json could not be read: /.test(l)) && !/not running/i.test(`${p.summary} ${(p.details || []).join(' ')}`),
+      `the reason in the details, no "not running" (${JSON.stringify(p.details)})`);
   });
 
   await scenario('modem-off-hung', 'Modem off with a modem that ignores Ctrl+C: as Stop does, ended by force 5 s after the Ctrl+C with the WARNING; exit 1 (off); Ortoo\'s entry kept, Ortoo not touched', async () => {
