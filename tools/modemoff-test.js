@@ -30,13 +30,13 @@
 //                  refused with varaFm: true and the question's text, the script not run; with
 //                  anyway: true it runs
 //   off-refusals   linked: refused "Disconnect first"; an Ortoo Start did not start (run.json names
-//                  another pid): refused; nothing changed, still connected
+//                  another pid): refused; Turn modem on while on: refused; nothing changed
 //   off-forced     the script's exit 1 (ended by force): off, and its WARNING as a line (warn)
 //   off-fails      the script's exit 2 (Ctrl+C could not be sent): the modem counts as still on:
 //                  modemOff null, the mark false, Ortoo connects again, a line with the script's
 //                  "Press Ctrl+C in the modem window" and "The modem is still on."
-//   off-timeout    no result within ORTOO_MODEM_POWER_WAIT_MS (3 s here): still on, connects again,
-//                  "did not report back"
+//   off-timeout    a second Modem off while it turns off: refused; no result within
+//                  ORTOO_MODEM_POWER_WAIT_MS (3 s here): still on, connects again, "did not report back"
 //
 // Prints PASS/FAIL per scenario; exits 0 only if all pass.
 
@@ -145,7 +145,7 @@ function watch() {
         const data = /^data: (.*)$/m.exec(block);
         if (!ev || !data) continue;
         const d = JSON.parse(data[1]);
-        if (ev[1] === 'init') { st.state = d.state; st.states.push({ at: Date.now(), vara: d.state.vara, kiss: d.state.kiss, modemOff: d.state.modemOff }); }
+        if (ev[1] === 'init') { st.state = d.state; st.states.push({ at: Date.now(), vara: d.state.vara, kiss: d.state.kiss, modemOff: d.state.modemOff }); for (const l of d.log || []) st.logs.push({ ...l, at: Date.now() }); }
         if (ev[1] === 'state') { st.state = d; st.states.push({ at: Date.now(), vara: d.vara, kiss: d.kiss, modemOff: d.modemOff }); }
         if (ev[1] === 'log') st.logs.push({ ...d, at: Date.now() });
       }
@@ -352,6 +352,8 @@ async function ensureOff() {
     const r2 = await api('POST', '/api/modem', { on: false });
     check(r2.status === 409 && /not started with Start Ortoo/.test(r2.json && r2.json.error), `not started by Start: 409 (${r2.status} ${r2.body})`);
     writeRun(proc.pid);
+    const r3 = await api('POST', '/api/modem', { on: true });
+    check(r3.status === 409 && /on already/.test(r3.json && r3.json.error), `Turn modem on while on: 409 "... on already." (${r3.status} ${r3.body})`);
     check(stubCalls().length === calls0 && st.state.modemOff === null && readSettings().modemOff !== true && online(), `nothing changed: no script, still on and connected (${stubCalls().length - calls0}, ${J(off())})`);
   });
 
@@ -388,6 +390,8 @@ async function ensureOff() {
     const at = Date.now();
     await api('POST', '/api/modem', { on: false });
     check(await becomes(() => off() && off().phase === 'stopping', 1000), `"stopping" (${J(off())})`);
+    const r2 = await api('POST', '/api/modem', { on: false });
+    check(r2.status === 409 && /turning off already/.test(r2.json && r2.json.error), `Modem off again meanwhile: 409 "... turning off already." (${r2.status} ${r2.body})`);
     await sleep(2000);
     check(none(since(a)), `no connection while it waits (${J(since(a))})`);
     check(await becomes(() => st.state.modemOff === null, 4000), `after 3 s: state.modemOff null (${J(off())})`);
