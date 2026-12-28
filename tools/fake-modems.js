@@ -70,6 +70,8 @@ function fakeVarde(port, { goBox }) {
         const w = l.split(/\s+/)[0].toUpperCase();
         // wrongUnprotoSn: a modem with no SN lines at all (stock VardeFM: WRONG to UNPROTO SN ON).
         if (f.wrongUnprotoSn && /^UNPROTO SN ON$/i.test(l)) { f.say('WRONG'); continue; }
+        // wrongLinks: a modem without LINK lines (older VardeFM: WRONG to LINKS ON / OFF).
+        if (f.wrongLinks && /^LINKS /i.test(l)) { f.say('WRONG'); continue; }
         // wrongConnect: the modem refuses our CONNECT (a VardeFM that can't connect VIA, or a bad call sign).
         if (f.wrongConnect && w === 'CONNECT') { f.connects.push({ at, peer: l.split(/\s+/)[2], l }); f.say('WRONG'); continue; }
         f.say('OK');
