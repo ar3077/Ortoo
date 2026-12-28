@@ -32,6 +32,8 @@
 //   off-refusals   linked: refused "Disconnect first"; an Ortoo Start did not start (run.json names
 //                  another pid): refused; Turn modem on while on: refused; nothing changed
 //   off-forced     the script's exit 1 (ended by force): off, and its WARNING as a line (warn)
+//   off-exited     (part b) exit 0 with "Check the radio is NOT transmitting" in the summary (the
+//                  modem ended with an error after its Ctrl+C): off, that summary as a warn line
 //   off-fails      the script's exit 2 (Ctrl+C could not be sent): the modem counts as still on:
 //                  modemOff null, the mark false, Ortoo connects again, a line with the script's
 //                  "Press Ctrl+C in the modem window" and "The modem is still on."
@@ -378,9 +380,39 @@ async function ensureOff() {
     check(await becomes(() => logSince(at).some((t) => t.startsWith('Modem off failed:')), 5000), `a "Modem off failed: ..." line (${J(logSince(at))})`);
     const line = logSince(at).find((t) => t.startsWith('Modem off failed:')) || '';
     check(line.includes('Press Ctrl+C in the modem window') && line.endsWith('The modem is still on.'), `it says "Press Ctrl+C in the modem window" and "The modem is still on." (${J(line)})`);
+    // (part b) only the sentence from the detail line, not its pid / run.json jargon.
+    check(line === 'Modem off failed: modem could not be stopped. Press Ctrl+C in the modem window (ending it by force could leave the radio transmitting). The modem is still on.',
+      `just the summary and the "Press Ctrl+C ..." sentence, no "modem pid 1 (run.json)" (${J(line)})`);
     check(st.state.modemOff === null && readSettings().modemOff === false, `state.modemOff null, the mark false (${J(off())}, ${readSettings().modemOff})`);
     check(await becomes(() => conns.cmd > a.cmd, 7000), `Ortoo connects again (${J(since(a))})`);
     await becomes(online, 15000);
+    // (part b) ortoo-modem.ps1's own summary already says it: not twice.
+    const real = 'The modem could not be sent its Ctrl+C. Press Ctrl+C in the modem window (ending it by force could leave the radio transmitting).';
+    plan({ off: { code: 2, summary: real, details: [why] } });
+    const at2 = Date.now();
+    await api('POST', '/api/modem', { on: false });
+    check(await becomes(() => logSince(at2).some((t) => t.startsWith('Modem off failed:')), 5000), `the script's own summary: a "Modem off failed: ..." line (${J(logSince(at2))})`);
+    const line2 = logSince(at2).find((t) => t.startsWith('Modem off failed:')) || '';
+    check(line2 === `Modem off failed: ${real} The modem is still on.`, `"Press Ctrl+C in the modem window" once (${J(line2)})`);
+    await becomes(online, 15000);
+  });
+
+  await scenario('off-exited', '(part b) the modem ended with an error after its Ctrl+C (exit 0, as Stop): off, and the summary\'s "Check the radio is NOT transmitting" as a warn line', async () => {
+    await ensureOn();
+    const sum = 'The modem ended with an error after its Ctrl+C. Check the radio is NOT transmitting. CM108 / AIOC interface: unplug its USB plug to release PTT.';
+    plan({ off: { code: 0, summary: sum, details: ['modem pid 1 (run.json): Ctrl+C sent; exited (code 1) after 20 ms'] } });
+    const at = Date.now();
+    await api('POST', '/api/modem', { on: false });
+    check(await becomes(() => off() && off().phase === 'off', 5000), `off (${J(off())})`);
+    const l = st.logs.filter((x) => x.at >= at && x.text === sum);
+    check(l.length === 1 && l[0].tone === 'warn' && off().note === sum, `the summary as one warn line, and the note (${J(l)}, ${J(off())})`);
+    // A clean stop has no such line.
+    await ensureOn();
+    plan({ off: { code: 0, summary: 'The modem stopped and released PTT.', details: [] } });
+    const at2 = Date.now();
+    await api('POST', '/api/modem', { on: false });
+    check(await becomes(() => off() && off().phase === 'off', 5000), `off again (${J(off())})`);
+    check(!st.logs.some((x) => x.at >= at2 && x.tone === 'warn') && off().note === '', `a clean stop: no warn line, no note (${J(logSince(at2))})`);
   });
 
   await scenario('off-timeout', 'no result in time: the modem counts as still on, Ortoo connects again, "did not report back"', async () => {

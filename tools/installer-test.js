@@ -1945,7 +1945,13 @@ async function issText() {
       !/\bunchecked\b/.test(s) && /Check: HasStation\s*$/.test(s),
       `[Run]: one "Start Ortoo now", ticked, Check: HasStation only (${starts.length} entries: ${starts.map((l) => (l.match(/Flags: [^;]*; Check: .*$/) || [l])[0]).join(' | ') || 'none'})`);
     // orange2 7+12: the finish page's Start passes -NoPageBox (no "already open" box behind the wizard / browser).
-    check(/Parameters: "\{code:PsArgs\|ortoo-start\.ps1\} -NoPageBox"/.test(s), `[Run]: its Start runs with -NoPageBox (${(s.match(/Parameters: "[^"]*"/) || ['none'])[0]})`);
+    check(/Parameters: "\{code:PsArgs\|ortoo-start\.ps1\} -NoPageBox\{code:KeepModemOffArg\}"/.test(s), `[Run]: its Start runs with -NoPageBox, and KeepModemOffArg (${(s.match(/Parameters: "[^"]*"/) || ['none'])[0]})`);
+    // Modem off V1: the finish page's Start keeps a modem that was off off only if this Setup stopped Ortoo;
+    // RestartOld passes -KeepModemOff only to an old Start that has it.
+    const keepFn = (/^function KeepModemOffArg\(Param: String\): String;[\s\S]*?^end;$/m.exec(iss) || [''])[0];
+    check(/if StoppedOrtoo then Result := ' -KeepModemOff'/.test(keepFn) && /Result := ''/.test(keepFn), `KeepModemOffArg: ' -KeepModemOff' only if StoppedOrtoo (${keepFn ? 'found' : 'none'})`);
+    const restartFn = (/^function RestartOld: String;[\s\S]*?^end;$/m.exec(iss) || [''])[0];
+    check(/if Pos\('KeepModemOff', Script\) > 0 then Args := Args \+ ' -KeepModemOff';/.test(restartFn), `RestartOld: -KeepModemOff only if the old Start has it (${restartFn ? 'found' : 'none'})`);
     // orange2 9: stage and swap. The payload into {app}\.new, version.txt last with the swap after it;
     // no [InstallDelete] of the four folders (that deleted the old install before the copy).
     const filesSec = (iss.split(/^\[Files\]\s*$/m)[1] || '').split(/^\[/m)[0];
