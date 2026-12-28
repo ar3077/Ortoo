@@ -1209,13 +1209,13 @@ scenario('links', '(LINK lines) calls between other stations in the Comms Monito
   const g = flat(section(readText(GUIDE), 6));
   const wantG = ['kind CALL', 'Calls', 'only what your station heard', 'N3LO-7 calling N3LO-1 via N3LO-8', 'call heard 3 times', 'no repeat by N3LO-8 heard here',
     'repeated by', 'answered', 'linked', 'traffic', 'disconnected', 'no longer heard', 'session 4A (stations unknown)', 'Calls with your own call sign are not listed',
-    'not in the messages or the log file', 'needs a VardeFM that reports them'];
+    'not in the messages or the saved log file', 'Calls between other stations are listed too (this needs a VardeFM that reports them)'];
   for (const w of wantG) check(g.includes(w), `the Full Guide (6): "${w}"`);
   check(!g.includes('Link traffic is not listed.'), 'the Full Guide no longer says "Link traffic is not listed."');
   const html = readText(path.join(REPO, 'public', 'index.html'));
   const dd = flat((html.match(/<dt>Comms Monitor<\/dt><dd>(.*?)<\/dd>/s) || [])[1] || '');
   const wantH = ['<em>CALL</em>', '<em>Calls</em>', 'only what your station heard', 'N3LO-7 calling N3LO-1 via N3LO-8 · call heard 3 times · no repeat by N3LO-8 heard here',
-    'session 4A (stations unknown)', 'Calls with your own call sign are not listed', 'not in the messages or the log file', 'needs a VardeFM that reports them'];
+    'session 4A (stations unknown)', 'Calls with your own call sign are not listed', 'not in the messages or the saved log file', 'Calls between other stations are listed too (this needs a VardeFM that reports them)'];
   for (const w of wantH) check(dd.includes(w), `Help, Comms Monitor: "${w}"`);
   check(!dd.includes('Link traffic is not listed.'), 'Help no longer says "Link traffic is not listed."');
 });

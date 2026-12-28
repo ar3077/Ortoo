@@ -346,18 +346,25 @@ const allTexts = [];
       link(`CONNECTREQ 11 DIRECT 0 SN 20.0 FROM=${CALL} TO=K1XYZ SEEN=1`);
       link(`CONNECTACK 11 DIRECT 0 SN 20.0 FROM=${CALL} TO=K1XYZ`);
       link(`CONNECTREQ 12 N3LO-8 0 SN 20.0 FROM=K1XYZ TO=${CALL} DIR=DOWN SEEN=1`);
+      // (review R3) our call as a Via (we repeat it, or are asked to): ours too.
+      link(`CONNECTREQ 14 ${CALL} 0 SN 20.0 FROM=K1XYZ TO=K1QQQ DIR=DOWN SEEN=1`);
+      link(`CONNECTREQ 15 N3LO-8,${CALL} 1 SN 20.0 FROM=K1XYZ TO=K1QQQ DIR=DOWN BY=N3LO-8 SEEN=1`);
       link('CONNECTREQ 13 DIRECT 0 SN 20.0 FROM=K1XYZ TO=K1ZZZ SEEN=1'); // a marker: this one is listed
       const l = await waitFor(async () => { const c = await callsAfter(after); return c.length ? c : null; }, 3000, 'the marker').catch(async () => callsAfter(after));
-      check(J(l.map((x) => x.text)) === J(['K1XYZ calling K1ZZZ']), `only the marker, none with ${CALL} (${J(l.map((x) => x.text))})`);
+      check(J(l.map((x) => x.text)) === J(['K1XYZ calling K1ZZZ']), `only the marker, none with ${CALL} (FROM, TO or a Via) (${J(l.map((x) => x.text))})`);
     });
 
     await scenario('bad', 'unreadable LINK lines: no line, no message; an unknown key ignored', async () => {
       const after = await monitorMax();
       const logs0 = (await request('GET', '/api/state')).json.log || [];
-      for (const l of ['CONNECTREQ ZZ DIRECT 0 SN 1.0 FROM=A1A TO=B1B SEEN=1', 'HELLO 4A DIRECT 0 SN 1.0', 'DATA 4A DIRECT 5 SN 1.0', 'DATA 4A DIRECT 0 SN x', 'DATA 4A DIRECT 0', '']) link(l);
+      for (const l of ['CONNECTREQ ZZ DIRECT 0 SN 1.0 FROM=A1A TO=B1B SEEN=1', 'HELLO 4A DIRECT 0 SN 1.0', 'DATA 4A DIRECT 5 SN 1.0', 'DATA 4A DIRECT 0 SN x', 'DATA 4A DIRECT 0', '',
+        'CONNECTREQ 5D DIRECT 0 SN 7.0 FROM=ABCDEFGHIJK TO=K5BBB SEEN=1']) link(l); // (review R4) 11 characters: more than the modem allows
       link('CONNECTREQ 5E DIRECT 0 SN 7.0 FROM=K5AAA TO=K5BBB SEEN=1 FUTURE=1');
-      const l = await waitFor(async () => { const c = await callsAfter(after); return c.length ? c : null; }, 3000, 'the good line').catch(async () => callsAfter(after));
-      check(J(l.map((x) => x.text)) === J(['K5AAA calling K5BBB']), `only the good line, its unknown key ignored (${J(l.map((x) => x.text))})`);
+      // (review R4) calls as the modem allows them: 1-10 of A-Z, 0-9 and "-" (a 7-character base, a letter SSID)
+      link('CONNECTREQ 5F DIRECT 0 SN 7.0 FROM=AB1CDEFG TO=K5BBB-15 SEEN=1');
+      link('CONNECTREQ 60 DIRECT 0 SN 7.0 FROM=K5CCC-B TO=K5DDD SEEN=1');
+      const l = await waitFor(async () => { const c = await callsAfter(after); return c.length >= 3 ? c : null; }, 3000, 'the good lines').catch(async () => callsAfter(after));
+      check(J(l.map((x) => x.text)) === J(['K5AAA calling K5BBB', 'AB1CDEFG calling K5BBB-15', 'K5CCC-B calling K5DDD']), `only the good lines, an unknown key ignored, the modem's call formats read (${J(l.map((x) => x.text))})`);
       const logs1 = (await request('GET', '/api/state')).json.log || [];
       const news = logs1.slice(logs0.length).map((x) => x.text).filter((x) => /LINK/.test(x));
       check(news.length === 0, `no message about them (${J(news)})`);
@@ -402,6 +409,21 @@ const allTexts = [];
       const logDir = path.join(filesDir, 'Logs');
       const logText = fs.existsSync(logDir) ? fs.readdirSync(logDir).map((f) => fs.readFileSync(path.join(logDir, f), 'utf8')).join('\n') : '';
       check(logText.length > 0 && !/calling|LINK |stations unknown/.test(logText), `none in the saved log file (${logText.length} chars in ${logDir})`);
+    });
+
+    await scenario('cap', '(review R5) a call still heard after its line fell out of the last 500: its line comes back at the end (new id), on the page too', async () => {
+      const after = await monitorMax();
+      link('CONNECTREQ 01 DIRECT 0 SN 10.0 FROM=K7OLD TO=K7NEW SEEN=1');
+      const a = await lineIs(after, 'K7OLD calling K7NEW');
+      check(!a.missing, '"K7OLD calling K7NEW"');
+      for (let i = 0; i < 505; i++) link(`CONNECTREQ ${(i % 256).toString(16).toUpperCase().padStart(2, '0')} DIRECT 0 SN 5.0 FROM=K8A${i < 256 ? 'A' : 'B'} TO=K8B${(i % 26 + 10).toString(36).toUpperCase()} SEEN=1`);
+      await waitFor(async () => !(await monitorAll()).some((e) => e.id === a.id), 5000, 'the line gone').catch(() => null);
+      check(!(await monitorAll()).some((e) => e.id === a.id), 'its line fell out of the last 500');
+      link('CONNECTACK 01 DIRECT 0 SN 11.0 FROM=K7OLD TO=K7NEW');
+      const b = await waitFor(async () => { const all = await monitorAll(); const x = all[all.length - 1]; return x && x.text === 'K7OLD calling K7NEW · K7NEW answered' ? x : null; }, 3000, 'back at the end').catch(() => null);
+      check(b && b.id > a.id && b.db === 11, `back at the end, a new id (${J(b && [b.id, b.text])})`);
+      const dom = await waitFor(() => evalIn("(() => { const e = document.querySelector('#mon-list .mon-line:last-child .mon-text'); return e && /K7OLD calling K7NEW · K7NEW answered/.test(e.textContent) ? e.textContent : null; })()"), 3000, 'on the page').catch(() => null);
+      check(!!dom, `the page: the last line (${J(dom)})`);
     });
 
     await scenario('wrong', 'an older modem (WRONG to LINKS ON): caps.links false, no "Calls", LINK lines ignored, not asked again; a new connection asks again', async () => {
