@@ -25,7 +25,9 @@
 //               next call is a new line
 //   unknown     CALLS=UNKNOWN: "session 4A (stations unknown)"; CALLS=UNDECODED: "a call (calls
 //               not decoded)"; the same SID with other calls, or direct and routed: lines of their own
-//   own         a session with our own call (FROM or TO): no line
+//   own         a session with our own call (FROM, TO or a Via): no line
+//   linked-own  (0.1.9, R6) while we are linked, a direct session with unknown stations: no line (it may
+//               be ours); routed, undecoded and known calls still listed; after the link, listed again
 //   bad         unreadable LINK lines: no line, no message; an unknown key: ignored
 //   never       no line says a try number, "failed", "doesn't exist", "did not answer" or "is down"
 //   wrong       an older modem (WRONG to LINKS ON): caps.links false, "Calls" not offered, LINK lines
@@ -352,6 +354,29 @@ const allTexts = [];
       link('CONNECTREQ 13 DIRECT 0 SN 20.0 FROM=K1XYZ TO=K1ZZZ SEEN=1'); // a marker: this one is listed
       const l = await waitFor(async () => { const c = await callsAfter(after); return c.length ? c : null; }, 3000, 'the marker').catch(async () => callsAfter(after));
       check(J(l.map((x) => x.text)) === J(['K1XYZ calling K1ZZZ']), `only the marker, none with ${CALL} (FROM, TO or a Via) (${J(l.map((x) => x.text))})`);
+    });
+
+    await scenario('linked-own', '(0.1.9, R6) while our station is linked: a direct session with unknown stations is not listed (it may be ours); routed, undecoded and known calls still are; after the link, listed again', async () => {
+      const after = await monitorMax();
+      fv.connected(CALL, 'K1PER');
+      await waitFor(async () => (await stateOf()).session === 'connected', 5000, 'linked');
+      try {
+        link('DATA 4D DIRECT 0 SN 12.0 CALLS=UNKNOWN NCW=2 LEVEL=3');
+        link('DISCACK 4D DIRECT 0 SN 12.0 CALLS=UNKNOWN');
+        link('DATA 4E ROUTED 1 SN 8.0 CALLS=UNKNOWN DIR=UP NCW=2 LEVEL=0');
+        link('CONNECTREQ 4F DIRECT 0 SN 3.1 CALLS=UNDECODED');
+        link('CONNECTREQ 50 DIRECT 0 SN 9.0 FROM=K9AAA TO=K9BBB SEEN=1'); // the last: a marker
+        const l = await waitFor(async () => { const c = await callsAfter(after); return c.length >= 3 ? c : null; }, 3000, 'the lines').catch(async () => callsAfter(after));
+        check(J(l.map((x) => x.text)) === J(['session 4E (stations unknown) · traffic', 'a call (calls not decoded)', 'K9AAA calling K9BBB']),
+          `linked: no direct "stations unknown" line; routed, undecoded and known calls listed (${J(l.map((x) => x.text))})`);
+      } finally {
+        fv.down();
+      }
+      await waitFor(async () => (await stateOf()).session === 'idle', 8000, 'the link over');
+      const after2 = await monitorMax();
+      link('DATA 4D DIRECT 0 SN 12.0 CALLS=UNKNOWN NCW=2 LEVEL=3');
+      const m = await lineIs(after2, 'session 4D (stations unknown) · traffic');
+      check(!m.missing, `the link over: a direct "stations unknown" session listed again${m.missing ? ` (${J(m.seen.map((x) => x.text))})` : ''}`);
     });
 
     await scenario('bad', 'unreadable LINK lines: no line, no message; an unknown key ignored', async () => {
