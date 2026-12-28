@@ -673,9 +673,10 @@ const clip = (s, n = 400) => (s === undefined ? '(none)' : s.length > n ? `${s.s
 //   modemAudio  (stuck TX B): no run.json, so no modem log is read
 //   levelTest   (level test bursts): none started
 //   digiActive  (digi indicator): no digipeater runs, so no repeats
+//   modemOff    (Modem off): the modem is on
 // A change that adds a key to /api/state must add it here, and run varde-same.
 const STATE_LINE = 'state: GET /api/state -> 200 ';
-const NEW_STATE_KEYS = ['digi', 'pttStuck', 'modemAudio', 'levelTest', 'digiActive', 'ping', 'cancelPending', 'update'];
+const NEW_STATE_KEYS = ['digi', 'pttStuck', 'modemAudio', 'levelTest', 'digiActive', 'ping', 'cancelPending', 'update', 'modemOff'];
 function withoutDigi(api, fails) {
   return api.map((l) => {
     if (!l.startsWith(STATE_LINE)) return l;
