@@ -474,7 +474,7 @@ setTimeout(() => process.exit(0), 60000);
       try {
         plan({});
         const before = stubCalls().length;
-        const asked = "(() => { window.__asked = 0; const d = document.getElementById('dlg-repeating'); const show = d.showModal.bind(d); d.showModal = () => { window.__asked++; show(); }; return true; })()";
+        const asked = "(() => { window.__asked = 0; const d = document.getElementById('dlg-repeating'); if (!d.__show) d.__show = d.showModal.bind(d); d.showModal = () => { window.__asked++; d.__show(); }; return true; })()";
         await evalIn(asked);
         await evalIn("(() => { const b = document.getElementById('m-connect'); b.click(); b.click(); return true; })()");
         await waitFor(async () => (await evalIn(REPEAT_BOX)).open, 5000, 'the question');
