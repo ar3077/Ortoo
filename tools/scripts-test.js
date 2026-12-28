@@ -3794,7 +3794,7 @@ $o.v = Get-OrtooSetupValues $p (ConvertFrom-OrtooDeviceList $env:OT_PC) (Join-Pa
     }
   });
 
-  await modemScenarios();
+  await modemScenarios({ checkStarted });
 }
 
 // ------------------------------------------------------------- Modem off --
@@ -3855,7 +3855,7 @@ async function standInOrtoo(dir) {
   return { ...info, mark };
 }
 
-async function modemScenarios() {
+async function modemScenarios({ checkStarted }) {
   await scenario('modem-off-on', 'Modem off V1 through the page: POST /api/modem off runs the real ortoo-modem.ps1 -Off (Ctrl+C, PTT released, run.json keeps Ortoo), then on (-On: run-modem.ps1 in its own console, run.json, linked again)', async () => {
     const { dir, st, rig } = scratchStation('modem-off-on');
     const s0 = await checkStarted(dir, st, await runStart(dir));
