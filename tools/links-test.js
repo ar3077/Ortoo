@@ -277,6 +277,10 @@ const allTexts = [];
       }
       const e = (await callsAfter(after))[0] || {};
       check(e.db === 9 && e.kind === 'CALL', `the S/N column: the last burst's, 9.0 (${e.db}, ${e.kind})`);
+      // Disconnected stays so: never "no longer heard" after it.
+      await new Promise((r) => { setTimeout(r, GONE_MS + 1000); });
+      const late = (await callsAfter(after))[0] || {};
+      check(late.text === VIA_STEPS[VIA_STEPS.length - 1][1], `${(GONE_MS + 1000) / 1000} s after the DiscAck: still "...disconnected", nothing added (${J(late.text)})`);
       check(sns(e) === J([['N3LO-7', 17], ['N3LO-8', 9], ['N3LO-1', 4.1]]), `S/N heard here per station: N3LO-7 17.0 (its Disc), N3LO-8 9.0 (its DiscAck repeat), N3LO-1 4.1 (its ConnectAck) (${sns(e)})`);
       check(e.sid === '4A', `the session id kept (${J(e.sid)})`);
       // Repeats a window too soon: the 2-times step needed no window.
@@ -303,6 +307,10 @@ const allTexts = [];
       const e = (await callsAfter(after))[0] || {};
       check(e.db === 20.2, `the S/N column: the DiscAck's, 20.2 (${e.db})`);
       check(sns(e) === J([['LA1AAA', 21.5], ['LA2BBB-1', 21.1]]), `per station only the ConnectReq's and the ConnectAck's: Data / Disc / DiscAck have no known sender on a direct session (${sns(e)})`);
+      // A new call on the same id after the DiscAck: a line of its own, the old one as it was.
+      link('CONNECTREQ FC DIRECT 0 SN 21.0 FROM=LA1AAA TO=LA2BBB-1 SEEN=1');
+      const two = await waitFor(async () => { const l = await callsAfter(after); return l.length === 2 ? l : null; }, 3000, 'a new line').catch(async () => callsAfter(after));
+      check(two.length === 2 && two[0].text === `${H} · linked · traffic · disconnected` && two[1].text === H, `a new call after the DiscAck: a new line (${J(two.map((x) => x.text))})`);
     });
 
     await scenario('silence', `nothing heard for ${GONE_MS / 1000} s: "no longer heard" (never disconnected or failed); the next call is a new line`, async () => {
