@@ -28,7 +28,8 @@
 //   traffic     (0.1.9, R9) "traffic" only for Data with NCW > 0
 //   own         a session with our own call (FROM, TO or a Via): no line
 //   linked-own  (0.1.9, R6) while we are linked, a direct session with unknown stations: no line (it may
-//               be ours); routed, undecoded and known calls still listed; after the link, listed again
+//               be ours); routed, undecoded and known calls still listed; (review N3) also not while
+//               our link closes (the peer's DiscAck); while calling and after the link, listed again
 //   bad         unreadable LINK lines: no line, no message; an unknown key: ignored
 //   never       no line says a try number, "failed", "doesn't exist", "did not answer" or "is down"
 //   wrong       an older modem (WRONG to LINKS ON): caps.links false, "Calls" not offered, LINK lines
@@ -385,7 +386,19 @@ const allTexts = [];
         const l = await waitFor(async () => { const c = await callsAfter(after); return c.length >= 3 ? c : null; }, 3000, 'the lines').catch(async () => callsAfter(after));
         check(J(l.map((x) => x.text)) === J(['session 4E (stations unknown) · traffic', 'a call (calls not decoded)', 'K9AAA calling K9BBB']),
           `linked: no direct "stations unknown" line; routed, undecoded and known calls listed (${J(l.map((x) => x.text))})`);
+        // (review N3) Our Disconnect: the peer's DiscAck (stations unknown) while the link closes.
+        fv.answerDisconnect = false;
+        const after0 = await monitorMax();
+        const dr = await request('POST', '/api/disconnect', {});
+        await waitFor(async () => (await stateOf()).session === 'disconnecting', 5000, 'closing').catch(() => null);
+        const closing = (await stateOf()).session;
+        link('DISCACK 4D DIRECT 0 SN 12.0 CALLS=UNKNOWN');
+        link('CONNECTREQ 51 DIRECT 0 SN 9.0 FROM=K9CCC TO=K9DDD SEEN=1'); // the last: a marker
+        const d = await waitFor(async () => { const c = await callsAfter(after0); return c.some((x) => x.text === 'K9CCC calling K9DDD') ? c : null; }, 3000, 'the marker').catch(async () => callsAfter(after0));
+        check(dr.status === 200 && closing === 'disconnecting' && J(d.map((x) => x.text)) === J(['K9CCC calling K9DDD']),
+          `while our link closes (${closing}): no direct "stations unknown" line (${J(d.map((x) => x.text))})`);
       } finally {
+        fv.answerDisconnect = true;
         fv.down();
       }
       await waitFor(async () => (await stateOf()).session === 'idle', 8000, 'the link over');
