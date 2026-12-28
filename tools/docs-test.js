@@ -995,7 +995,8 @@ scenario('update-docs', '(update stages 1 and 2, the update line) Help: Check fo
 scenario('stop-docs', '(0.1.3 item 8) Settings > Stop Ortoo...: Help (Settings), Quick Start 6, the Full Guide 6 (asks first, the page\'s texts, a box only when something did not stop, what it waits for, the digipeater question, the Start menu as the fallback)', () => {
   const html = flat(readText(path.join(REPO, 'public', 'index.html')));
   const dd = (html.match(/<dt>Settings<\/dt><dd>(.*?)<\/dd>/) || [])[1] || '';
-  for (const w of ['<em>Stop Ortoo...</em>: stops <span data-app-name>Ortoo</span> and the modem, as <em>Stop Ortoo</em> in the Start menu does.',
+  // (Modem off V1) the box asks what to stop: Stop Ortoo, or Modem off only.
+  for (const w of ['<em>Stop Ortoo...</em>: a box asks <em>What do you want to stop?</em>: <em>Stop Ortoo</em> stops <span data-app-name>Ortoo</span> and the modem, as <em>Stop Ortoo</em> in the Start menu does;',
     'Not while a call, a link, a file, a queued delivery, a ping, a level test or an update is going.',
     'While your station is repeating for other stations, it asks first: <em>Wait</em> or <em>Stop anyway</em>.',
     // (review 5) the refusal for an Ortoo run by hand.
@@ -1006,7 +1007,8 @@ scenario('stop-docs', '(0.1.3 item 8) Settings > Stop Ortoo...: Help (Settings),
   const q = "Stop Ortoo: in Ortoo's page, Settings > Stop Ortoo...; or double-click Stop Ortoo on the desktop, or click it in the Start menu.";
   check(qs6.includes(q), `Quick Start, 6: "${q}" (${JSON.stringify(qs6.trim())})`);
   const s6 = flat(section(readText(GUIDE), 6));
-  for (const w of ["From Ortoo's page: Settings > Stop Ortoo... Ortoo asks first.",
+  // (Modem off V1) no "Ortoo asks first.": the box asks what to stop (docs modem-off).
+  for (const w of ["From Ortoo's page: Settings > Stop Ortoo... Or the Stop Ortoo button",
     'The page then says "Ortoo is stopping... You can close this tab."; in Ortoo\'s own window just "Ortoo is stopping...", as it closes by itself.', // (p019 new26) the own window's shorter text
     'If all went well there is no box. If something did not stop, a box says so, as in step 3, and stop.log has it.',
     'Not while a call, a link, a file, a queued delivery, a ping, a level test or an update is going.',
@@ -1172,7 +1174,7 @@ scenario('modem-off', '(Modem off V1) Free the radio for another program: the Fu
     'If its Ctrl+C cannot be sent, the modem keeps running: press Ctrl+C in the modem window.',
     `the box says "${still}"`,
     'Stop Ortoo while the modem is off says "Ortoo stopped. The modem was off."',
-    'From Ortoo\'s page: Settings > Stop Ortoo..., or the Stop Ortoo button at the right end of the top bar. A box asks "What do you want to stop?": Stop Ortoo, Modem off only (see below) or Cancel.',
+    'Or the Stop Ortoo button at the right end of the top bar: the same. A box asks "What do you want to stop?": Stop Ortoo, Modem off only (see below) or Cancel. The page then says',
   ];
   for (const w of want6) check(s6.includes(w), `Full Guide, 6: "${w}"`);
   check(!s6.includes('From Ortoo\'s page: Settings > Stop Ortoo... Ortoo asks first.'), 'Full Guide, 6: no old "Ortoo asks first."');
