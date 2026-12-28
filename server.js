@@ -5914,7 +5914,7 @@ function onLinkLine(words) {
   c.at = Date.now();
   c.db = h.db;
   if (h.kind === 'CONNECTREQ') c.seen = Math.max(c.seen, h.seen);
-  if (h.hop > 0 && h.by) { c.repeated.add(h.by); c.noRepeat.delete(h.by); }
+  if (h.hop > 0 && h.by) c.repeated.add(h.by); // ("repeated by" wins over "no repeat by" in linkText)
   // An original call heard: each Via's repeat is due within LINK_REPEAT_MS per hop.
   if (h.kind === 'CONNECTREQ' && h.hop === 0 && h.dir !== 'UP') {
     c.vias.forEach((v, i) => {
