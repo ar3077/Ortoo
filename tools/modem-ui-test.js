@@ -26,6 +26,10 @@
 //   on          Turn modem on: the script run once with -On; "Turning the modem on..." and Connect
 //               greyed "The modem is starting..." meanwhile; then no bar, Connect again, the
 //               Deliveries note gone
+//   off-warn    a modem ended by force (the script's exit 1): the bar's note is its WARNING line, as
+//               it is ("Not turned on:" only for a failed Turn modem on)
+//   on-refused  Turn modem on refused by the server (the modem is starting already): its reason in
+//               a toast
 //   on-fails    Turn modem on refused by the script (a port held by VARA FM): the bar stays, with
 //               "Not turned on: <the reason>"
 //   vara        VARA FM running: Turn modem on asks ("VARA FM is running (node.exe). ..."), Cancel
@@ -323,7 +327,7 @@ const kissSocks = new Set();
       await ensureOn();
       await evalIn(FILL_HEARD);
       const before = stubCalls().length;
-      plan({ off: { delayMs: 1500 } });
+      plan({ off: { delayMs: 2500 } });
       await openBox();
       await evalIn("document.getElementById('stop-modem-off').click(), true");
       check(await becomes(async () => !(await evalIn(BOX)).open, 3000), 'the box closes');
@@ -332,6 +336,9 @@ const kissSocks = new Set();
       const st0 = await evalIn(STATUS);
       const c0 = await evalIn(BTN('m-connect'));
       check(st0 === T_STOPPING && c0.disabled && c0.title === T_STOPPING_TIP, `meanwhile: status "${st0}", Connect greyed "${c0.title}"`);
+      // Stop Ortoo is refused while the script runs (server.js modemPowerBusyText): greyed with that reason.
+      check(await becomes(async () => { const b = await evalIn(BTN('m-stop-ortoo')); return b.disabled && b.title === 'The modem is turning off: wait a moment.'; }, 1500),
+        `meanwhile: Stop Ortoo greyed "The modem is turning off: wait a moment." (${J(await evalIn(BTN('m-stop-ortoo')))})`);
       await waitFor(async () => { const b = await evalIn(BAR); return b && b.text === T_BAR; }, 6000, 'the off bar').catch(() => {});
       const calls = stubCalls().slice(before);
       check(calls.length === 1 && calls[0].argv.includes('-Off') && calls[0].argv[calls[0].argv.indexOf('-Id') + 1], `the script once: -Off -Id <id> (${J(calls.map((c) => c.argv))})`);
@@ -342,6 +349,8 @@ const kissSocks = new Set();
         check((await evalIn(STATUS)) === T_WHY, `${when}: status "${await evalIn(STATUS)}"`);
         const c = await evalIn(BTN('m-connect'));
         check(c.text === 'Turn modem on' && !c.disabled && c.title === T_ON_TIP, `${when}: ${J(c)}`);
+        check(!(await evalIn("document.getElementById('m-connect').classList.contains('link-busy')")), `${when}: Turn modem on not orange (no link-busy)`);
+        check(await becomes(async () => !(await evalIn(BTN('m-stop-ortoo'))).disabled, 3000), `${when}: Stop Ortoo usable again (${J(await evalIn(BTN('m-stop-ortoo')))})`);
         for (const b of ['m-cq', 'm-broadcast', 'm-sendfile', 'mi-levels']) {
           const x = await evalIn(BTN(b));
           check(x && x.disabled && x.title === T_WHY, `${when}: ${b} greyed "${x && x.title}"`);
@@ -375,6 +384,35 @@ const kissSocks = new Set();
       const calls = stubCalls().slice(before);
       check(calls.length === 1 && calls[0].argv.includes('-On'), `the script once: -On (${J(calls.map((c) => c.argv))})`);
       check((await evalIn(HELD)) === null && (await evalIn(STATUS)) !== T_WHY, `no Deliveries note, status "${await evalIn(STATUS)}"`);
+    });
+
+    await scenario('off-warn', 'a modem ended by force: the bar\'s note is the WARNING line as it is', async () => {
+      const warn = 'WARNING: the modem did not stop by itself and was ended by force. Check the radio is NOT transmitting. CM108 / AIOC interface: unplug its USB plug to release PTT.';
+      try {
+        await ensureOn();
+        plan({ off: { code: 1, summary: 'The modem had to be ended by force. Check the radio is NOT transmitting. CM108 / AIOC interface: unplug its USB plug to release PTT.', details: ['modem pid 1 (run.json): Ctrl+C sent; killed', warn] } });
+        await request('POST', '/api/modem', { on: false });
+        const bar = await waitFor(async () => { const b = await evalIn(BAR); return b && b.note ? b : null; }, 6000, 'the note').catch(() => null);
+        check(bar && bar.text === T_BAR && bar.note === warn, `the bar with the WARNING line as it is (${J(bar)})`);
+      } finally {
+        plan({});
+        await ensureOn();
+      }
+    });
+
+    await scenario('on-refused', 'Turn modem on refused by the server (starting already): the reason in a toast', async () => {
+      try {
+        await ensureOff();
+        plan({ on: { delayMs: 3000 } });
+        await request('POST', '/api/modem', { on: true });
+        await waitFor(() => evalIn("!!state.modemOff && state.modemOff.phase === 'starting'"), 3000, 'starting');
+        await evalIn('(turnModemOn(), true)');
+        const t = await waitFor(() => evalIn("(() => { const e = document.getElementById('toast'); return e && !e.hidden ? e.textContent : null; })()"), 3000, 'the toast').catch(() => null);
+        check(t === 'The modem is starting already.', `the toast: "${t}"`);
+      } finally {
+        plan({});
+        await ensureOn();
+      }
     });
 
     await scenario('on-fails', 'Turn modem on refused by the script: the bar stays, "Not turned on: <reason>"', async () => {
