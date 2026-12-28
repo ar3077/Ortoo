@@ -23,7 +23,8 @@
 # lines, after a clean stop (exit 0); the box as usual after exit 1 / 2. The box is top-most (an
 # owner form that is TopMost, as Setup's and Start's), so it does not open behind the browser.
 # Exit code: 0 stopped by Ctrl+C (or nothing was running), 1 something had to be ended by force,
-# 2 something could not be stopped (or Stop itself failed).
+# or run.json could not be read and no modem was found (one may still run: the summary says to
+# press Ctrl+C in the modem window), 2 something could not be stopped (or Stop itself failed).
 
 param([switch]$Quiet, [switch]$ShowText, [switch]$BoxUnlessClean)
 
@@ -38,13 +39,15 @@ function Say([string]$Line) { $report.Add($Line); [Console]::Out.WriteLine($Line
 $outcome = @{ ortoo = 'none'; modem = 'none' }
 # (Modem off V1) settings.json "modemOff" set when Stop began: the summary says "The modem was off."
 $modemWasOff = $false
+# (0.1.9 part 2, item 1) run.json there but not readable.
+$runUnreadable = $false
 $leftover = $false
 $bundle = $false
 $failed = ''
 
 function Show-Report([int]$Code, [string]$LogFile) {
     $details = @($report)
-    $summary = Get-OrtooStopSummary -Ortoo $outcome.ortoo -Modem $outcome.modem -Leftover:$leftover -Bundle:$bundle -Failed $failed -ModemWasOff:$modemWasOff
+    $summary = Get-OrtooStopSummary -Ortoo $outcome.ortoo -Modem $outcome.modem -Leftover:$leftover -Bundle:$bundle -Failed $failed -ModemWasOff:$modemWasOff -RunUnreadable:$runUnreadable
     [Console]::Out.WriteLine("SUMMARY: $summary")
     if ($LogFile) { Add-OrtooStopLog $LogFile $Code $summary $details }
     if ($BoxUnlessClean -and $Code -eq 0) { return }
@@ -105,7 +108,7 @@ try {
 
     try { $set = Read-OrtooSettings $paths; $modemWasOff = [bool]($set -and $set.modemOff -eq $true) } catch { }
     $run = Read-OrtooRun $paths
-    if ($OrtooRunError) { Say $OrtooRunError }
+    if ($OrtooRunError) { Say $OrtooRunError; $runUnreadable = $true }
     $targets = @()
     foreach ($role in 'ortoo', 'modem') {
         $found = $null
@@ -128,6 +131,8 @@ try {
         $c = Stop-OrtooProcess $t.Role $t.Proc $t.How
         if ($c -gt $code) { $code = $c }
     }
+    # No modem found without run.json's word for it: it may still run (exit 1: said, an update goes on).
+    if ($runUnreadable -and $outcome.modem -eq 'none' -and $code -lt 1) { $code = 1 }
 
     if ($code -lt 2) { Remove-OrtooRun $paths }
     # A port.txt left by an Ortoo that was ended by force (Ortoo removes its own on Ctrl+C).

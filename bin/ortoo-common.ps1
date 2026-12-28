@@ -243,8 +243,11 @@ function Get-OrtooStillText([switch]$ModemOff) {
 # on Ctrl+C); a modem ended by force, or with an error, always gets the check-the-radio sentence,
 # whatever else went wrong (the installer's boxes show only this line). ModemWasOff (Modem off V1):
 # settings.json "modemOff" was set; with no modem found and Ortoo stopped, "The modem was off." is added.
-function Get-OrtooStopSummary([string]$Ortoo = 'none', [string]$Modem = 'none', [switch]$Leftover, [switch]$Bundle, [string]$Failed = '', [switch]$ModemWasOff) {
+function Get-OrtooStopSummary([string]$Ortoo = 'none', [string]$Modem = 'none', [switch]$Leftover, [switch]$Bundle, [string]$Failed = '', [switch]$ModemWasOff,
+    [switch]$RunUnreadable) {
     $released = 'The modem stopped and released PTT.'
+    # (0.1.9 part 2, item 1) run.json not readable and no modem found: one may still run.
+    $unread = 'run.json could not be read, so Stop cannot tell whether the modem still runs: press Ctrl+C in the modem window.'
     $check = 'Check the radio is NOT transmitting. CM108 / AIOC interface: unplug its USB plug to release PTT.'
     $modemError = "The modem ended with an error after its Ctrl+C. $check"
     $Failed = ([string]$Failed -replace '\s*[\r\n]+\s*', ' ').Trim()
@@ -262,6 +265,7 @@ function Get-OrtooStopSummary([string]$Ortoo = 'none', [string]$Modem = 'none', 
                 default { 'Ortoo was not running.' }
             }
             if ($Modem -eq 'ctrlc') { $s += " $released" } elseif ($Modem -eq 'exited') { $s += " $modemError" }
+            elseif ($Modem -eq 'none' -and $RunUnreadable) { $s += " $unread" }
             elseif ($Modem -eq 'none' -and $ModemWasOff -and $Ortoo -ne 'none') { $s += ' The modem was off.' }
         }
         if ($after) { $s += " Stop then failed ($Failed)." }
@@ -278,6 +282,7 @@ function Get-OrtooStopSummary([string]$Ortoo = 'none', [string]$Modem = 'none', 
             'an Ortoo or modem of this install that was not started for this data folder is still running. Press Ctrl+C in its window.'
         }
         $s = "Ortoo could not be stopped: $why"
+        if ($Modem -eq 'none' -and $RunUnreadable) { $s += " $unread" }
         if ($Modem -eq 'killed') { $s += " The modem had to be ended by force. $check" } elseif ($Modem -eq 'exited') { $s += " $modemError" }
     }
     if ($Bundle) { $s += " The USB-stick bundle's Ortoo or modem is running and was not stopped: press Ctrl+C in its own window." }

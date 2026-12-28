@@ -7889,6 +7889,9 @@ function stopBlock() {
   if (levelTest || state.levelTest) return 'A level test is running: wait for it to end.';
   const busy = linkWorkBlock();
   if (busy) return busy;
+  // (0.1.9 part 2, item 1) run.json unreadable: not known whether Start started this Ortoo, nor
+  // which modem runs.
+  if (runJsonUnreadable()) return `run.json could not be read, so ${APP_NAME} cannot tell whether the modem still runs: stop ${APP_NAME} with Ctrl+C in its window, then press Ctrl+C in the modem window.`;
   if (!startedByStart()) return `This ${APP_NAME} was not started with Start ${APP_NAME}: stop it with Ctrl+C in its window.`;
   if (!stopScript()) return `Stop ${APP_NAME} is not part of this copy of ${APP_NAME} (no bin\\ortoo-stop.ps1).`;
   return '';
