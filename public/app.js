@@ -2447,6 +2447,7 @@ function lvHeardNote(l) {
 function lvHeardShow() {
   const el = $('lv-heard');
   el.textContent = lvHeard ? lvHeard.text : '';
+  el.title = lvHeard ? `Heard at ${fmtTime(lvHeard.at || lvHeard.ts)}` : '';
   el.hidden = !lvHeard;
 }
 function renderMonitor() {
@@ -2469,8 +2470,11 @@ function loadMonitor() {
     const last = l.length ? l[l.length - 1].id : 0;
     const came = monLines.slice(monLines.length - Math.min(monLines.length, monSeen - seen0)).filter((x) => x.id > last);
     monLines = [...l, ...came].slice(-MON_MAX).map((x) => late.get(x.id) || x);
+    // (review R2, R3) The newest by when it last changed (events may have been missed); none in the
+    // list (a restarted server): none shown.
     const lt = monLines.filter((x) => x.levelTest);
-    if (lt.length) lvHeardNote((lvHeard && lt.find((x) => x.id === lvHeard.id)) || lt[lt.length - 1]);
+    lvHeard = lt.reduce((a, x) => (!a || (x.at || x.ts) >= (a.at || a.ts) ? x : a), null);
+    lvHeardShow();
     renderMonitor();
   }).catch(() => { monLate = null; });
 }

@@ -304,8 +304,9 @@ still notes the stations it hears.
 The Comms Monitor, under the messages, lists what goes over the air
 unconnected: the time with seconds, the kind (BCST a broadcast heard, CQ a
 CQ heard, TX what your station sent), the S/N and the text as it came. Every
-copy heard is its own line, also a repeat by another path, each with its
-path (* marks the stations that had repeated it); the messages show it once.
+copy heard is its own line (except another station's level test, see below),
+also a repeat by another path, each with its path (* marks the stations that
+had repeated it); the messages show it once.
 Link traffic itself is not listed. Calls between other stations are listed
 too (this needs a VardeFM that reports them): lines of kind CALL, one per
 call, changed as it goes on. They say only what your station heard: who

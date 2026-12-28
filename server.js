@@ -6668,7 +6668,7 @@ function levelTestWatch() {
 }
 
 // Receiver: the runs being folded, per source call, and S/N readings that came before their frame.
-const levelFolds = new Map();      // source -> { src, total, last, lastAt, heard, sn, entry, timer, done }
+const levelFolds = new Map();      // source -> { src, total, last, lastAt, heard, sn, mon, timer, done }
 const levelFoldSnEarly = new Map(); // source -> { k, n, db, at }
 
 // "Level test k/n from <call>" sent by <call> itself, to ALL, direct: { src, k, n }, else null.
@@ -6692,9 +6692,10 @@ const levelFoldText = (run) => `Level test from ${run.src}: burst ${run.last} of
 
 // (0.1.9 part 3, item 2) The run's Comms Monitor line: new, or changed in place (its time stays
 // the first burst's). Kept while the monitor is hidden (the server keeps every line); never in
-// the messages or the chat log file. levelTest: the Audio Level Check shows the latest one.
+// the messages or the chat log file. levelTest: the Audio Level Check shows the latest one; at: when
+// the line last changed (review R3: the page picks the newest after missed events).
 function levelFoldShow(run) {
-  const fields = { db: run.sn === null ? null : Number(fmtDb(run.sn)), text: levelFoldText(run) };
+  const fields = { db: run.sn === null ? null : Number(fmtDb(run.sn)), text: levelFoldText(run), at: Date.now() };
   if (run.mon && monitor.includes(run.mon)) {
     Object.assign(run.mon, fields);
     monitorUpdate(run.mon);
