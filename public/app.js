@@ -1064,7 +1064,8 @@ function aboutRows(a) {
   const commit = a.commit ? a.commit.slice(0, 12) : 'unknown';
   return [
     ['Ortoo', `${a.version} (commit ${commit}${a.dev ? ', dev' : ''})`],
-    ['Modem', a.modem || (a.modemInstalled ? `not connected (installed: ${a.modemInstalled})` : 'not connected')],
+    // (round 2) While the modem is off: "Modem off", not "not connected".
+    ['Modem', a.modem || `${state && state.modemOff ? 'Modem off' : 'not connected'}${a.modemInstalled ? ` (installed: ${a.modemInstalled})` : ''}`],
     ['Node', a.node],
     ['Data folder', a.dataDir],
     ['Program folder', a.programDir],
@@ -1718,11 +1719,20 @@ $('m-stop-ortoo').addEventListener('click', () => { closeMenus(); openStop(); })
 // off), Cancel (the default).
 function openStop() {
   $('stop-message').hidden = true;
-  const off = !!state.modemOff;
-  const what = off ? `${appName} stops (the modem is off already)` : `${appName} and its modem stop`;
-  $('stop-yes-hint').textContent = `${what}${ownWindow ? '; this window closes.' : '.'}${off ? '' : ' The modem releases PTT itself.'} To use ${appName} again: Start ${appName} (Start menu or desktop).`;
-  $('stop-off-choice').hidden = off;
+  stopBoxText();
   $('dlg-stop').showModal();
+}
+// (round 2) The box's text for the modem's phase, also while the box is open (renderModemOff): on;
+// turning off or off (Ortoo stops alone); starting (the modem will stop with it). Modem off only only
+// while the modem is on.
+function stopBoxText() {
+  const p = state.modemOff ? state.modemOff.phase : null;
+  const what = p === 'off' ? `${appName} stops (the modem is off already)`
+    : p === 'stopping' ? `${appName} stops (the modem is turning off)`
+      : p === 'starting' ? `${appName} and its modem stop (the modem is starting)` : `${appName} and its modem stop`;
+  const ptt = p === null || p === 'starting' ? ' The modem releases PTT itself.' : '';
+  $('stop-yes-hint').textContent = `${what}${ownWindow ? '; this window closes.' : '.'}${ptt} To use ${appName} again: Start ${appName} (Start menu or desktop).`;
+  $('stop-off-choice').hidden = p !== null;
 }
 // Modem off only: POST /api/modem { on: false } (server.js modemPowerRequest); refused like Stop (the
 // reason in the box), and while the station repeats for others it asks Wait / Turn off anyway.
@@ -1742,19 +1752,26 @@ $('stop-modem-off').addEventListener('click', async () => {
 });
 // Turn modem on (the link button while the modem is off): POST /api/modem { on: true }; VARA FM
 // running: the server asks first (varaFm), Cancel (the default) sends nothing.
+// (round 2) One at a time: a second press while the first is asking (a double click) does nothing.
+let modemOnBusy = false;
 async function turnModemOn() {
+  if (modemOnBusy) return;
+  modemOnBusy = true;
   try {
     await api('/api/modem', { on: true });
   } catch (err) {
     if (!err.varaFm) { toast(err.message); return; }
     if (await repeatingBox(err.message, 'Turn on anyway', 'VARA FM is running', 'Cancel') !== 'send') return;
     try { await api('/api/modem', { on: true, anyway: true }); } catch (e) { toast(e.message); }
+  } finally {
+    modemOnBusy = false;
   }
 }
 // The amber bar, and Deliveries' note, while the modem is off (state.modemOff: its phase; note: the
 // warning after Modem off, or why Turn modem on did not turn it on).
 const MODEM_OFF_BAR = 'Modem off: your station is not on the air. The radio is free for another program.';
 function renderModemOff() {
+  if ($('dlg-stop').open) stopBoxText();
   const m = serverUp ? state.modemOff : null;
   $('modem-off-bar').hidden = !m;
   $('dl-held').hidden = !m;
@@ -4059,10 +4076,12 @@ function lvRender() {
   readout.textContent = lvPeak === null ? '—' : silent ? 'silent' : `${lvPeak.toFixed(1)} dBFS`;
   readout.title = silent ? LV_SILENT_TIP : '';
   const status = $('lv-status');
-  status.textContent = offline ? 'Modem offline' : none ? 'Not available' : tx ? 'Transmitting' : '';
+  const off = offline && serverUp && !!state.modemOff; // (round 2) the modem turned off: said so
+  status.textContent = off ? MODEM_OFF_WHY : offline ? 'Modem offline' : none ? 'Not available' : tx ? 'Transmitting' : '';
   status.hidden = !status.textContent;
   const why = $('lv-why');
-  why.textContent = offline ? 'The level is shown again once the modem is connected.'
+  why.textContent = off ? 'The level is shown again once the modem is on (Turn modem on).'
+    : offline ? 'The level is shown again once the modem is connected.'
     : none ? `The receive level ${LV_NEEDS} (this modem: ${state.modem ? state.modem.label : 'unknown'}).`
       : tx ? 'No level is measured while the modem transmits.' : '';
   why.hidden = !why.textContent;
@@ -4090,6 +4109,7 @@ function ltSeconds() {
 }
 // The same reasons, in the same words, as the server's 409 (server.js levelTestRefusal).
 function ltRefusal() {
+  if (serverUp && state.modemOff) return 'The modem is off. Turn it on first (Turn modem on).'; // server.js MODEM_OFF_TEXT
   if (lvOffline()) return 'The modem is not connected.';
   if (state.session === 'connected') return `Not while linked to ${state.peer}. Disconnect first.`;
   if (state.session === 'connecting') return 'Link is connecting. Wait for it, or Cancel call.';

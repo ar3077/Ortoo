@@ -55,12 +55,27 @@ function Get-RunState {
         Ortoo = $(if ($o -and $o.State -eq 'running') { $o.Process } else { $null })
         Modem = $(if ($m -and $m.State -eq 'running') { $m.Process } else { $null })
         ModemEntry = $m
+        OrtooEntry = $o
+        Run = $run
+        RunError = [bool]$OrtooRunError
     }
 }
 
-# run.json with Ortoo only (no modem, no station block); none at all without Ortoo.
-function Write-RunWithoutModem($Ortoo) {
-    if ($Ortoo) { Write-OrtooRun $paths @{ ortoo = $Ortoo; modem = $null } } else { Remove-OrtooRun $paths }
+# run.json with Ortoo only (no modem, no station block). (round 2, review F6) Never removed while
+# Ortoo may run: an Ortoo entry that does not resolve (another start time or program, as after a
+# clock change) is kept as it was, and a run.json that cannot be read is left alone; removed only
+# when it names no Ortoo, or one that is gone.
+function Write-RunWithoutModem($State) {
+    if ($State.Ortoo) { Write-OrtooRun $paths @{ ortoo = $State.Ortoo; modem = $null }; return }
+    if ($State.RunError) { Say 'run.json left as it is (it could not be read)'; return }
+    $e = $State.OrtooEntry
+    if ($e -and $e.State -ne 'gone') {
+        Say "run.json: Ortoo's entry (pid $($e.Pid): $($e.Why)) kept as it was"
+        $keep = [ordered]@{ ortoo = $State.Run.ortoo }
+        Write-OrtooFile (Get-OrtooRunPath $paths) ($keep | ConvertTo-Json -Depth 3)
+        return
+    }
+    Remove-OrtooRun $paths
 }
 
 # The modem turned off. Returns New-Result.
@@ -68,11 +83,11 @@ function Stop-Modem($State) {
     if (-not $State.Modem) {
         $e = $State.ModemEntry
         if ($e) { Say ("modem pid {0} (run.json): {1}; left alone" -f $e.Pid, $(if ($e.State -eq 'gone') { 'not running' } else { "that pid is another process now ($($e.Why))" })) }
-        Write-RunWithoutModem $State.Ortoo
+        Write-RunWithoutModem $State
         return (New-Result 0 (Get-OrtooModemOffSummary 'none'))
     }
     $r = Stop-OrtooRunProcess 'modem' $State.Modem 'run.json' ${function:Say}
-    if ($r.Code -lt 2) { Write-RunWithoutModem $State.Ortoo }
+    if ($r.Code -lt 2) { Write-RunWithoutModem $State }
     New-Result $r.Code (Get-OrtooModemOffSummary $r.Outcome)
 }
 
@@ -160,7 +175,7 @@ function Start-Modem($State) {
     # Its audio and PTT may fail just after it listens: a moment more.
     if ($up) { $null = $m.Process.WaitForExit(1500) }
     if ($m.Process.HasExited) {
-        Write-RunWithoutModem $State.Ortoo
+        Write-RunWithoutModem $State
         $why = Get-ModemStopReason $since
         if ($why) { $why = " $why" }
         return (New-Result 1 "the modem stopped at once (exit code $($m.Process.ExitCode)):$why Its window says why.")
@@ -168,7 +183,7 @@ function Start-Modem($State) {
     if (-not $up) {
         Say "the modem does not listen on port $cmdPort after $Timeout s: stopped again"
         $r = Stop-OrtooRunProcess 'modem' $m.Process 'started now' ${function:Say}
-        if ($r.Code -lt 2) { Write-RunWithoutModem $State.Ortoo }
+        if ($r.Code -lt 2) { Write-RunWithoutModem $State }
         return (New-Result 1 "the modem did not listen on port $cmdPort within $Timeout s and was stopped again. See its window.")
     }
     # (review F3) Ortoo ended while the modem started (Stop does not wait for this script): stopped again.
