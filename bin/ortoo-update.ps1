@@ -18,7 +18,9 @@
 # 2. Writes <data>\updates\result.json { version, from, exit, at, log } (UTF-8, no BOM; "error"
 #    too when Setup could not be run: exit -1), then deletes pending.json. The Ortoo that starts
 #    next reads it: one line.
-# 3. Starts Ortoo (<app>\bin\ortoo-start.ps1 -NoBrowser -NoPageBox -Answer no), but only if none
+# 3. Starts Ortoo (<app>\bin\ortoo-start.ps1 -NoBrowser -NoPageBox -Answer no -KeepModemOff: a modem
+#    that was off before the update stays off; an older Start without -KeepModemOff, as a failed
+#    update leaves it, without it), but only if none
 #    runs on this data folder (port.txt's pid alive and a node process): after a failed update the
 #    old Ortoo may be running again, and a second one is never started. When that can't be told
 #    (port.txt unreadable), or result.json could not be written, Ortoo is started all the same.
@@ -119,7 +121,11 @@ if (-not $running) {
     Write-UpdateLog "${why}: Ortoo started"
     $start = Join-Path $App 'bin\ortoo-start.ps1'
     $ps = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
-    & $ps -NoProfile -NonInteractive -ExecutionPolicy Bypass -WindowStyle Hidden -File $start -NoBrowser -NoPageBox -Answer no | Out-Null
+    # An older Start (the old install, after a failed update) has no -KeepModemOff: PowerShell would
+    # refuse the whole call.
+    $keep = @()
+    try { if ([IO.File]::ReadAllText($start).Contains('KeepModemOff')) { $keep = @('-KeepModemOff') } } catch { }
+    & $ps -NoProfile -NonInteractive -ExecutionPolicy Bypass -WindowStyle Hidden -File $start -NoBrowser -NoPageBox -Answer no @keep | Out-Null
 } else {
     Write-UpdateLog "Ortoo runs on this data folder (pid $id): not started"
 }

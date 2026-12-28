@@ -181,7 +181,7 @@ Filename: "{app}\QUICK-START.txt"; Description: "Read the Quick Start"; Flags: p
 Filename: "{#PS}"; Parameters: "{code:PsArgs|ortoo-setup.ps1}"; WorkingDir: "{app}"; Description: "Open Ortoo Station Setup now"; Flags: postinstall nowait skipifsilent runminimized; Check: NoStation
 ; With a station.json (an update, or a first install whose data folder an uninstall kept): ticked. A migration
 ; writes none (Station Setup imports the bundle's values), so it gets "Open Ortoo Station Setup now".
-Filename: "{#PS}"; Parameters: "{code:PsArgs|ortoo-start.ps1} -NoPageBox"; WorkingDir: "{app}"; Description: "Start Ortoo now"; Flags: postinstall nowait skipifsilent runminimized; Check: HasStation
+Filename: "{#PS}"; Parameters: "{code:PsArgs|ortoo-start.ps1} -NoPageBox{code:KeepModemOffArg}"; WorkingDir: "{app}"; Description: "Start Ortoo now"; Flags: postinstall nowait skipifsilent runminimized; Check: HasStation
 
 [Code]
 const
@@ -250,6 +250,13 @@ end;
 function HasStation: Boolean;
 begin
   Result := (not SwapFailedValue) and FileExists(GetDataDir('') + '\station.json');
+end;
+
+// Modem off V1: the finish page's Start keeps a modem that was off off (ortoo-start.ps1
+// -KeepModemOff) only when this Setup stopped Ortoo; otherwise Start turns it on, as always.
+function KeepModemOffArg(Param: String): String;
+begin
+  if StoppedOrtoo then Result := ' -KeepModemOff' else Result := '';
 end;
 
 // A string for PowerShell, in single quotes.
@@ -374,6 +381,8 @@ begin
   if WizardSilent then Args := Args + ' -NoBrowser';
   if Pos('NoPageBox', Script) > 0 then Args := Args + ' -NoPageBox';
   if WizardSilent then Args := Args + ' -Answer no';
+  // Modem off V1: a modem that was off stays off, if the old Start knows -KeepModemOff.
+  if Pos('KeepModemOff', Script) > 0 then Args := Args + ' -KeepModemOff';
   if RunPs(StartPs, Trim(Args), Text) = 0 then
     Result := 'Ortoo was started again.'
   else

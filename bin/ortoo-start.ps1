@@ -24,10 +24,16 @@
 # -NoPageBox: no "Its page is already open" box (Station Setup's "Start Ortoo now?" and the
 # installer's finish page: started from a background process, the box would open behind other
 # windows, and the operator is looking at the page anyway).
+# The modem off mark (Modem off V1: settings.json "modemOff": true, set by Ortoo's "Modem off only",
+# kept over restarts): a Start with Ortoo not running turns the modem on again (the mark cleared),
+# also after a full Stop, a crash or a PC restart. -KeepModemOff (only the update, the installer and
+# Station Setup, after they stopped a running Ortoo): the mark kept, Ortoo started without the modem
+# and without its port and device checks (another program, such as VARA FM, may hold them). A Start
+# while Ortoo runs with the mark set only opens the page.
 # Exit code: 0 Ortoo is running (started, or was already), 1 not started (the reason given),
 # 2 Start itself failed.
 
-param([switch]$NoBrowser, [int]$Timeout = 20, [ValidateSet('yes', 'no')][string]$Answer, [switch]$NoPageBox)
+param([switch]$NoBrowser, [int]$Timeout = 20, [ValidateSet('yes', 'no')][string]$Answer, [switch]$NoPageBox, [switch]$KeepModemOff)
 
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'ortoo-common.ps1')
@@ -79,16 +85,6 @@ function Ask([string]$Text) {
 }
 
 $roleName = @{ modem = 'modem'; ortoo = 'Ortoo' }
-
-# The ports the modem will listen on, with what they are.
-function Get-ModemPorts($Station) {
-    $cmd = [int](Get-OrtooStationValue $Station 'cmdPort')
-    $list = @([pscustomobject]@{ Port = $cmd; What = "the modem's command port (cmdPort in station.json)" },
-        [pscustomobject]@{ Port = $cmd + 1; What = "the modem's data port (cmdPort + 1)" })
-    $kiss = [string](Get-OrtooStationValue $Station 'kissPort')
-    if ($kiss -ne 'off') { $list += [pscustomobject]@{ Port = [int]$kiss; What = "the modem's KISS port (kissPort in station.json)" } }
-    $list
-}
 
 # The devices station.json names, checked against "vardefm devices". Returns $true to go on.
 function Test-Devices($Read, $Vardefm) {
@@ -154,9 +150,8 @@ try {
 
     # One Start at a time per data folder (a second click while the first is busy): the second
     # waits, then finds what the first started in run.json.
-    $sha = New-Object Security.Cryptography.SHA1Managed
-    $key = -join ($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($Paths.DataDir.ToLowerInvariant())) | ForEach-Object { $_.ToString('x2') })
-    $mutex = New-Object Threading.Mutex($false, "Local\OrtooStart-$key")
+    $key = Get-OrtooDataKey $Paths
+    $mutex = Get-OrtooStartMutex $Paths
     try { $mine = $mutex.WaitOne(120000) } catch [Threading.AbandonedMutexException] { $mine = $true }
     if (-not $mine) { Tell 'Not started: another Start Ortoo for this station is still busy (2 minutes). Try again.'; exit 1 }
 
@@ -169,8 +164,18 @@ try {
         if ($r -and $r.State -eq 'running') { $procs[$role] = $r.Process; Say ("{0} pid {1}: already running" -f $roleName[$role], $r.Pid) }
     }
 
+    # The modem off mark (settings.json "modemOff"; Ortoo sets it at Modem off only).
+    $setNow = Read-OrtooSettings $Paths
+    $markOff = $setNow -and ($setNow.modemOff -eq $true)
+    # Kept off: Ortoo runs with the mark (a Start then only opens the page), or -KeepModemOff. A modem
+    # that runs all the same is never "off".
+    $keepOff = $markOff -and -not $procs.modem -and ($procs.ortoo -or $KeepModemOff)
+    $needModem = -not $procs.modem -and -not $keepOff
+    if ($keepOff -and $procs.ortoo) { Say 'The modem is off (Modem off in Ortoo): only the page is opened.' }
+    elseif ($keepOff) { Say '-KeepModemOff: the modem stays off (Modem off in Ortoo); Ortoo starts without it.' }
+
     # Refusals, before anything starts.
-    if (-not $procs.modem -or -not $procs.ortoo) {
+    if ($needModem -or -not $procs.ortoo) {
         # The USB-stick bundle (its own data folder: it holds none of our ports while its modem is
         # off, yet its Ortoo would link to our modem and send the same relay queue).
         $b = Get-OrtooBundleProcesses | Select-Object -First 1
@@ -181,11 +186,11 @@ try {
             exit 1
         }
     }
-    if (-not $procs.modem) {
+    if ($needModem) {
         # A digipeater (station.json "digi": true) needs a call sign vardefm takes for --digi.
         $digiWhy = Get-OrtooDigiProblem $read.Station (Get-OrtooCallsign $Paths)
         if ($digiWhy) { Tell "Not started: $digiWhy"; exit 1 }
-        foreach ($p in (Get-ModemPorts $read.Station)) {
+        foreach ($p in (Get-OrtooModemPorts $read.Station)) {
             $owners = Get-OrtooPortOwners $p.Port
             if ($owners) {
                 # The box in plain words (Ten 3): the program may be a normal window (VARA FM), so no
@@ -207,7 +212,14 @@ try {
             exit 1
         }
     }
-    if (-not $procs.modem -and -not (Test-Devices $read $Paths.Vardefm)) { exit 1 }
+    if ($needModem -and -not (Test-Devices $read $Paths.Vardefm)) { exit 1 }
+    # Ortoo not running, the mark set, no -KeepModemOff: the modem is turned on again (the rule: a
+    # Start by the operator always starts the modem); Ortoo reads the mark when it starts.
+    if ($markOff -and -not $keepOff -and -not $procs.ortoo) {
+        $e = Set-OrtooJsonFile $Paths $Paths.Settings ([ordered]@{ modemOff = $false })
+        if ($e) { Tell "Not started: the modem was off (Modem off in Ortoo) and settings.json could not be changed to turn it on: $e"; exit 1 }
+        Say 'The modem was off: Start turns it on (settings.json "modemOff" cleared).'
+    }
 
     # The consoles inherit this: Ctrl+C on, the data folder, the Documents folder, the same programs.
     Initialize-OrtooConsole
@@ -228,7 +240,7 @@ try {
     }
     $modemNote = ''
     $runStation = $null   # run.json's station block: set for a modem started now, else run.json's kept
-    if (-not $procs.modem) {
+    if ($needModem) {
         # What run-modem.ps1 reads in a moment (station.json, a new device name saved above included).
         $runStation = Get-OrtooRunStation (Read-OrtooStation $Paths).Station (Get-OrtooCallsign $Paths)
         $m = Start-OrtooConsole 'run-modem.ps1' 'vardefm.exe' $Timeout

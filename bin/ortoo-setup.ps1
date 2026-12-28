@@ -28,10 +28,11 @@
 #               report is printed ("Stop Ortoo: ..."), then the check.
 # Setup stopped something (-StopFirst, or "Stop Ortoo now?" Yes) and then ends without Save
 # (Cancel, the window's X, refused or failed after the stop): Start runs again at once, no question
-# (ortoo-start.ps1 -NoBrowser -NoPageBox, hidden): Ortoo's open tab reconnects. Nothing stopped
-# ("Stop Ortoo now?" No, or nothing ran): nothing started.
+# (ortoo-start.ps1 -NoBrowser -NoPageBox -KeepModemOff, hidden): Ortoo's open tab reconnects, and a
+# modem that was off (Modem off V1) stays off. Nothing stopped ("Stop Ortoo now?" No, or nothing
+# ran): nothing started.
 # After Save the last box asks "Start Ortoo now?": Yes runs ortoo-start.ps1 (hidden, as its shortcut;
-# -NoPageBox: no "already open" box).
+# -NoPageBox: no "already open" box; -KeepModemOff if this Setup stopped Ortoo).
 # Exit code: 0 saved (or -Check: nothing running), 1 cancelled, 2 refused or failed.
 
 param([switch]$Check, [switch]$StopFirst)
@@ -83,7 +84,7 @@ function Exit-Setup([int]$Code) {
     if ($Code -ne 0 -and $script:stoppedForSetup) {
         try {
             $env:ORTOO_SETTINGS = $paths.Settings
-            Start-Process -FilePath (Get-OrtooPowerShell) -WindowStyle Hidden -ArgumentList ('-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File ' + (ConvertTo-OrtooArgument (Join-Path $OrtooBin 'ortoo-start.ps1')) + ' -NoBrowser -NoPageBox')
+            Start-Process -FilePath (Get-OrtooPowerShell) -WindowStyle Hidden -ArgumentList ('-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File ' + (ConvertTo-OrtooArgument (Join-Path $OrtooBin 'ortoo-start.ps1')) + ' -NoBrowser -NoPageBox -KeepModemOff')
             Say 'Station Setup ended without Save: Ortoo, stopped for it, starts again.'
         } catch { Say "Start Ortoo did not start: $($_.Exception.Message)" }
     }
@@ -434,11 +435,13 @@ try {
         if ($startNow) { Start-OrtooFromSetup }
     }
     # "Start Ortoo now?" Yes: Start as its shortcut runs it (hidden; it opens its own minimized
-    # consoles and the browser), with this station's ORTOO_SETTINGS.
+    # consoles and the browser), with this station's ORTOO_SETTINGS. -KeepModemOff only when this
+    # Setup stopped Ortoo: a modem that was off then (Modem off V1) stays off.
     function Start-OrtooFromSetup {
         try {
             $env:ORTOO_SETTINGS = $paths.Settings
-            Start-Process -FilePath (Get-OrtooPowerShell) -WindowStyle Hidden -ArgumentList ('-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File ' + (ConvertTo-OrtooArgument (Join-Path $OrtooBin 'ortoo-start.ps1')) + ' -NoPageBox')
+            $keep = if ($script:stoppedForSetup) { ' -KeepModemOff' } else { '' }
+            Start-Process -FilePath (Get-OrtooPowerShell) -WindowStyle Hidden -ArgumentList ('-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File ' + (ConvertTo-OrtooArgument (Join-Path $OrtooBin 'ortoo-start.ps1')) + ' -NoPageBox' + $keep)
         } catch { $null = Show-Box "Start Ortoo did not start: $($_.Exception.Message)" }
     }
 

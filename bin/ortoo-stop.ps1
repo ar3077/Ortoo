@@ -58,37 +58,12 @@ function Show-Report([int]$Code, [string]$LogFile) {
     } catch { }
 }
 
-# Ctrl+C, 5 s, then by force. Returns 0 / 1 / 2 as the exit code.
+# Ctrl+C, 5 s, then by force (Stop-OrtooRunProcess, shared with ortoo-modem.ps1 -Off). Returns
+# 0 / 1 / 2 as the exit code.
 function Stop-OrtooProcess([string]$Role, $Proc, [string]$Found) {
-    $id = $Proc.Id
-    $null = $Proc.Handle   # keeps the exit code readable, and the pid ours, until we are done
-    $why = Send-OrtooCtrlC $id
-    if ($why -and $Role -eq 'modem') {
-        # Ended by force it could not release PTT: leave it to the operator.
-        Say ("modem pid {0} ({1}): Ctrl+C could not be sent ({2}); left running. Press Ctrl+C in the modem window (ending it by force could leave the radio transmitting)." -f $id, $Found, $why)
-        $outcome[$Role] = 'unreachable'
-        return 2
-    }
-    $sent = if ($why) { "Ctrl+C could not be sent ($why)" } else { 'Ctrl+C sent' }
-    # Send-OrtooCtrlC returns the moment the event is out: the time from here, in ms (most programs
-    # end within a few ms), and the moment itself in UTC, as ortoo-debug.log and the modem log write it;
-    # no time when no Ctrl+C went out ($why).
-    $at = if ($why) { '' } else { ' (Ctrl+C at ' + [DateTime]::UtcNow.ToString('HH:mm:ss.fff', [Globalization.CultureInfo]::InvariantCulture) + 'Z)' }
-    $watch = [Diagnostics.Stopwatch]::StartNew()
-    if ($Proc.WaitForExit(5000)) {
-        Say ("{0} pid {1} ({2}): {3}; exited (code {4}) after {5} ms{6}" -f $Role, $id, $Found, $sent, $Proc.ExitCode, [long]$watch.ElapsedMilliseconds, $at)
-        # "released PTT" only for a modem that exited 0 (vardefm's own Ctrl+C exit); the exit code stays 0.
-        $outcome[$Role] = if ($Role -eq 'modem' -and $Proc.ExitCode -ne 0) { 'exited' } else { 'ctrlc' }
-        return 0
-    }
-    try { Stop-Process -Id $id -Force } catch { }
-    $gone = $Proc.WaitForExit(3000)
-    Say ("{0} pid {1} ({2}): {3}; still running after 5 s: {4}{5}" -f $Role, $id, $Found, $sent, $(if ($gone) { 'killed' } else { 'could NOT be ended' }), $at)
-    $outcome[$Role] = if ($gone) { 'killed' } else { 'failed' }
-    if ($Role -eq 'modem') {
-        Say 'WARNING: the modem did not stop by itself and was ended by force. Check the radio is NOT transmitting. CM108 / AIOC interface: unplug its USB plug to release PTT.'
-    }
-    if ($gone) { 1 } else { 2 }
+    $r = Stop-OrtooRunProcess $Role $Proc $Found ${function:Say}
+    $outcome[$Role] = $r.Outcome
+    $r.Code
 }
 
 # Without run.json: Ortoo by port.txt, if that pid listens on that port and runs this layout's server.js.

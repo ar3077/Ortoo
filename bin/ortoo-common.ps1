@@ -1,4 +1,4 @@
-# ortoo-common.ps1 - shared by ortoo-start.ps1, ortoo-stop.ps1 and ortoo-setup.ps1 (dot-sourced:
+# ortoo-common.ps1 - shared by ortoo-start.ps1, ortoo-stop.ps1, ortoo-modem.ps1 and ortoo-setup.ps1 (dot-sourced:
 #   . (Join-Path $PSScriptRoot 'ortoo-common.ps1')
 # ). Windows PowerShell 5.1. Defines functions only; nothing runs when it is loaded.
 #
@@ -171,6 +171,57 @@ function Send-OrtooCtrlC([int]$Id) {
         2 { 'its console could not be reached' }
         3 { 'Windows did not send the Ctrl+C' }
         default { "the Ctrl+C helper failed (exit $($h.ExitCode))" }
+    }
+}
+
+# Stops one process as Stop Ortoo does (ortoo-stop.ps1; ortoo-modem.ps1 -Off the same way): a real
+# Ctrl+C and 5 s to end. Still running then: ended by force, and for the modem a warning (a modem
+# ended by force can't release PTT: a CM108 / AIOC interface can stay keyed). A modem the Ctrl+C
+# can't reach at all is never ended by force: the operator is told to press Ctrl+C in its window.
+# Role: 'ortoo' or 'modem'; Found: how it was found (for the report); Say: a scriptblock that takes
+# each report line. Returns Code (0 exited after its Ctrl+C, 1 ended by force, 2 still running) and
+# Outcome (Get-OrtooStopSummary's words: ctrlc, exited, killed, failed, unreachable).
+function Stop-OrtooRunProcess([string]$Role, $Proc, [string]$Found, [scriptblock]$Say) {
+    $id = $Proc.Id
+    $null = $Proc.Handle   # keeps the exit code readable, and the pid ours, until we are done
+    $why = Send-OrtooCtrlC $id
+    if ($why -and $Role -eq 'modem') {
+        # Ended by force it could not release PTT: leave it to the operator.
+        $null = & $Say ("modem pid {0} ({1}): Ctrl+C could not be sent ({2}); left running. Press Ctrl+C in the modem window (ending it by force could leave the radio transmitting)." -f $id, $Found, $why)
+        return [pscustomobject]@{ Code = 2; Outcome = 'unreachable' }
+    }
+    $sent = if ($why) { "Ctrl+C could not be sent ($why)" } else { 'Ctrl+C sent' }
+    # Send-OrtooCtrlC returns the moment the event is out: the time from here, in ms (most programs
+    # end within a few ms), and the moment itself in UTC, as ortoo-debug.log and the modem log write it;
+    # no time when no Ctrl+C went out ($why).
+    $at = if ($why) { '' } else { ' (Ctrl+C at ' + [DateTime]::UtcNow.ToString('HH:mm:ss.fff', [Globalization.CultureInfo]::InvariantCulture) + 'Z)' }
+    $watch = [Diagnostics.Stopwatch]::StartNew()
+    if ($Proc.WaitForExit(5000)) {
+        $null = & $Say ("{0} pid {1} ({2}): {3}; exited (code {4}) after {5} ms{6}" -f $Role, $id, $Found, $sent, $Proc.ExitCode, [long]$watch.ElapsedMilliseconds, $at)
+        # "released PTT" only for a modem that exited 0 (vardefm's own Ctrl+C exit); the exit code stays 0.
+        $outcome = if ($Role -eq 'modem' -and $Proc.ExitCode -ne 0) { 'exited' } else { 'ctrlc' }
+        return [pscustomobject]@{ Code = 0; Outcome = $outcome }
+    }
+    try { Stop-Process -Id $id -Force } catch { }
+    $gone = $Proc.WaitForExit(3000)
+    $null = & $Say ("{0} pid {1} ({2}): {3}; still running after 5 s: {4}{5}" -f $Role, $id, $Found, $sent, $(if ($gone) { 'killed' } else { 'could NOT be ended' }), $at)
+    if ($Role -eq 'modem') {
+        $null = & $Say 'WARNING: the modem did not stop by itself and was ended by force. Check the radio is NOT transmitting. CM108 / AIOC interface: unplug its USB plug to release PTT.'
+    }
+    if ($gone) { [pscustomobject]@{ Code = 1; Outcome = 'killed' } } else { [pscustomobject]@{ Code = 2; Outcome = 'failed' } }
+}
+
+# Modem off's one-line summary (ortoo-modem.ps1 -Off; Ortoo shows it): Modem is Stop-OrtooRunProcess's
+# outcome, or 'none' (no modem was running). The same words as Stop's summary for the modem.
+function Get-OrtooModemOffSummary([string]$Modem) {
+    $check = 'Check the radio is NOT transmitting. CM108 / AIOC interface: unplug its USB plug to release PTT.'
+    switch ($Modem) {
+        'ctrlc' { 'The modem stopped and released PTT.' }
+        'exited' { "The modem ended with an error after its Ctrl+C. $check" }
+        'killed' { "The modem had to be ended by force. $check" }
+        'failed' { "The modem did not end, even by force. Press Ctrl+C in the modem window. $check" }
+        'unreachable' { 'The modem could not be sent its Ctrl+C. Press Ctrl+C in the modem window (ending it by force could leave the radio transmitting).' }
+        default { 'The modem was not running.' }
     }
 }
 
@@ -488,6 +539,39 @@ function Get-OrtooProcessLabel([int]$Id, [switch]$NoPid) {
     if (-not $w) { return $(if ($NoPid) { 'a program that has ended or that Windows does not show' } else { "pid $Id" }) }
     $name = if ($NoPid) { $w.Name } else { "$($w.Name), pid $Id" }
     if ($w.ExecutablePath) { "$name ($($w.ExecutablePath))" } else { $name }
+}
+
+# Start's lock: one Start at a time per data folder (a named mutex); ortoo-modem.ps1 takes it too,
+# so Modem off / Turn modem on and a Start never work on the modem at once. Key: the data folder's.
+function Get-OrtooDataKey($Paths) {
+    $sha = New-Object Security.Cryptography.SHA1Managed
+    -join ($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($Paths.DataDir.ToLowerInvariant())) | ForEach-Object { $_.ToString('x2') })
+}
+function Get-OrtooStartMutex($Paths) { New-Object Threading.Mutex($false, "Local\OrtooStart-$(Get-OrtooDataKey $Paths)") }
+
+# The ports the modem will listen on (station.json's cmdPort, cmdPort + 1, kissPort unless "off"),
+# with what they are.
+function Get-OrtooModemPorts($Station) {
+    $cmd = [int](Get-OrtooStationValue $Station 'cmdPort')
+    $list = @([pscustomobject]@{ Port = $cmd; What = "the modem's command port (cmdPort in station.json)" },
+        [pscustomobject]@{ Port = $cmd + 1; What = "the modem's data port (cmdPort + 1)" })
+    $kiss = [string](Get-OrtooStationValue $Station 'kissPort')
+    if ($kiss -ne 'off') { $list += [pscustomobject]@{ Port = [int]$kiss; What = "the modem's KISS port (kissPort in station.json)" } }
+    $list
+}
+
+# Why a modem stopped at once, from the lines of its log (logs\modem-*.txt, each line with its time
+# of day, "HH:mm:ss.fffZ "): the last line with an error in it (cannot / error / failed), else the
+# last line; '' for none. A serial port that can't be opened because another program holds it
+# (vardefm: "cannot open serial port COM5: Access is denied.") is named: VARA FM uses the same port.
+function Get-OrtooModemLogReason([string[]]$Lines) {
+    $text = @($Lines | Where-Object { $_ -notmatch '^--- Ortoo modem log' } | ForEach-Object { ($_ -replace '^\d\d:\d\d:\d\d\.\d{3}Z ?', '').Trim() } | Where-Object { $_ })
+    if (-not $text.Count) { return '' }
+    $err = @($text | Where-Object { $_ -match 'cannot |error|failed' })
+    $line = if ($err.Count) { $err[-1] } else { $text[-1] }
+    $m = [regex]::Match($line, 'serial port (COM\d+)')
+    if ($m.Success -and $line -match 'denied|in use|busy') { $line += " $($m.Groups[1].Value) is in use by another program, such as VARA FM: close it, then turn the modem on again." }
+    $line
 }
 
 # "vardefm devices" output parsed: In, Out (audio device names as listed, each once, in the order

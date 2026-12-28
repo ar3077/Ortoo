@@ -7430,15 +7430,21 @@ function modemPowerDone(run, r) {
   debug(`modem ${run.op}: ${r ? `exit ${code}: ${summary}${details.length ? ` | ${details.join(' | ')}` : ''}` : 'no result in time'}`);
   if (run.op === 'off') {
     if (code === 0 || code === 1) {
-      const warning = details.find((l) => /^WARNING:/.test(l)) || '';
-      setState({ modemOff: { phase: 'off', since: Date.now(), note: code === 1 ? (warning || summary) : '' } });
+      // Ended by force (exit 1: its WARNING line), or ended with an error after its Ctrl+C (exit 0, as
+      // Stop: the summary says to check the radio): either may have left PTT keyed.
+      const warning = code === 1 ? (details.find((l) => /^WARNING:/.test(l)) || summary)
+        : (/Check the radio is NOT transmitting/.test(summary) ? summary : '');
+      setState({ modemOff: { phase: 'off', since: Date.now(), note: warning } });
       addLog('sys', `Modem off: the radio is free for another program. ${APP_NAME} does not connect to the modem until you turn it on.`);
-      if (code === 1 && warning) addLog('sys', warning, { tone: 'warn' });
+      if (warning) addLog('sys', warning, { tone: 'warn' });
       return;
     }
     // Not stopped (Stop's "press Ctrl+C in the modem window"), or no answer: the modem counts as still on.
+    // That sentence from a detail line (not its pid / run.json part), unless the summary has it.
+    const press = /Press Ctrl\+C in the modem window/.test(summary) ? ''
+      : details.map((l) => (/Press Ctrl\+C in the modem window[^.]*\./.exec(l) || [''])[0]).find(Boolean) || '';
     const text = r
-      ? `Modem off failed: ${[summary, ...details.filter((l) => /Press Ctrl\+C in the modem window/.test(l))].filter(Boolean).join(' ')} The modem is still on.`
+      ? `Modem off failed: ${[summary, press].filter(Boolean).join(' ')} The modem is still on.`
       : `Modem off did not report back within ${secondsText(MODEM_POWER_WAIT_MS.off)}: the modem counts as still on.`;
     setModemMark(false);
     setState({ modemOff: null });
