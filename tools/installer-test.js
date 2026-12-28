@@ -140,6 +140,10 @@
 // uninstall-forced  build b installed again, then uninstalled with a "modem" that ignores Ctrl+C: Stop exit 1,
 //                the uninstall goes on, "Stop Ortoo had to end something by force" and the PTT warning logged
 //                (a box when not silent).
+// unreadable-run  (0.1.9 part 3, item 3) build b installed again; run.json not readable: Stop exits 1 with
+//                nothing ended by force. The update's "Continue with the update?" box and the uninstall's
+//                "goes on" box (and its log line) say "Stop Ortoo could not tell whether the modem still
+//                runs:", not "Stop Ortoo had to end something by force:".
 // uninstall-fresh-delete  (orange3 K) build b installed fresh with a new data folder and no bundle, never
 //                started; the uninstaller run interactively through UI Automation (PowerShell 7), "Also
 //                delete ...?" answered Yes: the data folder (only Setup's marker and the uninstall's stop.log
@@ -1528,6 +1532,41 @@ async function run() {
     check(sameReal(), 'nothing of a real Ortoo touched');
   });
 
+  // (0.1.9 part 3, item 3) Stop exits 1 also when run.json could not be read (no modem found: one may still
+  // run): nothing was ended by force, so the boxes must not say so.
+  await scenario('unreadable-run', 'build b installed again; run.json not readable: Stop exits 1 with nothing ended by force; the update\'s box and the uninstall\'s box and log line say "Stop Ortoo could not tell whether the modem still runs:", not "had to end something by force"', async () => {
+    if (!IN.b) throw new Skip('no build b (update did not run)');
+    const runFile = path.join(IN.data, 'run.json');
+    const r0 = await runSetup(IN.b.setup, setupArgs(path.join(IN.root, 'setup-unreadable0.log')));
+    IN.installed = fs.existsSync(path.join(IN.app, 'unins000.exe'));
+    check(r0.code === 0 && IN.installed, `build b installed again (${r0.code})`);
+    if (!IN.installed) return;
+    const heading = 'Stop Ortoo could not tell whether the modem still runs:';
+    const lines = (t) => t.split(/\r?\n/).map((l) => l.replace(/^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d\.\d+\s+/, '').trim());
+    // The update (its Stop is the installed one: build b's)
+    fs.writeFileSync(runFile, '{ not json');
+    const log1 = path.join(IN.root, 'setup-unreadable.log');
+    const r1 = await runSetup(IN.b.setup, setupArgs(log1));
+    const l1 = readText(log1) || '';
+    check(r1.code === 0, `Setup exit 0: the update went on (${r1.code})`);
+    check(/ortoo-stop\.ps1 -Quiet: exit 1/.test(l1) && /run\.json could not be read, so Stop cannot tell whether the modem still runs/.test(l1), 'Setup log: Stop exit 1, its summary says run.json could not be read');
+    check(lines(l1).some((l) => l.includes(heading)) && !/had to end something by force/.test(l1),
+      `the update's box: "${heading}", not "Stop Ortoo had to end something by force:" (${(l1.match(/^.*(could not tell whether|had to end something by force).*$/m) || ['neither'])[0].trim()})`);
+    // The uninstall
+    fs.writeFileSync(runFile, '{ not json');
+    const log2 = path.join(IN.root, 'uninstall-unreadable.log');
+    const done = await uninstallTest(IN.app, log2);
+    for (let i = 0; i < 60 && !/Log closed\./.test(readText(log2) || ''); i++) await sleep(500);
+    const l2 = readText(log2) || '';
+    check(done && Object.keys(regValues(TEST_KEY)).length === 0, 'the uninstall went on: the entry gone');
+    check(/ortoo-stop\.ps1 -Quiet: exit 1/.test(l2) && /run\.json could not be read, so Stop cannot tell whether the modem still runs/.test(l2), 'uninstall log: Stop exit 1, its summary says run.json could not be read');
+    check(/Stop Ortoo could not tell whether the modem still runs; the uninstall goes on\./.test(l2) && lines(l2).some((l) => l.includes(heading)) && !/had to end something by force/.test(l2),
+      `the uninstall's log line and box: "${heading}", not "had to end something by force" (${(l2.match(/^.*(could not tell whether|had to end something by force).*$/m) || ['neither'])[0].trim()})`);
+    fs.rmSync(runFile, { force: true });
+    IN.installed = false;
+    check(sameReal(), 'nothing of a real Ortoo touched');
+  });
+
   await scenario('uninstall-fresh-delete', 'orange3 K: a fresh install never started (no bundle), then an interactive uninstall (UI Automation) with "Also delete ...?" Yes: the data folder is deleted, no "does not look like an Ortoo data folder" box', async () => {
     if (!IN.b) throw new Skip('no build b (update did not run)');
     const data = path.join(IN.root, 'data-fresh');
@@ -2053,7 +2092,13 @@ async function issText() {
       `StopText: the SUMMARY line + "Details: " + DataDirValue + "\\stop.log"; the whole output from a Stop without one (an older install's); "Details:" only when stop.log is there (review 9) (${fn ? 'found' : 'no function StopText'})`);
     const uses = iss.split('\n').filter((l) => /StopText\(Text\)/.test(l));
     check(uses.length === 4 && !/(by force|could not be stopped[^']*):' \+ #13#10#13#10 \+ Text \+/.test(iss), `the update's "Continue?" box and refusal, the uninstall's "goes on" and "not uninstalled" boxes use StopText(Text), none shows Stop's Text itself (${uses.length} uses)`);
-    check(/'Stop Ortoo had to end something by force/.test(iss) && /(Refuse(AfterStop)?\(|S := )'Ortoo could not be stopped:/.test(iss) && /Log\('Stop Ortoo had to end something by force; the uninstall goes on\.'\)/.test(iss),
+    // (0.1.9 part 3, item 3) Stop's exit 1 after an unreadable run.json (nothing ended by force): its own
+    // heading (StopHeading), in the update's and the uninstall's boxes and the uninstall's log line.
+    const sh = (/^function StopHeading\(const Text: String\): String;[\s\S]*?^end;$/m.exec(iss) || [''])[0];
+    check(/'run\.json could not be read, so Stop cannot tell'/.test(sh) && /'ended by force'/.test(sh) && /'Stop Ortoo could not tell whether the modem still runs'/.test(sh) && /'Stop Ortoo had to end something by force'/.test(sh)
+      && (iss.match(/StopHeading\(Text\) \+ ':' \+ #13#10#13#10 \+ StopText\(Text\)/g) || []).length === 2 && /Log\(StopHeading\(Text\) \+ '; the uninstall goes on\.'\)/.test(iss) && !/MsgBox\('Stop Ortoo had to end something by force:'/.test(iss),
+      `StopHeading: "Stop Ortoo could not tell whether the modem still runs" when run.json could not be read and nothing was ended by force, else "Stop Ortoo had to end something by force"; the update's and the uninstall's exit-1 boxes and log line use it (${sh ? 'found' : 'no function StopHeading'})`);
+    check(/'Stop Ortoo had to end something by force/.test(iss) && /(Refuse(AfterStop)?\(|S := )'Ortoo could not be stopped:/.test(iss) && /Log\(StopHeading\(Text\) \+ '; the uninstall goes on\.'\)/.test(iss),
       'the texts the Setup / uninstall logs are checked for are kept');
   });
 }
@@ -2064,7 +2109,7 @@ async function main() {
   try {
     await issText();
     if (!fs.existsSync(ISCC)) {
-      for (const n of ['build', 'build-crlf', 'build-refused', 'build-tag', 'install-refused', 'install', 'run-installed', 'update', 'update-cancelled', 'update-swap-fails', 'update-swap-stuck', 'update-swap-nofile', 'update-swap-nofile-stuck', 'update-backup-refused', 'update-swap-interactive', 'update-refused', 'update-refused-restart', 'update-check-refused', 'update-killed-restart', 'update-forced', 'update-e2e', 'update-e2e-held', 'update-hand', 'uninstall-refused', 'uninstall', 'uninstall-forced', 'uninstall-fresh-delete', 'uninstall-app-held']) if (!only || only.includes(n)) results.push({ name: n, title: '', skipped: `no ISCC.exe at ${ISCC} (set ORTOO_ISCC)`, ok: false });
+      for (const n of ['build', 'build-crlf', 'build-refused', 'build-tag', 'install-refused', 'install', 'run-installed', 'update', 'update-cancelled', 'update-swap-fails', 'update-swap-stuck', 'update-swap-nofile', 'update-swap-nofile-stuck', 'update-backup-refused', 'update-swap-interactive', 'update-refused', 'update-refused-restart', 'update-check-refused', 'update-killed-restart', 'update-forced', 'update-e2e', 'update-e2e-held', 'update-hand', 'uninstall-refused', 'uninstall', 'uninstall-forced', 'unreadable-run', 'uninstall-fresh-delete', 'uninstall-app-held']) if (!only || only.includes(n)) results.push({ name: n, title: '', skipped: `no ISCC.exe at ${ISCC} (set ORTOO_ISCC)`, ok: false });
     } else {
       if (!fs.existsSync(MODEM_EXE)) throw new Error(`vardefm.exe not found at ${MODEM_EXE} (ORTOO_VARDEFM, else the fork's target\\dist)`);
       REAL_BEFORE = realState();
