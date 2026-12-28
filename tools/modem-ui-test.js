@@ -13,7 +13,7 @@
 //
 //   box         Settings > Stop Ortoo... and the top bar's Stop Ortoo open one box: "What do you want
 //               to stop?", Stop Ortoo (Ortoo and its modem stop ...), Modem off only (frees the radio
-//               for another program, such as VARA FM; Ortoo stays open), Cancel focused; Cancel and Esc
+//               for another program; Ortoo stays open), Cancel focused; Cancel and Esc
 //               send nothing
 //   off         Modem off only: the script run once with -Off -Id; the box closes; while it turns off
 //               "Turning the modem off..." (bar and status), Connect greyed "The modem is turning
@@ -132,7 +132,7 @@ const MODEM_LOG = path.join(dataDir, 'logs', 'modem-20261227-080000.txt');
 const T_ASK = 'What do you want to stop?';
 const T_STOP_HINT = 'Ortoo and its modem stop. The modem releases PTT itself. To use Ortoo again: Start Ortoo (Start menu or desktop).';
 const T_STOP_HINT_OFF = 'Ortoo stops (the modem is off already). To use Ortoo again: Start Ortoo (Start menu or desktop).';
-const T_OFF_HINT = 'Frees the radio for another program, such as VARA FM. Ortoo stays open.';
+const T_OFF_HINT = 'Frees the radio for another program. Ortoo stays open.';
 const T_BAR = 'Modem off: your station is not on the air. The radio is free for another program.';
 const T_STOPPING = 'Turning the modem off...';
 const T_STARTING = 'Turning the modem on...';
