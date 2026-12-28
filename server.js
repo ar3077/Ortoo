@@ -7413,7 +7413,7 @@ async function modemPowerRequest({ on, force, anyway }) {
   run.poll = setInterval(() => {
     if (modemPowerRun !== run) { clearInterval(run.poll); return; }
     let r = null;
-    try { r = JSON.parse(fs.readFileSync(modemPowerFile(), 'utf8').replace(/^﻿/, '')); } catch { r = null; }
+    try { r = JSON.parse(fs.readFileSync(modemPowerFile(), 'utf8').replace(/^\uFEFF/, '')); } catch { r = null; }
     if (r && r.id === id) { modemPowerDone(run, r); return; }
     if (Date.now() - run.at >= MODEM_POWER_WAIT_MS[op]) modemPowerDone(run, null);
   }, 250);
