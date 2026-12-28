@@ -200,7 +200,7 @@ const T_NOT_START = 'This Ortoo was not started with Start Ortoo: stop it with C
 const T_NO_SCRIPT = 'Stop Ortoo is not part of this copy of Ortoo (no bin\\ortoo-stop.ps1).';
 const T_LINE = 'Stop Ortoo: Ortoo and the modem stop now.';
 // (Modem off V1) the box asks what to stop: Stop Ortoo, Modem off only (modem-ui-test), Cancel.
-const T_BOX = 'What do you want to stop? Ortoo and its modem stop. The modem releases PTT itself. To use Ortoo again: Start Ortoo (Start menu or desktop). Frees the radio for another program, such as VARA FM. Ortoo stays open.';
+const T_BOX = 'What do you want to stop? Ortoo and its modem stop. The modem releases PTT itself. To use Ortoo again: Start Ortoo (Start menu or desktop). Frees the radio for another program. Ortoo stays open.';
 const T_STOPPING = 'Ortoo is stopping... You can close this tab.';
 const T_OWN_STOPPING = 'Ortoo is stopping...'; // (p019 new26) Ortoo's own window: it closes by itself
 const T_TIP = 'Stops Ortoo and the modem, as Stop Ortoo in the Start menu';
