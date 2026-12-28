@@ -172,6 +172,9 @@
 // ptt-port-missing station.json's PTT port is not plugged in: Start refuses, naming it, and lists the
 //                  COM ports there are now, with their Windows names; the same box as
 //                  device-missing.
+// start-setup-box  (0.1.9 part 3) Start run hidden as its shortcut does, a device not plugged in:
+//                  the box is on screen (UI Automation), Open Station Setup / Cancel; a click on
+//                  Open Station Setup opens Ortoo Station Setup (ORTOO_TEST_SETUP_LOG). Shows a box.
 // setup-resolve    a partial device name to the ONE full listed name it matches (vardefm's rule:
 //                  exact, any case, else a unique part); several or none: empty, with the reason.
 // setup-import     the stick bundle's start-modem.ps1 settings ($AudioIn ... $KissPort), names
@@ -1581,6 +1584,36 @@ $o.closedMs = $w.ElapsedMilliseconds
       `Open Station Setup: Ortoo Station Setup opened directly, Start exits 1 (${r2.code}, ${JSON.stringify(opened)})`);
     check(!/started \(console/.test(r2.text) && !fs.existsSync(path.join(dir, 'run.json')), 'then nothing else started, no run.json');
   }
+
+  await scenario('start-setup-box', '(0.1.9 part 3, item 1) Start run hidden, as its shortcut runs it, with a device not plugged in: the box shows (on screen, UI Automation) with "Open Station Setup" and "Cancel"; clicking Open Station Setup opens Ortoo Station Setup', async () => {
+    const { dir } = scratchStation('start-setup-box', { audioOut: 'Speakers (No Such Device 99)' });
+    const setupLog = path.join(dir, 'setup-opened.txt');
+    const q = (x) => `'${String(x).replace(/'/g, "''")}'`;
+    const r = await ps(`
+Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
+$o = [ordered]@{ found = $false; offscreen = $null; buttons = @(); exit = $null }
+$p = Start-Process powershell.exe -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', ${q(START_PS1)}, '-NoBrowser') -WindowStyle Hidden -PassThru
+$cond = New-Object Windows.Automation.AndCondition((New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::NameProperty, 'Start Ortoo')), (New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::ControlTypeProperty, [Windows.Automation.ControlType]::Window)))
+$win = $null
+for ($i = 0; $i -lt 100 -and -not $win; $i++) { Start-Sleep -Milliseconds 200; $win = [Windows.Automation.AutomationElement]::RootElement.FindFirst('Children', $cond) }
+if ($win) {
+    $o.found = $true
+    $o.offscreen = $win.Current.IsOffscreen
+    $bs = $win.FindAll('Descendants', (New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::ControlTypeProperty, [Windows.Automation.ControlType]::Button)))
+    $o.buttons = @($bs | ForEach-Object { $_.Current.Name })
+    $open = $bs | Where-Object { $_.Current.Name -eq 'Open Station Setup' } | Select-Object -First 1
+    if ($open) { $open.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke() }
+}
+if ($p.WaitForExit(15000)) { $o.exit = $p.ExitCode } else { & taskkill.exe /PID $p.Id /T /F | Out-Null; $o.exit = 'killed' }
+$o | ConvertTo-Json -Compress`, { ORTOO_SETTINGS: path.join(dir, 'settings.json'), ORTOO_VARDEFM: VARDEFM, ORTOO_NODE: process.execPath, ORTOO_TEST_SETUP_LOG: setupLog });
+    let o = {};
+    try { o = JSON.parse(r.out.trim().split(/\r?\n/).pop()); } catch { o = { raw: r.out + r.err }; }
+    check(o.found === true && o.offscreen === false, `the box is on screen, though Start runs hidden (${JSON.stringify(o)})`);
+    check(JSON.stringify(arr(o.buttons).filter((b) => /Station Setup|Cancel/.test(b)).sort()) === JSON.stringify(['Cancel', 'Open Station Setup']), `its buttons: Open Station Setup, Cancel (${JSON.stringify(o.buttons)})`);
+    const opened = (readText(setupLog) || '').trim();
+    check(o.exit === 1 && /^setup: .*\\bin\\ortoo-setup\.ps1$/i.test(opened), `clicked Open Station Setup: Ortoo Station Setup opened, Start exit 1 (${o.exit}, ${JSON.stringify(opened)})`);
+    check(!fs.existsSync(path.join(dir, 'run.json')), 'nothing started, no run.json');
+  });
 
   await scenario('device-missing', 'station.json names an audio device that is not listed: refused, nothing started', async () => {
     const { dir } = scratchStation('device-missing', { audioOut: 'Speakers (No Such Device 99)' });
