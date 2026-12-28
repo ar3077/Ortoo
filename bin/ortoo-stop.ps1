@@ -36,13 +36,15 @@ function Say([string]$Line) { $report.Add($Line); [Console]::Out.WriteLine($Line
 
 # What happened to each (Get-OrtooStopSummary's words), for the summary.
 $outcome = @{ ortoo = 'none'; modem = 'none' }
+# (Modem off V1) settings.json "modemOff" set when Stop began: the summary says "The modem was off."
+$modemWasOff = $false
 $leftover = $false
 $bundle = $false
 $failed = ''
 
 function Show-Report([int]$Code, [string]$LogFile) {
     $details = @($report)
-    $summary = Get-OrtooStopSummary -Ortoo $outcome.ortoo -Modem $outcome.modem -Leftover:$leftover -Bundle:$bundle -Failed $failed
+    $summary = Get-OrtooStopSummary -Ortoo $outcome.ortoo -Modem $outcome.modem -Leftover:$leftover -Bundle:$bundle -Failed $failed -ModemWasOff:$modemWasOff
     [Console]::Out.WriteLine("SUMMARY: $summary")
     if ($LogFile) { Add-OrtooStopLog $LogFile $Code $summary $details }
     if ($BoxUnlessClean -and $Code -eq 0) { return }
@@ -101,6 +103,7 @@ try {
     $paths = Get-OrtooPaths
     if ([IO.Directory]::Exists($paths.DataDir)) { $stopLog = Join-Path $paths.DataDir 'stop.log' }
 
+    try { $set = Read-OrtooSettings $paths; $modemWasOff = [bool]($set -and $set.modemOff -eq $true) } catch { }
     $run = Read-OrtooRun $paths
     if ($OrtooRunError) { Say $OrtooRunError }
     $targets = @()

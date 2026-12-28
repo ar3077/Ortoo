@@ -225,6 +225,13 @@ function Get-OrtooModemOffSummary([string]$Modem) {
     }
 }
 
+# The still running box's words (bin\ortoo-still-running.ps1, -Mode ask). ModemOff (Modem off V1): the
+# server passes it while the modem is off: the station is not on the air then.
+function Get-OrtooStillText([switch]$ModemOff) {
+    if ($ModemOff) { 'Ortoo is still running. The modem is off: your station is not on the air.' }
+    else { 'Ortoo is still running, and your station is still on the air.' }
+}
+
 # Stop's one-line summary (its box, its "SUMMARY: " line, stop.log). Ortoo / Modem: what happened to
 # each: none (not running), ctrlc (exited after its Ctrl+C; the modem: with exit code 0), exited (the
 # modem exited after its Ctrl+C with an error code), killed (ended by force), failed (still running
@@ -233,8 +240,9 @@ function Get-OrtooModemOffSummary([string]$Modem) {
 # bundle's Ortoo or modem is running (reported, not stopped). Failed: Stop itself failed (the reason;
 # made one line). "released PTT" only when the modem exited 0 after its Ctrl+C (vardefm releases PTT
 # on Ctrl+C); a modem ended by force, or with an error, always gets the check-the-radio sentence,
-# whatever else went wrong (the installer's boxes show only this line).
-function Get-OrtooStopSummary([string]$Ortoo = 'none', [string]$Modem = 'none', [switch]$Leftover, [switch]$Bundle, [string]$Failed = '') {
+# whatever else went wrong (the installer's boxes show only this line). ModemWasOff (Modem off V1):
+# settings.json "modemOff" was set; with no modem found and Ortoo stopped, "The modem was off." is added.
+function Get-OrtooStopSummary([string]$Ortoo = 'none', [string]$Modem = 'none', [switch]$Leftover, [switch]$Bundle, [string]$Failed = '', [switch]$ModemWasOff) {
     $released = 'The modem stopped and released PTT.'
     $check = 'Check the radio is NOT transmitting. CM108 / AIOC interface: unplug its USB plug to release PTT.'
     $modemError = "The modem ended with an error after its Ctrl+C. $check"
@@ -253,6 +261,7 @@ function Get-OrtooStopSummary([string]$Ortoo = 'none', [string]$Modem = 'none', 
                 default { 'Ortoo was not running.' }
             }
             if ($Modem -eq 'ctrlc') { $s += " $released" } elseif ($Modem -eq 'exited') { $s += " $modemError" }
+            elseif ($Modem -eq 'none' -and $ModemWasOff -and $Ortoo -ne 'none') { $s += ' The modem was off.' }
         }
         if ($after) { $s += " Stop then failed ($Failed)." }
     } else {

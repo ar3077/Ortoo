@@ -7588,7 +7588,9 @@ function stillShow(mode, text, then) {
   const ps1 = stillScript();
   if (!ps1 || stillBox) return;
   const addr = server.address();
-  const args = ['-Mode', mode, '-Port', String(addr ? addr.port : HTTP_PORT), '-ParentPid', String(process.pid), '-ParentStart', String(STARTED_AT), ...(text ? ['-Text', text] : [])];
+  // (Modem off V1) -ModemOff while the modem is off: the box says the station is not on the air.
+  const off = state.modemOff && state.modemOff.phase === 'off' ? ['-ModemOff'] : [];
+  const args = ['-Mode', mode, '-Port', String(addr ? addr.port : HTTP_PORT), '-ParentPid', String(process.pid), '-ParentStart', String(STARTED_AT), ...(text ? ['-Text', text] : []), ...off];
   const cmd = process.env.ORTOO_STILL_BOX_CMD;
   const psExe = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
   const exe = cmd ? process.execPath : psExe;
