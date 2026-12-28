@@ -1591,24 +1591,32 @@ $o.closedMs = $w.ElapsedMilliseconds
     const q = (x) => `'${String(x).replace(/'/g, "''")}'`;
     const r = await ps(`
 Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
-$o = [ordered]@{ found = $false; offscreen = $null; buttons = @(); exit = $null }
+Add-Type -Name V -Namespace OrtooTestBox -MemberDefinition '[DllImport("user32.dll")] public static extern bool IsWindowVisible(System.IntPtr h); [DllImport("user32.dll")] public static extern bool PostMessage(System.IntPtr h, uint m, System.IntPtr w, System.IntPtr l);'
+$o = [ordered]@{ found = $false; visible = $null; buttons = @(); exit = $null }
 $p = Start-Process powershell.exe -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', ${q(START_PS1)}, '-NoBrowser') -WindowStyle Hidden -PassThru
 $cond = New-Object Windows.Automation.AndCondition((New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::NameProperty, 'Start Ortoo')), (New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::ControlTypeProperty, [Windows.Automation.ControlType]::Window)))
 $win = $null
-for ($i = 0; $i -lt 100 -and -not $win; $i++) { Start-Sleep -Milliseconds 200; $win = [Windows.Automation.AutomationElement]::RootElement.FindFirst('Children', $cond) }
+# Start's own top-level windows, and the box among them or under them (an owned window is listed under its owner).
+$mine = New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::ProcessIdProperty, $p.Id)
+for ($i = 0; $i -lt 100 -and -not $win; $i++) {
+    Start-Sleep -Milliseconds 200
+    foreach ($t in [Windows.Automation.AutomationElement]::RootElement.FindAll('Children', $mine)) { if (-not $win) { $win = $t.FindFirst('Subtree', $cond) } }
+}
 if ($win) {
     $o.found = $true
-    $o.offscreen = $win.Current.IsOffscreen
-    $bs = $win.FindAll('Descendants', (New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::ControlTypeProperty, [Windows.Automation.ControlType]::Button)))
+    $o.visible = [OrtooTestBox.V]::IsWindowVisible([IntPtr]$win.Current.NativeWindowHandle)
+    # WinForms buttons in a PowerShell host show in UI Automation as panes: found by name, clicked
+    # by BM_CLICK on their own window.
+    $bs = @($win.FindAll('Descendants', [Windows.Automation.Condition]::TrueCondition) | Where-Object { $_.Current.NativeWindowHandle -and $_.Current.Name -in 'Open Station Setup', 'Cancel', 'OK' })
     $o.buttons = @($bs | ForEach-Object { $_.Current.Name })
     $open = $bs | Where-Object { $_.Current.Name -eq 'Open Station Setup' } | Select-Object -First 1
-    if ($open) { $open.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke() }
+    if ($open) { [void][OrtooTestBox.V]::PostMessage([IntPtr]$open.Current.NativeWindowHandle, 0x00F5, [IntPtr]::Zero, [IntPtr]::Zero) }
 }
 if ($p.WaitForExit(15000)) { $o.exit = $p.ExitCode } else { & taskkill.exe /PID $p.Id /T /F | Out-Null; $o.exit = 'killed' }
 $o | ConvertTo-Json -Compress`, { ORTOO_SETTINGS: path.join(dir, 'settings.json'), ORTOO_VARDEFM: VARDEFM, ORTOO_NODE: process.execPath, ORTOO_TEST_SETUP_LOG: setupLog });
     let o = {};
     try { o = JSON.parse(r.out.trim().split(/\r?\n/).pop()); } catch { o = { raw: r.out + r.err }; }
-    check(o.found === true && o.offscreen === false, `the box is on screen, though Start runs hidden (${JSON.stringify(o)})`);
+    check(o.found === true && o.visible === true, `the box is on screen (a visible window), though Start runs hidden (${JSON.stringify(o)})`);
     check(JSON.stringify(arr(o.buttons).filter((b) => /Station Setup|Cancel/.test(b)).sort()) === JSON.stringify(['Cancel', 'Open Station Setup']), `its buttons: Open Station Setup, Cancel (${JSON.stringify(o.buttons)})`);
     const opened = (readText(setupLog) || '').trim();
     check(o.exit === 1 && /^setup: .*\\bin\\ortoo-setup\.ps1$/i.test(opened), `clicked Open Station Setup: Ortoo Station Setup opened, Start exit 1 (${o.exit}, ${JSON.stringify(opened)})`);

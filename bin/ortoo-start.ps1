@@ -127,8 +127,14 @@ function Ask-Setup([string]$Text) {
         $form.AcceptButton = $open
         $form.CancelButton = $cancel
         $form.Add_Shown({ $form.Activate(); $open.Focus() })
-        $script:setupChoice = ($form.ShowDialog() -eq 'OK')
-        $form.Dispose()
+        # The shortcut runs Start hidden, and Windows applies that to the first window the process
+        # shows: a 1x1 transparent owner takes it (as in ortoo-still-running.ps1), so the box shows.
+        $owner = New-Object System.Windows.Forms.Form -Property @{
+            TopMost = $true; ShowInTaskbar = $false; FormBorderStyle = 'None'; Opacity = 0
+            StartPosition = 'Manual'; Size = New-Object System.Drawing.Size(1, 1); Location = New-Object System.Drawing.Point(0, 0)
+        }
+        $owner.Show()
+        try { $script:setupChoice = ($form.ShowDialog($owner) -eq 'OK') } finally { $owner.Close(); $form.Dispose() }
     } catch { }
     Say "(answer: $(if ($script:setupChoice) { 'Open Station Setup' } else { 'Cancel' }))"
     $script:setupChoice
