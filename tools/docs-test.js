@@ -78,6 +78,10 @@
 //             Ctrl+C in the modem window), its Stop texts (the box, "The modem was off.", the still box
 //             as common.ps1 has it); the Quick Start's 6. STOP line; Help's Modem off entry and its
 //             Settings sentence; no line of either guide over 79 columns.
+// rxlevel     (recording level, 0.1.9) the Full Guide's "The recording level" in section 6 and its tip
+//             in section 5, the Quick Start's line in 4., Help's Recording level entry and its Settings
+//             sentence: the questions as server.js words them (rxAsk, with 1 and 65), Stop's checkbox
+//             and the note as app.js words them, what is learned when, never another device
 // independence (2h) README.md has the independence paragraph word for word (line breaks
 //             aside): independent, not affiliated with or endorsed by the ARSF (Winlink) or
 //             VARA's author, runs on VardeFM, not on VARA; it never says "Winlink replacement"
@@ -1214,6 +1218,45 @@ scenario('modem-off', '(Modem off V1) Free the radio for another program: the Fu
   check(set.includes(ws), `Help, Settings: "${ws}"`);
   const g = readText(GUIDE).split('\n').concat(readText(QS).split('\n'));
   check(g.every((l) => l.length <= 79 || /^ {5}/.test(l)), `both guides: no line over 79 columns (${JSON.stringify(g.filter((l) => l.length > 79 && !/^ {5}/.test(l)))})`);
+});
+
+scenario('rxlevel', '(recording level) the Full Guide (5, 6), the Quick Start (4.), Help (Recording level; Settings): the questions as server.js words them, Stop\'s checkbox, the note, what is learned when', () => {
+  const srv = readText(path.join(REPO, 'server.js'));
+  const app = readText(path.join(REPO, 'public', 'app.js'));
+  // server.js rxAsk's two questions and app.js's two texts, with the guides' numbers and device.
+  const fill = (t, level, target) => t.replace(/\$\{APP_NAME\}|\$\{appName\}/g, 'Ortoo').replace(/\$\{q\.level\}/g, level).replace(/\$\{q\.target\}/g, target)
+    .replace(/\$\{v\.other\}/g, '1').replace(/\$\{q\.other\}|\$\{v\.otherName\}/g, 'VARA FM').replace(/\$\{q\.device\}/g, 'Microphone (USB Audio Device)').replace(/\$\{r\.noted\}/g, '58');
+  const onT = fill((srv.match(/text = `(The recording level is \$\{q\.level\}\. Set it back to \$\{q\.target\} for \$\{APP_NAME\}\?)`;/) || [])[1] || '?', '1', '65');
+  const offT = fill((srv.match(/text = `(\$\{APP_NAME\} noted the recording level of \$\{q\.device\}: \$\{q\.level\}\. Set it to \$\{q\.target\} for \$\{q\.other\} \(its level last time\)\?)`;/) || [])[1] || '?', '65', '1');
+  const stopT = fill((app.match(/\$\('stop-rx-text'\)\.textContent = `([^`]+)`;/) || [])[1] || '?');
+  const noteT = fill((app.match(/toast\(`(Recording level \$\{r\.noted\} noted for \$\{appName\}\.)`\)/) || [])[1] || '?');
+  check(onT === 'The recording level is 1. Set it back to 65 for Ortoo?' && offT === 'Ortoo noted the recording level of Microphone (USB Audio Device): 65. Set it to 1 for VARA FM (its level last time)?', `server.js's questions found: "${onT}" / "${offT}"`);
+  check(stopT === 'Also set the recording level to 1 for VARA FM' && noteT === 'Recording level 58 noted for Ortoo.', `app.js's texts found: "${stopT}" / "${noteT}"`);
+  const g = readText(GUIDE);
+  const s6 = flat(section(g, 6));
+  check(/^The recording level \(VARA FM on the same radio interface\):$/m.test(section(g, 6)), 'Full Guide, 6: the heading "The recording level (VARA FM on the same radio interface):"');
+  for (const w of [
+    'Ortoo notes its own level at Modem off only, at Stop Ortoo from its window, and when you close the Audio Level Check.',
+    'a level that is not Ortoo\'s is noted as the other program\'s. Not if the radio interface was unplugged or moved to another USB port meanwhile',
+    `Then it asks: "${onT}" Set to 65, or Keep 1. A muted device: it offers to unmute it as well.`,
+    `After Modem off only it asks: "${offT}" It says "the other program" until it has seen VARA FM running in between.`,
+    `The Stop Ortoo box has "${stopT}" under Stop Ortoo.`,
+    '"Do this every time without asking" (with Set)',
+    'Settings > Chat Setup..., Recording level: what was noted, Forget,',
+    'The other program\'s level is never noted as Ortoo\'s at Modem off or Stop (for example after Keep); only a change made while the Audio Level Check is open does that.',
+    'Only the recording device in Station Setup is changed: never another microphone, never a speaker; Microphone Boost and AGC are left alone.',
+    'Stop Ortoo from the Start menu, a crash or a PC restart note nothing: Ortoo then asks at the next Start, but learns nothing from it.',
+  ]) check(s6.includes(w), `Full Guide, 6: "${w}"`);
+  check(flat(section(g, 5)).includes(`Ortoo notes the level you set here when you close the Audio Level Check ("${noteT}")`), 'Full Guide, 5: the tip with the note');
+  const q = flat(readText(QS));
+  check(q.includes('VARA FM on the same interface: Ortoo notes this level and offers to switch between it and VARA FM\'s (Full Guide, section 6).'), 'Quick Start, 4.: the line');
+  const html = flat(readText(path.join(REPO, 'public', 'index.html')));
+  const dd = (html.match(/<dt>Recording level<\/dt><dd>(.*?)<\/dd>/) || [])[1] || '';
+  for (const w of [`<em>${onT}</em>`, '<em>Set it to 1 for VARA FM (its level last time)?</em>', `<em>${stopT}</em>`, '<em>Do this every time without asking</em>',
+    'only a change you make while the Audio Level Check is open does that', 'never another microphone, never a speaker', 'Microphone Boost and AGC are left alone']) {
+    check(dd.includes(w), `Help, Recording level: "${w}"`);
+  }
+  check(/and the recording level \(see Recording level\)\./.test(html), 'Help, Settings: Chat Setup has the recording level');
 });
 
 scenario('links', '(LINK lines) calls between other stations in the Comms Monitor: the Full Guide (6) and Help: kind CALL, the Calls choice, only what your station heard, the N3LO-8 example, unknown stations, own calls not listed, not in the messages or the log file', () => {

@@ -256,6 +256,9 @@ Tips:
   - "silent" means no audio reaches the sound card. Check the recording
     device in Windows. Check that it is not muted.
   - Windows slider steps are not dB. Move a few steps at a time.
+  - Ortoo notes the level you set here when you close the Audio Level
+    Check ("Recording level 58 noted for Ortoo."). See "The recording level"
+    in section 6.
 
 
 6. START AND STOP ORTOO
@@ -424,6 +427,35 @@ If the modem does not stop within 5 seconds, it is ended by force, as Stop
 does: check the radio is NOT transmitting (CM108 / AIOC interface: unplug
 its USB plug). If its Ctrl+C cannot be sent, the modem keeps running: press
 Ctrl+C in the modem window.
+
+The recording level (VARA FM on the same radio interface):
+Often only the Windows recording level differs between Ortoo and VARA FM
+(for example Ortoo 65, VARA FM 1). Ortoo switches it for you, and asks
+first.
+1. Ortoo notes its own level at Modem off only, at Stop Ortoo from its
+   window, and when you close the Audio Level Check.
+2. When Ortoo takes the radio back after that (Turn modem on, or Start
+   Ortoo after Stop Ortoo), a level that is not Ortoo's is noted as the
+   other program's. Not if the radio interface was unplugged or moved to
+   another USB port meanwhile (Windows then gives it a default level).
+3. Then it asks: "The recording level is 1. Set it back to 65 for Ortoo?"
+   Set to 65, or Keep 1. A muted device: it offers to unmute it as well.
+4. After Modem off only it asks: "Ortoo noted the recording level of
+   Microphone (USB Audio Device): 65. Set it to 1 for VARA FM (its level
+   last time)?" It says "the other program" until it has seen VARA FM
+   running in between.
+5. The Stop Ortoo box has "Also set the recording level to 1 for VARA FM"
+   under Stop Ortoo.
+"Do this every time without asking" (with Set): no more questions that
+way. Settings > Chat Setup..., Recording level: what was noted, Forget, a
+switch to turn it all off, and both "without asking". Each change is a
+line in the messages. The other program's level is never noted as Ortoo's
+at Modem off or Stop (for example after Keep); only a change made while
+the Audio Level Check is open does that. Only the recording device in
+Station Setup is changed: never another microphone, never a speaker;
+Microphone Boost and AGC are left alone. Stop Ortoo from the Start menu, a
+crash or a PC restart note nothing: Ortoo then asks at the next Start, but
+learns nothing from it.
 
 
 7. ANTIVIRUS MESSAGES

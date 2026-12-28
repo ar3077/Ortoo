@@ -60,6 +60,8 @@ windows). Setup refuses while it runs.
    - Change the Windows recording level (Win+R, mmsys.cpl, Recording,
      your interface, Properties, Levels) until the ARROW sits in the
      green band (-10 to -6 dBFS).
+   - VARA FM on the same interface: Ortoo notes this level and offers to
+     switch between it and VARA FM's (Full Guide, section 6).
 
 5. MAKE A CONTACT
    - Connect > Call station: their call sign > Connect.
