@@ -2392,9 +2392,9 @@ function monLineEl(l) {
 // A CALL line's hover: the S/N heard here per station whose burst named it ("" for the others).
 const monHeardTip = (l) => (Array.isArray(l.sns) && l.sns.length ? `Heard here: ${l.sns.map((x) => `${x.call} ${monSnrText(x.db)}`).join(', ')}` : '');
 // (round 2, part 2) A CALL line changed: in place (its time, S/N, text and hover), same id.
-let monLate = new Map(); // changes that came while loadMonitor's answer was on its way
+let monLate = null; // changes that came while loadMonitor's answer was on its way (only then; review R11)
 function monitorUpdate(l) {
-  monLate.set(l.id, l);
+  if (monLate) monLate.set(l.id, l);
   const i = monLines.findIndex((x) => x.id === l.id);
   if (i === -1) return;
   monLines[i] = l;
@@ -2445,12 +2445,14 @@ function loadMonitor() {
   const seen0 = monSeen;
   monLate = new Map();
   return api('/api/monitor').then((l) => {
+    const late = monLate;
+    monLate = null;
     if (!Array.isArray(l)) return;
     const last = l.length ? l[l.length - 1].id : 0;
     const came = monLines.slice(monLines.length - Math.min(monLines.length, monSeen - seen0)).filter((x) => x.id > last);
-    monLines = [...l, ...came].slice(-MON_MAX).map((x) => monLate.get(x.id) || x);
+    monLines = [...l, ...came].slice(-MON_MAX).map((x) => late.get(x.id) || x);
     renderMonitor();
-  }).catch(() => {});
+  }).catch(() => { monLate = null; });
 }
 $('mon-filter').addEventListener('change', () => {
   for (const el of $('mon-list').children) el.hidden = !monShows(el.dataset.kind);

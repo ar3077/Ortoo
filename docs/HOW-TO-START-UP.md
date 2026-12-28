@@ -305,23 +305,23 @@ unconnected: the time with seconds, the kind (BCST a broadcast heard, CQ a
 CQ heard, TX what your station sent), the S/N and the text as it came. Every
 copy heard is its own line, also a repeat by another path, each with its
 path (* marks the stations that had repeated it); the messages show it once.
-Link traffic itself is not listed. Calls between other stations are, with a
-modem that reports them (it needs a VardeFM that reports them): lines of
-kind CALL, one per call, changed as it goes on. They say only what your
-station heard: who calls whom and via which stations, call heard n times,
-repeated by a Via station or no repeat by it heard here, answered, linked,
-traffic, closing, disconnected, or no longer heard after a minute with
-nothing. For example, N3LO-7 calls N3LO-1 via N3LO-8; your station hears the
-call 3 times but not N3LO-8 repeating it. The line reads N3LO-7 calling
-N3LO-1 via N3LO-8, call heard 3 times, no repeat by N3LO-8 heard here (on
-screen with a dot between the parts). That does not mean N3LO-8 did not hear
-the call, only that your station did not hear it repeat. The S/N is the last
-burst's, as heard here; point at the line for the S/N of each station heard.
-Stations not known: session 4A (stations unknown). Calls with your own call
-sign are not listed. CALL lines are not in the messages or the log file.
-Comms Monitor in the top bar shows or hides it. The menu shows Everything,
-Broadcasts, CQ, Our TX or Calls; Copy copies the lines shown. Ortoo keeps
-the last 500 lines while it runs.
+Link traffic itself is not listed. Calls between other stations are listed
+too (this needs a VardeFM that reports them): lines of kind CALL, one per
+call, changed as it goes on. They say only what your station heard: who
+calls whom and via which stations, call heard n times, repeated by a Via
+station or no repeat by it heard here, answered, linked, traffic, closing,
+disconnected, or no longer heard after a minute with nothing. For example,
+N3LO-7 calls N3LO-1 via N3LO-8; your station hears the call 3 times but not
+N3LO-8 repeating it. The line reads N3LO-7 calling N3LO-1 via N3LO-8, call
+heard 3 times, no repeat by N3LO-8 heard here (on screen with a dot between
+the parts). That does not mean N3LO-8 did not hear the call, only that your
+station did not hear it repeat. The S/N is the last burst's, as heard here;
+point at the line for the S/N of each station heard. Stations not known:
+session 4A (stations unknown). Calls with your own call sign are not listed.
+CALL lines are not in the messages or the saved log file. Comms Monitor in
+the top bar shows or hides it. The menu shows Everything, Broadcasts, CQ,
+Our TX or Calls; Copy copies the lines shown. Ortoo keeps the last 500 lines
+while it runs.
 Drag the bar under On frequency, or above the Comms Monitor, to resize it.
 A bar you drag takes room from the messages first, down to 2 lines and the
 message box, then from the other panel, down to its header and one row.

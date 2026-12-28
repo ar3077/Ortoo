@@ -5841,7 +5841,8 @@ function monitorTx(buf) {
 const LINK_REPEAT_MS = Number(process.env.ORTOO_LINK_REPEAT_MS) || 5000;
 const LINK_GONE_MS = Number(process.env.ORTOO_LINK_GONE_MS) || 60000;
 const LINK_KINDS = new Set(['CONNECTREQ', 'CONNECTACK', 'DATA', 'DISC', 'DISCACK']);
-const LINK_CALL_RE = /^[A-Z0-9]{1,6}(?:-\d{1,2})?$/;
+// (review R4) A call as the modem allows it (norm_call): 1-10 of A-Z, 0-9 and "-".
+const LINK_CALL_RE = /^[A-Z0-9][A-Z0-9-]{0,9}$/;
 const LINK_SEP = ' \u00b7 ';
 let links = 'off';           // off | asked (LINKS ON sent) | on | unsupported (WRONG)
 const linkCalls = new Map(); // call key -> the call (linkCall)
@@ -5901,7 +5902,8 @@ function onLinkLine(words) {
     if (!linkBad++) debug(`LINK: unreadable line ${JSON.stringify(words.join(' ').slice(0, 80))}; ignored (only the first is logged)`);
     return;
   }
-  if (h.calls === 'known' && (sameCall(h.from, settings.callsign) || sameCall(h.to, settings.callsign))) return; // our own session
+  // Our own session (FROM or TO), or one through us (a Via: we repeat it, or are asked to; review R3).
+  if ([h.from, h.to, ...h.vias, h.by].some((x) => sameCall(x, settings.callsign))) return;
   const key = `${h.sid}|${h.routed ? 'R' : 'D'}|${h.calls === 'known' ? `${h.from}>${h.to}|${h.where}` : h.calls}`;
   let c = linkCalls.get(key);
   if (c && c.disconnected && h.kind === 'CONNECTREQ') { linkCallForget(c); linkCalls.delete(key); c = null; } // a new call
@@ -5971,7 +5973,9 @@ function linkText(c) {
 // The call's Comms Monitor line: new, or changed in place.
 function linkShow(c) {
   const fields = { ts: c.at, db: c.db, text: linkText(c), sid: c.sid, sns: [...c.sns].map(([call, db]) => ({ call, db })) };
-  if (c.e) {
+  // (review R5) Still in the last MONITOR_MAX: changed in place; fallen out while the call goes on:
+  // a new line at the end (the page dropped its old one the same way).
+  if (c.e && monitor.includes(c.e)) {
     Object.assign(c.e, fields);
     monitorUpdate(c.e);
     return;
