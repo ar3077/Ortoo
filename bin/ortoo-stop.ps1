@@ -134,7 +134,9 @@ try {
     # No modem found without run.json's word for it: it may still run (exit 1: said, an update goes on).
     if ($runUnreadable -and $outcome.modem -eq 'none' -and $code -lt 1) { $code = 1 }
 
-    if ($code -lt 2) { Remove-OrtooRun $paths }
+    # (review P2) An unreadable run.json is left as it is: a second Stop warns again (Start writes a new one).
+    if ($runUnreadable) { Say 'run.json left as it is (it could not be read)' }
+    elseif ($code -lt 2) { Remove-OrtooRun $paths }
     # A port.txt left by an Ortoo that was ended by force (Ortoo removes its own on Ctrl+C).
     $pf = Read-OrtooPortFile $paths
     if ($pf -and -not (Get-Process -Id $pf.Pid -ErrorAction SilentlyContinue)) {
