@@ -303,6 +303,9 @@ const state = {
   ping: null,             // our ping while it runs: { target, vias, phase: 'calling'|'measuring'|'closing', startedAt (ms) }: see "Ping"
   cancelPending: null,    // Cancel call waiting for the answer window: { target, vias, since, until, extended }: see "Pending cancel"
   update: null,           // the last update check, or the one running: { phase, by, at, current, latest, error }: see "Update check"
+  // (modem off) the modem turned off from the page (settings.json modemOff kept over a restart): { phase:
+  // 'stopping' | 'off' | 'starting', since, note }, else null. While set, NO connection to the modem's ports.
+  modemOff: settings.modemOff === true ? { phase: 'off', since: Date.now(), note: '' } : null,
 };
 // The running level test (server side: its timers and the tab that started it); see "Level test bursts".
 let levelTest = null;
@@ -1401,6 +1404,12 @@ function connectVara() {
   clearTimeout(reconnectTimer);
   reconnectTimer = null;
   teardownVara();
+  // (modem off) the modem's ports are left alone: another program (VARA FM) may be listening there.
+  if (state.modemOff) {
+    setState({ vara: 'offline', session: 'idle', peer: null, ptt: false, busy: false, buffer: 0, modem: null, varaError: null });
+    debug('modem off: no connection to the modem');
+    return;
+  }
   attempt++;
   pttStuckClear('modem connection (re)opened');
   setState({ vara: 'connecting', session: 'idle', peer: null, ptt: false, busy: false, buffer: 0, modem: null });
@@ -6281,6 +6290,7 @@ function onKissData(chunk) {
 }
 
 function connectKiss() {
+  if (state.modemOff) { closeKiss(); return; } // (modem off) no KISS connection, no retry
   clearTimeout(kissRetry);
   if (kissSock) { kissSock.removeAllListeners(); kissSock.on('error', () => {}); kissSock.destroy(); kissSock = null; }
   kissBuf = Buffer.alloc(0);
@@ -7272,6 +7282,8 @@ const stopHeldText = () => (stopAt && Date.now() - stopAt < STOP_HOLD_MS ? `${AP
 function linkWorkBlock() {
   const held = stopHeldText();
   if (held) return held;
+  const power = modemPowerBusyText();
+  if (power) return power;
   const setup = stationSetupHeldText();
   if (setup) return setup;
   if (relayJob) return `A queued delivery is in progress (${relayLabel(relayJob.item)} to ${relayJob.item.nextHop}): wait for it, or cancel it in Deliveries.`;
@@ -7287,6 +7299,163 @@ function stationChangeBlock() {
   if (updateJob || installPrep) return `An update is starting: ${APP_NAME} stops in a moment.`;
   if (!setupScript()) return 'Station Setup is not part of this copy of Ortoo (no bin\\ortoo-setup.ps1).';
   return '';
+}
+
+// ------------------------------------------------------------------ Modem off --
+// (modem off, V1) Stop Ortoo's box > "Modem off only" frees the radio for another program (VARA FM)
+// while Ortoo stays open; Connect becomes "Turn modem on". Off: the mark (settings.json modemOff),
+// state.modemOff, every connection to the modem's command, data and KISS ports closed and no retry
+// (connectVara, scheduleReconnect, connectKiss); then bin\ortoo-modem.ps1 -Off, started outside this
+// process as Stop is: the same Ctrl+C as Stop, Stop's rule for a modem that ignores it. On: -On, the
+// modem started as Start starts it; Ortoo connects only once the script says it runs. The script
+// writes its result to <data>\modem-power.json { id, op, code, summary, details } (off: 0 stopped,
+// 1 ended by force, 2 not stopped: the modem counts as still on; on: 0 started, else the reason),
+// read here until MODEM_POWER_WAIT_MS. ORTOO_MODEM_PS1 / ORTOO_MODEM_CMD (tests): the script, and a
+// node script run in PowerShell's place. ORTOO_VARA_EXE_FILE (tests): a file naming the program
+// taken for VARA FM.
+const MODEM_OFF_TEXT = 'The modem is off. Turn it on first (Turn modem on).';
+const MODEM_OFF_QUEUE_TEXT = 'The modem is off: queued deliveries wait.';
+const MODEM_OFF_START_TEXT = `The modem is off: ${APP_NAME} does not connect to it. To turn it on: Turn modem on.`;
+const modemOffText = () => (state.modemOff ? MODEM_OFF_TEXT : '');
+const MODEM_POWER_WAIT_MS = {
+  off: Number(process.env.ORTOO_MODEM_POWER_WAIT_MS) || 30000,
+  on: Number(process.env.ORTOO_MODEM_POWER_WAIT_MS) || 60000, // Start's checks, the device list and up to 20 s for the modem to listen
+};
+const VARA_EXE = 'VARAFM.exe';
+function modemScript() {
+  const own = process.env.ORTOO_MODEM_PS1;
+  const list = own ? [own] : [path.join(__dirname, 'bin', 'ortoo-modem.ps1'), path.join(__dirname, '..', 'bin', 'ortoo-modem.ps1')];
+  return list.find((f) => { try { return fs.statSync(f).isFile(); } catch { return false; } }) || null;
+}
+const modemPowerFile = () => path.join(path.dirname(path.resolve(SETTINGS_PATH)), 'modem-power.json');
+function varaExe() {
+  const f = process.env.ORTOO_VARA_EXE_FILE;
+  if (!f) return VARA_EXE;
+  try { return fs.readFileSync(f, 'utf8').trim() || VARA_EXE; } catch { return VARA_EXE; }
+}
+// Whether VARA FM runs (tasklist; false when that can't be told).
+function varaRunning() {
+  const exe = varaExe();
+  return new Promise((resolve) => {
+    execFile('tasklist', ['/FI', `IMAGENAME eq ${exe}`, '/NH', '/FO', 'CSV'], { windowsHide: true, timeout: 5000 }, (err, stdout) => {
+      resolve(!err && String(stdout).toLowerCase().includes(`"${exe.toLowerCase()}"`));
+    });
+  });
+}
+// The modem turning off or starting ('' if neither): Stop, Change..., Install and a second request wait.
+function modemPowerBusyText() {
+  const m = state.modemOff;
+  if (m && m.phase === 'stopping') return 'The modem is turning off: wait a moment.';
+  if (m && m.phase === 'starting') return 'The modem is starting: wait a moment.';
+  return '';
+}
+function setModemMark(off) {
+  settings = { ...settings, modemOff: off };
+  try { saveSettings(settings); } catch (err) { debug(`modem off: the mark not saved: ${err.message}`); }
+  broadcast('settings', settings);
+}
+// Why the modem can't be turned off (on: false) or on now ('' if it can).
+function modemPowerBlock(on) {
+  const m = state.modemOff;
+  if (m && m.phase === 'stopping') return 'The modem is turning off already.';
+  if (m && m.phase === 'starting') return 'The modem is starting already.';
+  if (on && !m) return 'The modem is on already.';
+  if (!on && m) return 'The modem is off already.';
+  const held = stopHeldText();
+  if (held) return held;
+  if (updateJob || installPrep) return `An update is starting: ${APP_NAME} stops in a moment.`;
+  const setup = stationSetupHeldText();
+  if (setup) return setup;
+  if (!on) {
+    if (state.ping) return `${APP_NAME} is pinging ${state.ping.target}: wait for the ping to end.`;
+    if (levelTest || state.levelTest) return 'A level test is running: wait for it to end.';
+    const busy = linkWorkBlock();
+    if (busy) return busy;
+  }
+  if (!startedByStart()) return `This ${APP_NAME} was not started with Start ${APP_NAME}: ${on ? 'start' : 'stop'} its modem in the modem's own window.`;
+  if (!modemScript()) return `Modem off is not part of this copy of ${APP_NAME} (no bin\\ortoo-modem.ps1).`;
+  return '';
+}
+let modemPowerRun = null; // { id, op, at, poll } while the script runs
+// POST /api/modem: { status, body }.
+async function modemPowerRequest({ on, force, anyway }) {
+  const why = modemPowerBlock(on);
+  if (why) return { status: 409, body: { error: why } };
+  if (!on) {
+    const repeating = repeatingRefusal(force === true, 'Modem off', 'Turning the modem off');
+    if (repeating) return { status: 409, body: repeating };
+  } else if (anyway !== true && await varaRunning()) {
+    return { status: 409, body: { error: `VARA FM is running (${varaExe()}). Turn the modem on anyway? Both could then transmit at once: close VARA FM first if you can.`, varaFm: true } };
+  }
+  const why2 = modemPowerBlock(on); // again: the questions above took time
+  if (why2) return { status: 409, body: { error: why2 } };
+  const op = on ? 'on' : 'off';
+  const id = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+  try { fs.rmSync(modemPowerFile(), { force: true }); } catch { /* left: its id is not ours */ }
+  if (!on) {
+    setModemMark(true);
+    setState({ modemOff: { phase: 'stopping', since: Date.now(), note: '' } });
+    connectVara(); // closes the command and data connections; none again while off
+    closeKiss();
+    addLog('sys', 'Modem off: turning the modem off.');
+  } else {
+    setState({ modemOff: { ...state.modemOff, phase: 'starting', note: '' } });
+    addLog('sys', 'Turn modem on: starting the modem.');
+  }
+  const run = { id, op, at: Date.now(), poll: null };
+  modemPowerRun = run;
+  let failed;
+  try { failed = await launchOutside(modemScript(), [on ? '-On' : '-Off', '-Id', id], process.env.ORTOO_MODEM_CMD, 'modem'); } catch (err) { failed = err.message; }
+  if (failed) {
+    modemPowerDone(run, { code: on ? 1 : 2, summary: `bin\\ortoo-modem.ps1 did not start: ${failed}.`, details: [] });
+    return { status: 500, body: { error: `bin\\ortoo-modem.ps1 did not start: ${failed}` } };
+  }
+  run.poll = setInterval(() => {
+    if (modemPowerRun !== run) { clearInterval(run.poll); return; }
+    let r = null;
+    try { r = JSON.parse(fs.readFileSync(modemPowerFile(), 'utf8').replace(/^﻿/, '')); } catch { r = null; }
+    if (r && r.id === id) { modemPowerDone(run, r); return; }
+    if (Date.now() - run.at >= MODEM_POWER_WAIT_MS[op]) modemPowerDone(run, null);
+  }, 250);
+  return { status: 202, body: { ok: true } };
+}
+// The script's result (r), or none in time (null).
+function modemPowerDone(run, r) {
+  if (modemPowerRun !== run) return;
+  modemPowerRun = null;
+  clearInterval(run.poll);
+  const code = r ? Number(r.code) : null;
+  const summary = r ? String(r.summary || '').trim() : '';
+  const details = r && Array.isArray(r.details) ? r.details.map(String) : [];
+  debug(`modem ${run.op}: ${r ? `exit ${code}: ${summary}${details.length ? ` | ${details.join(' | ')}` : ''}` : 'no result in time'}`);
+  if (run.op === 'off') {
+    if (code === 0 || code === 1) {
+      const warning = details.find((l) => /^WARNING:/.test(l)) || '';
+      setState({ modemOff: { phase: 'off', since: Date.now(), note: code === 1 ? (warning || summary) : '' } });
+      addLog('sys', `Modem off: the radio is free for another program. ${APP_NAME} does not connect to the modem until you turn it on.`);
+      if (code === 1 && warning) addLog('sys', warning, { tone: 'warn' });
+      return;
+    }
+    // Not stopped (Stop's "press Ctrl+C in the modem window"), or no answer: the modem counts as still on.
+    const text = r
+      ? `Modem off failed: ${[summary, ...details.filter((l) => /Press Ctrl\+C in the modem window/.test(l))].filter(Boolean).join(' ')} The modem is still on.`
+      : `Modem off did not report back within ${secondsText(MODEM_POWER_WAIT_MS.off)}: the modem counts as still on.`;
+    setModemMark(false);
+    setState({ modemOff: null });
+    addLog('sys', text, { tone: 'warn' });
+    connectVara();
+    return;
+  }
+  if (code === 0) {
+    setModemMark(false);
+    setState({ modemOff: null });
+    addLog('sys', `Modem on: ${APP_NAME} connects to it now.`);
+    connectVara();
+    return;
+  }
+  const note = r ? (summary || 'the modem did not start.') : `Turn modem on did not report back within ${secondsText(MODEM_POWER_WAIT_MS.on)}: the modem stays off. If its window opened, it says why.`;
+  setState({ modemOff: { phase: 'off', since: state.modemOff ? state.modemOff.since : Date.now(), note } });
+  addLog('sys', r ? `Modem not turned on: ${note}` : note, { tone: 'warn' });
 }
 
 // ------------------------------------------------------ Stop Ortoo from the page --
@@ -7904,6 +8073,14 @@ const routes = {
   // Station Setup: 202 { waitMs, log } (the page's watchdog; Stop's log), 409 with the reason (while
   // our digipeater repeats: { repeating } unless { force: true }), 500 when it did not start.
   'GET /api/stop': (req, res) => { const why = stopBlock(); sendJson(res, 200, { ok: !why, why }); },
+  // (modem off) Stop Ortoo's box > Modem off only ({on:false, force}), Turn modem on ({on:true, anyway}).
+  'POST /api/modem': async (req, res) => {
+    if (!isJsonPost(req)) return sendJson(res, 415, { error: UPDATE_JSON });
+    const body = await readBody(req).catch(() => ({}));
+    if (!body || typeof body.on !== 'boolean') return sendJson(res, 400, { error: 'Invalid on' });
+    const r = await modemPowerRequest(body);
+    return sendJson(res, r.status, r.body);
+  },
   'POST /api/stop': async (req, res) => {
     if (!isJsonPost(req)) return sendJson(res, 415, { error: UPDATE_JSON });
     const r = await stopRequest(await readBody(req).catch(() => ({})));
@@ -8022,7 +8199,7 @@ const routes = {
 
   'POST /api/connect': async (req, res) => {
     const { callsign, via1, via2, force } = await readBody(req);
-    const held = stopHeldText(); if (held) return sendJson(res, 409, { error: held }); // Stop Ortoo from the page (after the body: as Install)
+    const held = stopHeldText() || modemOffText(); if (held) return sendJson(res, 409, { error: held }); // Stop Ortoo from the page (after the body: as Install)
     const target = String(callsign || '').trim().toUpperCase();
     if (!CALLSIGN_RE.test(target)) return sendJson(res, 400, { error: 'Invalid callsign' });
     // Our own call, SSID included (N3LO may call N3LO-5): nothing goes to the modem.
@@ -8077,7 +8254,7 @@ const routes = {
   // test and the repeating 409; each a "ping: refused" debug line, no CONNECT sent.
   'POST /api/ping': async (req, res) => {
     const { target: rawTarget, via1, via2, force } = await readBody(req);
-    const held = stopHeldText(); if (held) return sendJson(res, 409, { error: held }); // Stop Ortoo from the page (after the body: as Install)
+    const held = stopHeldText() || modemOffText(); if (held) return sendJson(res, 409, { error: held }); // Stop Ortoo from the page (after the body: as Install)
     const target = String(rawTarget || '').trim().toUpperCase();
     const refuse = (code, error, why = error) => {
       debug(`ping: refused, ${why}; no CONNECT sent`);
@@ -8190,7 +8367,7 @@ const routes = {
   // they are the Broadcast Vias. With neither key, the saved Broadcast Vias.
   'POST /api/cq': async (req, res) => {
     const read = await readBody(req).catch(() => ({}));
-    const held = stopHeldText(); if (held) return sendJson(res, 409, { error: held }); // Stop Ortoo from the page (after the body: as Install)
+    const held = stopHeldText() || modemOffText(); if (held) return sendJson(res, 409, { error: held }); // Stop Ortoo from the page (after the body: as Install)
     const body = read && typeof read === 'object' ? read : {};
     const given = Object.hasOwn(body, 'via1') || Object.hasOwn(body, 'via2');
     if (linkReady()) {
@@ -8245,7 +8422,7 @@ const routes = {
       return sendJson(res, 200, { ok: true, running });
     }
     if (action !== 'start') return sendJson(res, 400, { error: 'Invalid action' });
-    const held = stopHeldText(); if (held) return sendJson(res, 409, { error: held }); // Stop Ortoo from the page
+    const held = stopHeldText() || modemOffText(); if (held) return sendJson(res, 409, { error: held }); // Stop Ortoo from the page
     if (!LEVELTEST_SECONDS.includes(seconds)) return sendJson(res, 400, { error: 'Invalid seconds: 15, 30 or 60' });
     if (levelTest) return sendJson(res, 409, { error: 'A level test is running already.' });
     const no = levelTestRefusal();
@@ -8264,7 +8441,7 @@ const routes = {
   // is split between words into several.
   'POST /api/broadcast': async (req, res) => {
     const { text, via1, via2, force } = await readBody(req);
-    const held = stopHeldText(); if (held) return sendJson(res, 409, { error: held }); // Stop Ortoo from the page (after the body: as Install)
+    const held = stopHeldText() || modemOffText(); if (held) return sendJson(res, 409, { error: held }); // Stop Ortoo from the page (after the body: as Install)
     // Refuse a bad Via instead of quietly sending the frame without it.
     const fields = viasFromFields(via1, via2);
     if (fields.error) return sendJson(res, 400, { error: fields.error });
@@ -8335,7 +8512,7 @@ const routes = {
   // sent at once on that link, as always. Otherwise the file is queued: Ortoo
   // calls the first hop itself (or uses the link if it is with that station).
   'POST /api/sendfile': async (req, res) => {
-    const held = stopHeldText(); if (held) return sendJson(res, 409, { error: held }); // Stop Ortoo from the page
+    const held = stopHeldText() || modemOffText(); if (held) return sendJson(res, 409, { error: held }); // Stop Ortoo from the page
     // Not during a ping (R1): its link closes at once on Disconnect and would cut the file.
     if (pingJob) return sendJson(res, 409, { error: `Not while pinging ${pingJob.target}.` });
     const header = (k) => { try { return decodeURIComponent(req.headers[k] || '').trim().toUpperCase(); } catch { return ''; } };
@@ -8676,7 +8853,7 @@ const routes = {
   },
   'POST /api/relay/retry': async (req, res) => {
     const { id } = await readBody(req);
-    const held = stopHeldText() || stationSetupHeldText(); if (held) return sendJson(res, 409, { error: held }); // Stop Ortoo from the page, Change... (after the body: as Install)
+    const held = stopHeldText() || stationSetupHeldText() || (state.modemOff ? MODEM_OFF_QUEUE_TEXT : ''); if (held) return sendJson(res, 409, { error: held }); // Stop Ortoo from the page, Change... (after the body: as Install)
     const err = retryQueued(String(id || ''));
     if (err) return sendJson(res, 409, { error: err });
     return sendJson(res, 200, { ok: true });
@@ -8937,6 +9114,7 @@ function onListening(port) {
   pruneUpdates();
   // KISS is started (or not) after modem detection: see finishDetection().
   relayQueueChanged(); // the page's count of queued relay items
+  if (state.modemOff) addLog('sys', MODEM_OFF_START_TEXT); // (modem off) kept over this restart
   connectVara();
   setInterval(pumpRelay, RELAY_TICK_MS);
 }
