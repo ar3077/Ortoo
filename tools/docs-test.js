@@ -73,6 +73,11 @@
 //             K6OLI", MIT and his repo's link; neither guide mentions Check-In / Check-Out; README.md
 //             has a "## Forms" section with the credit and link, and its Licence section says "the
 //             LAXNORTHEAST forms (MIT)".
+// modem-off   (Modem off V1) the Full Guide's "Free the radio for another program (VARA FM)" in
+//             section 6 (Modem off only, the bar as app.js has it, Turn modem on, the restart rule,
+//             Ctrl+C in the modem window), its Stop texts (the box, "The modem was off.", the still box
+//             as common.ps1 has it); the Quick Start's 6. STOP line; Help's Modem off entry and its
+//             Settings sentence; no line of either guide over 79 columns.
 // independence (2h) README.md has the independence paragraph word for word (line breaks
 //             aside): independent, not affiliated with or endorsed by the ARSF (Winlink) or
 //             VARA's author, runs on VardeFM, not on VARA; it never says "Winlink replacement"
@@ -1141,6 +1146,58 @@ scenario('close-docs', '(p019 A) after Stop Ortoo in Ortoo\'s own window: "Ortoo
 
 console.log('');
 for (const r of results) console.log(`${r.ok ? 'PASS' : 'FAIL'}  ${r.name.padEnd(12)} ${r.title}`);
+// (Modem off V1) The Full Guide's "Free the radio for another program (VARA FM)" in section 6, Stop's
+// box in the page, Stop's summary and the still box while off; the Quick Start's 6. STOP; Help's Modem
+// off entry and its Settings sentence. The texts read from where Ortoo has them (app.js, common.ps1).
+scenario('modem-off', '(Modem off V1) Free the radio for another program: the Full Guide (6), the Quick Start (6. STOP), Help (Modem off; Settings): Modem off only, the bar, Turn modem on, the restart rule, Stop\'s box and summary, the still box', () => {
+  const app = readText(path.join(REPO, 'public', 'app.js'));
+  const bar = (app.match(/const MODEM_OFF_BAR = '([^']+)';/) || [])[1] || '?';
+  const common = readText(path.join(REPO, 'bin', 'ortoo-common.ps1'));
+  const still = (common.match(/if \(\$ModemOff\) \{ '([^']+)' \}/) || [])[1] || '?';
+  const g6 = section(readText(GUIDE), 6);
+  const s6 = flat(g6);
+  check(/^Free the radio for another program \(VARA FM\):$/m.test(g6), 'Full Guide, 6: the heading "Free the radio for another program (VARA FM):"');
+  const want6 = [
+    '1. Click Stop Ortoo (the top bar, or Settings > Stop Ortoo...), then Modem off only.',
+    'The modem stops and releases PTT, as Stop does. Ortoo stays open.',
+    `An amber bar at the top says "${bar}"`,
+    'Connect becomes Turn modem on.',
+    'CQ, Broadcast, Send File, Audio Level Check and the Ping, Connect and Send file buttons in On frequency are greyed ("Modem off").',
+    'Forms, Winlink and Deliveries still work; queued deliveries wait.',
+    'close the other program, then click Turn modem on.',
+    'If VARA FM is still running, Ortoo asks first: Turn on anyway or Cancel.',
+    'The modem stays off while Ortoo runs, also when an update or Station Setup restarts Ortoo.',
+    'Start Ortoo while Ortoo runs only opens its window.',
+    'After Stop Ortoo, a crash or a PC restart, Start Ortoo starts the modem again.',
+    'If its Ctrl+C cannot be sent, the modem keeps running: press Ctrl+C in the modem window.',
+    `the box says "${still}"`,
+    'Stop Ortoo while the modem is off says "Ortoo stopped. The modem was off."',
+    'From Ortoo\'s page: Settings > Stop Ortoo..., or the Stop Ortoo button at the right end of the top bar. A box asks "What do you want to stop?": Stop Ortoo, Modem off only (see below) or Cancel.',
+  ];
+  for (const w of want6) check(s6.includes(w), `Full Guide, 6: "${w}"`);
+  check(!s6.includes('From Ortoo\'s page: Settings > Stop Ortoo... Ortoo asks first.'), 'Full Guide, 6: no old "Ortoo asks first."');
+  const q = flat(readText(QS));
+  const q6 = q.slice(q.indexOf('6. STOP'), q.indexOf('GOOD TO KNOW'));
+  const wq = '- Another program (VARA FM) needs the radio? Stop Ortoo > Modem off only. Ortoo stays open; Turn modem on brings the modem back.';
+  check(q6.includes(wq), `Quick Start, 6. STOP: "${wq}"`);
+  const html = flat(readText(path.join(REPO, 'public', 'index.html')));
+  const dd = (html.match(/<dt>Modem off<\/dt><dd>(.*?)<\/dd>/) || [])[1] || '';
+  const wantH = [
+    '<em>Stop Ortoo</em> &rarr; <em>Modem off only</em>',
+    `<em>${bar}</em>`,
+    '<em>Connect</em> becomes <em>Turn modem on</em>',
+    'greyed (<em>Modem off</em>)',
+    'queued deliveries wait',
+    'After <em>Stop Ortoo</em>, a crash or a PC restart, <em>Start Ortoo</em> starts the modem again.',
+  ];
+  for (const w of wantH) check(dd.includes(w), `Help, Modem off: "${w}"`);
+  const set = (html.match(/<dt>Settings<\/dt><dd>(.*?)<\/dd>/) || [])[1] || '';
+  const ws = '<em>Stop Ortoo...</em>: a box asks <em>What do you want to stop?</em>: <em>Stop Ortoo</em> stops <span data-app-name>Ortoo</span> and the modem, as <em>Stop Ortoo</em> in the Start menu does; <em>Modem off only</em> frees the radio for another program (see Modem off).';
+  check(set.includes(ws), `Help, Settings: "${ws}"`);
+  const g = readText(GUIDE).split('\n').concat(readText(QS).split('\n'));
+  check(g.every((l) => l.length <= 79 || /^ {5}/.test(l)), `both guides: no line over 79 columns (${JSON.stringify(g.filter((l) => l.length > 79 && !/^ {5}/.test(l)))})`);
+});
+
 const passed = results.filter((r) => r.ok).length;
 const all = results.length && passed === results.length;
 console.log(`\n${passed} passed, ${results.length - passed} failed (of ${results.length})${all ? ' - ALL PASS' : ''}`);
