@@ -5834,7 +5834,8 @@ function monitorTx(buf) {
 // direct Data / Disc / DiscAck). The words claim only what was heard here: "call heard n times"
 // (SEEN: never a try number), "repeated by X", "no repeat by X heard here" (an original heard and no
 // repeat by X within LINK_REPEAT_MS per hop), "answered" (a ConnectAck), "linked" only from
-// LINKED=YES, "traffic", "closing" (Disc), "disconnected" only from a DiscAck, and "no longer heard"
+// LINKED=YES, "traffic" (a Data with NCW > 0), "closing" (Disc), "disconnected" only from a DiscAck,
+// and "no longer heard"
 // after LINK_GONE_MS with nothing (never "failed"). A session with our own call (FROM, TO or a Via) is
 // not listed, nor a direct one with unknown stations while we are linked (it may be ours). Never in
 // the chat or the log file. When the modem connection closes (Modem off too) the
@@ -5892,6 +5893,7 @@ function parseLinkLine(w) {
     dir: keys.DIR === 'DOWN' || keys.DIR === 'UP' ? keys.DIR : null,
     by: LINK_CALL_RE.test(keys.BY || '') ? keys.BY : null,
     seen: /^\d{1,4}$/.test(keys.SEEN || '') ? Number(keys.SEEN) : 0,
+    ncw: /^\d{1,5}$/.test(keys.NCW || '') ? Number(keys.NCW) : 0, // DATA: codewords (0: an empty burst)
     linked: keys.LINKED === 'YES',
   };
 }
@@ -5934,7 +5936,7 @@ function onLinkLine(words) {
   }
   if (h.kind === 'CONNECTACK') c.answered = true;
   if (h.linked) c.linked = true;
-  if (h.kind === 'DATA') c.traffic = true;
+  if (h.kind === 'DATA' && h.ncw > 0) c.traffic = true; // (0.1.9, review R9) not for an empty Data
   if (h.kind === 'DISC') c.closing = true;
   if (h.kind === 'DISCACK') c.disconnected = true;
   const known = h.calls === 'known';
