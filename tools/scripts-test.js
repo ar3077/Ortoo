@@ -1587,15 +1587,11 @@ $o.closedMs = $w.ElapsedMilliseconds
 
   // (review R1) Run as the installed shortcut runs it: a .lnk (in the scenario's folder, not the Start
   // menu) with PsArgs' "-WindowStyle Hidden" AND Inno's runminimized (ShowCmd 7, SW_SHOWMINNOACTIVE),
-  // opened by the shell.
-  await scenario('start-setup-box', '(0.1.9 part 3, item 1) Start run as its shortcut runs it (hidden, and the shortcut minimized), with a device not plugged in: the box shows (on screen, UI Automation) with "Open Station Setup" and "Cancel"; clicking Open Station Setup opens Ortoo Station Setup', async () => {
-    const { dir } = scratchStation('start-setup-box', { audioOut: 'Speakers (No Such Device 99)' });
-    const setupLog = path.join(dir, 'setup-opened.txt');
+  // opened by the shell; Open Station Setup clicked. Then run hidden by Start-Process (SW_HIDE); Esc
+  // pressed. Both times the box must be on screen: visible and not minimized.
+  const startBox = (dir, how, press) => {
     const q = (x) => `'${String(x).replace(/'/g, "''")}'`;
-    const r = await ps(`
-Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
-Add-Type -Name V -Namespace OrtooTestBox -MemberDefinition '[DllImport("user32.dll")] public static extern bool IsWindowVisible(System.IntPtr h); [DllImport("user32.dll")] public static extern bool PostMessage(System.IntPtr h, uint m, System.IntPtr w, System.IntPtr l);'
-$o = [ordered]@{ found = $false; visible = $null; buttons = @(); exit = $null }
+    const launch = how === 'lnk' ? `
 $lnk = Join-Path ${q(dir)} 'Start Ortoo (test).lnk'
 $sc = (New-Object -ComObject WScript.Shell).CreateShortcut($lnk)
 $sc.TargetPath = (Get-Command powershell.exe).Source
@@ -1608,9 +1604,18 @@ for ($i = 0; $i -lt 50 -and -not $p; $i++) {
     Start-Sleep -Milliseconds 100
     $c = Get-CimInstance Win32_Process -Filter "ParentProcessId=$PID AND Name='powershell.exe'" | Select-Object -First 1
     if ($c) { $p = Get-Process -Id $c.ProcessId -ErrorAction SilentlyContinue }
-}
-if ($p) { $null = $p.Handle }   # held now, so its exit code can be read later
+}` : `
+$p = Start-Process powershell.exe -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', ${q(START_PS1)}, '-NoBrowser') -WindowStyle Hidden -PassThru`;
+    const act = press === 'esc'
+      ? "$f = $bs | Where-Object { $_.Current.Name -eq 'Open Station Setup' } | Select-Object -First 1\nif ($f) { [void][OrtooTestBox.V]::PostMessage([IntPtr]$f.Current.NativeWindowHandle, 0x0100, [IntPtr]0x1B, [IntPtr]0x00010001) }"
+      : "$open = $bs | Where-Object { $_.Current.Name -eq 'Open Station Setup' } | Select-Object -First 1\nif ($open) { [void][OrtooTestBox.V]::PostMessage([IntPtr]$open.Current.NativeWindowHandle, 0x00F5, [IntPtr]::Zero, [IntPtr]::Zero) }";
+    return ps(`
+Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
+Add-Type -Name V -Namespace OrtooTestBox -MemberDefinition '[DllImport("user32.dll")] public static extern bool IsWindowVisible(System.IntPtr h); [DllImport("user32.dll")] public static extern bool IsIconic(System.IntPtr h); [DllImport("user32.dll")] public static extern bool PostMessage(System.IntPtr h, uint m, System.IntPtr w, System.IntPtr l);'
+$o = [ordered]@{ found = $false; visible = $null; minimized = $null; buttons = @(); exit = $null }
+${launch}
 if (-not $p) { $o | ConvertTo-Json -Compress; exit }
+$null = $p.Handle   # held now, so its exit code can be read later
 $cond = New-Object Windows.Automation.AndCondition((New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::NameProperty, 'Start Ortoo')), (New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::ControlTypeProperty, [Windows.Automation.ControlType]::Window)))
 $win = $null
 # Start's own top-level windows, and the box among them or under them (an owned window is listed under its owner).
@@ -1621,23 +1626,33 @@ for ($i = 0; $i -lt 100 -and -not $win; $i++) {
 }
 if ($win) {
     $o.found = $true
-    $o.visible = [OrtooTestBox.V]::IsWindowVisible([IntPtr]$win.Current.NativeWindowHandle)
+    Start-Sleep -Milliseconds 300
+    $h = [IntPtr]$win.Current.NativeWindowHandle
+    $o.visible = [OrtooTestBox.V]::IsWindowVisible($h)
+    $o.minimized = [OrtooTestBox.V]::IsIconic($h)
     # WinForms buttons in a PowerShell host show in UI Automation as panes: found by name, clicked
-    # by BM_CLICK on their own window.
+    # by BM_CLICK on their own window; Esc as a key press to the focused one.
     $bs = @($win.FindAll('Descendants', [Windows.Automation.Condition]::TrueCondition) | Where-Object { $_.Current.NativeWindowHandle -and $_.Current.Name -in 'Open Station Setup', 'Cancel', 'OK' })
     $o.buttons = @($bs | ForEach-Object { $_.Current.Name })
-    $open = $bs | Where-Object { $_.Current.Name -eq 'Open Station Setup' } | Select-Object -First 1
-    if ($open) { [void][OrtooTestBox.V]::PostMessage([IntPtr]$open.Current.NativeWindowHandle, 0x00F5, [IntPtr]::Zero, [IntPtr]::Zero) }
+    ${act}
 }
 if ($p.WaitForExit(15000)) { $o.exit = $p.ExitCode } else { & taskkill.exe /PID $p.Id /T /F | Out-Null; $o.exit = 'killed' }
-$o | ConvertTo-Json -Compress`, { ORTOO_SETTINGS: path.join(dir, 'settings.json'), ORTOO_VARDEFM: VARDEFM, ORTOO_NODE: process.execPath, ORTOO_TEST_SETUP_LOG: setupLog });
-    let o = {};
-    try { o = JSON.parse(r.out.trim().split(/\r?\n/).pop()); } catch { o = { raw: r.out + r.err }; }
-    check(o.found === true && o.visible === true, `the box is on screen (a visible window), though Start runs hidden (${JSON.stringify(o)})`);
+$o | ConvertTo-Json -Compress`, { ORTOO_SETTINGS: path.join(dir, 'settings.json'), ORTOO_VARDEFM: VARDEFM, ORTOO_NODE: process.execPath, ORTOO_TEST_SETUP_LOG: path.join(dir, 'setup-opened.txt') });
+  };
+  const boxOut = (r) => { try { return JSON.parse(r.out.trim().split(/\r?\n/).pop()); } catch { return { raw: r.out + r.err }; } };
+  await scenario('start-setup-box', '(0.1.9 part 3, item 1) Start run as its shortcut runs it (hidden, and the shortcut minimized), with a device not plugged in: the box shows (on screen, not minimized; UI Automation) with "Open Station Setup" and "Cancel"; clicking Open Station Setup opens Ortoo Station Setup; run hidden by Start-Process, Esc cancels', async () => {
+    const { dir } = scratchStation('start-setup-box', { audioOut: 'Speakers (No Such Device 99)' });
+    const setupLog = path.join(dir, 'setup-opened.txt');
+    let o = boxOut(await startBox(dir, 'lnk', 'open'));
+    check(o.found === true && o.visible === true && o.minimized === false, `from the shortcut: the box is on screen (visible, not minimized) (${JSON.stringify(o)})`);
     check(JSON.stringify(arr(o.buttons).filter((b) => /Station Setup|Cancel/.test(b)).sort()) === JSON.stringify(['Cancel', 'Open Station Setup']), `its buttons: Open Station Setup, Cancel (${JSON.stringify(o.buttons)})`);
     const opened = (readText(setupLog) || '').trim();
     check(o.exit === 1 && /^setup: .*\\bin\\ortoo-setup\.ps1$/i.test(opened), `clicked Open Station Setup: Ortoo Station Setup opened, Start exit 1 (${o.exit}, ${JSON.stringify(opened)})`);
     check(!fs.existsSync(path.join(dir, 'run.json')), 'nothing started, no run.json');
+    fs.rmSync(setupLog, { force: true });
+    o = boxOut(await startBox(dir, 'hidden', 'esc'));
+    check(o.found === true && o.visible === true && o.minimized === false, `run hidden: the box is on screen (visible, not minimized) (${JSON.stringify(o)})`);
+    check(o.exit === 1 && !fs.existsSync(setupLog) && !fs.existsSync(path.join(dir, 'run.json')), `Esc: Cancel, Station Setup not opened, nothing started, Start exit 1 (${o.exit}, ${JSON.stringify((readText(setupLog) || '').trim())})`);
   });
 
   await scenario('device-missing', 'station.json names an audio device that is not listed: refused, nothing started', async () => {

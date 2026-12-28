@@ -493,6 +493,11 @@ const DIGIRIG_HELP = 'Plug the radio interface (Digirig, SignaLink, AIOC) into t
       } finally { clearInterval(keep); await api(W6ABC, 'POST', '/api/levels', { id: tabId, on: false }); }
       check(texts.some((t) => /^Level test from W6ABC: burst 1 of 2, S\/N (-|\d+\.\d dB)$/.test(t)) && /^Level test from W6ABC: burst 2 of 2, S\/N \d+\.\d dB$/.test(texts[texts.length - 1] || ''),
         `the dialog showed the latest: ${JSON.stringify(texts)}`);
+      // Another kind of line after it (an ordinary Broadcast from W6ABC): the dialog keeps the level test.
+      const bc = await api(W6ABC, 'POST', '/api/broadcast', { text: 'net at 1900' });
+      await waitFor(async () => (await api(N3LO, 'GET', '/api/monitor')).json.some((l) => /W6ABC: net at 1900/.test(l.text)), 15000, 'the Broadcast in the monitor').catch(() => null);
+      await sleep(300);
+      check(bc.status === 200 && await heard() === texts[texts.length - 1], `an ordinary Broadcast after it: the dialog still shows the level test ("${await heard()}")`);
       if (process.env.ORTOO_SHOTS_DIR) {
         fs.mkdirSync(process.env.ORTOO_SHOTS_DIR, { recursive: true });
         const r = await evalIn("(() => { const b = document.getElementById('dlg-levels').getBoundingClientRect(); return { x: b.x, y: b.y, w: b.width, h: b.height }; })()");
