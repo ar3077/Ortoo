@@ -7573,6 +7573,10 @@ function modemPowerBlock(on) {
     const busy = linkWorkBlock();
     if (busy) return busy;
   }
+  if (runJsonUnreadable()) {
+    return on ? `run.json could not be read, so the modem could not be started: stop ${APP_NAME} and start it again with Start ${APP_NAME}.`
+      : 'run.json could not be read, so the modem could not be found: it may still be running. Press Ctrl+C in the modem window.';
+  }
   if (!startedByStart()) return `This ${APP_NAME} was not started with Start ${APP_NAME}: ${on ? 'start' : 'stop'} its modem in the modem's own window.`;
   if (!modemScript()) return `Modem off is not part of this copy of ${APP_NAME} (no bin\\ortoo-modem.ps1).`;
   return '';
@@ -7581,8 +7585,9 @@ let modemPowerRun = null; // { id, op, at, poll } while the script runs
 // POST /api/modem: { status, body }.
 async function modemPowerRequest({ on, force, anyway }) {
   // (review F5) An Ortoo run by hand (no run.json entry) with the mark set: there is no script to run
-  // (its modem is started by hand), so Turn modem on only clears the mark and connects.
-  if (on && state.modemOff && state.modemOff.phase === 'off' && !startedByStart()) {
+  // (its modem is started by hand), so Turn modem on only clears the mark and connects. Not with
+  // run.json unreadable (0.1.9, review N2): refused below with why.
+  if (on && state.modemOff && state.modemOff.phase === 'off' && !startedByStart() && !runJsonUnreadable()) {
     const e = setModemMark(false);
     if (e) return { status: 500, body: { error: `settings.json could not be saved (${e}): the modem stays off.` } };
     setState({ modemOff: null });
@@ -7700,6 +7705,14 @@ function stopScript() {
 function startedByStart() {
   const run = readDataJson('run.json');
   return !!(run && run.ortoo && Number(run.ortoo.pid) === process.pid);
+}
+// (0.1.9, review N1/N2) run.json there but not readable (not JSON, or not to be opened): true. Then
+// it is not known whether Start started this Ortoo or which modem runs, so Modem off and Turn
+// modem on say so instead of "not started with Start Ortoo" (or "run by hand").
+function runJsonUnreadable() {
+  let text;
+  try { text = fs.readFileSync(path.join(path.dirname(SETTINGS_PATH), 'run.json'), 'utf8'); } catch (err) { return err.code !== 'ENOENT'; }
+  try { JSON.parse(text.replace(/^\uFEFF/, '')); return false; } catch { return true; }
 }
 // Stop Ortoo as POST /api/stop does it ({ force, patForce }: the operator's answers to the
 // digipeater and Winlink (Pat) questions): { status, body }. The page's button and the still
