@@ -25,8 +25,8 @@
 # The result: <data>\modem-power.json {id, op, code, summary, details, at} (UTF-8, no BOM), which
 # Ortoo waits for (id: its request's), and the same lines on the output.
 # Exit code (and code): -Off 0 stopped by Ctrl+C (or none was running), 1 ended by force, 2 still
-# running, or run.json could not be read (the modem not found), or this script failed; -On 0 the modem is on, 1 not started (the reason in summary),
-# 2 this script failed.
+# running, or run.json could not be read (the modem not found), or this script failed; -On 0 the
+# modem is on, 1 not started (the reason in summary), 2 this script failed.
 
 param([switch]$Off, [switch]$On, [string]$Id = '', [int]$Timeout = 20, [int]$MutexWait = 10, [int]$StartBy = 35)
 $began = Get-Date
