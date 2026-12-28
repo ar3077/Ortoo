@@ -5908,8 +5908,9 @@ function onLinkLine(words) {
   // Our own session (FROM or TO), or one through us (a Via: we repeat it, or are asked to; review R3).
   if ([h.from, h.to, ...h.vias, h.by].some((x) => sameCall(x, settings.callsign))) return;
   // (0.1.9, review R6) While we are linked, a direct session whose stations the modem does not know
-  // may be ours (its entry gone after a quiet spell): not listed then.
-  if (h.calls === 'unknown' && !h.routed && state.session === 'connected') return;
+  // may be ours (its entry gone after a quiet spell): not listed then, nor while our link closes
+  // (review N3: the peer's DiscAck).
+  if (h.calls === 'unknown' && !h.routed && ['connected', 'disconnecting'].includes(state.session)) return;
   const key = `${h.sid}|${h.routed ? 'R' : 'D'}|${h.calls === 'known' ? `${h.from}>${h.to}|${h.where}` : h.calls}`;
   let c = linkCalls.get(key);
   if (c && c.disconnected && h.kind === 'CONNECTREQ') { linkCallForget(c); linkCalls.delete(key); c = null; } // a new call
