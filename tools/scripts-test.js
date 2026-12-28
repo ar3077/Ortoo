@@ -42,6 +42,8 @@
 //               was reused) and a pid that is gone: neither is touched, exit 0,
 //               run.json removed.
 // stop-nothing  an empty data folder: exit 0, "not running".
+// stop-unreadable (0.1.9 part 2) an unreadable run.json, nothing found: exit 1, "Stop cannot tell
+//               whether the modem still runs: press Ctrl+C in the modem window"; run.json removed.
 // (stop, stop-hung, stop-nothing, stop-noconsole also: Stop's one-line "SUMMARY: ..." (orange 3),
 //               <data>\stop.log (a dated block: the summary and the detail lines; its last 200
 //               lines kept) and, through -ShowText, the box: the summary alone on exit 0; on 1 / 2
@@ -1199,6 +1201,18 @@ async function run() {
       `stop.log kept to its last 200 lines, this run's block at the end (${sl.length} lines, first ${JSON.stringify(sl[0])}, last ${JSON.stringify(sl[sl.length - 1])})`);
   });
 
+  await scenario('stop-unreadable', '(0.1.9 part 2, item 1) an unreadable run.json and no modem found: exit 1, "Stop cannot tell whether the modem still runs: press Ctrl+C in the modem window", never "not started with Start Ortoo"; run.json removed', async () => {
+    const dir = freshDataDir('stop-unreadable');
+    fs.writeFileSync(path.join(dir, 'run.json'), '{ broken');
+    const r = await runStop(dir, { showText: true });
+    const want = 'Ortoo was not running. run.json could not be read, so Stop cannot tell whether the modem still runs: press Ctrl+C in the modem window.';
+    check(r.code === 1, `exit code 1 (a warning: an update goes on, the box shows it) (${r.code})`);
+    check(r.summary === want, `SUMMARY: "${want}" (${JSON.stringify(r.summary)})`);
+    check(r.box[0] === want && r.box.some((l) => /^run\.json could not be read: /.test(l)), `the box: the summary, then "run.json could not be read: ..." (${JSON.stringify(r.box)})`);
+    check(!/not started with Start/i.test(r.text), 'never "not started with Start Ortoo"');
+    check(!fs.existsSync(path.join(dir, 'run.json')), 'run.json removed (the next Start writes a new one)');
+  });
+
   await scenario('stop-fallback', 'no run.json: Ortoo found by port.txt, the modem by station.json\'s cmdPort; both stopped by Ctrl+C', async () => {
     const dir = freshDataDir('stop-fallback');
     const { rig, modem, ortoo } = await startStation(dir);
@@ -2048,6 +2062,10 @@ $o.wasOff = Get-OrtooStopSummary -Ortoo ctrlc -Modem none -ModemWasOff
 $o.wasOffForced = Get-OrtooStopSummary -Ortoo killed -Modem none -ModemWasOff
 $o.wasOffNothing = Get-OrtooStopSummary -Ortoo none -Modem none -ModemWasOff
 $o.wasOffRunning = Get-OrtooStopSummary -Ortoo ctrlc -Modem ctrlc -ModemWasOff
+$o.unreadOrtoo = Get-OrtooStopSummary -Ortoo ctrlc -Modem none -RunUnreadable
+$o.unreadNothing = Get-OrtooStopSummary -Ortoo none -Modem none -RunUnreadable
+$o.unreadWasOff = Get-OrtooStopSummary -Ortoo ctrlc -Modem none -ModemWasOff -RunUnreadable
+$o.unreadBoth = Get-OrtooStopSummary -Ortoo ctrlc -Modem ctrlc -RunUnreadable
 $o.box0 = Get-OrtooStopBoxText -Summary 'S.' -Code 0 -Details @('a', 'b') -LogPath 'C:\\d\\stop.log'
 $o.box1 = Get-OrtooStopBoxText -Summary 'S.' -Code 1 -Details @('a', 'b') -LogPath 'C:\\d\\stop.log'
 $o.box2 = Get-OrtooStopBoxText -Summary 'S.' -Code 2 -Details @('a') -LogPath ''
@@ -2066,6 +2084,11 @@ $o.box2 = Get-OrtooStopBoxText -Summary 'S.' -Code 2 -Details @('a') -LogPath ''
     check(r.multiline === 'Ortoo could not be stopped: Stop failed (first line second line).', `a multi-line error: one line (${JSON.stringify(r.multiline)})`);
     check(all.every((k) => typeof r[k] === 'string' && r[k] && !/[\r\n]/.test(r[k]) && /^[\x20-\x7e]+$/.test(r[k])), `each a single plain ASCII line (${JSON.stringify(all.map((k) => r[k]))})`);
     check(r.both === 'Ortoo stopped. The modem stopped and released PTT.', `both by Ctrl+C (${JSON.stringify(r.both)})`);
+    // (0.1.9 part 2, item 1) run.json unreadable and no modem found: Stop cannot tell whether one still runs.
+    const UNREAD = 'run.json could not be read, so Stop cannot tell whether the modem still runs: press Ctrl+C in the modem window.';
+    check(r.unreadOrtoo === `Ortoo stopped. ${UNREAD}` && r.unreadWasOff === r.unreadOrtoo && r.unreadNothing === `Ortoo was not running. ${UNREAD}`,
+      `run.json unreadable, no modem found: "... ${UNREAD}" (also with the modem-off mark) (${JSON.stringify([r.unreadOrtoo, r.unreadWasOff, r.unreadNothing])})`);
+    check(r.unreadBoth === r.both, `run.json unreadable but the modem found and stopped: as usual (${JSON.stringify(r.unreadBoth)})`);
     check(r.ortoo === 'Ortoo stopped.', `only Ortoo running (${JSON.stringify(r.ortoo)})`);
     check(/^Ortoo was not running\. The modem stopped and released PTT\.$/.test(r.modem || ''), `only the modem running (${JSON.stringify(r.modem)})`);
     check(r.nothing === 'Ortoo was not running.', `nothing running (${JSON.stringify(r.nothing)})`);

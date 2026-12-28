@@ -50,7 +50,9 @@
 //                  Ortoo" as before; run.json cannot be read: Modem off refused with "run.json
 //                  could not be read", not "not started with Start Ortoo", no script, still on;
 //                  while off, Turn modem on refused the same way (not taken as run by hand): the
-//                  mark kept, still off, no "Modem on" line, no connection, no script
+//                  mark kept, still off, no "Modem on" line, no connection, no script; (0.1.9 part
+//                  2) Stop Ortoo refused: it cannot tell whether the modem still runs, "press
+//                  Ctrl+C in the modem window"
 //
 // Prints PASS/FAIL per scenario; exits 0 only if all pass.
 
@@ -489,6 +491,11 @@ async function ensureOff() {
       const r0 = await api('POST', '/api/modem', { on: false });
       check(r0.status === 409 && /not started with Start Ortoo/.test(r0.json && r0.json.error), `no run.json: 409 "... not started with Start Ortoo ..." (${r0.status} ${r0.body})`);
       fs.writeFileSync(runPath, '{ broken');
+      // (0.1.9 part 2, item 1) Stop Ortoo too: it cannot tell whether the modem still runs.
+      const rs = await api('POST', '/api/stop', {});
+      const es = (rs.json && rs.json.error) || '';
+      check(rs.status === 409 && es === 'run.json could not be read, so Ortoo cannot tell whether the modem still runs: stop Ortoo with Ctrl+C in its window, then press Ctrl+C in the modem window.',
+        `Stop Ortoo: 409 "run.json could not be read, so Ortoo cannot tell whether the modem still runs: ... press Ctrl+C in the modem window." (${rs.status} ${rs.body})`);
       const r = await api('POST', '/api/modem', { on: false });
       const e = (r.json && r.json.error) || '';
       check(r.status === 409 && RUN_ERR.test(e) && !WRONG.test(e), `Modem off: 409 "run.json could not be read ..." (${r.status} ${r.body})`);
