@@ -34,8 +34,9 @@
 //                 not learned for the other program either
 //   muted         Turn modem on with the device muted: "The recording device is muted (level 1).
 //                 Unmute it and set it back to 65 for Ortoo?" [Unmute and set to 65] [Keep]; Set
-//                 unmutes
+//                 unmutes; muted at Ortoo's own level: "Unmute it for Ortoo?" [Unmute] [Keep]
 //   level-check   the Audio Level Check: closed unchanged at the other program's level: not learned;
+//                 closed unchanged at 2 (within 1 of the other's): not learned either;
 //                 changed while open (1 -> 3): learned, even within 1 of the other's (noted); 58
 //                 learned; unchanged at Ortoo's: nothing new
 //   stop          Stop Ortoo from the page with the box's checkbox ticked (rxOther): the other level
@@ -48,6 +49,8 @@
 //                 runs no script
 //   read-fails    the level cannot be read: Modem off says why and where to set it in Windows
 //   forget        Forget: the device's levels gone; Turn modem on runs no script
+//   coarse        a USB codec with coarse steps: 65 reads back as 66: taken as set (+-1), its line
+//                 says 66, no warning
 //   others        the other recording device and the playback device kept their levels throughout
 //
 // Prints PASS/FAIL per scenario; exits 0 only if all pass.
@@ -477,6 +480,17 @@ function ps(argv) {
     check(d.level === 65 && d.muted === false, `65, unmuted (${J(d)})`);
     check(hasLine(at, /^Recording level set to 65 for Ortoo \(it was 1\); unmuted\.$/), `its line (${J(logSince(at))})`);
     check(dev().other === 1, `1 learned for the other program (${J(dev())})`);
+    await modemOff();
+    if (q()) await answer(false);
+    setLevel(65, { muted: true });
+    const at2 = Date.now();
+    await modemOn();
+    const y = q() || {};
+    check(y.text === 'The recording device is muted (level 65). Unmute it for Ortoo?' && y.setLabel === 'Unmute' && y.keepLabel === 'Keep', `muted at Ortoo's own level: "${y.text}" [${y.setLabel}] [${y.keepLabel}]`);
+    await answer(true);
+    await settle();
+    check(readDev().capture[0].muted === false && hasLine(at2, /^Recording level set to 65 for Ortoo \(it was 65\); unmuted\.$/), `Unmute: unmuted, its line (${J(logSince(at2))})`);
+    check(dev().other === 1, `65 not learned for the other program (${J(dev())})`);
   });
 
   await scenario('level-check', 'the Audio Level Check: only a change made in it learns a level within 1 of the other\'s', async () => {
@@ -490,6 +504,10 @@ function ps(argv) {
     setLevel(1);
     let r = await lv(null);
     check(r.noted === undefined && dev().ortoo === 65, `closed unchanged at the other's level (1): not learned (${J(r)}, ${J(dev())})`);
+    setLevel(2);
+    r = await lv(null);
+    check(r.noted === undefined && dev().ortoo === 65, `closed unchanged at 2, within 1 of the other's (1): not learned (${J(r)}, ${J(dev())})`);
+    setLevel(1);
     r = await lv(() => setLevel(3));
     check(r.noted === 3 && dev().ortoo === 3, `1 -> 3 while open: 3 learned (${J(r)}, ${J(dev())})`);
     r = await lv(() => setLevel(58));
@@ -601,6 +619,20 @@ function ps(argv) {
     await becomes(() => !off(), 8000);
     await sleep(2500);
     check(calls() === c && !q(), `no script, no question (calls ${c} -> ${calls()})`);
+  });
+
+  await scenario('coarse', 'a USB codec with coarse steps: 65 reads back as 66, taken as set (within 1), no warning', async () => {
+    writeDev(devices(65, { extra: { step: 3 } }));
+    await modemOff(); // nothing learned (forget): 65 noted
+    setLevel(10);
+    const at = Date.now();
+    await modemOn();
+    check(q() && q().text === 'The recording level is 10. Set it back to 65 for Ortoo?', `asked (${J(q() && q().text)})`);
+    await answer(true);
+    await settle();
+    check(level() === 66, `66 (${level()})`);
+    check(hasLine(at, /^Recording level set to 66 for Ortoo \(it was 10\)\.$/) && !hasLine(at, /could not be set/), `"Recording level set to 66 for Ortoo (it was 10).", no warning (${J(logSince(at))})`);
+    writeDev(devices(65));
   });
 
   await scenario('others', 'the other recording device and the playback device kept their levels', async () => {
