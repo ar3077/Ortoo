@@ -221,6 +221,7 @@ function Get-OrtooModemOffSummary([string]$Modem) {
         'killed' { "The modem had to be ended by force. $check" }
         'failed' { "The modem did not end, even by force. Press Ctrl+C in the modem window. $check" }
         'unreachable' { 'The modem could not be sent its Ctrl+C. Press Ctrl+C in the modem window (ending it by force could leave the radio transmitting).' }
+        'unreadable' { 'run.json could not be read, so the modem could not be found: it may still be running. Press Ctrl+C in the modem window.' }
         default { 'The modem was not running.' }
     }
 }

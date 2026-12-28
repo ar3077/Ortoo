@@ -25,7 +25,7 @@
 # The result: <data>\modem-power.json {id, op, code, summary, details, at} (UTF-8, no BOM), which
 # Ortoo waits for (id: its request's), and the same lines on the output.
 # Exit code (and code): -Off 0 stopped by Ctrl+C (or none was running), 1 ended by force, 2 still
-# running (or this script failed); -On 0 the modem is on, 1 not started (the reason in summary),
+# running, or run.json could not be read (the modem not found), or this script failed; -On 0 the modem is on, 1 not started (the reason in summary),
 # 2 this script failed.
 
 param([switch]$Off, [switch]$On, [string]$Id = '', [int]$Timeout = 20, [int]$MutexWait = 10, [int]$StartBy = 35)
@@ -80,6 +80,12 @@ function Write-RunWithoutModem($State) {
 
 # The modem turned off. Returns New-Result.
 function Stop-Modem($State) {
+    # (0.1.9, review R1) run.json unreadable: the modem cannot be found, and may still run. Never "not
+    # running"; exit 2, so Ortoo counts it as still on. run.json is left as it is.
+    if ($State.RunError) {
+        Say 'run.json left as it is (it could not be read)'
+        return (New-Result 2 (Get-OrtooModemOffSummary 'unreadable'))
+    }
     if (-not $State.Modem) {
         $e = $State.ModemEntry
         if ($e) { Say ("modem pid {0} (run.json): {1}; left alone" -f $e.Pid, $(if ($e.State -eq 'gone') { 'not running' } else { "that pid is another process now ($($e.Why))" })) }
