@@ -780,6 +780,14 @@ kbd { font-family: var(--mono); padding: 0 4px; border: 1px solid var(--border);
 
 /* Ortoo was updated while this page stayed open (orange2 10). */
 .update-banner { padding: 6px 12px; background: #3a3216; border-bottom: 1px solid var(--warn); color: #fff; }
+/* (Modem off V1) amber, dark text: always in view while the modem is off */
+.modem-off-bar { padding: 6px 12px; background: var(--warn); color: #1b1300; font-weight: 600; border-bottom: 1px solid color-mix(in srgb, var(--warn) 60%, #000); }
+.modem-off-bar .modem-off-note { display: block; font-weight: 400; }
+.dl-held { margin: 4px 8px; padding: 4px 8px; color: var(--warn); border: 1px solid color-mix(in srgb, var(--warn) 55%, transparent); border-radius: 3px; font-size: 12px; }
+.stop-choice { display: flex; align-items: center; gap: 12px; margin: 10px 0; }
+.stop-choice .hint { margin: 0; }
+.stop-choice button { flex: none; min-width: 9.5em; padding: 6px 14px; background: var(--chrome-hi); border: 1px solid var(--ctl); border-radius: 6px; cursor: pointer; }
+.stop-choice button:hover:not(:disabled) { border-color: var(--muted); }
 .update-banner button { margin-left: 8px; padding: 2px 10px; background: var(--chrome-hi); border: 1px solid var(--border); border-radius: 3px; cursor: pointer; }
 .toast {
   position: fixed;

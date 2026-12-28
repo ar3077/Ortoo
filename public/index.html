@@ -14,6 +14,8 @@
   <div class="update-banner" id="updating-banner" role="status" hidden></div>
   <!-- Stop Ortoo (Settings, or the top bar's button): stopping, stopped, did not stop (app.js stopStarted) -->
   <div class="update-banner" id="stop-banner" role="status" hidden></div>
+  <!-- (Modem off V1) the modem is off, turning off or on (app.js renderModemOff); a failed Turn modem on, or the warning after Modem off, as its note -->
+  <div class="modem-off-bar" id="modem-off-bar" role="status" hidden><span id="modem-off-text"></span><span class="modem-off-note" id="modem-off-note" hidden></span></div>
   <!-- Top bar (p018 step 2): "Ortoo" + version, Settings, Help, then at the right the clock, the call, Stop Ortoo -->
   <nav class="menubar topbar" role="menubar">
     <span class="brand" id="brand"><svg class="brand-icon" viewBox="0 0 24 24" aria-hidden="true"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5.4 3.6a9 9 0 0 0 0 10.8M18.6 3.6a9 9 0 0 1 0 10.8M8.5 6.2a5 5 0 0 0 0 5.6M15.5 6.2a5 5 0 0 1 0 5.6M12 11.5 8.6 21.5M12 11.5l3.4 10M9.9 17.6h4.2"/></g><circle cx="12" cy="9" r="1.9" fill="currentColor"/></svg><span class="brand-name" data-app-name>Ortoo</span> <span class="brand-version" id="app-version"></span></span>
@@ -145,6 +147,8 @@
         <span class="sr-only" id="dl-summary"></span>
         <button type="button" class="dl-reset" id="dl-reset" title="Back to today's files: all stations, both ways">Reset search</button>
       </header>
+      <!-- (Modem off V1) while the modem is off, nothing queued goes out -->
+      <p class="dl-held" id="dl-held" hidden>The modem is off: queued deliveries wait.</p>
       <!-- (p018 round 3) the search: every day's files (server.js GET /api/deliveries/search; app.js "Deliveries search") -->
       <div class="dl-search" role="search" aria-label="Search Deliveries">
         <input type="search" id="dl-q" placeholder="Search call sign or file name" aria-label="Search call sign or file name" autocomplete="off" spellcheck="false">
@@ -575,11 +579,18 @@
   <dialog id="dlg-stop">
     <form method="dialog">
       <h2>Stop Ortoo</h2>
-      <p>Stop Ortoo and the modem now? The modem releases PTT itself.</p>
-      <p>To use Ortoo again: Start Ortoo (Start menu or desktop).</p>
+      <p>What do you want to stop?</p>
+      <!-- (Modem off V1) app.js openStop sets the hint; "Modem off only" is not shown while the modem is off -->
+      <div class="stop-choice">
+        <button type="button" id="stop-yes">Stop Ortoo</button>
+        <p class="hint" id="stop-yes-hint">Ortoo and its modem stop. The modem releases PTT itself. To use Ortoo again: Start Ortoo (Start menu or desktop).</p>
+      </div>
+      <div class="stop-choice" id="stop-off-choice">
+        <button type="button" id="stop-modem-off">Modem off only</button>
+        <p class="hint">Frees the radio for another program, such as VARA FM. Ortoo stays open.</p>
+      </div>
       <p id="stop-message" class="error" hidden></p>
       <div class="buttons">
-        <button type="button" id="stop-yes">Stop Ortoo</button>
         <button value="cancel" id="stop-no" class="primary" autofocus>Cancel</button>
       </div>
     </form>

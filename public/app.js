@@ -115,18 +115,20 @@ function apiError(data, status) {
   const err = new Error(data.error || `HTTP ${status}`);
   if (data.repeating) err.repeating = data.repeating;
   if (data.patBusy) err.patBusy = true; // Winlink (Pat) in a session (askIfPatBusy)
+  if (data.varaFm) err.varaFm = true; // (Modem off V1) Turn modem on while VARA FM runs (turnModemOn)
   return err;
 }
 
 // Our modem (Digipeater) is repeating for other stations: the server refuses Connect, Send File,
 // CQ, Broadcast and level test bursts with its text (server.js repeatingRefusal). The box asks:
 // Wait (the default, and Esc) sends nothing; Send anyway sends again with force. sendLabel: that
-// button's text ("Stop anyway" for Stop Ortoo).
-function repeatingBox(text, sendLabel = 'Send anyway', title = 'Repeating for other stations') {
+// button's text ("Stop anyway" for Stop Ortoo); waitLabel: Wait's ("Cancel" for the VARA FM question).
+function repeatingBox(text, sendLabel = 'Send anyway', title = 'Repeating for other stations', waitLabel = 'Wait') {
   const d = $('dlg-repeating');
   d.querySelector('h2').textContent = title;
   $('rp-text').textContent = text;
   $('rp-send').textContent = sendLabel;
+  $('rp-wait').textContent = waitLabel;
   d.returnValue = '';
   return new Promise((resolve) => {
     d.addEventListener('close', () => resolve(d.returnValue === 'send' ? 'send' : 'wait'), { once: true });
@@ -173,12 +175,22 @@ function toast(text) {
 // the gap wait after a file's Stop) -> Connect. linkButton() only decides; the
 // page (or a later layout) applies it. state.closing: server.js closingNow().
 // action: 'connect' (the Connect dialog) | 'cancelCall' | 'disconnect' | 'force' | null.
-const LINK_LABELS = ['Connect', 'Cancel call', 'Cancelling…', 'Disconnect', 'Disconnecting…', 'Force disconnect'];
+// (Modem off V1) while the modem is off (state.modemOff): Turn modem on (action 'modemOn'), greyed while
+// it turns off or on.
+const LINK_LABELS = ['Connect', 'Cancel call', 'Cancelling…', 'Disconnect', 'Disconnecting…', 'Force disconnect', 'Turn modem on'];
+const MODEM_OFF_WHY = 'Modem off';
+// Why a button needs the modem and can't be used: the modem is off, or not connected.
+const modemWhy = (s = state) => (s.modemOff ? MODEM_OFF_WHY : 'Modem not connected');
 function linkButton(s, { serverUp: up = true } = {}) {
   const peer = s.peer || 'the station';
   const c = s.closing || null;
+  if (up && s.modemOff) {
+    const p = s.modemOff.phase;
+    if (p === 'off') return { label: 'Turn modem on', action: 'modemOn', disabled: false, title: `Turn the modem on: ${appName} connects to it again` };
+    return { label: 'Turn modem on', action: null, disabled: true, title: p === 'starting' ? 'The modem is starting...' : 'The modem is turning off...' };
+  }
   if (!up || s.vara !== 'online') {
-    return { label: 'Connect', action: null, disabled: true, title: up ? 'Modem not connected' : `${appName} server not reachable` };
+    return { label: 'Connect', action: null, disabled: true, title: up ? modemWhy(s) : `${appName} server not reachable` };
   }
   if (s.session === 'idle') return { label: 'Connect', action: 'connect', disabled: false, title: 'Call a station' };
   // The pending cancel (server.js): waiting to close the call if it answers; a press stops now.
@@ -272,7 +284,7 @@ function applyLinkButton() {
   ui.mConnect.dataset.action = lb.action || '';
   // Orange while a link is being made, up or closing (as the transfer bar);
   // red for Force disconnect (as errors); Connect as any menu-bar button.
-  ui.mConnect.classList.toggle('link-busy', lb.label !== 'Connect' && lb.label !== 'Force disconnect');
+  ui.mConnect.classList.toggle('link-busy', !['Connect', 'Force disconnect', 'Turn modem on'].includes(lb.label));
   ui.mConnect.classList.toggle('link-force', lb.label === 'Force disconnect');
 }
 
@@ -301,6 +313,8 @@ function statusText() {
     if (x) return updatingLate(x) ? notBackText(x) : `Updating to ${appName} ${x.version}...`;
     return `Lost connection to ${appName} server. Reconnecting…`;
   }
+  // (Modem off V1) Ortoo does not connect to the modem while it is off.
+  if (state.modemOff) return state.modemOff.phase === 'stopping' ? 'Turning the modem off...' : state.modemOff.phase === 'starting' ? 'Turning the modem on...' : MODEM_OFF_WHY;
   if (state.vara === 'connecting') return 'Connecting to modem…';
   if (state.vara !== 'online') return state.varaError
     ? `Modem offline: ${state.varaError}`
@@ -350,6 +364,7 @@ function notAvailable() {
 }
 // CQ / Broadcast with no KISS port: VardeFM has one only in the unproto-kiss build.
 function noKissNote() {
+  if (state.modemOff) return MODEM_OFF_WHY;
   return `${notAvailable()}: its KISS port is not connected`;
 }
 // Store-and-forward file relaying: VardeFM has no live Via for files and
@@ -517,6 +532,7 @@ function renderState() {
   $('relayq').textContent = state.relayQueue ? `Relay queue: ${state.relayQueue}` : '';
 
   applyLinkButton();
+  renderModemOff();
   const sending = !!(state.transfer && state.transfer.direction === 'tx');
   const needLink = connected ? '' : ' (connect to a station first)';
   const transitional = state.session === 'connecting' || state.session === 'disconnecting';
@@ -537,9 +553,9 @@ function renderState() {
   lvRefresh();
   const sf = storeForward();
   const pingNow = state.ping ? `Not while pinging ${state.ping.target}` : ''; // server.js refuses it too (R1)
-  $('m-sendfile').disabled = !!pingNow || (sf ? !online : (!connected || sending));
-  $('m-sendfile').title = pingNow || (sf
-    ? (online ? 'Send a file, directly or through up to two relays (Via)' : 'Modem not connected')
+  $('m-sendfile').disabled = !!state.modemOff || !!pingNow || (sf ? !online : (!connected || sending));
+  $('m-sendfile').title = (state.modemOff ? MODEM_OFF_WHY : '') || pingNow || (sf
+    ? (online ? 'Send a file, directly or through up to two relays (Via)' : modemWhy())
     : sending ? 'A file is already being sent' : 'Send a file to the connected station' + needLink);
   // (review) a saved form's Send... follows the same rules
   $('fs-send').disabled = $('m-sendfile').disabled;
@@ -1682,7 +1698,7 @@ let stopAgain = false;
 function stopStateChanged() {
   const s = state || {};
   const key = JSON.stringify([s.session, s.peer, (s.transfers || []).map((t) => t.deliveryId), s.ping ? [s.ping.target, s.ping.phase] : null,
-    !!s.levelTest, s.update ? s.update.phase : null, s.relayQueue, !!s.cancelPending]);
+    !!s.levelTest, s.update ? s.update.phase : null, s.relayQueue, !!s.cancelPending, s.modemOff ? s.modemOff.phase : null]);
   if (key === stopKey) return;
   stopKey = key;
   refreshStopSoon();
@@ -1697,9 +1713,56 @@ async function refreshStopSoon() {
   }
 }
 $('m-stop-ortoo').addEventListener('click', () => { closeMenus(); openStop(); });
+// (Modem off V1) The box asks what to stop: Stop Ortoo (Ortoo and its modem; Ortoo's own window then
+// closes by itself), Modem off only (frees the radio for another program; not shown while the modem is
+// off), Cancel (the default).
 function openStop() {
   $('stop-message').hidden = true;
+  const off = !!state.modemOff;
+  const what = off ? `${appName} stops (the modem is off already)` : `${appName} and its modem stop`;
+  $('stop-yes-hint').textContent = `${what}${ownWindow ? '; this window closes.' : '.'}${off ? '' : ' The modem releases PTT itself.'} To use ${appName} again: Start ${appName} (Start menu or desktop).`;
+  $('stop-off-choice').hidden = off;
   $('dlg-stop').showModal();
+}
+// Modem off only: POST /api/modem { on: false } (server.js modemPowerRequest); refused like Stop (the
+// reason in the box), and while the station repeats for others it asks Wait / Turn off anyway.
+$('stop-modem-off').addEventListener('click', async () => {
+  const msg = $('stop-message');
+  msg.hidden = true;
+  let r;
+  try {
+    r = await askIfRepeating((force) => api('/api/modem', { on: false, ...(force ? { force: true } : {}) }), 'Turn off anyway');
+  } catch (err) {
+    msg.textContent = err instanceof TypeError ? noAnswerText() : err.message;
+    msg.hidden = false;
+    return;
+  }
+  if (r === null) return; // Wait: the box stays, nothing sent
+  $('dlg-stop').close();
+});
+// Turn modem on (the link button while the modem is off): POST /api/modem { on: true }; VARA FM
+// running: the server asks first (varaFm), Cancel (the default) sends nothing.
+async function turnModemOn() {
+  try {
+    await api('/api/modem', { on: true });
+  } catch (err) {
+    if (!err.varaFm) { toast(err.message); return; }
+    if (await repeatingBox(err.message, 'Turn on anyway', 'VARA FM is running', 'Cancel') !== 'send') return;
+    try { await api('/api/modem', { on: true, anyway: true }); } catch (e) { toast(e.message); }
+  }
+}
+// The amber bar, and Deliveries' note, while the modem is off (state.modemOff: its phase; note: the
+// warning after Modem off, or why Turn modem on did not turn it on).
+const MODEM_OFF_BAR = 'Modem off: your station is not on the air. The radio is free for another program.';
+function renderModemOff() {
+  const m = serverUp ? state.modemOff : null;
+  $('modem-off-bar').hidden = !m;
+  $('dl-held').hidden = !m;
+  if (!m) return;
+  $('modem-off-text').textContent = m.phase === 'stopping' ? 'Turning the modem off...' : m.phase === 'starting' ? 'Turning the modem on...' : MODEM_OFF_BAR;
+  const note = m.phase === 'off' && m.note ? (/^WARNING:|Check the radio is NOT transmitting/.test(m.note) ? m.note : `Not turned on: ${m.note}`) : '';
+  $('modem-off-note').textContent = note;
+  $('modem-off-note').hidden = !note;
 }
 $('stop-yes').addEventListener('click', async () => {
   const msg = $('stop-message');
@@ -2044,6 +2107,7 @@ $('m-connect').addEventListener('click', () => {
   const lb = linkButton(state, { serverUp });
   if (lb.disabled || !lb.action) return;
   if (lb.action === 'connect') { openConnect(); return; }
+  if (lb.action === 'modemOn') { turnModemOn(); return; }
   const now = Date.now();
   if (now - linkPressAt < LINK_PRESS_GUARD_MS) return;
   linkPressAt = now;
@@ -2247,14 +2311,14 @@ setInterval(() => { const l = ofList(); const r = ofRecent(l); if (`${r.length}/
 // test (the server refuses it) or while a Ping request is on its way (pingSending).
 function syncOnFreqPing() {
   const online = serverUp && state.vara === 'online';
-  const why = !online ? 'Modem not connected'
+  const why = !online ? modemWhy()
     : state.ping ? `Not while pinging ${state.ping.target}`
       : state.levelTest ? 'Not during a level test'
         : state.session !== 'idle' ? 'Not while a link is up or being made'
           : pingSending ? 'A ping is on its way' : '';
   // Send file: not during a ping either (server.js refuses it, R1). (p019 new26) Nor with the modem not
   // connected: the toolbar's Send File rule and reason (the row exists only where it has a To field).
-  const sendWhy = state.ping ? `Not while pinging ${state.ping.target}` : !online ? 'Modem not connected' : '';
+  const sendWhy = state.modemOff ? MODEM_OFF_WHY : state.ping ? `Not while pinging ${state.ping.target}` : !online ? modemWhy() : '';
   for (const b of document.querySelectorAll('#of-body .of-sendfile')) {
     b.disabled = !!sendWhy;
     b.title = sendWhy || `Send a file to ${b.dataset.call}`;
@@ -2265,7 +2329,7 @@ function syncOnFreqPing() {
   }
   // (p018 round 3) Connect: greyed while linked or calling, as the server would refuse it. (p019 new26)
   // Also with Ortoo not answering or the modem not connected: the toolbar's Connect reasons (linkButton).
-  const linkWhy = !serverUp ? `${appName} server not reachable` : state.vara !== 'online' ? 'Modem not connected'
+  const linkWhy = !serverUp ? `${appName} server not reachable` : state.vara !== 'online' ? modemWhy()
     : state.session === 'connecting' ? `Not while calling ${state.peer} (Cancel call first)`
     : state.session === 'connected' ? `Not while linked with ${state.peer} (Disconnect first)`
       : state.session === 'disconnecting' ? `Not while the link with ${state.peer} is closing` : '';
@@ -4080,7 +4144,7 @@ function lvRefresh() {
   const item = $('mi-levels');
   const offline = lvOffline();
   item.disabled = offline || !caps().levels;
-  item.title = offline ? 'Modem not connected' : caps().levels ? 'Check the receive audio level' : LV_NEEDS;
+  item.title = offline ? modemWhy() : caps().levels ? 'Check the receive audio level' : LV_NEEDS;
   if (dlgLevels.open) lvRender();
 }
 
