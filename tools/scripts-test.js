@@ -43,7 +43,8 @@
 //               run.json removed.
 // stop-nothing  an empty data folder: exit 0, "not running".
 // stop-unreadable (0.1.9 part 2) an unreadable run.json, nothing found: exit 1, "Stop cannot tell
-//               whether the modem still runs: press Ctrl+C in the modem window"; run.json removed.
+//               whether the modem still runs: press Ctrl+C in the modem window"; run.json left as
+//               it is (a second Stop warns again).
 // (stop, stop-hung, stop-nothing, stop-noconsole also: Stop's one-line "SUMMARY: ..." (orange 3),
 //               <data>\stop.log (a dated block: the summary and the detail lines; its last 200
 //               lines kept) and, through -ShowText, the box: the summary alone on exit 0; on 1 / 2
@@ -1201,7 +1202,7 @@ async function run() {
       `stop.log kept to its last 200 lines, this run's block at the end (${sl.length} lines, first ${JSON.stringify(sl[0])}, last ${JSON.stringify(sl[sl.length - 1])})`);
   });
 
-  await scenario('stop-unreadable', '(0.1.9 part 2, item 1) an unreadable run.json and no modem found: exit 1, "Stop cannot tell whether the modem still runs: press Ctrl+C in the modem window", never "not started with Start Ortoo"; run.json removed', async () => {
+  await scenario('stop-unreadable', '(0.1.9 part 2, item 1) an unreadable run.json and no modem found: exit 1, "Stop cannot tell whether the modem still runs: press Ctrl+C in the modem window", never "not started with Start Ortoo"; run.json left as it is', async () => {
     const dir = freshDataDir('stop-unreadable');
     fs.writeFileSync(path.join(dir, 'run.json'), '{ broken');
     const r = await runStop(dir, { showText: true });
@@ -1210,7 +1211,10 @@ async function run() {
     check(r.summary === want, `SUMMARY: "${want}" (${JSON.stringify(r.summary)})`);
     check(r.box[0] === want && r.box.some((l) => /^run\.json could not be read: /.test(l)), `the box: the summary, then "run.json could not be read: ..." (${JSON.stringify(r.box)})`);
     check(!/not started with Start/i.test(r.text), 'never "not started with Start Ortoo"');
-    check(!fs.existsSync(path.join(dir, 'run.json')), 'run.json removed (the next Start writes a new one)');
+    check(readText(path.join(dir, 'run.json')) === '{ broken' && /^run\.json left as it is \(it could not be read\)$/m.test(r.text),
+      `(review P2) run.json left as it is, and said (a second Stop warns again; the next Start writes a new one) (${JSON.stringify(readText(path.join(dir, 'run.json')))})`);
+    const r2 = await runStop(dir, { showText: true });
+    check(r2.code === 1 && r2.summary === want, `a second Stop: the same warning, exit 1 (${r2.code} ${JSON.stringify(r2.summary)})`);
   });
 
   await scenario('stop-fallback', 'no run.json: Ortoo found by port.txt, the modem by station.json\'s cmdPort; both stopped by Ctrl+C', async () => {
