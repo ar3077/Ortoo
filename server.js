@@ -149,8 +149,10 @@ const MODEM_CHOICES = ['auto'];
 // unproto-kiss fork has one); CQ / unconnected Broadcast only while it answers.
 // levels: the answer to the LEVELS OFF probe after detection (receive level
 // reports, VardeFM fork 0.3.2-ortoo.2), OK = true (see "Receive level").
+// links: the answer to LINKS ON after detection: OK = true, the Comms Monitor's
+// calls between other stations (see "Calls (LINK lines)").
 const MODEM_CAPS = {
-  VardeFM: { kiss: 'probe', listenCq: false, cqframe: false, via: false, nativeVia: false, ackInSession: true, snr: true, gentleStop: true, levelsProbe: true, levels: false },
+  VardeFM: { kiss: 'probe', listenCq: false, cqframe: false, via: false, nativeVia: false, ackInSession: true, snr: true, gentleStop: true, levelsProbe: true, levels: false, links: false },
 };
 // First VardeFM with CONNECT … VIA. Only x.y.z is compared, as numbers: semver
 // would sort "0.3.2-ortoo.1" below 0.3.2, and the fork has all of 0.3.2.
@@ -1351,6 +1353,7 @@ function teardownVara() {
   pingClear('the modem connection closed'); // nothing left of a ping
   unprotoSnReset('off');
   levelsLinkDown(); // the modem turns LEVELS off itself when we disconnect
+  linksLinkDown(); // and LINKS
   awaitReply = [];
   clearTimeout(replyWatchdog);
   clearTimeout(detectTimer);
@@ -1539,6 +1542,7 @@ function finishDetection(found, reply) {
   applyKissCaps();
   enableSnrReports();
   probeLevels();
+  linksAsk();
 
   // A TCP connection alone doesn't prove it's a modem (e.g. the KISS port answers too).
   const where = linkAddr;
@@ -1708,6 +1712,7 @@ function handleVaraLine(line) {
     case 'WRONG': {
       const cmd = answeredCmd();
       if (/^LEVELS (ON|OFF)$/.test(cmd)) { levelsAnswered(cmd, false); break; }
+      if (cmd === 'LINKS ON') { linksAnswered(false); break; } // an older modem: no calls in the Comms Monitor
       if (cmd === 'UNPROTO SN ON') {
         // Older VardeFM (no UNPROTO SN): broadcast S/N just isn't available.
         debug(`UNPROTO SN ON rejected by ${modemName()}: no S/N for received broadcasts`);
@@ -1747,6 +1752,9 @@ function handleVaraLine(line) {
     case 'VERSION':
       debug('VERSION reply after modem detection finished; ignored');
       break;
+    case 'LINK': // a connected-mode burst heard (LINKS ON): the Comms Monitor only, never the chat
+      onLinkLine(rest);
+      break;
     case 'SN':
       stopOnSn(); // first: the ACK slot is short
       stopLastSnAt = Date.now();
@@ -1762,6 +1770,7 @@ function handleVaraLine(line) {
     case 'OK': {
       const cmd = answeredCmd();
       if (/^LEVELS (ON|OFF)$/.test(cmd)) levelsAnswered(cmd, true);
+      if (cmd === 'LINKS ON') linksAnswered(true);
       break;
     }
     case 'IAMALIVE':
@@ -5739,8 +5748,9 @@ function logCq(src, digis = [], text = '') {
 // heard on the KISS port to CQ ('CQ') or to ALL / us ('BCST'), and every UI frame we write to it
 // ('TX': CQ, Broadcast, level test bursts, repeats for other stations). (p018 round 3) Every copy
 // heard is a line, before the receiver dedupe: a repeat by another path too, and our own frames
-// heard back through a digipeater; the chat still shows one. Link traffic is not listed. A line:
-//   { id, ts, kind: 'BCST'|'CQ'|'TX', db, text }   db: the frame's S/N (UNPROTO SN), null until
+// heard back through a digipeater; the chat still shows one. Link traffic is not listed, only the
+// calls between other stations ('CALL', see "Calls (LINK lines)"). A line:
+//   { id, ts, kind: 'BCST'|'CQ'|'TX'|'CALL', db, text }   db: the frame's S/N (UNPROTO SN), null until
 //   it is known (and for ours); text: "SRC[ via D1,D2*][ to DEST]: <text>" ("SRC: CQ" for a CQ),
 //   "*" on each digipeater that had repeated this copy (its H bit).
 // The last MONITOR_MAX lines, in memory only; GET /api/monitor; events 'monitor' (a line) and
@@ -5780,6 +5790,12 @@ function monitorSn(f, db) {
   broadcast('monitor-sn', { id: f.mon.id, db: v });
 }
 
+// (round 2, part 2) A CALL line's new text, S/N and time (onLinkLine): changed in place, the
+// same id ('monitor-update', the whole line).
+function monitorUpdate(e) {
+  broadcast('monitor-update', e);
+}
+
 // Our KISS write (one or more FEND-delimited frames): a TX line per UI frame. Never in the way of
 // the write itself.
 function monitorTx(buf) {
@@ -5799,6 +5815,171 @@ function monitorTx(buf) {
   } catch (err) {
     debug(`monitor: our KISS write not listed (${err.message})`);
   }
+}
+
+// ----------------------------------------------------- Calls (LINK lines) --
+//
+// (round 2, part 2) Calls between other stations as THIS station hears them, in the Comms Monitor
+// (C:\temp\link-lines-proposal.txt sections 2 and 4; LINKED=YES as in the ortoo.7 report). After
+// detection LINKS ON goes to the modem (VardeFM fork): its OK sets caps.links, and the modem then
+// sends one line per connected-mode burst it decodes, other stations' sessions too:
+//   LINK <KIND> <SID> <PATH> <HOP> SN <dB> [KEY=VALUE ...]
+// An older modem answers WRONG: caps.links false (the page hides "Calls"), nothing more on that
+// connection. The modem turns LINKS off itself when our command connection closes, so each
+// connection asks again (Turn modem on too).
+// The lines of one call (SID, direct or routed, the calls and Vias) make ONE Comms Monitor line of
+// kind 'CALL', changed in place (monitorUpdate): its time and S/N are the last burst's, and sns the
+// S/N heard here per station, only for a burst whose sender is known (HOP 0: the caller on a
+// ConnectReq or routed down, the called on a ConnectAck or routed up; a repeat: BY; never on a
+// direct Data / Disc / DiscAck). The words claim only what was heard here: "call heard n times"
+// (SEEN: never a try number), "repeated by X", "no repeat by X heard here" (an original heard and no
+// repeat by X within LINK_REPEAT_MS per hop), "answered" (a ConnectAck), "linked" only from
+// LINKED=YES, "traffic", "closing" (Disc), "disconnected" only from a DiscAck, and "no longer heard"
+// after LINK_GONE_MS with nothing (never "failed"). A session with our own call (FROM or TO) is not
+// listed. Never in the chat or the log file. When the modem connection closes (Modem off too) the
+// lines stay as they are, and a burst after it starts a new line.
+const LINK_REPEAT_MS = Number(process.env.ORTOO_LINK_REPEAT_MS) || 5000;
+const LINK_GONE_MS = Number(process.env.ORTOO_LINK_GONE_MS) || 60000;
+const LINK_KINDS = new Set(['CONNECTREQ', 'CONNECTACK', 'DATA', 'DISC', 'DISCACK']);
+const LINK_CALL_RE = /^[A-Z0-9]{1,6}(?:-\d{1,2})?$/;
+const LINK_SEP = ' \u00b7 ';
+let links = 'off';           // off | asked (LINKS ON sent) | on | unsupported (WRONG)
+const linkCalls = new Map(); // call key -> the call (linkCall)
+let linkBad = 0;             // unreadable LINK lines on this connection (the first is logged)
+
+function linksAsk() {
+  links = 'asked';
+  linkBad = 0;
+  varaSend('LINKS ON');
+}
+// The modem's OK (true) / WRONG (false) to LINKS ON.
+function linksAnswered(ok) {
+  if (links !== 'asked') return;
+  links = ok ? 'on' : 'unsupported';
+  debug(ok ? `LINKS: on (${modemLabel()})` : `LINKS: not available on ${modemLabel()} (WRONG to LINKS ON): no calls in the Comms Monitor`);
+  if (state.modem && !!state.modem.caps.links !== ok) setState({ modem: { ...state.modem, caps: { ...state.modem.caps, links: ok } } });
+}
+// The command connection is going away: the modem turns LINKS off itself. The lines stay as they are.
+function linksLinkDown() {
+  links = 'off';
+  for (const c of linkCalls.values()) linkCallForget(c);
+  linkCalls.clear();
+}
+function linkCallForget(c) {
+  clearTimeout(c.goneTimer);
+  for (const t of c.repeatTimers) clearTimeout(t);
+  c.repeatTimers = [];
+}
+
+// The words after LINK, or null when they cannot be read.
+function parseLinkLine(w) {
+  if (w.length < 6 || w[4] !== 'SN') return null;
+  const [kind, sid, where, hop, , sn, ...kv] = w;
+  if (!LINK_KINDS.has(kind) || !/^[0-9A-F]{2}$/.test(sid) || !/^[012]$/.test(hop) || !DB_RE.test(sn)) return null;
+  const keys = {};
+  for (const x of kv) { const i = x.indexOf('='); if (i > 0) keys[x.slice(0, i)] = x.slice(i + 1); } // unknown keys: ignored
+  const routed = where !== 'DIRECT';
+  const vias = routed && where !== 'ROUTED' ? where.split(',') : [];
+  if (vias.some((v) => !LINK_CALL_RE.test(v)) || vias.length > 2) return null;
+  const from = keys.FROM || null;
+  const to = keys.TO || null;
+  if ((from || to) && !(LINK_CALL_RE.test(from || '') && LINK_CALL_RE.test(to || ''))) return null;
+  return {
+    kind, sid, routed, vias, where, hop: Number(hop), db: Number(fmtDb(Number(sn))), from, to,
+    calls: from ? 'known' : keys.CALLS === 'UNDECODED' ? 'undecoded' : 'unknown',
+    dir: keys.DIR === 'DOWN' || keys.DIR === 'UP' ? keys.DIR : null,
+    by: LINK_CALL_RE.test(keys.BY || '') ? keys.BY : null,
+    seen: /^\d{1,4}$/.test(keys.SEEN || '') ? Number(keys.SEEN) : 0,
+    linked: keys.LINKED === 'YES',
+  };
+}
+
+function onLinkLine(words) {
+  if (links !== 'on' && links !== 'asked') return; // not asked for on this connection, or WRONG
+  const h = parseLinkLine(words);
+  if (!h) {
+    if (!linkBad++) debug(`LINK: unreadable line ${JSON.stringify(words.join(' ').slice(0, 80))}; ignored (only the first is logged)`);
+    return;
+  }
+  if (h.calls === 'known' && (sameCall(h.from, settings.callsign) || sameCall(h.to, settings.callsign))) return; // our own session
+  const key = `${h.sid}|${h.routed ? 'R' : 'D'}|${h.calls === 'known' ? `${h.from}>${h.to}|${h.where}` : h.calls}`;
+  let c = linkCalls.get(key);
+  if (c && c.disconnected && h.kind === 'CONNECTREQ') { linkCallForget(c); linkCalls.delete(key); c = null; } // a new call
+  if (!c) {
+    c = { key, sid: h.sid, vias: h.vias, from: h.from, to: h.to, calls: h.calls, seen: 0, repeated: new Set(), noRepeat: new Set(),
+      answered: false, linked: false, traffic: false, closing: false, disconnected: false, gone: false, sns: new Map(),
+      at: 0, db: null, goneTimer: null, repeatTimers: [], e: null };
+    linkCalls.set(key, c);
+  }
+  c.at = Date.now();
+  c.db = h.db;
+  if (h.kind === 'CONNECTREQ') c.seen = Math.max(c.seen, h.seen);
+  if (h.hop > 0 && h.by) { c.repeated.add(h.by); c.noRepeat.delete(h.by); }
+  // An original call heard: each Via's repeat is due within LINK_REPEAT_MS per hop.
+  if (h.kind === 'CONNECTREQ' && h.hop === 0 && h.dir !== 'UP') {
+    c.vias.forEach((v, i) => {
+      if (c.repeated.has(v)) return;
+      c.repeatTimers.push(setTimeout(() => {
+        if (linkCalls.get(c.key) !== c || c.repeated.has(v)) return;
+        c.noRepeat.add(v);
+        linkShow(c);
+      }, LINK_REPEAT_MS * (i + 1)));
+    });
+  }
+  if (h.kind === 'CONNECTACK') c.answered = true;
+  if (h.linked) c.linked = true;
+  if (h.kind === 'DATA') c.traffic = true;
+  if (h.kind === 'DISC') c.closing = true;
+  if (h.kind === 'DISCACK') c.disconnected = true;
+  const known = h.calls === 'known';
+  const sender = h.hop > 0 ? h.by
+    : !known ? null
+      : h.kind === 'CONNECTREQ' ? h.from
+        : h.kind === 'CONNECTACK' ? h.to
+          : h.routed && h.dir === 'DOWN' ? h.from
+            : h.routed && h.dir === 'UP' ? h.to : null; // a direct Data / Disc / DiscAck: either station
+  if (sender) c.sns.set(sender, h.db);
+  clearTimeout(c.goneTimer);
+  c.goneTimer = setTimeout(() => {
+    if (linkCalls.get(c.key) !== c) return;
+    linkCallForget(c);
+    linkCalls.delete(c.key);
+    if (c.disconnected) return;
+    c.gone = true;
+    linkShow(c);
+  }, LINK_GONE_MS);
+  linkShow(c);
+}
+
+function linkText(c) {
+  const p = [c.calls === 'known' ? `${c.from} calling ${c.to}${c.vias.length ? ` via ${c.vias.join(', ')}` : ''}`
+    : c.calls === 'undecoded' ? 'a call (calls not decoded)' : `session ${c.sid} (stations unknown)`];
+  if (c.seen > 1) p.push(`call heard ${c.seen} times`);
+  for (const v of c.vias) {
+    if (c.repeated.has(v)) p.push(`repeated by ${v}`);
+    else if (c.noRepeat.has(v)) p.push(`no repeat by ${v} heard here`);
+  }
+  if (c.answered && !c.linked) p.push(c.calls === 'known' ? `${c.to} answered` : 'answered');
+  if (c.linked) p.push('linked');
+  if (c.traffic) p.push('traffic');
+  if (c.disconnected) p.push('disconnected');
+  else if (c.closing) p.push('closing');
+  if (c.gone) p.push('no longer heard');
+  return p.join(LINK_SEP);
+}
+
+// The call's Comms Monitor line: new, or changed in place.
+function linkShow(c) {
+  const fields = { ts: c.at, db: c.db, text: linkText(c), sid: c.sid, sns: [...c.sns].map(([call, db]) => ({ call, db })) };
+  if (c.e) {
+    Object.assign(c.e, fields);
+    monitorUpdate(c.e);
+    return;
+  }
+  c.e = { id: ++monitorSeq, kind: 'CALL', ...fields };
+  monitor.push(c.e);
+  if (monitor.length > MONITOR_MAX) monitor.shift();
+  broadcast('monitor', c.e);
 }
 
 // Heard stations: every source callsign decoded on the KISS port, plus the

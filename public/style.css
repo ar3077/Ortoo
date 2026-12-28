@@ -301,6 +301,7 @@ button, input { font: inherit; color: inherit; }
 .mon-line[data-kind="BCST"] .mon-kind { color: var(--scr-bc, var(--scr-warn)); } /* as broadcasts in the messages (Ortoo), else the scheme's amber */
 .mon-line[data-kind="CQ"] .mon-kind { color: var(--scr-link); }
 .mon-line[data-kind="TX"] .mon-kind { color: var(--scr-tx); }
+.mon-line[data-kind="CALL"] .mon-kind { color: var(--scr-ok); } /* (round 2) a call between other stations */
 .mon-snr { display: inline-block; width: 7ch; text-align: right; color: var(--scr-text); }
 .mon-empty { margin: 0; padding: 6px 14px; background: var(--scr-bg); font: 13px var(--sans); color: var(--scr-muted); }
 .mon-empty[hidden] { display: none; }

@@ -493,6 +493,7 @@ function renderSnr(connected) {
 }
 
 function renderState() {
+  monCallsOffer();
   const online = serverUp && state.vara === 'online';
   const idle = state.session === 'idle';
   const connected = online && state.session === 'connected';
@@ -1622,6 +1623,7 @@ function connectEvents() {
   es.addEventListener('heard', (e) => { heard = JSON.parse(e.data); renderOnFreq(); });
   es.addEventListener('monitor', (e) => monitorIn(JSON.parse(e.data)));
   es.addEventListener('monitor-sn', (e) => monitorSn(JSON.parse(e.data)));
+  es.addEventListener('monitor-update', (e) => monitorUpdate(JSON.parse(e.data))); // (round 2) a CALL line changed
   es.addEventListener('level', (e) => onLevel(JSON.parse(e.data)));
   es.addEventListener('rxpeak', (e) => onRxPeak(JSON.parse(e.data)));
   es.onerror = () => {
@@ -2366,6 +2368,9 @@ function loadHeard() {
 // 'monitor-sn' events), under the chat; the top bar's Comms Monitor or × shows / hides it
 // (settings.showMonitor). A line: HH:MM:SS, the kind (BCST, CQ, TX), the S/N ("—" until it is known),
 // the text as it came. The filter shows one kind; Copy copies the lines shown. The last MON_MAX.
+// (round 2, part 2) CALL: a call between other stations as this station heard it (server.js "Calls
+// (LINK lines)"), one line per call, changed in place ('monitor-update'); on hover the S/N heard here
+// per station. The filter's "Calls" only while the modem reports them (state.modem.caps.links).
 const MON_MAX = 500;
 let monLines = [];
 let monFollow = true; // the newest line kept in view (false once scrolled back to read; review)
@@ -2380,8 +2385,33 @@ function monLineEl(l) {
   el.dataset.id = String(l.id);
   const s = (cls, text) => Object.assign(document.createElement('span'), { className: cls, textContent: text });
   el.append(s('mon-time', fmtTime(l.ts)), s('mon-kind', l.kind), s('mon-snr', monSnrText(l.db)), s('mon-text', l.text));
+  el.title = monHeardTip(l);
   el.hidden = !monShows(l.kind);
   return el;
+}
+// A CALL line's hover: the S/N heard here per station whose burst named it ("" for the others).
+const monHeardTip = (l) => (Array.isArray(l.sns) && l.sns.length ? `Heard here: ${l.sns.map((x) => `${x.call} ${monSnrText(x.db)}`).join(', ')}` : '');
+// (round 2, part 2) A CALL line changed: in place (its time, S/N, text and hover), same id.
+let monLate = new Map(); // changes that came while loadMonitor's answer was on its way
+function monitorUpdate(l) {
+  monLate.set(l.id, l);
+  const i = monLines.findIndex((x) => x.id === l.id);
+  if (i === -1) return;
+  monLines[i] = l;
+  const el = $('mon-list').querySelector(`.mon-line[data-id="${l.id}"]`);
+  if (!el) return;
+  el.querySelector('.mon-time').textContent = fmtTime(l.ts);
+  el.querySelector('.mon-snr').textContent = monSnrText(l.db);
+  el.querySelector('.mon-text').textContent = l.text;
+  el.title = monHeardTip(l);
+}
+// "Calls" offered only while the modem reports them; chosen and then gone: Everything.
+function monCallsOffer() {
+  const on = serverUp && state.vara === 'online' && !!(state.modem && state.modem.caps && state.modem.caps.links);
+  const o = $('mon-filter').querySelector('option[value="CALL"]');
+  if (o.hidden === !on) return;
+  o.hidden = !on;
+  if (!on && monFilter() === 'CALL') { $('mon-filter').value = 'all'; $('mon-filter').dispatchEvent(new Event('change')); }
 }
 const monAtEnd = (list) => list.scrollHeight - list.scrollTop - list.clientHeight < 8;
 function monitorIn(l) {
@@ -2413,11 +2443,12 @@ $('mon-list').addEventListener('scroll', () => { const l = $('mon-list'); if (l.
 // A line that comes by event while the answer is on its way is kept (review).
 function loadMonitor() {
   const seen0 = monSeen;
+  monLate = new Map();
   return api('/api/monitor').then((l) => {
     if (!Array.isArray(l)) return;
     const last = l.length ? l[l.length - 1].id : 0;
     const came = monLines.slice(monLines.length - Math.min(monLines.length, monSeen - seen0)).filter((x) => x.id > last);
-    monLines = [...l, ...came].slice(-MON_MAX);
+    monLines = [...l, ...came].slice(-MON_MAX).map((x) => monLate.get(x.id) || x);
     renderMonitor();
   }).catch(() => {});
 }
