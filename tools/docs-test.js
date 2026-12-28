@@ -1191,6 +1191,8 @@ scenario('modem-off', '(Modem off V1) Free the radio for another program: the Fu
     'greyed (<em>Modem off</em>)',
     'queued deliveries wait',
     'After <em>Stop Ortoo</em>, a crash or a PC restart, <em>Start Ortoo</em> starts the modem again.',
+    // (review) as the Full Guide: the case Stop never ends by force.
+    'If its Ctrl+C cannot be sent, it keeps running: press Ctrl+C in the modem window.',
   ];
   for (const w of wantH) check(dd.includes(w), `Help, Modem off: "${w}"`);
   const set = (html.match(/<dt>Settings<\/dt><dd>(.*?)<\/dd>/) || [])[1] || '';

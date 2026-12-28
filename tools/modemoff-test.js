@@ -38,7 +38,14 @@
 //                  modemOff null, the mark false, Ortoo connects again, a line with the script's
 //                  "Press Ctrl+C in the modem window" and "The modem is still on."
 //   off-timeout    a second Modem off while it turns off: refused; no result within
-//                  ORTOO_MODEM_POWER_WAIT_MS (3 s here): still on, connects again, "did not report back"
+//                  ORTOO_MODEM_POWER_WAIT_MS (3 s here): (review F2) it stays off (the script may still be
+//                  stopping the modem, and VARA FM may come next): "did not report back", the note says
+//                  the modem may still be running; no connection; the mark kept
+//   off-unsaved    (review F4) settings.json cannot be saved (read-only): Modem off refused with why,
+//                  no script, still on and connected (else a Start would turn on a modem shown as off)
+//   hand-on        (review F5) an Ortoo Start did not start (run.json names another pid), with the
+//                  mark set: off from the start; Turn modem on clears the mark and connects, no script
+//                  (its modem is started by hand)
 //
 // Prints PASS/FAIL per scenario; exits 0 only if all pass.
 
@@ -415,7 +422,7 @@ async function ensureOff() {
     check(!st.logs.some((x) => x.at >= at2 && x.tone === 'warn') && off().note === '', `a clean stop: no warn line, no note (${J(logSince(at2))})`);
   });
 
-  await scenario('off-timeout', 'no result in time: the modem counts as still on, Ortoo connects again, "did not report back"', async () => {
+  await scenario('off-timeout', 'no result in time: it stays off ("did not report back", the modem may still be running), no connection, the mark kept', async () => {
     await ensureOn();
     plan({ off: { silent: true } });
     const a = snap();
@@ -426,9 +433,41 @@ async function ensureOff() {
     check(r2.status === 409 && /turning off already/.test(r2.json && r2.json.error), `Modem off again meanwhile: 409 "... turning off already." (${r2.status} ${r2.body})`);
     await sleep(2000);
     check(none(since(a)), `no connection while it waits (${J(since(a))})`);
-    check(await becomes(() => st.state.modemOff === null, 4000), `after 3 s: state.modemOff null (${J(off())})`);
-    check(logSince(at).some((t) => /^Modem off did not report back within 3 s: the modem counts as still on\./.test(t)), `the line "Modem off did not report back within 3 s: ..." (${J(logSince(at))})`);
-    check(await becomes(() => conns.cmd > a.cmd, 7000) && readSettings().modemOff === false, `Ortoo connects again, the mark false (${J(since(a))})`);
+    const note = 'Modem off did not report back within 3 s: the modem may still be running (look at its window). Turn modem on connects to it again.';
+    check(await becomes(() => off() && off().phase === 'off' && off().note === note, 4000), `after 3 s: off, the note "${note}" (${J(off())})`);
+    check(logSince(at).some((t) => t === note), `that line (${J(logSince(at))})`);
+    await sleep(6000);
+    check(none(since(a)) && readSettings().modemOff === true, `no connection (also after the 5 s retry), the mark kept (${J(since(a))}, ${readSettings().modemOff})`);
+  });
+
+  await scenario('off-unsaved', 'settings.json cannot be saved: Modem off refused with why, no script, still on', async () => {
+    await ensureOn();
+    const calls0 = stubCalls().length;
+    fs.chmodSync(settingsPath, 0o444);
+    let r;
+    try { r = await api('POST', '/api/modem', { on: false }); } finally { fs.chmodSync(settingsPath, 0o666); }
+    check(r.status === 500 && /^settings\.json could not be saved \(.+\): the modem stays on\.$/.test(r.json && r.json.error), `500 "settings.json could not be saved (...): the modem stays on." (${r.status} ${r.body})`);
+    await sleep(800);
+    check(stubCalls().length === calls0 && st.state.modemOff === null && online(), `no script, still on and connected (${stubCalls().length - calls0}, ${J(off())})`);
+  });
+
+  await scenario('hand-on', 'an Ortoo Start did not start, with the mark: off from the start; Turn modem on clears the mark and connects, no script', async () => {
+    await ensureOff();
+    await stopOrtoo();
+    startOrtoo(false);
+    writeRun(proc.pid + 1); // not this Ortoo: as run by hand
+    try {
+      check(await becomes(() => st.state, 10000) && off() && off().phase === 'off', `off from the start (${J(off())})`);
+      const calls0 = stubCalls().length;
+      const a = snap();
+      const r = await api('POST', '/api/modem', { on: true });
+      check(r.status === 200, `POST /api/modem {on:true}: 200 (${r.status} ${r.body})`);
+      check(await becomes(() => st.state.modemOff === null, 3000) && readSettings().modemOff === false, `modemOff null, the mark false (${J(off())}, ${readSettings().modemOff})`);
+      check(await becomes(() => conns.cmd > a.cmd, 7000) && stubCalls().length === calls0, `Ortoo connects, no script (${J(since(a))}, ${stubCalls().length - calls0})`);
+    } finally {
+      writeRun(proc.pid);
+      await becomes(online, 15000);
+    }
   });
 
   finished = true;

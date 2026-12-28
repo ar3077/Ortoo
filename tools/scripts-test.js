@@ -3835,14 +3835,14 @@ function setMark(dir, on) {
 }
 // ortoo-modem.ps1 -Off|-On -Id <id> run directly, as the server's launcher runs it (ORTOO_SETTINGS,
 // the dev layout's ORTOO_VARDEFM / ORTOO_NODE). The consoles it reports are ended at the scenario's end.
-function runModem(dir, op, id, { env = {}, timeout = 30 } = {}) {
+function runModem(dir, op, id, { env = {}, timeout = 30, args = [] } = {}) {
   if (!startedConsoles.has(dir)) {
     startedConsoles.set(dir, new Set());
     cleanups.push(() => endStarted(dir));
   }
   return new Promise((resolve) => {
     const at = Date.now();
-    const p = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', MODEM_PS1, op === 'on' ? '-On' : '-Off', '-Id', id, '-Timeout', String(timeout)], {
+    const p = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', MODEM_PS1, op === 'on' ? '-On' : '-Off', '-Id', id, '-Timeout', String(timeout), ...args], {
       env: { ...process.env, ORTOO_SETTINGS: path.join(dir, 'settings.json'), ORTOO_VARDEFM: VARDEFM, ORTOO_NODE: process.execPath, ...env },
       stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true,
     });
@@ -3939,6 +3939,40 @@ async function modemScenarios({ checkStarted }) {
     check(!alive(s0.run.ortoo.pid) && settingsOf(dir).modemOff === true, `Ortoo gone; settings.json "modemOff" still true (${settingsOf(dir).modemOff})`);
   });
 
+  await scenario('modem-busy', '(review F2) Start\'s mutex held: -Off gives up after 10 s (inside the server\'s 30 s wait): exit 2, "busy", the modem untouched', async () => {
+    const dir = freshDataDir('modem-busy');
+    writeSettings(dir);
+    const flag = path.join(dir, 'held.txt');
+    const holder = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command',
+      `. ${psq(COMMON_PS1)}; $m = Get-OrtooStartMutex (Get-OrtooPaths); $null = $m.WaitOne(); Set-Content -LiteralPath ${psq(flag)} 'held'; Start-Sleep -Seconds 60`], {
+      env: { ...process.env, ORTOO_SETTINGS: path.join(dir, 'settings.json') }, stdio: 'ignore', windowsHide: true,
+    });
+    cleanups.push(() => { try { process.kill(holder.pid); } catch { /* gone */ } });
+    try {
+      check(await waitFor(() => fs.existsSync(flag), 20000), 'another holds Start\'s mutex');
+      const r = await runModem(dir, 'off', 'busy-1');
+      check(r.code === 2 && r.power && r.power.summary === 'Start Ortoo for this station is busy: try again in a moment.' && r.ms >= 9000 && r.ms < 20000,
+        `exit 2 "busy" after about 10 s (${r.code}, ${(r.ms / 1000).toFixed(1)} s, ${JSON.stringify(r.power && r.power.summary)})`);
+    } finally { try { process.kill(holder.pid); } catch { /* gone */ } }
+  });
+
+  await scenario('modem-on-ortoo-gone', '(review F3) Ortoo ends while Turn modem on starts the modem (a Stop from the Start menu): the modem stopped again, exit 1, run.json without it', async () => {
+    const { dir } = scratchStation('modem-on-ortoo-gone');
+    // A stand-in Ortoo that ends the moment the modem's command port answers.
+    const js = path.join(dir, 'stand-in-ortoo-leaves.js');
+    fs.writeFileSync(js, `const net = require('net');\nsetInterval(() => { const c = net.connect(${CMD}, '127.0.0.1', () => { c.destroy(); process.exit(0); }); c.on('error', () => {}); }, 100);\n`);
+    const ortoo = await launchConsole([process.execPath, js], 'node.exe', {});
+    fs.writeFileSync(path.join(dir, 'run.json'), runJson(ortoo, null));
+    const r = await runModem(dir, 'on', 'gone-1', { timeout: 20 });
+    check(!alive(ortoo.pid), `the stand-in Ortoo ended when the modem listened (pid ${ortoo.pid})`);
+    check(r.code === 1 && r.power && r.power.summary === 'Ortoo stopped while the modem started, so the modem was stopped again.',
+      `exit 1, "Ortoo stopped while the modem started, so the modem was stopped again." (${r.code}, ${JSON.stringify(r.power && r.power.summary)})`);
+    const m = /modem pid (\d+): started/.exec(r.text);
+    check(m && !alive(Number(m[1])), `the modem it started (pid ${m && m[1]}) is gone`);
+    const run = readRun(dir);
+    check(!run || !run.modem, `run.json names no modem (${JSON.stringify(run)})`);
+  });
+
   await scenario('modem-off-hung', 'Modem off with a modem that ignores Ctrl+C: as Stop does, ended by force 5 s after the Ctrl+C with the WARNING; exit 1 (off); Ortoo\'s entry kept, Ortoo not touched', async () => {
     const dir = freshDataDir('modem-off-hung');
     writeSettings(dir);
@@ -4014,6 +4048,11 @@ async function modemScenarios({ checkStarted }) {
       `a device not listed: exit 1, "the radio interface is not plugged in ... Not found: ..." (${r.code}, ${JSON.stringify(r.power)})`);
     check(!/started \(console/.test(r.text) && readText(path.join(dir, 'run.json')) === before, 'nothing started, run.json unchanged');
     writeStation(dir);
+    // (review F2) The script keeps inside the server's wait (60 s for Turn modem on): past -StartBy
+    // (35 s by default) it starts no modem.
+    r = await runModem(dir, 'on', 'late-1', { args: ['-StartBy', '0'] });
+    check(r.code === 1 && r.power && r.power.summary === 'Turn modem on took too long before the modem could start (more than 0 s): try again.' && !/started \(console/.test(r.text) && readText(path.join(dir, 'run.json')) === before,
+      `past -StartBy: exit 1, "Turn modem on took too long ...", nothing started, run.json unchanged (${r.code}, ${JSON.stringify(r.power && r.power.summary)})`);
     fs.writeFileSync(path.join(dir, 'run.json'), runJson(null, null));
     r = await runModem(dir, 'on', 'no-ortoo-1');
     check(r.code === 1 && r.power && /^Ortoo is not running from Start Ortoo/.test(r.power.summary) && !/started \(console/.test(r.text), `no Ortoo in run.json: exit 1, "Ortoo is not running from Start Ortoo ..." (${r.code}, ${JSON.stringify(r.power)})`);
