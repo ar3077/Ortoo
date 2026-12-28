@@ -5835,8 +5835,9 @@ function monitorTx(buf) {
 // (SEEN: never a try number), "repeated by X", "no repeat by X heard here" (an original heard and no
 // repeat by X within LINK_REPEAT_MS per hop), "answered" (a ConnectAck), "linked" only from
 // LINKED=YES, "traffic", "closing" (Disc), "disconnected" only from a DiscAck, and "no longer heard"
-// after LINK_GONE_MS with nothing (never "failed"). A session with our own call (FROM or TO) is not
-// listed. Never in the chat or the log file. When the modem connection closes (Modem off too) the
+// after LINK_GONE_MS with nothing (never "failed"). A session with our own call (FROM, TO or a Via) is
+// not listed, nor a direct one with unknown stations while we are linked (it may be ours). Never in
+// the chat or the log file. When the modem connection closes (Modem off too) the
 // lines stay as they are, and a burst after it starts a new line.
 const LINK_REPEAT_MS = Number(process.env.ORTOO_LINK_REPEAT_MS) || 5000;
 const LINK_GONE_MS = Number(process.env.ORTOO_LINK_GONE_MS) || 60000;
@@ -5904,6 +5905,9 @@ function onLinkLine(words) {
   }
   // Our own session (FROM or TO), or one through us (a Via: we repeat it, or are asked to; review R3).
   if ([h.from, h.to, ...h.vias, h.by].some((x) => sameCall(x, settings.callsign))) return;
+  // (0.1.9, review R6) While we are linked, a direct session whose stations the modem does not know
+  // may be ours (its entry gone after a quiet spell): not listed then.
+  if (h.calls === 'unknown' && !h.routed && state.session === 'connected') return;
   const key = `${h.sid}|${h.routed ? 'R' : 'D'}|${h.calls === 'known' ? `${h.from}>${h.to}|${h.where}` : h.calls}`;
   let c = linkCalls.get(key);
   if (c && c.disconnected && h.kind === 'CONNECTREQ') { linkCallForget(c); linkCalls.delete(key); c = null; } // a new call
