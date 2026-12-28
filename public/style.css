@@ -707,6 +707,7 @@ dialog select:focus { outline: none; border-color: var(--accent); }
 .lv-why { color: var(--muted); }
 .lv-clip { color: #fff; background: var(--tx); border-radius: 3px; padding: 5px 8px; font-weight: 600; }
 .lv-last { color: var(--text); }
+.lv-heard { color: var(--text); font-weight: 600; }
 .lv-legend { color: var(--muted); font-size: 12px; }
 .lv-hints { margin: 0; padding-left: 18px; color: var(--muted); line-height: 1.45; }
 .lv-test .buttons { justify-content: flex-start; align-items: center; margin-top: 0; }

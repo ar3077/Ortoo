@@ -754,8 +754,9 @@ function renderLine(entry) {
           : `Broadcast from ${entry.peer || '?'}${entry.to ? ` to ${entry.to}` : ''}: `)
         : `${entry.kind === 'tx' ? me : (entry.peer || 'PEER')}: `;
     p.appendChild(who);
-    // A level test run's line (server.js levelFoldRx marks it levelTest; a typed look-alike is not):
-    // its S/N as snrView ("S/N -": not known).
+    // A level test run's line marked levelTest (a typed look-alike is not): its S/N as snrView
+    // ("S/N -": not known). (0.1.9 part 3, item 2) The server no longer puts other stations' level
+    // tests in the messages (the Comms Monitor has them), so it sends no such line now.
     if (entry.levelTest) {
       p.append(...withSnr(entry.text, LEVEL_SNR_RE, (m) => ['S/N ', snrView(m[1] ? Number(m[1]) : null)]));
       return p;
@@ -2371,6 +2372,8 @@ function loadHeard() {
 // (round 2, part 2) CALL: a call between other stations as this station heard it (server.js "Calls
 // (LINK lines)"), one line per call, changed in place ('monitor-update'); on hover the S/N heard here
 // per station. The filter's "Calls" only while the modem reports them (state.modem.caps.links).
+// (0.1.9 part 3, item 2) Another station's level test: one BCST line per run, changed in place,
+// marked levelTest; the Audio Level Check shows the latest (lvHeardShow), hidden monitor or not.
 const MON_MAX = 500;
 let monLines = [];
 let monFollow = true; // the newest line kept in view (false once scrolled back to read; review)
@@ -2395,6 +2398,7 @@ const monHeardTip = (l) => (Array.isArray(l.sns) && l.sns.length ? `Heard here: 
 let monLate = null; // changes that came while loadMonitor's answer was on its way (only then; review R11)
 function monitorUpdate(l) {
   if (monLate) monLate.set(l.id, l);
+  lvHeardNote(l);
   const i = monLines.findIndex((x) => x.id === l.id);
   if (i === -1) return;
   monLines[i] = l;
@@ -2418,6 +2422,7 @@ function monitorIn(l) {
   const list = $('mon-list');
   monSeen += 1;
   monLines.push(l);
+  lvHeardNote(l);
   if (monLines.length > MON_MAX) monLines.splice(0, monLines.length - MON_MAX);
   list.append(monLineEl(l));
   while (list.childElementCount > monLines.length) list.firstElementChild.remove();
@@ -2430,6 +2435,19 @@ function monitorSn({ id, db }) {
   l.db = db;
   const el = $('mon-list').querySelector(`.mon-line[data-id="${id}"] .mon-snr`);
   if (el) el.textContent = monSnrText(db);
+}
+// (0.1.9 part 3, item 2) The latest level test heard from another station (its line, newest received
+// or changed), shown in the Audio Level Check.
+let lvHeard = null;
+function lvHeardNote(l) {
+  if (!l || !l.levelTest) return;
+  lvHeard = l;
+  lvHeardShow();
+}
+function lvHeardShow() {
+  const el = $('lv-heard');
+  el.textContent = lvHeard ? lvHeard.text : '';
+  el.hidden = !lvHeard;
 }
 function renderMonitor() {
   const list = $('mon-list');
@@ -2451,6 +2469,8 @@ function loadMonitor() {
     const last = l.length ? l[l.length - 1].id : 0;
     const came = monLines.slice(monLines.length - Math.min(monLines.length, monSeen - seen0)).filter((x) => x.id > last);
     monLines = [...l, ...came].slice(-MON_MAX).map((x) => late.get(x.id) || x);
+    const lt = monLines.filter((x) => x.levelTest);
+    if (lt.length) lvHeardNote((lvHeard && lt.find((x) => x.id === lvHeard.id)) || lt[lt.length - 1]);
     renderMonitor();
   }).catch(() => { monLate = null; });
 }

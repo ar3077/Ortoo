@@ -5752,7 +5752,8 @@ function logCq(src, digis = [], text = '') {
 // calls between other stations ('CALL', see "Calls (LINK lines)"). A line:
 //   { id, ts, kind: 'BCST'|'CQ'|'TX'|'CALL', db, text }   db: the frame's S/N (UNPROTO SN), null until
 //   it is known (and for ours); text: "SRC[ via D1,D2*][ to DEST]: <text>" ("SRC: CQ" for a CQ),
-//   "*" on each digipeater that had repeated this copy (its H bit).
+//   "*" on each digipeater that had repeated this copy (its H bit). (0.1.9 part 3, item 2) Another
+//   station's level test: one BCST line per run, levelTest: true (levelFoldShow), none per copy.
 // The last MONITOR_MAX lines, in memory only; GET /api/monitor; events 'monitor' (a line) and
 // 'monitor-sn' ({ id, db }: a reading that came after its line).
 const MONITOR_MAX = 500;
@@ -6444,7 +6445,9 @@ function onKissData(chunk) {
     if (!f) continue;
     if (f.ui) {
       const mk = monitorKind(f);
-      if (mk) monitorAdd(mk, f); // (p018 round 3) the Comms monitor: every copy, ours heard back too
+      // (p018 round 3) the Comms monitor: every copy, ours heard back too; (0.1.9 part 3, item 2) not
+      // another station's level test burst: its run has one line (levelFoldRx)
+      if (mk && !levelTestCopy(f)) monitorAdd(mk, f);
       if (sameCall(f.src, myCall())) { ownFrameHeard(type, f); continue; }
       considerRelay(type, frame, f);
       if (uiDuplicate(type, f)) continue;
@@ -6565,20 +6568,21 @@ function splitUtf8(text, max) {
 //     KISS port. It stops when any of these comes (a link wins: our own queued calls are not
 //     held back, Q4), on Stop (any tab), and when the tab that started it closes its dialog or
 //     stops its keepalive (levelsUpdate). Two log lines (start, end); a debug line per burst.
-// The receiver folds a run into ONE line (levelFoldRx), updated in place, with the S/N of the
-// last burst (Q3): "Level test, burst 3 of 4, S/N 18.5 dB" ("S/N -" while that burst has no
-// reading; " (2 heard)" after "of 4" when some were missed). Heard and S/N per burst as for any
+// The receiver folds a run into ONE Comms Monitor line (levelFoldRx; 0.1.9 part 3, item 2: not
+// in the messages), updated in place, with the S/N of the last burst (Q3):
+// "Level test from N3LO: burst 3 of 4, S/N 18.5 dB" ("S/N -" while that burst has no reading;
+// " (2 heard)" after "of 4" when some were missed). The Audio Level Check shows the latest. Heard and S/N per burst as for any
 // broadcast. A run: the same source, the same total, a higher number, at most LEVELTEST_GAP_MS
 // after its previous burst (review 2: a busy channel can hold bursts back); the same number
 // again is a second copy of that burst (review 1: two direct copies, or a repeat) and changes
-// nothing. The chat log file gets the final line once.
+// nothing. Nothing goes to the chat log file (Comms Monitor lines are never saved).
 // ORTOO_LEVELTEST_EVERY_MS (tests) replaces the 10 s; the duration scales with it.
 const LEVELTEST_STEP_MS = 10 * 1000;
 const LEVELTEST_EVERY_MS = envMs('ORTOO_LEVELTEST_EVERY_MS', LEVELTEST_STEP_MS);
 const LEVELTEST_SECONDS = [15, 30, 60];
 const LEVELTEST_RE = /^Level test (\d{1,2})\/(\d{1,2}) from (\S+)$/;
 const LEVELTEST_GAP_MS = 30 * 1000;      // receiver: 10 s between bursts, plus what a busy channel holds them back
-const LEVELTEST_FILE_WAIT_MS = UNPROTO_SN_WINDOW_MS + 500; // after the last burst: its S/N, then the chat log file
+const LEVELTEST_END_WAIT_MS = UNPROTO_SN_WINDOW_MS + 500; // after the last burst: its S/N, then the run ends
 const levelTestLabel = (s) => (s === 60 ? '1 min' : `${s} s`);
 
 // Why a level test cannot run now ('' = it can): as CQ and Broadcast say it.
@@ -6677,10 +6681,33 @@ function levelTestFrame(f, text) {
   return { src: upperCall(f.src), k, n };
 }
 
-const levelFoldText = (run) => `Level test, burst ${run.last} of ${run.total}`
+// (0.1.9 part 3, item 2) Another station's level test burst (any copy): not a Comms Monitor line of
+// its own, nor a message; its run's one line instead.
+function levelTestCopy(f) {
+  return !sameCall(f.src, myCall()) && !!levelTestFrame(f, f.info.toString('utf8').replace(/[\r\n]+$/, ''));
+}
+
+const levelFoldText = (run) => `Level test from ${run.src}: burst ${run.last} of ${run.total}`
   + `${run.heard < run.last ? ` (${run.heard} heard)` : ''}, S/N ${run.sn === null ? '-' : `${fmtDb(run.sn)} dB`}`;
 
-// One received broadcast line: true when it was a level test burst, shown in its run's line.
+// (0.1.9 part 3, item 2) The run's Comms Monitor line: new, or changed in place (its time stays
+// the first burst's). Kept while the monitor is hidden (the server keeps every line); never in
+// the messages or the chat log file. levelTest: the Audio Level Check shows the latest one.
+function levelFoldShow(run) {
+  const fields = { db: run.sn === null ? null : Number(fmtDb(run.sn)), text: levelFoldText(run) };
+  if (run.mon && monitor.includes(run.mon)) {
+    Object.assign(run.mon, fields);
+    monitorUpdate(run.mon);
+    return;
+  }
+  run.mon = { id: ++monitorSeq, ts: run.mon ? run.mon.ts : Date.now(), kind: 'BCST', levelTest: true, ...fields };
+  monitor.push(run.mon);
+  if (monitor.length > MONITOR_MAX) monitor.shift();
+  broadcast('monitor', run.mon);
+}
+
+// One received broadcast line: true when it was a level test burst, shown in its run's line
+// (the Comms Monitor, levelFoldShow).
 function levelFoldRx(f, text) {
   const t = levelTestFrame(f, text);
   if (!t) return false;
@@ -6689,20 +6716,19 @@ function levelFoldRx(f, text) {
   if (run && run.total === t.n && t.k === run.last && now - run.lastAt <= LEVELTEST_GAP_MS) return true; // a second copy
   if (run && (run.total !== t.n || t.k < run.last || now - run.lastAt > LEVELTEST_GAP_MS)) { levelFoldFinish(run); run = null; }
   if (!run) {
-    run = { src: t.src, total: t.n, last: 0, lastAt: now, heard: 0, sn: null, entry: null, timer: null, done: false };
+    run = { src: t.src, total: t.n, last: 0, lastAt: now, heard: 0, sn: null, mon: null, timer: null, done: false };
     levelFolds.set(t.src, run);
   }
   clearTimeout(run.timer);
   const r = run;
-  run.timer = setTimeout(() => levelFoldFinish(r), t.k === t.n ? LEVELTEST_FILE_WAIT_MS : LEVELTEST_GAP_MS);
+  run.timer = setTimeout(() => levelFoldFinish(r), t.k === t.n ? LEVELTEST_END_WAIT_MS : LEVELTEST_GAP_MS);
   run.last = t.k;
   run.lastAt = now;
   run.heard++;
   const early = levelFoldSnEarly.get(t.src);
   levelFoldSnEarly.delete(t.src);
   run.sn = early && early.k === t.k && early.n === t.n && now - early.at <= UNPROTO_SN_WINDOW_MS ? early.db : null;
-  if (!run.entry) run.entry = addLog('rx', levelFoldText(run), { peer: f.src, via: 'broadcast', levelTest: true }, { file: false }); // levelTest: the page's bars (never on a typed look-alike)
-  else updateLog(run.entry, { text: levelFoldText(run) }); // its time stays the first burst's (review 7)
+  levelFoldShow(run);
   return true;
 }
 
@@ -6714,7 +6740,7 @@ function levelFoldSn(f, db) {
   const run = levelFolds.get(t.src);
   if (run && !run.done && run.total === t.n && run.last === t.k) {
     run.sn = db;
-    updateLog(run.entry, { text: levelFoldText(run) });
+    levelFoldShow(run);
     return;
   }
   const now = Date.now();
@@ -6722,13 +6748,14 @@ function levelFoldSn(f, db) {
   levelFoldSnEarly.set(t.src, { k: t.k, n: t.n, db, at: now });
 }
 
-// A run is over (its last burst and S/N, a new run, or LEVELTEST_GAP_MS with no burst): its line to the chat log file.
+// A run is over (its last burst and S/N, a new run, or LEVELTEST_GAP_MS with no burst): a later
+// burst starts a new line. (0.1.9 part 3, item 2) Not written to the chat log file: Comms Monitor
+// lines never are.
 function levelFoldFinish(run) {
   if (run.done) return;
   run.done = true;
   clearTimeout(run.timer);
   if (levelFolds.get(run.src) === run) levelFolds.delete(run.src);
-  if (run.entry) writeLogFile(run.entry);
 }
 
 // ---------------------------------------------------------------- broadcast --

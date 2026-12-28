@@ -516,8 +516,19 @@ scenario('leveltest', '"Send level test bursts": the Full Guide\'s method A (ste
   const s4 = flat(section(g, 4));
   const a1 = '1. Start Ortoo. Agree with another station. You open Settings > Audio Level Check..., choose 1 min and click "Send level test bursts": Ortoo sends a short Broadcast every 10 s. They read your S/N.';
   check(s4.includes(a1), `Full Guide, 4, method A step 1: "${a1}"`);
-  const a3 = '3. Raise your transmit level one step. Wait for your next burst. They read your S/N again: on the Level test line, or in On frequency. (After 1 minute, click the button again.)';
+  // (0.1.9 part 3, item 2) another station's level test is no longer a line in the messages: its
+  // Audio Level Check and Comms Monitor have it
+  const a3 = '3. Raise your transmit level one step. Wait for your next burst. They read your S/N again: in their Audio Level Check ("Level test from N3LO: burst 3 of 7, S/N 24.1 dB"), in their Comms Monitor, or in On frequency. (After 1 minute, click the button again.)';
   check(s4.includes(a3), `Full Guide, 4, method A step 3: "${a3}"`);
+  const gm = flat(g);
+  const gmw = 'A level test from another station is one BCST line per run, changed as it goes on (Level test from N3LO: burst 3 of 4, S/N 24.1 dB), also while the monitor is hidden. It is not in the messages or the saved log file; the Audio Level Check shows the latest one.';
+  check(gm.includes(gmw), `Full Guide, the Comms Monitor: "${gmw}"`);
+  const h = readText(path.join(REPO, 'public', 'index.html'));
+  const ha = 'or reads your S/N while you change your transmit level: in its Audio Level Check, which shows the latest level test heard (<em>Level test from N3LO-5: burst 3 of 4, S/N 24.1 dB</em>), in its Comms Monitor, or in On frequency. Level tests from other stations are not in the messages.';
+  check(h.includes(ha), `Help, Audio Level Check: "${ha}"`);
+  const hm = 'A level test from another station is one <em>BCST</em> line per run, changed as it goes on (<em>Level test from N3LO-5: burst 3 of 4, S/N 24.1 dB</em>), also while the monitor is hidden; it is not in the messages or the saved log file, and the Audio Level Check shows the latest one.';
+  check(h.includes(hm), `Help, Comms Monitor: "${hm}"`);
+  check(![g, readText(QS), h].some((t) => /Level test line/.test(t)), 'no guide or Help says "the Level test line" (it was in the messages)');
   check(!s4.includes('you send a Broadcast every 15-20 s'), 'Full Guide, 4: no "you send a Broadcast every 15-20 s" left');
   const s5 = flat(section(g, 5));
   const b2 = '2. Ask another station to click "Send level test bursts" in its Audio Level Check (or to send a Broadcast every 15 to 20 seconds).';

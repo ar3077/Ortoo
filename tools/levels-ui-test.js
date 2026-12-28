@@ -518,6 +518,13 @@ const DIGIRIG_HELP = 'Plug the radio interface (Digirig, SignaLink, AIOC) into t
       const again = await heard();
       check(again === texts[texts.length - 1], `reopened: the dialog shows it again ("${again}")`);
       await closeDialogs();
+      // A page loaded after the run: from GET /api/monitor (loadMonitor).
+      await openPage(N3LO.http, 'VardeFM');
+      await sleep(600);
+      await openDlg();
+      const loaded = await heard();
+      check(loaded === texts[texts.length - 1], `page reloaded: the dialog shows it ("${loaded}")`);
+      await closeDialogs();
       await evalIn(`(setMonitorShown(${shown0}), true)`);
     });
 

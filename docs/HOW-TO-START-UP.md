@@ -213,8 +213,9 @@ Set the transmit level
   2. The OTHER station looks at On frequency in Ortoo. Your S/N is in the
      "I hear them" column, on your call sign's line.
   3. Raise your transmit level one step. Wait for your next burst. They read
-     your S/N again: on the Level test line, or in On frequency. (After 1
-     minute, click the button again.)
+     your S/N again: in their Audio Level Check ("Level test from N3LO:
+     burst 3 of 7, S/N 24.1 dB"), in their Comms Monitor, or in On
+     frequency. (After 1 minute, click the button again.)
   4. Repeat. The S/N rises, then stops rising.
   5. Set the level at the START of that flat part. Going higher only
      over-deviates: the S/N drops and decodes fail.
@@ -318,8 +319,12 @@ the parts). That does not mean N3LO-8 did not hear the call, only that your
 station did not hear it repeat. The S/N is the last burst's, as heard here;
 point at the line for the S/N of each station heard. Stations not known:
 session 4A (stations unknown). Calls with your own call sign are not listed.
-CALL lines are not in the messages or the saved log file. Comms Monitor in
-the top bar shows or hides it. The menu shows Everything, Broadcasts, CQ,
+CALL lines are not in the messages or the saved log file. A level test from
+another station is one BCST line per run, changed as it goes on (Level test
+from N3LO: burst 3 of 4, S/N 24.1 dB), also while the monitor is hidden. It
+is not in the messages or the saved log file; the Audio Level Check shows
+the latest one. Comms Monitor in the top bar shows or hides it.
+The menu shows Everything, Broadcasts, CQ,
 Our TX or Calls; Copy copies the lines shown. Ortoo keeps the last 500 lines
 while it runs.
 Drag the bar under On frequency, or above the Comms Monitor, to resize it.
