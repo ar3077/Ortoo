@@ -539,7 +539,7 @@ async function run() {
     const otherCommit = spawnSync('git', ['-C', fc, 'rev-parse', `${VARDEFM_COMMIT}~1`], { encoding: 'utf8' }).stdout.trim();
     const tg = spawnSync('git', ['-C', fc, 'tag', '-f', FORK_TAG, otherCommit], { encoding: 'utf8' });
     check(cl.status === 0 && tg.status === 0 && /^[0-9a-f]{40}$/.test(otherCommit), `a scratch clone of the fork, ${FORK_TAG} at ${otherCommit.slice(0, 7)} (${(cl.stderr || '') + (tg.stderr || '')})`);
-    refused(`a release with the fork's ${FORK_TAG} not at the pinned commit`, ['-Tag', 'v0.1.8', '-Iss', relIss, '-VardeFMRepo', fc], new RegExp(`tag ${reEsc(FORK_TAG)} is commit ${otherCommit}, not the pinned ${VARDEFM_COMMIT}`));
+    refused(`a release with the fork's ${FORK_TAG} not at the pinned commit`, ['-Tag', 'v0.1.8', '-Iss', relIss, '-VardeFMRepo', fc], new RegExp(`BUILD STOPPED: The VardeFM fork's tag ${reEsc(FORK_TAG)} is commit ${otherCommit}, not the pinned ${VARDEFM_COMMIT}`)); // the refusal, not the -Test build's warning
   });
 
   // A release build needs a tag v<package.json version>: made in a scratch clone of HEAD (never in this repo),

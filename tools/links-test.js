@@ -389,6 +389,16 @@ const allTexts = [];
         fv.down();
       }
       await waitFor(async () => (await stateOf()).session === 'idle', 8000, 'the link over');
+      // Only while linked: not while we are calling (no session of ours yet).
+      const after1 = await monitorMax();
+      const cr = await request('POST', '/api/connect', { callsign: 'K1PER' });
+      await waitFor(async () => (await stateOf()).session === 'connecting', 5000, 'calling').catch(() => null);
+      const calling = (await stateOf()).session;
+      link('DATA 4C DIRECT 0 SN 12.0 CALLS=UNKNOWN NCW=2 LEVEL=3');
+      const k = await lineIs(after1, 'session 4C (stations unknown) · traffic');
+      check(cr.status === 200 && calling === 'connecting' && !k.missing, `while we are calling (${calling}): a direct "stations unknown" session listed${k.missing ? ` (${J(k.seen.map((x) => x.text))})` : ''}`);
+      await request('POST', '/api/disconnect', {});
+      await waitFor(async () => (await stateOf()).session === 'idle', 8000, 'the call cancelled').catch(() => null);
       const after2 = await monitorMax();
       link('DATA 4D DIRECT 0 SN 12.0 CALLS=UNKNOWN NCW=2 LEVEL=3');
       const m = await lineIs(after2, 'session 4D (stations unknown) · traffic');
