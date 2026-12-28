@@ -13,7 +13,7 @@
 //
 //   box         Settings > Stop Ortoo... and the top bar's Stop Ortoo open one box: "What do you want
 //               to stop?", Stop Ortoo (Ortoo and its modem stop ...), Modem off only (frees the radio
-//               for another program; Ortoo stays open), Cancel focused; Cancel and Esc
+//               for another program, such as VARA FM; Ortoo stays open), Cancel focused; Cancel and Esc
 //               send nothing
 //   off         Modem off only: the script run once with -Off -Id; the box closes; while it turns off
 //               "Turning the modem off..." (bar and status), Connect greyed "The modem is turning
@@ -37,6 +37,9 @@
 //   refuse      Modem off only while linked: the server's reason in the box, nothing run
 //   repeating   the station repeating for others: Modem off only asks Wait (focused) / Turn off
 //               anyway; Wait runs nothing; Turn off anyway turns it off
+//   still       the still running box (the last page closes; a stub records its arguments): with the
+//               modem on no -ModemOff; while it is off -ModemOff (the box then says "The modem is off:
+//               your station is not on the air.", bin\ortoo-still-running.ps1)
 //   shots       screenshots of the box and of Ortoo with the modem off, 1440x900 and 900x600, to
 //               C:\temp\modemoff\ (or ORTOO_SHOTS_DIR)
 
@@ -120,13 +123,16 @@ const STUB = path.join(REPO, 'tools', 'modem-stub.js');
 const STUB_LOG = path.join(workdir, 'modem-stub-calls.jsonl');
 const PLAN = path.join(workdir, 'modem-plan.json');
 const VARA_FILE = path.join(workdir, 'vara-exe.txt');
+const STILL_STUB = path.join(workdir, 'still-stub.js');
+const STILL_LOG = path.join(workdir, 'still-stub-calls.jsonl');
+const stillCalls = () => { try { return fs.readFileSync(STILL_LOG, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)); } catch { return []; } };
 const MODEM_LOG = path.join(dataDir, 'logs', 'modem-20261227-080000.txt');
 
 // The texts (the proposal, part c).
 const T_ASK = 'What do you want to stop?';
 const T_STOP_HINT = 'Ortoo and its modem stop. The modem releases PTT itself. To use Ortoo again: Start Ortoo (Start menu or desktop).';
 const T_STOP_HINT_OFF = 'Ortoo stops (the modem is off already). To use Ortoo again: Start Ortoo (Start menu or desktop).';
-const T_OFF_HINT = 'Frees the radio for another program. Ortoo stays open.';
+const T_OFF_HINT = 'Frees the radio for another program, such as VARA FM. Ortoo stays open.';
 const T_BAR = 'Modem off: your station is not on the air. The radio is free for another program.';
 const T_STOPPING = 'Turning the modem off...';
 const T_STARTING = 'Turning the modem on...';
@@ -137,6 +143,7 @@ const T_WHY = 'Modem off';
 const T_HELD = 'The modem is off: queued deliveries wait.';
 
 const plan = (p) => fs.writeFileSync(PLAN, J(p));
+const argOf = (c, name) => c.argv[c.argv.indexOf(name) + 1];
 const stubCalls = () => { try { return fs.readFileSync(STUB_LOG, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)); } catch { return []; } };
 function writeRun(ortooPid, station = { mode: 'narrow', txDelay: 0.25 }) {
   fs.writeFileSync(path.join(dataDir, 'run.json'), JSON.stringify({
@@ -283,6 +290,11 @@ const kissSocks = new Set();
     fs.writeFileSync(MODEM_PS1, '# stands in for bin\\ortoo-modem.ps1: never run (ORTOO_MODEM_CMD is a stub)\r\n');
     fs.writeFileSync(NOOP, "'use strict';\n// runs nothing (Stop, Station Setup and the still running box for modem-ui-test)\n");
     fs.writeFileSync(VARA_FILE, 'no-such-varafm.exe');
+    // The still running box: records its arguments, stays until Ortoo ends it (or 60 s).
+    fs.writeFileSync(STILL_STUB, `'use strict';
+require('fs').appendFileSync(${J(STILL_LOG)}, JSON.stringify({ argv: process.argv.slice(2), pid: process.pid, at: Date.now() }) + '\\n');
+setTimeout(() => process.exit(0), 60000);
+`);
     plan({});
     fs.writeFileSync(settingsPath, JSON.stringify({
       callsign: CALL, varaHost: '127.0.0.1', varaCmdPort: MODEM, varaDataPort: MODEM + 1,
@@ -506,6 +518,41 @@ const kissSocks = new Set();
         try { fs.rmSync(MODEM_LOG); } catch { /* none */ }
         await ensureOn(); // else the restart keeps it off (the mark)
         writeStation();
+        await startOrtoo();
+      }
+    });
+
+    await scenario('still', 'the still running box: -ModemOff only while the modem is off (its text: "The modem is off: your station is not on the air.")', async () => {
+      const pageUrl = `http://127.0.0.1:${HTTP}/?window=app`;
+      const pages = async () => (await request('GET', '/api/pages')).json.pages;
+      // The last page closes: one box (a new stub call); the page back ends it.
+      const boxAfterClose = async (what) => {
+        const n = stillCalls().length;
+        await send('Page.navigate', { url: 'about:blank' });
+        await waitFor(async () => (await pages()) === 0, 5000, 'no page');
+        const c = await waitFor(() => stillCalls()[n], 8000, what).catch(() => null);
+        await send('Page.navigate', { url: pageUrl });
+        await waitFor(() => evalIn("typeof renderState === 'function' && serverUp === true && !!settings.callsign"), 20000, 'the page back');
+        return c;
+      };
+      try {
+        await ensureOn();
+        await startOrtoo({ env: { ORTOO_STILL_BOX_CMD: STILL_STUB, ORTOO_STILL_BOX_MS: '1500' } });
+        await request('POST', '/api/settings', { stillRunningBox: true });
+        await send('Page.navigate', { url: pageUrl });
+        await waitFor(() => evalIn("typeof renderState === 'function' && serverUp === true && ownWindow === true"), 20000, "Ortoo's own window");
+        await sleep(500);
+        let c = await boxAfterClose('the box (modem on)');
+        check(c && argOf(c, '-Mode') === 'ask' && !c.argv.includes('-ModemOff'), `the modem on: -Mode ask, no -ModemOff (${J(c && c.argv)})`);
+        await ensureOff();
+        c = await boxAfterClose('the box (modem off)');
+        check(c && argOf(c, '-Mode') === 'ask' && c.argv.includes('-ModemOff') && c.argv[0] === '-File' && /ortoo-still-running\.ps1$/i.test(c.argv[1]), `the modem off: -Mode ask -ModemOff (${J(c && c.argv)})`);
+        await ensureOn();
+        c = await boxAfterClose('the box (modem on again)');
+        check(c && !c.argv.includes('-ModemOff'), `on again: no -ModemOff (${J(c && c.argv)})`);
+      } finally {
+        await request('POST', '/api/settings', { stillRunningBox: false }).catch(() => {});
+        await ensureOn();
         await startOrtoo();
       }
     });

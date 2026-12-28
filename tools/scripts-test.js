@@ -126,7 +126,9 @@
 //                  closes, with -Answer (tests: no window): "answer=<a> dontshow=<0|1>"; Open Ortoo
 //                  opens it as Start does (Edge --app); a wrong answer for the box: exit 2; Windows
 //                  shutting down (ORTOO_TEST_SHUTTING_DOWN=1): "answer=shutdown", nothing opened;
-//                  Ortoo (-ParentPid) gone: "answer=close" at once, no window.
+//                  Ortoo (-ParentPid) gone: "answer=close" at once, no window. (Modem off V1)
+//                  The ask box's words (ORTOO_TEST_TEXT_ONLY=1): "...your station is still on the
+//                  air.", with -ModemOff "...The modem is off: your station is not on the air."
 // refuse-bundle    the USB-stick bundle's Ortoo running: refused, left alone.
 // start-timeout    -Timeout 0 (Start gives up on the console at once): no program left
 //                  running that run.json does not name.
@@ -1836,6 +1838,20 @@ $o.closedMs = $w.ElapsedMilliseconds
     check(r.code === 0 && r.last === 'parent=alive' && !/box: shown/.test(r.text), `Node's start 3 s after Windows': still Ortoo ("${r.last}")`);
     r = await helper(['-Mode', 'ask', '-Port', '3541', '-ParentPid', me, '-ParentStart', String(mine - 5000)], { ORTOO_TEST_PARENT_ONLY: '1' });
     check(r.code === 0 && r.last === 'parent=gone' && !/box: shown/.test(r.text), `the process started 5 s after Ortoo's start: another program ("${r.last}")`);
+    // (Modem off V1) The ask box's words: on the air, or (-ModemOff, the server passes it while the
+    // modem is off) not. ORTOO_TEST_TEXT_ONLY: the words alone, no box. A question's words are its -Text.
+    const words = (argv) => helper(['-Port', '3541', '-ParentPid', me, ...argv], { ORTOO_TEST_TEXT_ONLY: '1' });
+    r = await words(['-Mode', 'ask']);
+    check(r.code === 0 && r.last === 'text=Ortoo is still running, and your station is still on the air.' && !/box: shown/.test(r.text), `ask: "${r.last}" (exit ${r.code})`);
+    r = await words(['-Mode', 'ask', '-ModemOff']);
+    check(r.code === 0 && r.last === 'text=Ortoo is still running. The modem is off: your station is not on the air.' && !/box: shown/.test(r.text), `ask -ModemOff: "${r.last}" (exit ${r.code})`);
+    r = await words(['-Mode', 'question', '-Text', 'Your station is repeating.', '-ModemOff']);
+    check(r.code === 0 && r.last === 'text=Your station is repeating.', `question -ModemOff: its -Text ("${r.last}")`);
+    r = await helper(['-Mode', 'ask', '-Port', '3541', '-ParentPid', me, '-ModemOff', '-Answer', 'leave']);
+    check(r.code === 0 && r.last === 'answer=leave dontshow=0', `ask -ModemOff, Leave it running: "${r.last}" (the same buttons)`);
+    const t2 = await common(`$o.on = Get-OrtooStillText; $o.off = Get-OrtooStillText -ModemOff`);
+    check(t2.on === 'Ortoo is still running, and your station is still on the air.' && t2.off === 'Ortoo is still running. The modem is off: your station is not on the air.',
+      `Get-OrtooStillText (common): ${JSON.stringify(t2)}`);
   });
 
   await scenario('refuse-bundle', 'the USB-stick bundle\'s Ortoo running (its own data folder, no port of this station): refused, nothing started, it left alone', async () => {
@@ -2028,6 +2044,10 @@ $o.failedKilled = Get-OrtooStopSummary -Ortoo ctrlc -Modem killed -Failed 'Acces
 $o.exited = Get-OrtooStopSummary -Ortoo ctrlc -Modem exited
 $o.failedAfter = Get-OrtooStopSummary -Ortoo ctrlc -Modem ctrlc -Failed 'The file is in use.'
 $o.multiline = Get-OrtooStopSummary -Ortoo none -Modem none -Failed "first line\`r\`n   second line"
+$o.wasOff = Get-OrtooStopSummary -Ortoo ctrlc -Modem none -ModemWasOff
+$o.wasOffForced = Get-OrtooStopSummary -Ortoo killed -Modem none -ModemWasOff
+$o.wasOffNothing = Get-OrtooStopSummary -Ortoo none -Modem none -ModemWasOff
+$o.wasOffRunning = Get-OrtooStopSummary -Ortoo ctrlc -Modem ctrlc -ModemWasOff
 $o.box0 = Get-OrtooStopBoxText -Summary 'S.' -Code 0 -Details @('a', 'b') -LogPath 'C:\\d\\stop.log'
 $o.box1 = Get-OrtooStopBoxText -Summary 'S.' -Code 1 -Details @('a', 'b') -LogPath 'C:\\d\\stop.log'
 $o.box2 = Get-OrtooStopBoxText -Summary 'S.' -Code 2 -Details @('a') -LogPath ''
@@ -2059,6 +2079,10 @@ $o.box2 = Get-OrtooStopBoxText -Summary 'S.' -Code 2 -Details @('a') -LogPath ''
     check(/^Ortoo could not be stopped: Stop failed \(Access is denied\.\)\./.test(r.failed || ''), `Stop itself failed (${JSON.stringify(r.failed)})`);
     check((r.bundle || '').startsWith(`${r.both} `) && /USB-stick bundle's Ortoo .*not stopped/.test(r.bundle || '') && /USB-stick bundle/.test(r.bundleNothing || ''),
       `the bundle: a note after the headline (${JSON.stringify([r.bundle, r.bundleNothing])})`);
+    // (Modem off V1) Ortoo stopped while the modem was off (settings.json "modemOff", no modem found).
+    check(r.wasOff === 'Ortoo stopped. The modem was off.', `the modem was off (${JSON.stringify(r.wasOff)})`);
+    check(/^Ortoo had to be ended by force\b.*\. The modem was off\.$/.test(r.wasOffForced || ''), `Ortoo forced, the modem was off (${JSON.stringify(r.wasOffForced)})`);
+    check(r.wasOffNothing === 'Ortoo was not running.' && r.wasOffRunning === r.both, `nothing stopped, or a modem found and stopped after all: as without the mark (${JSON.stringify([r.wasOffNothing, r.wasOffRunning])})`);
     check(r.box0 === 'S.', `the box, exit 0: the summary alone (${JSON.stringify(r.box0)})`);
     check(r.box1 === 'S.\r\n\r\na\r\nb\r\n\r\nDetails: C:\\d\\stop.log', `the box, exit 1: summary, blank, details, blank, "Details: <log>" (${JSON.stringify(r.box1)})`);
     check(r.box2 === 'S.\r\n\r\na', `the box without a log path: no "Details:" line (${JSON.stringify(r.box2)})`);
@@ -3901,6 +3925,18 @@ async function modemScenarios({ checkStarted }) {
     // Stop Ortoo stops both as always.
     const rs = await runStop(dir);
     check(rs.code === 0 && rs.summary === 'Ortoo stopped. The modem stopped and released PTT.', `Stop afterwards: exit 0, both by Ctrl+C (${rs.code}, ${JSON.stringify(rs.summary)})`);
+  });
+
+  await scenario('stop-modem-off', 'Stop Ortoo while the modem is off (Modem off through the page): Ortoo stopped, "The modem was off."; the mark stays (the next Start turns the modem on)', async () => {
+    const { dir, st } = scratchStation('stop-modem-off');
+    const s0 = await checkStarted(dir, st, await runStart(dir));
+    const r = await postModem(false);
+    check(r.status === 202, `POST /api/modem {on: false}: 202 (${r.status} ${r.text})`);
+    const x = await waitFor(async () => { const s = await stateOf(); return s && s.modemOff && s.modemOff.phase === 'off' ? s : null; }, 30000);
+    check(x && !alive(s0.run.modem.pid), `the modem off (${JSON.stringify(x ? x.modemOff : null)})`);
+    const rs = await runStop(dir);
+    check(rs.code === 0 && rs.summary === 'Ortoo stopped. The modem was off.', `Stop: exit 0, "Ortoo stopped. The modem was off." (${rs.code}, ${JSON.stringify(rs.summary)})`);
+    check(!alive(s0.run.ortoo.pid) && settingsOf(dir).modemOff === true, `Ortoo gone; settings.json "modemOff" still true (${settingsOf(dir).modemOff})`);
   });
 
   await scenario('modem-off-hung', 'Modem off with a modem that ignores Ctrl+C: as Stop does, ended by force 5 s after the Ctrl+C with the WARNING; exit 1 (off); Ortoo\'s entry kept, Ortoo not touched', async () => {
