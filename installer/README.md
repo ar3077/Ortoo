@@ -81,7 +81,10 @@ an older Setup.exe next to its log.
 `build.log` lists every input (the commit, the fork tag's commit, `vardefm.exe`, the Node zip, the
 ISCC and cargo-about versions) and every payload file with its SHA256.
 
-Pinned in `build-installer.ps1`: Node 24.23.0 (and its zip's SHA256) and VardeFM 0.3.2-ortoo.6.
+Pinned in `build-installer.ps1`: Node 24.23.0 (and its zip's SHA256) and VardeFM 0.3.2-ortoo.7
+(and its fork commit, `$VardefmCommit`). A release needs the fork's tag `v0.3.2-ortoo.7` at that
+commit. Until the tag exists, a `-Test` build takes the licences from the pinned commit and says so
+in build.log and THIRD-PARTY-NOTICES.txt.
 Each bump is on purpose, with a release-note line.
 
 ## Tests

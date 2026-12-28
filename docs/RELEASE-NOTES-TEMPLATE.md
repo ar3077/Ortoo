@@ -31,7 +31,7 @@ Digirig).
 - Ortoo <Version>, the chat and file-transfer app. You use it in your web
   browser.
 - The modem: VardeFM <modem version, e.g. 0.3.2 with this project's fork
-  additions (0.3.2-ortoo.6)>, see its [CHANGELOG](<fork CHANGELOG link at
+  additions (0.3.2-ortoo.7)>, see its [CHANGELOG](<fork CHANGELOG link at
   its tag>). <"Unchanged since <previous>." or what changed>
 - Digipeater option: in Ortoo Station Setup, "Digipeater: repeat for other
   stations" lets other stations use you as a Via. It is ticked for a new

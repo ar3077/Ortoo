@@ -13,6 +13,9 @@
 #           version>" and be a static-CRT build (it must not name VCRUNTIME140 / api-ms-win-crt).
 # -VardeFMRepo  the VardeFM fork, default ..\vardeFM next to this repo. Only read: its tag
 #           v<pinned version> is exported (git archive) into the work folder, and cargo-about runs there.
+#           The tag must be the pinned commit ($VardefmCommit) for a release. Until the tag exists, a -Test
+#           build exports the pinned commit (build.log and THIRD-PARTY-NOTICES.txt say so); a release
+#           refuses.
 # -Iscc     Inno Setup 6's ISCC.exe, default: the per-user or all-users install, else PATH.
 # -Iss      the Inno script, default installer\ortoo.iss.
 # -WorkDir  where payload\ and output\ go, default installer\ (both git-ignored).
@@ -38,7 +41,8 @@ $ErrorActionPreference = 'Stop'
 # Pinned inputs: each bump is on purpose, with a release note line.
 $NodeVersion = '24.23.0'
 $NodeZipSha256 = '7f8cb5585b380e593928948c25f94dedea987f5f5a8d51fbbf3b2a1511cc8772'   # nodejs.org SHASUMS256.txt, 2026-11-30
-$VardefmVersion = '0.3.2-ortoo.6'
+$VardefmVersion = '0.3.2-ortoo.7'
+$VardefmCommit = 'ee699fe33a2410aed3022cd97843c9885720694b'   # the fork's commit for it (its licences and notices)
 # app\: Ortoo's runtime files (DECISIONS 2c #8). forms\ whole: K6OLI's LAXNORTHEAST forms ship (12-13,
 # MIT; forms\LAXNORTHEAST-SOURCE.txt), #16 superseded.
 $AppFiles = @('server.js', 'console-writer.js', 'deliveries.js', 'form-loader.js', 'relay-store.js',
@@ -188,18 +192,35 @@ try {
     # The fork: its tag for the modem's version, and its worktree. The licences come from the tag, so the
     # exe must be built from it: a release refuses a fork whose HEAD is not the tag or has changes (the exe
     # in target\dist is built from the worktree); a test build only warns.
+    # (0.1.9) The tag must be the pinned commit for a release (a test build warns). No tag yet: a test
+    # build takes the pinned commit, and says so; a release refuses.
     $forkTag = "v$VardefmVersion"
     $r = Invoke-Git $VardeFMRepo @('rev-parse', '--verify', '--quiet', "refs/tags/$forkTag^{commit}")
-    if ($r.Code -ne 0) { Stop-Build "Tag $forkTag not found in the VardeFM fork at $VardeFMRepo." }
-    $forkCommit = $r.Text
-    Log "VardeFM fork: $VardeFMRepo, tag $forkTag = $forkCommit"
+    if ($r.Code -eq 0) {
+        $forkCommit = $r.Text
+        $forkName = $forkTag
+        $forkTagText = $forkTag
+        if ($forkCommit -ne $VardefmCommit) {
+            if ($Tag) { Stop-Build "The VardeFM fork's tag $forkTag is commit $forkCommit, not the pinned $VardefmCommit (build-installer.ps1 `$VardefmCommit): check the tag, or pin its commit." }
+            Log "WARNING: the VardeFM fork's tag $forkTag is commit $forkCommit, not the pinned $VardefmCommit."
+        }
+        Log "VardeFM fork: $VardeFMRepo, tag $forkTag = $forkCommit"
+    } else {
+        if ($Tag) { Stop-Build "Tag $forkTag not found in the VardeFM fork at $VardeFMRepo." }
+        $r = Invoke-Git $VardeFMRepo @('rev-parse', '--verify', '--quiet', "$VardefmCommit^{commit}")
+        if ($r.Code -ne 0) { Stop-Build "Tag $forkTag not found in the VardeFM fork at $VardeFMRepo, nor the pinned commit $VardefmCommit." }
+        $forkCommit = $r.Text
+        $forkName = "the pinned commit $forkCommit"
+        $forkTagText = "$forkTag (not tagged yet)"
+        Log "VardeFM fork: $VardeFMRepo, no tag $forkTag yet: the pinned commit $forkCommit (a test build; a release needs the tag)"
+    }
     $forkHead = (Invoke-Git $VardeFMRepo @('rev-parse', 'HEAD')).Text
     $forkChanged = @((Invoke-Git $VardeFMRepo @('status', '--porcelain')).Out | Where-Object { $_.Trim() })
-    if ($forkHead -eq $forkCommit -and -not $forkChanged.Count) { Log "VardeFM fork worktree: at $forkTag, clean" }
+    if ($forkHead -eq $forkCommit -and -not $forkChanged.Count) { Log "VardeFM fork worktree: at $forkName, clean" }
     else {
         $why = "HEAD $forkHead, $($forkChanged.Count) changed or new files"
         if ($Tag) { Stop-Build "The VardeFM fork's worktree must be at $forkTag and clean for a release, with vardefm.exe built from it ($why)." }
-        Log "WARNING: the VardeFM fork's worktree is not at $forkTag or not clean ($why): vardefm.exe may not match the tag's licences."
+        Log "WARNING: the VardeFM fork's worktree is not at $forkName or not clean ($why): vardefm.exe may not match the licences taken."
     }
 
     # 3. A clean payload (the cache is kept).
@@ -298,12 +319,12 @@ try {
     }
     Remove-Tree $src
 
-    # 7. The fork at the modem's tag (checked in step 2): its licences and the crates' (cargo-about), in
+    # 7. The fork at the modem's tag, or the pinned commit (checked in step 2): its licences and the crates' (cargo-about), in
     # the work folder only.
     $fork = Join-Path $payload 'fork'
     $tar = Join-Path $payload 'fork.tar'
     $r = Invoke-Git $VardeFMRepo @('archive', '--format=tar', '-o', $tar, $forkCommit)
-    if ($r.Code -ne 0) { Stop-Build "git archive $forkTag in the fork failed ($($r.Text))." }
+    if ($r.Code -ne 0) { Stop-Build "git archive $forkName in the fork failed ($($r.Text))." }
     Expand-Tar $tar $fork
     foreach ($n in 'LICENSE-MIT', 'LICENSE-APACHE') { Copy-Item -LiteralPath (Join-Path $fork $n) -Destination (Join-Path $files "modem\$n") }
     $cargo = Get-Command cargo.exe -ErrorAction SilentlyContinue
@@ -320,7 +341,7 @@ try {
     Remove-Tree $fork
 
     # 8. THIRD-PARTY-NOTICES.txt (the commit's template, read in step 1) and version.txt.
-    $t = $noticesTemplate.Replace('{{ORTOO_VERSION}}', $version).Replace('{{ORTOO_COMMIT}}', $commitId).Replace('{{NODE_VERSION}}', $NodeVersion).Replace('{{VARDEFM_VERSION}}', $VardefmVersion).Replace('{{VARDEFM_TAG}}', $forkTag).Replace('{{VARDEFM_COMMIT}}', $forkCommit)
+    $t = $noticesTemplate.Replace('{{ORTOO_VERSION}}', $version).Replace('{{ORTOO_COMMIT}}', $commitId).Replace('{{NODE_VERSION}}', $NodeVersion).Replace('{{VARDEFM_VERSION}}', $VardefmVersion).Replace('{{VARDEFM_TAG}}', $forkTagText).Replace('{{VARDEFM_COMMIT}}', $forkCommit)
     if ($t -match '\{\{|\}\}') { Stop-Build "THIRD-PARTY-NOTICES.txt: a placeholder was not filled in ($([regex]::Match($t, '\{\{[^}]*\}\}').Value))." }
     [IO.File]::WriteAllText((Join-Path $files 'THIRD-PARTY-NOTICES.txt'), $t, (New-Object Text.ASCIIEncoding))
     if (-not (Test-Ascii (Join-Path $files 'THIRD-PARTY-NOTICES.txt')) -or $t -match '[^\x00-\x7F]') { Stop-Build 'THIRD-PARTY-NOTICES.txt must be ASCII.' }
