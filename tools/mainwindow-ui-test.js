@@ -1186,7 +1186,7 @@ let edge;
       check(lines[0].kc === C.bc && lines[2].kc === C.cyan && /Consolas|monospace/i.test(lines[0].font), `BCST amber as broadcasts in the messages, CQ teal, monospace (${lines[0].kc}, ${lines[2].kc})`);
       await evalIn('monitorSn({ id: 2, db: 27.6 }), true');
       check((await evalIn("document.querySelectorAll('#mon-list .mon-line')[1].querySelector('.mon-snr').textContent.trim()")) === '27.6 dB', 'the S/N filled in when it comes');
-      const opts = await evalIn("[...document.querySelectorAll('#mon-filter option')].map((o) => o.textContent)");
+      const opts = await evalIn("[...document.querySelectorAll('#mon-filter option')].filter((o) => !o.hidden).map((o) => o.textContent)"); // (round 2) "Calls" only with a modem that reports them (links-test)
       check(JSON.stringify(opts) === JSON.stringify(['Everything', 'Broadcasts', 'CQ', 'Our TX']), `filter: ${opts.join(' | ')}`);
       const shown = async (v) => evalIn(`(() => { const f = document.getElementById('mon-filter'); f.value = ${JSON.stringify(v)}; f.dispatchEvent(new Event('change')); return [...document.querySelectorAll('#mon-list .mon-line')].filter((e) => e.offsetParent !== null).map((e) => e.querySelector('.mon-kind').textContent); })()`);
       check(JSON.stringify(await shown('BCST')) === '["BCST","BCST"]' && JSON.stringify(await shown('CQ')) === '["CQ"]' && JSON.stringify(await shown('TX')) === '["TX"]', 'Broadcasts, CQ, Our TX: only those');

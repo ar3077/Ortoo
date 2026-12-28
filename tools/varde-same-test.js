@@ -692,6 +692,28 @@ function withoutDigi(api, fails) {
   });
 }
 
+// (round 2, part 2) New since the tag too: LINKS ON after detection (the Comms Monitor's calls) and
+// its answer, state.modem.caps.links. The fake modem answers OK, so caps.links must be true; both
+// are taken out of this build's record before comparing. An online session must have sent LINKS ON.
+function withoutLinks(rec, fails, offline) {
+  const n = rec.cmd.filter((l) => l === 'LINKS ON').length;
+  if (!offline && rec.cmd.length && n === 0) fails.push('LINKS ON was not sent after detection');
+  rec.cmd = rec.cmd.filter((l) => l !== 'LINKS ON');
+  const strip = (st, where) => {
+    const caps = st && st.modem && st.modem.caps;
+    if (!caps) return;
+    if (caps.links !== true) fails.push(`${where}: state.modem.caps.links is ${JSON.stringify(caps.links)}, not true`);
+    delete caps.links;
+  };
+  rec.state = rec.state.map((l, i) => { const j = JSON.parse(l); strip(j, `state[${i}]`); return JSON.stringify(j); });
+  rec.api = rec.api.map((l, i) => {
+    if (!l.startsWith(STATE_LINE)) return l;
+    const j = JSON.parse(l.slice(STATE_LINE.length));
+    strip(j.state, `api[${i}]`);
+    return STATE_LINE + JSON.stringify(j);
+  });
+}
+
 const results = [];
 async function main() {
   out(`workdir ${workdir}`);
@@ -714,6 +736,7 @@ async function main() {
       if (!s.offline && !b.rec.cmd.length) fails.push('nothing recorded on the command port');
       if (!b.rec.log.length) fails.push('no log lines recorded');
       b.rec.api = withoutDigi(b.rec.api, fails);
+      withoutLinks(b.rec, fails, s.offline);
       for (const part of Object.keys(a.rec)) {
         const x = a.rec[part]; const y = b.rec[part];
         const i = firstDiff(x, y);

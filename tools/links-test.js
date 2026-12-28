@@ -457,14 +457,17 @@ const allTexts = [];
     });
 
     await scenario('shots', `the Comms Monitor with calls, 1440x900 and 900x600, to ${SHOTS}`, async () => {
-      await request('POST', '/api/settings', { showMonitor: true });
+      await request('POST', '/api/settings', { showMonitor: true, monitorHeightPct: 45 }); // as dragged taller: room for the calls at 900x600
       link('CONNECTREQ 7A N3LO-8 0 SN 18.0 FROM=N3LO-7 TO=N3LO-1 DIR=DOWN SEEN=1');
       link('CONNECTREQ 7A N3LO-8 0 SN 17.8 FROM=N3LO-7 TO=N3LO-1 DIR=DOWN SEEN=3');
       link('DATA 7C DIRECT 0 SN 12.0 CALLS=UNKNOWN NCW=2 LEVEL=3');
       await sleep(REPEAT_MS + 800);
       await navigate();
       const files = [];
+      // Still heard (the test's GONE_MS is short): a burst of each before each pair of shots.
+      const alive = () => { link('CONNECTREQ 7A N3LO-8 0 SN 17.8 FROM=N3LO-7 TO=N3LO-1 DIR=DOWN SEEN=3'); link('DATA 7C DIRECT 0 SN 12.0 CALLS=UNKNOWN NCW=2 LEVEL=3'); };
       for (const [w, h] of [[1440, 900], [900, 600]]) {
+        alive();
         await evalIn("(() => { const f = document.getElementById('mon-filter'); f.value = 'all'; f.dispatchEvent(new Event('change')); return true; })()");
         files.push(await shot('monitor-calls', w, h));
         await evalIn("(() => { const f = document.getElementById('mon-filter'); f.value = 'CALL'; f.dispatchEvent(new Event('change')); return true; })()");
@@ -472,6 +475,7 @@ const allTexts = [];
       }
       await evalIn("(() => { const f = document.getElementById('mon-filter'); f.value = 'all'; f.dispatchEvent(new Event('change')); return true; })()");
       check(files.every((f) => fs.existsSync(f) && fs.statSync(f).size > 5000), `screenshots: ${files.join(', ')}`);
+      await request('POST', '/api/settings', { monitorHeightPct: null });
       await send('Emulation.setDeviceMetricsOverride', { width: 1100, height: 760, deviceScaleFactor: 1, mobile: false });
     });
 
