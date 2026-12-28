@@ -46,6 +46,10 @@
 //   hand-on        (review F5) an Ortoo Start did not start (run.json names another pid), with the
 //                  mark set: off from the start; Turn modem on clears the mark and connects, no script
 //                  (its modem is started by hand)
+//   run-unreadable (0.1.9, review N1/N2) run.json cannot be read: Modem off refused with "run.json
+//                  could not be read", not "not started with Start Ortoo", no script, still on;
+//                  while off, Turn modem on refused the same way (not taken as run by hand): the
+//                  mark kept, still off, no "Modem on" line, no connection, no script
 //
 // Prints PASS/FAIL per scenario; exits 0 only if all pass.
 
@@ -470,6 +474,38 @@ async function ensureOff() {
     } finally {
       writeRun(proc.pid);
       await becomes(online, 15000);
+    }
+  });
+
+  await scenario('run-unreadable', '(review N1/N2) run.json cannot be read: Modem off and Turn modem on refused with "run.json could not be read", nothing changed', async () => {
+    await ensureOn();
+    const RUN_ERR = /^run\.json could not be read/;
+    const WRONG = /not started with Start|not running|was not running/i;
+    try {
+      let calls0 = stubCalls().length;
+      fs.writeFileSync(runPath, '{ broken');
+      const r = await api('POST', '/api/modem', { on: false });
+      const e = (r.json && r.json.error) || '';
+      check(r.status === 409 && RUN_ERR.test(e) && !WRONG.test(e), `Modem off: 409 "run.json could not be read ..." (${r.status} ${r.body})`);
+      await sleep(800);
+      check(stubCalls().length === calls0 && st.state.modemOff === null && readSettings().modemOff !== true && online(), `Modem off: no script, still on and connected (${stubCalls().length - calls0}, ${J(off())})`);
+      writeRun(proc.pid);
+      await ensureOff();
+      check(off() && off().phase === 'off', `off (${J(off())})`);
+      calls0 = stubCalls().length;
+      fs.writeFileSync(runPath, '{ broken');
+      const a = snap();
+      const t0 = Date.now();
+      const r2 = await api('POST', '/api/modem', { on: true, anyway: true });
+      const e2 = (r2.json && r2.json.error) || '';
+      check(r2.status === 409 && RUN_ERR.test(e2) && !WRONG.test(e2), `Turn modem on: 409 "run.json could not be read ..." (${r2.status} ${r2.body})`);
+      await sleep(1500);
+      const lines = logSince(t0);
+      check(readSettings().modemOff === true && off() && off().phase === 'off', `the mark kept, still off (${readSettings().modemOff}, ${J(off())})`);
+      check(!lines.some((l) => /^Modem on/.test(l)) && none(since(a)) && stubCalls().length === calls0, `no "Modem on" line, no connection, no script (${J(lines)}, ${J(since(a))}, ${stubCalls().length - calls0})`);
+    } finally {
+      writeRun(proc.pid);
+      await ensureOn();
     }
   });
 
