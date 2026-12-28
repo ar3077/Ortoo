@@ -524,7 +524,31 @@ const DIGIRIG_HELP = 'Plug the radio interface (Digirig, SignaLink, AIOC) into t
       await openDlg();
       const loaded = await heard();
       check(loaded === texts[texts.length - 1], `page reloaded: the dialog shows it ("${loaded}")`);
+      const tip = await evalIn("document.getElementById('lv-heard').title");
+      check(/^Heard at \d\d:\d\d:\d\d$/.test(tip), `its hover says when it was heard ("${tip}")`);
       await closeDialogs();
+      // (review R3) Missed events (a reconnect): GET /api/monitor's newest level test wins, not the one
+      // shown before. A second run, with the page's event stream not seeing it: the dialog keeps the
+      // first run's line object, then loadMonitor.
+      const first = await evalIn('JSON.stringify(lvHeard)');
+      await api(W6ABC, 'POST', '/api/levels', { id: tabId, on: true });
+      const keep2 = setInterval(() => { api(W6ABC, 'POST', '/api/levels', { id: tabId, on: true }).catch(() => {}); }, 2000);
+      try {
+        await evalIn('(window.__lvNote = lvHeardNote, lvHeardNote = () => {}, true)');
+        const r2 = await api(W6ABC, 'POST', '/api/leveltest', { id: tabId, action: 'start', seconds: 15 });
+        check(r2.status === 200, `W6ABC's second level test started (${r2.status})`);
+        await waitFor(async () => (await api(N3LO, 'GET', '/api/monitor')).json.filter((l) => l.levelTest && /burst 2 of 2, S\/N \d/.test(l.text)).length >= 2, 20000, 'second run done').catch(() => null);
+      } finally { clearInterval(keep2); await api(W6ABC, 'POST', '/api/levels', { id: tabId, on: false }); await evalIn('(lvHeardNote = window.__lvNote, true)'); }
+      await evalIn(`(lvHeard = ${first}, lvHeardShow(), true)`);
+      await evalIn('loadMonitor().then(() => true)');
+      const runs = (await api(N3LO, 'GET', '/api/monitor')).json.filter((l) => l.levelTest);
+      const newest = await evalIn('lvHeard && lvHeard.id');
+      check(runs.length >= 2 && newest === runs[runs.length - 1].id && newest !== JSON.parse(first).id, `after missed events: the newest run (${newest}; runs ${JSON.stringify(runs.map((l) => l.id))})`);
+      // (review R2) A server with no level test line (restarted): the dialog shows none.
+      await evalIn("(window.__api = api, api = (p, b) => (p === '/api/monitor' ? Promise.resolve([]) : window.__api(p, b)), true)");
+      await evalIn('loadMonitor().then(() => true)');
+      await evalIn('(api = window.__api, true)');
+      check(await heard() === '', `a monitor list with no level test: nothing shown ("${await heard()}")`);
       await evalIn(`(setMonitorShown(${shown0}), true)`);
     });
 

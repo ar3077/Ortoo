@@ -1585,7 +1585,10 @@ $o.closedMs = $w.ElapsedMilliseconds
     check(!/started \(console/.test(r2.text) && !fs.existsSync(path.join(dir, 'run.json')), 'then nothing else started, no run.json');
   }
 
-  await scenario('start-setup-box', '(0.1.9 part 3, item 1) Start run hidden, as its shortcut runs it, with a device not plugged in: the box shows (on screen, UI Automation) with "Open Station Setup" and "Cancel"; clicking Open Station Setup opens Ortoo Station Setup', async () => {
+  // (review R1) Run as the installed shortcut runs it: a .lnk (in the scenario's folder, not the Start
+  // menu) with PsArgs' "-WindowStyle Hidden" AND Inno's runminimized (ShowCmd 7, SW_SHOWMINNOACTIVE),
+  // opened by the shell.
+  await scenario('start-setup-box', '(0.1.9 part 3, item 1) Start run as its shortcut runs it (hidden, and the shortcut minimized), with a device not plugged in: the box shows (on screen, UI Automation) with "Open Station Setup" and "Cancel"; clicking Open Station Setup opens Ortoo Station Setup', async () => {
     const { dir } = scratchStation('start-setup-box', { audioOut: 'Speakers (No Such Device 99)' });
     const setupLog = path.join(dir, 'setup-opened.txt');
     const q = (x) => `'${String(x).replace(/'/g, "''")}'`;
@@ -1593,7 +1596,21 @@ $o.closedMs = $w.ElapsedMilliseconds
 Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
 Add-Type -Name V -Namespace OrtooTestBox -MemberDefinition '[DllImport("user32.dll")] public static extern bool IsWindowVisible(System.IntPtr h); [DllImport("user32.dll")] public static extern bool PostMessage(System.IntPtr h, uint m, System.IntPtr w, System.IntPtr l);'
 $o = [ordered]@{ found = $false; visible = $null; buttons = @(); exit = $null }
-$p = Start-Process powershell.exe -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', ${q(START_PS1)}, '-NoBrowser') -WindowStyle Hidden -PassThru
+$lnk = Join-Path ${q(dir)} 'Start Ortoo (test).lnk'
+$sc = (New-Object -ComObject WScript.Shell).CreateShortcut($lnk)
+$sc.TargetPath = (Get-Command powershell.exe).Source
+$sc.Arguments = '-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "' + ${q(START_PS1)} + '" -NoBrowser'
+$sc.WindowStyle = 7
+$sc.Save()
+Start-Process -FilePath $lnk
+$p = $null
+for ($i = 0; $i -lt 50 -and -not $p; $i++) {
+    Start-Sleep -Milliseconds 100
+    $c = Get-CimInstance Win32_Process -Filter "ParentProcessId=$PID AND Name='powershell.exe'" | Select-Object -First 1
+    if ($c) { $p = Get-Process -Id $c.ProcessId -ErrorAction SilentlyContinue }
+}
+if ($p) { $null = $p.Handle }   # held now, so its exit code can be read later
+if (-not $p) { $o | ConvertTo-Json -Compress; exit }
 $cond = New-Object Windows.Automation.AndCondition((New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::NameProperty, 'Start Ortoo')), (New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::ControlTypeProperty, [Windows.Automation.ControlType]::Window)))
 $win = $null
 # Start's own top-level windows, and the box among them or under them (an owned window is listed under its owner).
