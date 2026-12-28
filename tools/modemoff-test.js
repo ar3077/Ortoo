@@ -449,6 +449,9 @@ async function ensureOff() {
     check(r.status === 500 && /^settings\.json could not be saved \(.+\): the modem stays on\.$/.test(r.json && r.json.error), `500 "settings.json could not be saved (...): the modem stays on." (${r.status} ${r.body})`);
     await sleep(800);
     check(stubCalls().length === calls0 && st.state.modemOff === null && online(), `no script, still on and connected (${stubCalls().length - calls0}, ${J(off())})`);
+    // The mark is not left in memory either: the next settings save must not write it.
+    const w = await api('POST', '/api/settings', { showOnFreq: true });
+    check(w.status === 200 && readSettings().modemOff !== true, `a later settings save writes no mark (${w.status}, modemOff ${J(readSettings().modemOff)})`);
   });
 
   await scenario('hand-on', 'an Ortoo Start did not start, with the mark: off from the start; Turn modem on clears the mark and connects, no script', async () => {
