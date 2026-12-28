@@ -24,7 +24,7 @@
 //               the page live (no "Ortoo stopped" banner)
 //   menu-race   (p014 g review) opening Settings while a live GET /api/stop is out sends no second one
 //               at the same time (GET answers slowed on the page; at most one out at once)
-//   stop        the box ("Stop Ortoo and the modem now? ..."), Cancel focused; Cancel and Esc send
+//   stop        the box ("What do you want to stop?" Stop Ortoo / Modem off only / Cancel), Cancel focused; Cancel and Esc send
 //               nothing; Stop Ortoo: 202 { waitMs, log }, the stub run once with -File <ps1>
 //               -BoxUnlessClean and ORTOO_SETTINGS = this settings.json, the line "Stop Ortoo:
 //               Ortoo and the modem stop now.", the banner "Ortoo is stopping... You can close this
@@ -199,7 +199,8 @@ const T_SETUP_HOLD = 'Station Setup is opening already: Ortoo stops in a moment.
 const T_NOT_START = 'This Ortoo was not started with Start Ortoo: stop it with Ctrl+C in its window.';
 const T_NO_SCRIPT = 'Stop Ortoo is not part of this copy of Ortoo (no bin\\ortoo-stop.ps1).';
 const T_LINE = 'Stop Ortoo: Ortoo and the modem stop now.';
-const T_BOX = 'Stop Ortoo and the modem now? The modem releases PTT itself. To use Ortoo again: Start Ortoo (Start menu or desktop).';
+// (Modem off V1) the box asks what to stop: Stop Ortoo, Modem off only (modem-ui-test), Cancel.
+const T_BOX = 'What do you want to stop? Ortoo and its modem stop. The modem releases PTT itself. To use Ortoo again: Start Ortoo (Start menu or desktop). Frees the radio for another program, such as VARA FM. Ortoo stays open.';
 const T_STOPPING = 'Ortoo is stopping... You can close this tab.';
 const T_OWN_STOPPING = 'Ortoo is stopping...'; // (p019 new26) Ortoo's own window: it closes by itself
 const T_TIP = 'Stops Ortoo and the modem, as Stop Ortoo in the Start menu';
@@ -415,7 +416,7 @@ const t = setInterval(() => {
       const before = stubCalls().length;
       let b = await openBox();
       check(b.title === 'Stop Ortoo' && b.text === T_BOX, `the box: "${b.title}" / "${b.text}"`);
-      check(J(b.buttons) === J(['Stop Ortoo', 'Cancel']) && b.focused === 'Cancel', `its buttons ${J(b.buttons)}, Cancel focused (${b.focused})`);
+      check(J(b.buttons) === J(['Stop Ortoo', 'Modem off only', 'Cancel']) && b.focused === 'Cancel', `its buttons ${J(b.buttons)}, Cancel focused (${b.focused})`);
       await evalIn("document.getElementById('stop-no').click(), true");
       await sleep(400);
       b = await evalIn(BOX);
