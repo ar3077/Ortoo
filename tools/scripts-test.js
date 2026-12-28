@@ -93,7 +93,8 @@
 //                  (Ten 3): the box names the port, "which the modem needs", the program
 //                  and its file, "Close that program, then start Ortoo again." (no pid,
 //                  no Ctrl+C, no cmdPort / kissPort / station.json); the output keeps them.
-// device-missing   station.json names a device that is not listed: refused.
+// device-missing   station.json names a device that is not listed: refused. (0.1.9 part 3) The
+//                  box: "Open Station Setup" (opens Ortoo Station Setup at once) and "Cancel".
 // device-renumbered  only Windows' "N- " prefix changed: -Answer no = refused,
 //                  station.json untouched; -Answer yes = the new name saved (every
 //                  other byte kept), the modem started with it.
@@ -169,7 +170,8 @@
 //                  throws or hangs past its timeout: no names, at once); this PC's query runs; the
 //                  ports' text for Start ("COM5 (<name>), COM7" / "none").
 // ptt-port-missing station.json's PTT port is not plugged in: Start refuses, naming it, and lists the
-//                  COM ports there are now, with their Windows names.
+//                  COM ports there are now, with their Windows names; the same box as
+//                  device-missing.
 // setup-resolve    a partial device name to the ONE full listed name it matches (vardefm's rule:
 //                  exact, any case, else a unique part); several or none: empty, with the reason.
 // setup-import     the stick bundle's start-modem.ps1 settings ($AudioIn ... $KissPort), names
@@ -1566,12 +1568,27 @@ $o.closedMs = $w.ElapsedMilliseconds
     check(alive(hand.pid), 'that Ortoo still runs');
   });
 
+  // (0.1.9 part 3, item 1) The "not plugged in" box: Open Station Setup (the default) and Cancel.
+  // r: Start answered Cancel (-Answer no). Then Open Station Setup (-Answer yes): Ortoo Station Setup
+  // is opened at once (ORTOO_TEST_SETUP_LOG gets what would be opened), nothing else started.
+  async function setupBoxChecks(dir, r) {
+    const setupLog = path.join(dir, 'setup-opened.txt');
+    check(/\(buttons: Open Station Setup \| Cancel; answer: Cancel\)/.test(r.text) && !fs.existsSync(setupLog),
+      `the box has the buttons "Open Station Setup" and "Cancel"; Cancel: Station Setup not opened (${JSON.stringify(r.text.split(/\r?\n/).filter((l) => /buttons|Station Setup/.test(l)))})`);
+    const r2 = await runStart(dir, { answer: 'yes', env: { ORTOO_TEST_SETUP_LOG: setupLog } });
+    const opened = (readText(setupLog) || '').trim();
+    check(r2.code === 1 && /answer: Open Station Setup\)/.test(r2.text) && opened === `setup: ${path.join(REPO, 'bin', 'ortoo-setup.ps1')}`,
+      `Open Station Setup: Ortoo Station Setup opened directly, Start exits 1 (${r2.code}, ${JSON.stringify(opened)})`);
+    check(!/started \(console/.test(r2.text) && !fs.existsSync(path.join(dir, 'run.json')), 'then nothing else started, no run.json');
+  }
+
   await scenario('device-missing', 'station.json names an audio device that is not listed: refused, nothing started', async () => {
     const { dir } = scratchStation('device-missing', { audioOut: 'Speakers (No Such Device 99)' });
     const r = await runStart(dir);
     check(r.code === 1, `exit code 1 (${r.code})`);
     check(/Speakers \(No Such Device 99\)/.test(r.text) && /not plugged in/i.test(r.text), 'the message names the device: not plugged in');
     check(!/started \(console/.test(r.text) && !fs.existsSync(path.join(dir, 'run.json')), 'nothing started, no run.json');
+    await setupBoxChecks(dir, r);
   });
 
   await scenario('ptt-port-missing', 'station.json\'s PTT port is not plugged in: refused, naming it, with the COM ports there are now and their Windows names', async () => {
@@ -1586,6 +1603,7 @@ $o.closedMs = $w.ElapsedMilliseconds
     check(line && (ports.length ? ports.every((p) => line.includes(p)) : /: none$/.test(line)) && named.every((n) => line.includes(`${n.Port} (${n.Name}`)),
       `"COM ports now: ..." lists this PC's ports (${JSON.stringify(ports)}) with their names (${JSON.stringify(line)})`);
     check(!/started \(console/.test(r.text) && !fs.existsSync(path.join(dir, 'run.json')), 'nothing started, no run.json');
+    await setupBoxChecks(dir, r);
   });
 
   await scenario('device-renumbered', 'only Windows\' "N- " prefix changed: -Answer no refuses and keeps station.json; -Answer yes saves the new name (all else kept) and starts', async () => {
