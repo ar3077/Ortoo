@@ -3973,6 +3973,23 @@ async function modemScenarios({ checkStarted }) {
     check(!run || !run.modem, `run.json names no modem (${JSON.stringify(run)})`);
   });
 
+  await scenario('modem-off-keeprun', '(round 2, review F6) run.json is never removed while Ortoo may run: Ortoo\'s entry that does not resolve (another start time) is kept as it is; an unreadable run.json is left alone', async () => {
+    const dir = freshDataDir('modem-off-keeprun');
+    writeSettings(dir);
+    const ortoo = await standInOrtoo(dir);
+    const mark = path.join(dir, 'modem-got-ctrlc.txt');
+    const modem = await launchConsole([process.execPath, standInExitJs(dir, 'modem', mark, 100)], 'node.exe', {});
+    const entry = { pid: ortoo.pid, started: '2001-01-01T00:00:00.0000000Z', exe: ortoo.exe };
+    fs.writeFileSync(path.join(dir, 'run.json'), JSON.stringify({ ortoo: entry, modem: { pid: modem.pid, started: modem.started, exe: modem.exe } }, null, 2));
+    let r = await runModem(dir, 'off', 'keep-1');
+    check(r.code === 0 && fs.existsSync(mark), `the modem stopped by its Ctrl+C (exit ${r.code})`);
+    const run = readRun(dir);
+    check(run && run.ortoo && JSON.stringify(run.ortoo) === JSON.stringify(entry) && !run.modem && !run.station, `run.json keeps Ortoo's entry as it was, no modem (${JSON.stringify(run)})`);
+    fs.writeFileSync(path.join(dir, 'run.json'), '{ broken');
+    r = await runModem(dir, 'off', 'keep-2');
+    check(r.code === 0 && readText(path.join(dir, 'run.json')) === '{ broken', `an unreadable run.json: left as it is (exit ${r.code}, ${JSON.stringify(readText(path.join(dir, 'run.json')))})`);
+  });
+
   await scenario('modem-off-hung', 'Modem off with a modem that ignores Ctrl+C: as Stop does, ended by force 5 s after the Ctrl+C with the WARNING; exit 1 (off); Ortoo\'s entry kept, Ortoo not touched', async () => {
     const dir = freshDataDir('modem-off-hung');
     writeSettings(dir);

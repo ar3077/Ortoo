@@ -34,6 +34,11 @@
 //               "Not turned on: <the reason>"
 //   vara        VARA FM running: Turn modem on asks ("VARA FM is running (node.exe). ..."), Cancel
 //               focused; Cancel and Esc run nothing; Turn on anyway runs the script
+//   vara-twice  (round 2) Turn modem on clicked twice at once with VARA FM running: one question;
+//               Cancel runs nothing and asks no more; Turn on anyway runs the script once
+//   off-texts   (round 2) while the modem is off: About's Modem row "Modem off", the Audio Level
+//               Check "Modem off" (and why); the Stop Ortoo box open while the modem turns on: its
+//               text follows (starting, then on), Modem off only back once it is on
 //   refuse      Modem off only while linked: the server's reason in the box, nothing run
 //   repeating   the station repeating for others: Modem off only asks Wait (focused) / Turn off
 //               anyway; Wait runs nothing; Turn off anyway turns it off
@@ -461,6 +466,67 @@ setTimeout(() => process.exit(0), 60000);
         // The box's labels are Wait / Send anyway again for the next repeating question.
         check(await evalIn("(() => { repeatingBox('x'); const r = [document.getElementById('rp-wait').textContent, document.getElementById('rp-send').textContent]; document.getElementById('dlg-repeating').close(); return r.join('/'); })()") === 'Wait/Send anyway', 'the repeating box has its own labels again');
       } finally { fs.writeFileSync(VARA_FILE, 'no-such-varafm.exe'); }
+    });
+
+    await scenario('vara-twice', 'Turn modem on clicked twice at once, VARA FM running: one question; Cancel asks no more; Turn on anyway runs the script once', async () => {
+      await ensureOff();
+      fs.writeFileSync(VARA_FILE, 'node.exe');
+      try {
+        plan({});
+        const before = stubCalls().length;
+        const asked = "(() => { window.__asked = 0; const d = document.getElementById('dlg-repeating'); const show = d.showModal.bind(d); d.showModal = () => { window.__asked++; show(); }; return true; })()";
+        await evalIn(asked);
+        await evalIn("(() => { const b = document.getElementById('m-connect'); b.click(); b.click(); return true; })()");
+        await waitFor(async () => (await evalIn(REPEAT_BOX)).open, 5000, 'the question');
+        await sleep(800);
+        await evalIn("document.getElementById('rp-wait').click(), true");
+        await sleep(1200);
+        check(!(await evalIn(REPEAT_BOX)).open && (await evalIn('window.__asked')) === 1 && stubCalls().length === before && (await offOf()).phase === 'off',
+          `Cancel: asked once (${await evalIn('window.__asked')}), closed, nothing run, still off`);
+        await evalIn(asked);
+        await evalIn("(() => { const b = document.getElementById('m-connect'); b.click(); b.click(); return true; })()");
+        await waitFor(async () => (await evalIn(REPEAT_BOX)).open, 5000, 'the question');
+        await sleep(800);
+        await evalIn("document.getElementById('rp-send').click(), true");
+        check(await becomes(async () => !(await offOf()), 6000), 'Turn on anyway: the modem on');
+        await sleep(1000);
+        check((await evalIn('window.__asked')) === 1 && stubCalls().length === before + 1, `asked once (${await evalIn('window.__asked')}), the script once (${stubCalls().length - before})`);
+      } finally {
+        fs.writeFileSync(VARA_FILE, 'no-such-varafm.exe');
+        await navigate(); // the page without the counting hook
+        await ensureOn();
+      }
+    });
+
+    await scenario('off-texts', 'while off: About "Modem off", the Audio Level Check "Modem off"; the Stop Ortoo box follows the modem turning on', async () => {
+      try {
+        await ensureOff();
+        await closeDialogs();
+        await evalIn('(openAbout(), true)');
+        const row = await waitFor(() => evalIn("(() => { const r = [...document.querySelectorAll('#about-rows tr')].find((t) => t.querySelector('th') && t.querySelector('th').textContent === 'Modem'); return r ? r.querySelector('td').textContent : null; })()"), 5000, 'About').catch(() => null);
+        check(row === 'Modem off' || /^Modem off \(installed: .+\)$/.test(row || ''), `About, Modem: "${row}"`);
+        await closeDialogs();
+        await evalIn('(openLevels(), true)');
+        await sleep(400);
+        const lv = await evalIn("({ status: document.getElementById('lv-status').textContent, why: document.getElementById('lv-why').textContent, note: document.getElementById('lt-note') ? document.getElementById('lt-note').textContent : null })");
+        check(lv.status === 'Modem off' && lv.why === 'The level is shown again once the modem is on (Turn modem on).', `Audio Level Check: "${lv.status}" / "${lv.why}"`);
+        check(await evalIn('ltRefusal()') === 'The modem is off. Turn it on first (Turn modem on).', `the level test's reason: "${await evalIn('ltRefusal()')}"`);
+        await closeDialogs();
+        // The box open while the modem turns on: its text follows.
+        const box = await openBox(true);
+        check(box.text === `${T_ASK} ${T_STOP_HINT_OFF}` && J(box.buttons) === J(['Stop Ortoo', 'Cancel']), `off: ${J(box)}`);
+        plan({ on: { delayMs: 3000 } });
+        await request('POST', '/api/modem', { on: true });
+        const want = `${T_ASK} Ortoo and its modem stop (the modem is starting). The modem releases PTT itself. To use Ortoo again: Start Ortoo (Start menu or desktop).`;
+        const b2 = await waitFor(async () => { const b = await evalIn(BOX); return b.text === want ? b : null; }, 3000, 'the starting text').catch(async () => evalIn(BOX));
+        check(b2.open && b2.text === want && J(b2.buttons) === J(['Stop Ortoo', 'Cancel']), `starting: ${J(b2)}`);
+        const b3 = await waitFor(async () => { const b = await evalIn(BOX); return b.text === `${T_ASK} ${T_STOP_HINT} ${T_OFF_HINT}` ? b : null; }, 8000, 'the on text').catch(async () => evalIn(BOX));
+        check(b3.open && b3.text === `${T_ASK} ${T_STOP_HINT} ${T_OFF_HINT}` && J(b3.buttons) === J(['Stop Ortoo', 'Modem off only', 'Cancel']), `on: ${J(b3)}`);
+      } finally {
+        await closeDialogs();
+        plan({});
+        await ensureOn();
+      }
     });
 
     await scenario('refuse', 'Modem off only while linked: Stop Ortoo greyed with the reason; a box opened before the link shows the server\'s reason, nothing run', async () => {
