@@ -38,7 +38,7 @@
 //               Cancel runs nothing and asks no more; Turn on anyway runs the script once
 //   off-texts   (round 2) while the modem is off: About's Modem row "Modem off", the Audio Level
 //               Check "Modem off" (and why); the Stop Ortoo box open while the modem turns on: its
-//               text follows (starting, then on), Modem off only back once it is on
+//               text follows (starting, then on), Modem off only back once it is on; then turning off
 //   refuse      Modem off only while linked: the server's reason in the box, nothing run
 //   repeating   the station repeating for others: Modem off only asks Wait (focused) / Turn off
 //               anyway; Wait runs nothing; Turn off anyway turns it off
@@ -498,7 +498,7 @@ setTimeout(() => process.exit(0), 60000);
       }
     });
 
-    await scenario('off-texts', 'while off: About "Modem off", the Audio Level Check "Modem off"; the Stop Ortoo box follows the modem turning on', async () => {
+    await scenario('off-texts', 'while off: About "Modem off", the Audio Level Check "Modem off"; the Stop Ortoo box follows the modem turning on and off', async () => {
       try {
         await ensureOff();
         await closeDialogs();
@@ -522,6 +522,13 @@ setTimeout(() => process.exit(0), 60000);
         check(b2.open && b2.text === want && J(b2.buttons) === J(['Stop Ortoo', 'Cancel']), `starting: ${J(b2)}`);
         const b3 = await waitFor(async () => { const b = await evalIn(BOX); return b.text === `${T_ASK} ${T_STOP_HINT} ${T_OFF_HINT}` ? b : null; }, 8000, 'the on text').catch(async () => evalIn(BOX));
         check(b3.open && b3.text === `${T_ASK} ${T_STOP_HINT} ${T_OFF_HINT}` && J(b3.buttons) === J(['Stop Ortoo', 'Modem off only', 'Cancel']), `on: ${J(b3)}`);
+        // ... and while it turns off (Modem off asked from elsewhere): Ortoo stops alone.
+        plan({ off: { delayMs: 3000 } });
+        await request('POST', '/api/modem', { on: false });
+        const wantOff = `${T_ASK} Ortoo stops (the modem is turning off). To use Ortoo again: Start Ortoo (Start menu or desktop).`;
+        const b4 = await waitFor(async () => { const b = await evalIn(BOX); return b.text === wantOff ? b : null; }, 3000, 'the stopping text').catch(async () => evalIn(BOX));
+        check(b4.open && b4.text === wantOff && J(b4.buttons) === J(['Stop Ortoo', 'Cancel']), `turning off: ${J(b4)}`);
+        await ensureOff();
       } finally {
         await closeDialogs();
         plan({});
