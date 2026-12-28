@@ -3676,8 +3676,8 @@ $o.v = Get-OrtooSetupValues $p (ConvertFrom-OrtooDeviceList $env:OT_PC) (Join-Pa
         check(!fs.existsSync(path.join(updates, 'pending.json')), `${what}: pending.json gone afterwards (${fs.readdirSync(updates).join(', ')})`);
       }
     }
-    // Modem off V1: a failed update leaves the old install, whose Start may not know -KeepModemOff
-    // (PowerShell would refuse the whole call): then it is started without it.
+    // Modem off V1: a failed update leaves the old install, whose Start may not know -KeepModemOff:
+    // then it is started without it (today's Starts would only ignore it; an advanced one would refuse it).
     {
       const what = 'an old Start without -KeepModemOff';
       const oldApp = path.join(root, 'Program Files', 'Ortoo old');

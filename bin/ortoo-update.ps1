@@ -121,8 +121,9 @@ if (-not $running) {
     Write-UpdateLog "${why}: Ortoo started"
     $start = Join-Path $App 'bin\ortoo-start.ps1'
     $ps = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
-    # An older Start (the old install, after a failed update) has no -KeepModemOff: PowerShell would
-    # refuse the whole call.
+    # An older Start (the old install, after a failed update) has no -KeepModemOff. Its param block is
+    # not an advanced one, so it would only ignore it; given only to a Start that names it all the
+    # same, in case a later Start gets [CmdletBinding()] (that one would refuse an unknown switch).
     $keep = @()
     try { if ([IO.File]::ReadAllText($start).Contains('KeepModemOff')) { $keep = @('-KeepModemOff') } } catch { }
     & $ps -NoProfile -NonInteractive -ExecutionPolicy Bypass -WindowStyle Hidden -File $start -NoBrowser -NoPageBox -Answer no @keep | Out-Null
