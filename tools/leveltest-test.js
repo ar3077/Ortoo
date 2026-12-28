@@ -1,7 +1,9 @@
 // leveltest-test.js - "Send level test bursts" (Settings > Audio Level Check): a short Broadcast
 // at once, then every 10 s, for 15 s / 30 s / 1 min, direct (no Vias), for the OTHER station's
 // level check; the receiver folds them into one line with the last burst's S/N
-// (levelbursts-proposal, answers Q1-Q6).
+// (levelbursts-proposal, answers Q1-Q6). (0.1.9 part 3, item 2) That line is in the Comms
+// Monitor (GET /api/monitor: kind BCST, levelTest: true, "Level test from N3LO: burst 3 of 4,
+// S/N 18.5 dB"), not in the messages, not a line per copy, not in the chat log file.
 //
 //   node tools/leveltest-test.js [workdir] [--only name,name]
 //
@@ -22,17 +24,20 @@
 //              "Level test 1/4 from N3LO" .. "4/4"; the Vias unchanged; N3LO's log: the start and
 //              "ended: 4 of 4 sent." sys lines only, no tx line; 4 LEVELTEST debug lines;
 //              state.levelTest null after
-//   fold       K1ABC: ONE rx line from N3LO, updated in place to "Level test, burst 4 of 4,
-//              S/N 18.5 dB", marked levelTest: true; Heard counts the 4; the chat log file has the
-//              final line once
+//   fold       K1ABC: ONE Comms Monitor line from N3LO, updated in place (same id) to "Level
+//              test from N3LO: burst 4 of 4, S/N 18.5 dB", kind BCST, its S/N 18.5, marked
+//              levelTest: true; no line per burst copy; no line in the messages; Heard counts the
+//              4; nothing in the chat log file
 //   fold-sn    (Q3) the S/N is the LAST burst's: K9XYZ's run, the S/N changed after burst 2 ->
-//              the line ends with the new one; the S/N line before its frame (setUnprotoSnOrder
+//              the monitor line ends with the new one; the S/N line before its frame (setUnprotoSnOrder
 //              'before') is matched too; K2NOS (no UNPROTO SN): "S/N -"
-//   fold-new   a second run: a second line; "Level test 1/4 from N3LO" sent by K9XYZ (the source
-//              is not the named call) is an ordinary Broadcast line, not marked levelTest; so is
-//              a typed "Level test, burst 1 of 2, S/N 30.0 dB" (the page draws no bars for it)
+//   fold-new   a second run: a second monitor line; "Level test 1/4 from N3LO" sent by K9XYZ (the
+//              source is not the named call) is an ordinary Broadcast (a message line and its own
+//              monitor line), not marked levelTest; so is a typed "Level test, burst 1 of 2, S/N
+//              30.0 dB"
 //   fold-dup   (review 1) a burst heard twice (two direct copies, written raw into N3LO's KISS
-//              port: 1/3, 1/3, 3/3, burst 2 missed): ONE line, "burst 3 of 3 (2 heard)": the copy
+//              port: 1/3, 1/3, 3/3, burst 2 missed): ONE monitor line, "Level test from N3LO: burst 3
+//              of 3 (2 heard), S/N ...": the copy
 //              neither splits the run nor counts as a burst heard
 //   refuse     linked N3LO <-> K1ABC: 409 "Not while linked to K1ABC. Disconnect first.";
 //              connecting: linkBusyText; no KISS port: 409 noKissText; nothing sent
@@ -228,7 +233,14 @@ const stopTest = (st, t) => api(st, 'POST', '/api/leveltest', { id: t.id, action
 const sysSince = (st, n0, re) => st.logs.slice(n0).filter((l) => l.kind === 'sys' && re.test(l.text));
 const ENDED_RE = /^Level test (ended|stopped)/;
 const waitEnd = (st, n0, ms) => waitFor(() => sysSince(st, n0, ENDED_RE)[0], ms, 'the end line').catch(() => null);
-const foldLines = (st, from, n0 = 0) => st.logs.slice(n0).filter((l) => l.kind === 'rx' && l.peer === from && /^Level test, burst /.test(l.text));
+// (0.1.9 part 3) A run's Comms Monitor line(s) from `from` after monitor id m0; the highest id now.
+const monitorOf = async (st) => { const r = await api(st, 'GET', '/api/monitor'); return Array.isArray(r.json) ? r.json : []; };
+const monMax = async (st) => (await monitorOf(st)).reduce((m, e) => Math.max(m, e.id), 0);
+const levelLines = async (st, from, m0 = 0) => (await monitorOf(st)).filter((e) => e.id > m0 && e.levelTest === true && e.text.startsWith(`Level test from ${from}: `));
+// Per-copy monitor lines of level test frames ("N3LO: Level test 2/4 from N3LO"): none any more.
+const copyLines = async (st, from, m0 = 0) => (await monitorOf(st)).filter((e) => e.id > m0 && new RegExp(`^${from}: Level test \\d+/\\d+ from ${from}$`).test(e.text));
+// Message lines about level tests (the old "Level test, burst ..." and the frames' own text).
+const msgLines = (st, n0 = 0) => st.logs.slice(n0).filter((l) => l.kind === 'rx' && /^Level test/.test(l.text));
 
 // ================================================================ sending ==
 
@@ -305,7 +317,7 @@ scenario('send', '30 s: 4 UI frames to ALL, no digis though the Broadcast Vias a
 
 // ============================================================== receiving ==
 
-scenario('fold', 'K1ABC: ONE rx line, updated in place to "Level test, burst 4 of 4, S/N 18.5 dB"; Heard counts 4; the chat log file has it once', async () => {
+scenario('fold', 'K1ABC: ONE Comms Monitor line, updated in place to "Level test from N3LO: burst 4 of 4, S/N 18.5 dB"; no message line, no line per copy; Heard counts 4; nothing in the chat log file', async () => {
   await ensureMock();
   const t = tab(N3LO, 'tab-fold');
   t.open();
@@ -317,25 +329,31 @@ scenario('fold', 'K1ABC: ONE rx line, updated in place to "Level test, burst 4 o
     let since = Date.now();
     await waitFor(async () => { const c = await heardN3LO(); if (c !== last) { last = c; since = Date.now(); } return Date.now() - since >= 2000; }, 20000, 'a quiet channel');
     const b0 = K1ABC.logs.length;
+    const m0 = await monMax(K1ABC);
     const h0 = ((await api(K1ABC, 'GET', '/api/heard')).json.find((e) => e.callsign === 'N3LO') || { count: 0 }).count;
     const l0 = N3LO.logs.length;
     const f0 = chatLog(K1ABC).length;
     await start(N3LO, t, 30);
+    // Its line as it changes: the texts seen per id (in place = one id, several texts).
+    const seen = new Map();
+    const want = 'Level test from N3LO: burst 4 of 4, S/N 18.5 dB';
+    await becomes(async () => {
+      for (const e of await levelLines(K1ABC, 'N3LO', m0)) { if (!seen.has(e.id)) seen.set(e.id, new Set()); seen.get(e.id).add(e.text); }
+      return [...seen.values()].some((x) => x.has(want));
+    }, 10000);
     await waitEnd(N3LO, l0, 8000);
-    const want = 'Level test, burst 4 of 4, S/N 18.5 dB';
-    await becomes(() => foldLines(K1ABC, 'N3LO', b0).some((l) => l.text === want), 5000);
-    const ls = foldLines(K1ABC, 'N3LO', b0);
-    const plain = K1ABC.logs.slice(b0).filter((l) => l.kind === 'rx' && /^Level test \d/.test(l.text));
-    check(ls.length === 1 && ls[0].text === want && ls[0].via === 'broadcast', `one line: ${ls.map((l) => `"${l.text}" (${l.updates} updates)`).join(' | ') || 'none'}`);
-    check(ls[0] && ls[0].updates >= 3, `updated in place (${ls[0] ? ls[0].updates : 0} updates)`);
-    check(ls[0] && ls[0].levelTest === true, `marked levelTest: true for the page's bars (${ls[0] ? ls[0].levelTest : 'no line'})`);
-    check(plain.length === 0, `no plain "Level test k/4" lines (${plain.length})`);
+    const ls = await levelLines(K1ABC, 'N3LO', m0);
+    check(ls.length === 1 && ls[0].text === want && ls[0].kind === 'BCST' && ls[0].db === 18.5, `one monitor line: ${ls.map((l) => `${l.kind} "${l.text}" S/N ${l.db}`).join(' | ') || 'none'}`);
+    check(seen.size === 1 && [...seen.values()][0].size >= 2, `updated in place: one id, texts seen ${JSON.stringify([...seen.values()].map((x) => [...x]))}`);
+    check(ls[0] && ls[0].levelTest === true, `marked levelTest: true (${ls[0] ? ls[0].levelTest : 'no line'})`);
+    const copies = await copyLines(K1ABC, 'N3LO', m0);
+    check(copies.length === 0, `no monitor line per burst copy (${copies.map((l) => l.text).join(' | ') || 'none'})`);
+    check(msgLines(K1ABC, b0).length === 0, `no line in the messages (${msgLines(K1ABC, b0).map((l) => l.text).join(' | ') || 'none'})`);
     const h1 = ((await api(K1ABC, 'GET', '/api/heard')).json.find((e) => e.callsign === 'N3LO') || { count: 0 }).count;
     check(h1 - h0 === 4, `Heard: N3LO counted ${h1 - h0} more`);
-    await becomes(() => chatLog(K1ABC).slice(f0).includes(want), 5000);
-    const file = chatLog(K1ABC).slice(f0); // this run's lines
-    const inFile = file.split(/\r?\n/).filter((l) => l.includes('Level test'));
-    check(inFile.length === 1 && inFile[0].includes(want), `the chat log file: ${inFile.map((l) => `"${l}"`).join(' | ') || 'none'}`);
+    await sleep(3000); // past the run's end (its last S/N, and when the line went to the file before)
+    const inFile = chatLog(K1ABC).slice(f0).split(/\r?\n/).filter((l) => l.includes('Level test'));
+    check(inFile.length === 0, `nothing in the chat log file: ${inFile.map((l) => `"${l}"`).join(' | ') || 'none'}`);
   } finally { await t.close(); }
 });
 
@@ -347,38 +365,39 @@ scenario('fold-sn', '(Q3) the S/N of the LAST burst; a line before its frame mat
     // K9XYZ: 4 bursts 2 s apart; the S/N changed after burst 2.
     // Each run's last burst gets up to 15 s: under a full suite's load it can come late (f1211).
     mock.setSnr('K9XYZ', 'K1ABC', 18.5);
-    const b0 = K1ABC.logs.length;
+    const b0 = await monMax(K1ABC);
     const l0 = K9XYZ.logs.length;
     await start(K9XYZ, t, 30);
-    const two = await becomes(() => foldLines(K1ABC, 'K9XYZ', b0).some((l) => l.text === 'Level test, burst 2 of 4, S/N 18.5 dB'), 6000);
-    check(two, `burst 2: ${foldLines(K1ABC, 'K9XYZ', b0).map((l) => `"${l.text}"`).join(' | ')}`);
+    const two = await becomes(async () => (await levelLines(K1ABC, 'K9XYZ', b0)).some((l) => l.text === 'Level test from K9XYZ: burst 2 of 4, S/N 18.5 dB'), 6000);
+    check(two, `burst 2: ${(await levelLines(K1ABC, 'K9XYZ', b0)).map((l) => `"${l.text}"`).join(' | ')}`);
     mock.setSnr('K9XYZ', 'K1ABC', 7);
     await waitEnd(K9XYZ, l0, 12000);
-    const want = 'Level test, burst 4 of 4, S/N 7.0 dB';
-    await becomes(() => foldLines(K1ABC, 'K9XYZ', b0).some((l) => l.text === want), 15000);
-    let ls = foldLines(K1ABC, 'K9XYZ', b0);
+    const want = 'Level test from K9XYZ: burst 4 of 4, S/N 7.0 dB';
+    await becomes(async () => (await levelLines(K1ABC, 'K9XYZ', b0)).some((l) => l.text === want), 15000);
+    let ls = await levelLines(K1ABC, 'K9XYZ', b0);
     check(ls.length === 1 && ls[0].text === want, `the last burst's S/N: ${ls.map((l) => `"${l.text}"`).join(' | ')}`);
     mock.setSnr('K9XYZ', 'K1ABC', 18.5);
     // The UNPROTO SN line before its frame.
     mock.setUnprotoSnOrder('before');
     try {
-      const b1 = K1ABC.logs.length;
+      const b1 = await monMax(K1ABC);
+      const k1 = await monMax(K2NOS);
       const n1 = N3LO.logs.length;
       const ta = tab(N3LO, 'tab-foldsn-a');
       ta.open();
       await start(N3LO, ta, 15);
       await waitEnd(N3LO, n1, 6000);
       await ta.close();
-      const w2 = 'Level test, burst 2 of 2, S/N 18.5 dB';
-      await becomes(() => foldLines(K1ABC, 'N3LO', b1).some((l) => l.text === w2), 15000);
-      ls = foldLines(K1ABC, 'N3LO', b1);
+      const w2 = 'Level test from N3LO: burst 2 of 2, S/N 18.5 dB';
+      await becomes(async () => (await levelLines(K1ABC, 'N3LO', b1)).some((l) => l.text === w2), 15000);
+      ls = await levelLines(K1ABC, 'N3LO', b1);
       check(ls.length === 1 && ls[0].text === w2, `S/N line before its frame: ${ls.map((l) => `"${l.text}"`).join(' | ') || 'none'}`);
+      // K2NOS heard that run too, with no UNPROTO SN.
+      await becomes(async () => (await levelLines(K2NOS, 'N3LO', k1)).some((l) => /burst 2 of 2/.test(l.text)), 15000);
+      const nos = await levelLines(K2NOS, 'N3LO', k1);
+      const last = nos[nos.length - 1];
+      check(last && last.text === 'Level test from N3LO: burst 2 of 2, S/N -' && last.db === null, `K2NOS (no UNPROTO SN): "${last ? last.text : 'none'}" S/N ${last ? last.db : '-'}`);
     } finally { mock.setUnprotoSnOrder('after'); }
-    // K2NOS heard that run too, with no UNPROTO SN.
-    await becomes(() => foldLines(K2NOS, 'N3LO').some((l) => /burst 2 of 2/.test(l.text)), 15000);
-    const nos = foldLines(K2NOS, 'N3LO');
-    const last = nos[nos.length - 1];
-    check(last && last.text === 'Level test, burst 2 of 2, S/N -', `K2NOS (no UNPROTO SN): "${last ? last.text : 'none'}"`);
   } finally { await t.close(); }
 });
 
@@ -387,22 +406,24 @@ scenario('fold-new', 'a second run: a second line; "Level test 1/4 from N3LO" se
   const t = tab(N3LO, 'tab-foldnew');
   t.open();
   try {
-    const b0 = K1ABC.logs.length;
+    const b0 = await monMax(K1ABC);
     for (let run = 0; run < 2; run++) {
       const l0 = N3LO.logs.length;
       await start(N3LO, t, 15);
       await waitEnd(N3LO, l0, 6000);
       await sleep(1500);
     }
-    const ls = foldLines(K1ABC, 'N3LO', b0);
-    check(ls.length === 2 && ls.every((l) => /^Level test, burst 2 of 2, S\/N /.test(l.text)), `two runs, two lines: ${ls.map((l) => `"${l.text}"`).join(' | ')}`);
+    const ls = await levelLines(K1ABC, 'N3LO', b0);
+    check(ls.length === 2 && ls.every((l) => /^Level test from N3LO: burst 2 of 2, S\/N /.test(l.text)), `two runs, two monitor lines: ${ls.map((l) => `"${l.text}"`).join(' | ')}`);
     const k0 = K1ABC.logs.length;
+    const km = await monMax(K1ABC);
     const r = await api(K9XYZ, 'POST', '/api/broadcast', { text: 'Level test 1/4 from N3LO' });
     check(r.status === 200, `K9XYZ's Broadcast: ${r.status}`);
     const got = await becomes(() => K1ABC.logs.slice(k0).some((l) => l.kind === 'rx' && l.peer === 'K9XYZ'), 6000);
     const lines = K1ABC.logs.slice(k0).filter((l) => l.kind === 'rx' && l.peer === 'K9XYZ');
     check(got && lines.length === 1 && lines[0].text === 'Level test 1/4 from N3LO', `K9XYZ's line as sent: ${lines.map((l) => `"${l.text}"`).join(' | ') || 'none'}`);
-    check(foldLines(K1ABC, 'N3LO', k0).length === 0 && foldLines(K1ABC, 'K9XYZ', k0).length === 0, 'not folded');
+    check((await levelLines(K1ABC, 'N3LO', km)).length === 0 && (await levelLines(K1ABC, 'K9XYZ', km)).length === 0, 'not folded');
+    check((await monitorOf(K1ABC)).some((e) => e.id > km && e.kind === 'BCST' && e.text === 'K9XYZ: Level test 1/4 from N3LO' && !e.levelTest), 'its own monitor line, as for any Broadcast');
     check(lines[0] && !('levelTest' in lines[0]), `not marked levelTest (${lines[0] ? lines[0].levelTest : 'no line'})`);
     // A typed Broadcast that reads like a folded line: as sent, not marked (no bars in the page).
     const j0 = K1ABC.logs.length;
@@ -433,7 +454,7 @@ function kissUi(dest, src, text) {
 
 scenario('fold-dup', '(review 1) a burst heard twice, another missed: one line, "burst 3 of 3 (2 heard)"', async () => {
   await ensureMock();
-  const b0 = K1ABC.logs.length;
+  const b0 = await monMax(K1ABC);
   const sock = net.createConnection({ host: '127.0.0.1', port: N3LO.port + 2 });
   sock.on('error', () => {});
   await new Promise((r) => { sock.once('connect', r); });
@@ -442,9 +463,9 @@ scenario('fold-dup', '(review 1) a burst heard twice, another missed: one line, 
       sock.write(kissUi('ALL', 'N3LO', `Level test ${k}/3 from N3LO`));
       await sleep(1500);
     }
-    await becomes(() => foldLines(K1ABC, 'N3LO', b0).some((l) => /burst 3 of 3/.test(l.text)), 5000);
-    const ls = foldLines(K1ABC, 'N3LO', b0);
-    check(ls.length === 1 && /^Level test, burst 3 of 3 \(2 heard\), S\/N /.test(ls[0].text), `one line, "burst 3 of 3 (2 heard)": ${ls.map((l) => `"${l.text}"`).join(' | ') || 'none'}`);
+    await becomes(async () => (await levelLines(K1ABC, 'N3LO', b0)).some((l) => /burst 3 of 3/.test(l.text)), 5000);
+    const ls = await levelLines(K1ABC, 'N3LO', b0);
+    check(ls.length === 1 && /^Level test from N3LO: burst 3 of 3 \(2 heard\), S\/N /.test(ls[0].text), `one monitor line, "burst 3 of 3 (2 heard)": ${ls.map((l) => `"${l.text}"`).join(' | ') || 'none'}`);
   } finally { sock.destroy(); }
 });
 
@@ -584,7 +605,7 @@ scenario('busy', 'N3LO\'s channel busy for the whole run: each frame still hande
   t.open();
   try {
     const i0 = kissIn.length;
-    const b0 = K1ABC.logs.length;
+    const b0 = await monMax(K1ABC);
     const l0 = N3LO.logs.length;
     mock.setForcedBusy('N3LO', true);
     const at = Date.now();
@@ -596,8 +617,8 @@ scenario('busy', 'N3LO\'s channel busy for the whole run: each frame still hande
     check(fr.length === 4 && late.every((d) => d >= -100 && d <= 400), `4 frames at 0 / 0.5 / 1 / 1.5 s while busy (late by ${late.join(', ')} ms)`);
     await sleep(1000);
     mock.setForcedBusy('N3LO', false);
-    const got = await becomes(() => foldLines(K1ABC, 'N3LO', b0).some((l) => /^Level test, burst 4 of 4/.test(l.text)), 8000);
-    check(got, `once clear, K1ABC has burst 4 of 4: ${foldLines(K1ABC, 'N3LO', b0).map((l) => `"${l.text}"`).join(' | ') || 'none'}`);
+    const got = await becomes(async () => (await levelLines(K1ABC, 'N3LO', b0)).some((l) => /^Level test from N3LO: burst 4 of 4/.test(l.text)), 8000);
+    check(got, `once clear, K1ABC has burst 4 of 4: ${(await levelLines(K1ABC, 'N3LO', b0)).map((l) => `"${l.text}"`).join(' | ') || 'none'}`);
   } finally { mock.setForcedBusy('N3LO', false); await t.close(); }
 });
 

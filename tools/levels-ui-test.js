@@ -35,6 +35,13 @@
 //                bursts" again; closing the dialog mid-run: state.levelTest null within 2 s
 //   ui-remember  1 min chosen: kept through closing and reopening the dialog and reloading the
 //                page; the POST carried seconds 60; a bad stored value ("7") shows 30 s
+//   ui-heard     (0.1.9 part 3, item 2; W6ABC: ORTOO_LEVELTEST_EVERY_MS 2000) W6ABC sends level
+//                test bursts (15 s: 2) while N3LO's Comms Monitor is hidden and its Audio Level
+//                Check open: the dialog shows the latest, "Level test from W6ABC: burst 1 of 2,
+//                S/N ..." then "burst 2 of 2"; nothing about it in the messages; the monitor,
+//                shown after, has ONE line for the run (BCST), none per burst; reopened, the
+//                dialog shows it again. ORTOO_SHOTS_DIR: item2-levels-dialog.png and
+//                item2-monitor.png there
 //   ui-refuse    linked: the button and the dropdown disabled, "Not while linked to W6ABC.
 //                Disconnect first."; no KISS port: both disabled, the server's 409 text "Not available on
 //                VardeFM (no KISS port answering at 127.0.0.1:9152)" (review 3)
@@ -144,7 +151,7 @@ const stateOf = async (st) => (await api(st, 'GET', '/api/state')).json.state;
 const online = async (st) => { const s = await stateOf(st); return s.vara === 'online' && s.modem; };
 
 const N3LO = { call: 'N3LO', port: 9150, http: 3341, env: { ORTOO_STUCK_PTT_MS: '3000', ORTOO_MODEM_LOG_MS: '500', ORTOO_LEVELTEST_EVERY_MS: '2000', TZ: 'America/Los_Angeles' } }; // TZ: the audio-dot time in local time
-const W6ABC = { call: 'W6ABC', port: 9160, http: 3342 };
+const W6ABC = { call: 'W6ABC', port: 9160, http: 3342, env: { ORTOO_LEVELTEST_EVERY_MS: '2000' } };
 const K3MID = { call: 'K3MID', port: 9170, http: 3343 };
 
 let mock; let edge;
@@ -466,6 +473,52 @@ const DIGIRIG_HELP = 'Plug the radio interface (Digirig, SignaLink, AIOC) into t
       await openDlg();
       check((await lt()).secs === '30', `stored "7": ${(await lt()).secs}`);
       await closeDialogs();
+    });
+
+    await scenario('ui-heard', '(0.1.9 part 3, item 2) W6ABC\'s level test: the dialog shows the latest; not in the messages; ONE Comms Monitor line, also recorded while it was hidden', async () => {
+      await openPage(N3LO.http, 'VardeFM');
+      const shown0 = await evalIn('!!settings.showMonitor');
+      await evalIn('(setMonitorShown(false), true)');
+      await openDlg();
+      const heard = () => evalIn("(() => { const e = document.getElementById('lv-heard'); return e && !e.hidden ? e.textContent : ''; })()");
+      check(await heard() === '' || /^Level test from /.test(await heard()), `before: "${await heard()}"`);
+      const tabId = 'w6abc-tab';
+      await api(W6ABC, 'POST', '/api/levels', { id: tabId, on: true });
+      const keep = setInterval(() => { api(W6ABC, 'POST', '/api/levels', { id: tabId, on: true }).catch(() => {}); }, 2000);
+      const texts = [];
+      try {
+        const r = await api(W6ABC, 'POST', '/api/leveltest', { id: tabId, action: 'start', seconds: 15 });
+        check(r.status === 200, `W6ABC's level test started (${r.status})`);
+        await waitFor(async () => { const t = await heard(); if (t && texts[texts.length - 1] !== t) texts.push(t); return /burst 2 of 2, S\/N \d/.test(t); }, 20000, 'burst 2 of 2 in the dialog').catch(() => null);
+      } finally { clearInterval(keep); await api(W6ABC, 'POST', '/api/levels', { id: tabId, on: false }); }
+      check(texts.some((t) => /^Level test from W6ABC: burst 1 of 2, S\/N (-|\d+\.\d dB)$/.test(t)) && /^Level test from W6ABC: burst 2 of 2, S\/N \d+\.\d dB$/.test(texts[texts.length - 1] || ''),
+        `the dialog showed the latest: ${JSON.stringify(texts)}`);
+      if (process.env.ORTOO_SHOTS_DIR) {
+        fs.mkdirSync(process.env.ORTOO_SHOTS_DIR, { recursive: true });
+        const r = await evalIn("(() => { const b = document.getElementById('dlg-levels').getBoundingClientRect(); return { x: b.x, y: b.y, w: b.width, h: b.height }; })()");
+        const pad = 12;
+        const shot = await send('Page.captureScreenshot', { format: 'png', clip: { x: Math.max(0, r.x - pad), y: Math.max(0, r.y - pad), width: r.w + 2 * pad, height: r.h + 2 * pad, scale: 1 } });
+        fs.writeFileSync(path.join(process.env.ORTOO_SHOTS_DIR, 'item2-levels-dialog.png'), Buffer.from(shot.data, 'base64'));
+      }
+      // (N3LO's own level test lines from ui-send stay: only W6ABC's run is looked for.)
+      const chat = await evalIn("[...document.querySelectorAll('#chat .line')].map((el) => el.textContent).filter((t) => /W6ABC/.test(t) && /Level test/.test(t))");
+      check(chat.length === 0, `nothing about W6ABC's run in the messages (${JSON.stringify(chat.slice(0, 3))})`);
+      await closeDialogs();
+      await evalIn('(setMonitorShown(true), true)');
+      await sleep(400);
+      const mon = await evalIn("[...document.querySelectorAll('#mon-list .mon-line')].filter((el) => /W6ABC/.test(el.textContent) && /Level test/.test(el.textContent)).map((el) => ({ kind: el.dataset.kind, text: el.querySelector('.mon-text').textContent, snr: el.querySelector('.mon-snr').textContent, shown: !el.hidden }))");
+      check(mon.length === 1 && mon[0].kind === 'BCST' && mon[0].text === texts[texts.length - 1] && mon[0].shown && /^\d+\.\d dB$/.test(mon[0].snr),
+        `the Comms Monitor (hidden during the run): ONE line for it, none per burst: ${JSON.stringify(mon)}`);
+      if (process.env.ORTOO_SHOTS_DIR) {
+        const shot = await send('Page.captureScreenshot', { format: 'png' });
+        fs.writeFileSync(path.join(process.env.ORTOO_SHOTS_DIR, 'item2-monitor.png'), Buffer.from(shot.data, 'base64'));
+        out(`   screenshots: ${process.env.ORTOO_SHOTS_DIR}\\item2-levels-dialog.png, item2-monitor.png`);
+      }
+      await openDlg();
+      const again = await heard();
+      check(again === texts[texts.length - 1], `reopened: the dialog shows it again ("${again}")`);
+      await closeDialogs();
+      await evalIn(`(setMonitorShown(${shown0}), true)`);
     });
 
     await scenario('ui-refuse', 'linked: both disabled, "Not while linked to W6ABC. Disconnect first."; no KISS: both disabled, "Not available on ..."', async () => {
