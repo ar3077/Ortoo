@@ -112,7 +112,13 @@ const devices = (level, { muted = false, name = DEV, id = DEV_ID, extra = {} } =
   capture: [{ name, id, level, muted, ...extra }, { name: 'Line In (Other Interface)', id: '{0.0.1.00000000}.{ortoo-test-bbbb}', level: 30, muted: false }],
   render: [{ name: DEV, id: '{0.0.0.00000000}.{ortoo-test-cccc}', level: 99, muted: false }],
 });
-const readDev = () => JSON.parse(fs.readFileSync(devFile, 'utf8').replace(/^\uFEFF/, ''));
+// The script may be writing the file this moment: read again until it parses.
+function readDev() {
+  for (let i = 0; ; i++) {
+    try { return JSON.parse(fs.readFileSync(devFile, 'utf8').replace(/^\uFEFF/, '')); } catch (err) { if (i >= 50) throw err; }
+    const until = Date.now() + 20; while (Date.now() < until) { /* a moment */ }
+  }
+}
 const writeDev = (d) => fs.writeFileSync(devFile, J({ ...d, calls: (() => { try { return readDev().calls || 0; } catch { return 0; } })() }));
 const level = () => readDev().capture[0].level;
 const calls = () => readDev().calls || 0;
@@ -560,6 +566,16 @@ function ps(argv) {
     check(r.noted === undefined && dev().ortoo === 65, `opened before Modem off, closed after it at VARA FM's level: not learned (${J(r)}, ${J(dev())})`);
     setLevel(65);
     await modemOn();
+    await api('POST', '/api/rxlevel', { action: 'lvOpen', id: 'tab-4' });
+    await quiet(800);
+    await modemOff();
+    if (q()) await answer(false);
+    setLevel(1);
+    await modemOn();
+    if (q()) await answer(false); // Keep 1
+    r = (await api('POST', '/api/rxlevel', { action: 'lvClose', id: 'tab-4' })).json || {};
+    check(r.noted === undefined && dev().ortoo === 65, `opened before Modem off, closed after Turn modem on (Keep 1): not learned (${J(r)}, ${J(dev())})`);
+    setLevel(65);
     const none = await api('POST', '/api/rxlevel', { action: 'lvClose', id: 'never-opened' });
     check(none.status === 200 && !none.json.noted, `a close without an open: nothing (${none.body})`);
   });
