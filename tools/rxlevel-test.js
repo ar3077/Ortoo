@@ -29,6 +29,8 @@
 //                 next Modem off's question says "for VARA FM"; "Do this every time without asking"
 //                 with Set: autoOn
 //   auto          autoOn: Turn modem on sets 65 without a question; autoOff: Modem off sets VARA FM's
+//   off-fails     Modem off fails (the modem still on): no hand-over: no script, nothing learned or
+//                 set (also with autoOff), no question
 //   device-change the device's Windows id changed (another USB port): the level found not learned,
 //                 asked all the same; renamed "Microphone (2- ...)": Ortoo's level still applies,
 //                 not learned for the other program either
@@ -253,6 +255,8 @@ async function modemOn() {
 const answer = (set, always) => api('POST', '/api/rxlevel', { action: 'answer', id: q() && q().id, set, ...(always ? { always: true } : {}) });
 async function restart(at) {
   await stopOrtoo();
+  // As Start does before it starts Ortoo: the modem off mark cleared (Start starts the modem).
+  fs.writeFileSync(settingsPath, J({ ...readSettings(), modemOff: false }));
   startOrtoo(false);
   await becomes(() => st.state, 10000);
   void at;
@@ -438,6 +442,26 @@ function ps(argv) {
     check(bad.status === 400, `a non-boolean refused (${bad.status})`);
   });
 
+  await scenario('off-fails', 'Modem off fails (the modem still on): no hand-over, nothing learned or set, also with autoOff', async () => {
+    setLevel(2);
+    await modemOn();
+    if (q()) await answer(true);
+    await settle();
+    await api('POST', '/api/rxlevel', { action: 'options', autoOff: true });
+    const c = calls();
+    const at = Date.now();
+    plan({ off: { code: 2, summary: 'The modem could not be stopped.', details: ['Press Ctrl+C in the modem window.'] } });
+    await api('POST', '/api/modem', { on: false });
+    check(await becomes(() => hasLine(at, /^Modem off failed/), 8000), 'Modem off failed');
+    await becomes(() => !off(), 5000);
+    await sleep(2500);
+    check(calls() === c && level() === 65 && !q() && rx().armed === undefined, `no script, still 65, no question, no hand-over (calls ${c} -> ${calls()}, ${level()}, ${J(rx().armed)})`);
+    check(!hasLine(at, /[Rr]ecording level/), `nothing said about the level (${J(logSince(at))})`);
+    await api('POST', '/api/rxlevel', { action: 'options', autoOff: false });
+    await modemOff();
+    if (q()) await answer(false);
+  });
+
   await scenario('device-change', 'another USB port (new id) or a "2- " name: not learned for the other program, asked all the same', async () => {
     writeDev(devices(100, { id: '{0.0.1.00000000}.{ortoo-test-zzzz}' }));
     let at = Date.now();
@@ -461,6 +485,13 @@ function ps(argv) {
     await answer(true);
     await settle();
     check(level() === 65, `Set: 65 (${level()})`);
+    await modemOff();
+    if (q()) await answer(false);
+    writeDev(devices(9, { name: DEV, id: '{0.0.1.00000000}.{ortoo-test-yyyy}' })); // the same Windows id, another name
+    await modemOn();
+    check(dev().other === 2 && q() && q().level === 9, `the same id under another name: 9 not learned, asked (${J(dev())}, ${J(q() && q().text)})`);
+    await answer(true);
+    await settle();
     writeDev(devices(65));
     void at;
   });
@@ -508,6 +539,9 @@ function ps(argv) {
     r = await lv(null);
     check(r.noted === undefined && dev().ortoo === 65, `closed unchanged at 2, within 1 of the other's (1): not learned (${J(r)}, ${J(dev())})`);
     setLevel(1);
+    r = await lv(() => setLevel(2));
+    check(r.noted === 2 && dev().ortoo === 2, `1 -> 2 while open (still within 1 of the other's): 2 learned (${J(r)}, ${J(dev())})`);
+    setLevel(1);
     r = await lv(() => setLevel(3));
     check(r.noted === 3 && dev().ortoo === 3, `1 -> 3 while open: 3 learned (${J(r)}, ${J(dev())})`);
     r = await lv(() => setLevel(58));
@@ -517,6 +551,15 @@ function ps(argv) {
     setLevel(65);
     r = await lv(null);
     check(r.noted === 65 && dev().ortoo === 65, `set in Windows while Ortoo used it (65), closed unchanged: learned, not the other's (${J(r)})`);
+    await api('POST', '/api/rxlevel', { action: 'lvOpen', id: 'tab-3' });
+    await quiet(800);
+    await modemOff();
+    if (q()) await answer(false);
+    setLevel(1); // VARA FM's level, set while the modem is off
+    r = (await api('POST', '/api/rxlevel', { action: 'lvClose', id: 'tab-3' })).json || {};
+    check(r.noted === undefined && dev().ortoo === 65, `opened before Modem off, closed after it at VARA FM's level: not learned (${J(r)}, ${J(dev())})`);
+    setLevel(65);
+    await modemOn();
     const none = await api('POST', '/api/rxlevel', { action: 'lvClose', id: 'never-opened' });
     check(none.status === 200 && !none.json.noted, `a close without an open: nothing (${none.body})`);
   });
@@ -541,9 +584,15 @@ function ps(argv) {
     await settle();
     check(level() === 65, `Set: 65 (${level()})`);
     await becomes(online, 15000);
+    await modemOff(); // then Stop while the modem is off, VARA FM seen meanwhile
+    if (q()) await answer(false);
+    fs.writeFileSync(varaFile, 'node.exe');
+    check(await becomes(() => rx().armed && rx().armed.vara === true, 5000), `VARA FM seen while off (${J(rx().armed)})`);
+    fs.writeFileSync(varaFile, 'no-such-varafm.exe');
     r = await api('POST', '/api/stop', { rxOther: false });
     check(r.status === 202 && level() === 65, `Stop {rxOther: false}: nothing set (${r.status}, ${level()})`);
-    check(rx().armed && rx().armed.id === DEV_ID, `the hand-over kept (${J(rx().armed)})`);
+    check(!q(), `no question (${J(q())})`);
+    check(rx().armed && rx().armed.id === DEV_ID && rx().armed.vara === true, `the hand-over kept, VARA FM's sighting too (${J(rx().armed)})`);
     fs.rmSync(stopLog, { force: true });
     await restart();
     await sleep(6000);
@@ -591,17 +640,36 @@ function ps(argv) {
   });
 
   await scenario('read-fails', 'the level cannot be read: Modem off says why and where', async () => {
+    setLevel(65);
+    await modemOff();
+    check(q() && q().dir === 'off', `Modem off: the question for the other program (${J(q() && q().text)})`);
     const d = readDev();
     writeDev({ ...d, fail: 'Reading the level failed (0x88890004)' });
+    await modemOn();
+    check(!q(), `Turn modem on, the read fails: that question is gone (${J(q())})`);
+    const d1 = readDev();
+    delete d1.fail;
+    writeDev(d1);
+    setLevel(1);
+    await modemOff();
+    await modemOn();
+    check(q() && q().dir === 'on', `Turn modem on at 1: the question for Ortoo (${J(q() && q().text)})`);
+    const old = q().id;
+    writeDev({ ...readDev(), fail: 'Reading the level failed (0x88890004)' });
     const at = Date.now();
     await modemOff();
+    check(!q(), `Modem off, the read fails: the question for Ortoo is gone (${J(q())})`);
+    const stale = await api('POST', '/api/rxlevel', { action: 'answer', id: old, set: true });
+    check(stale.status === 409, `its answer refused (${stale.status})`);
     check(hasLine(at, /^The recording level could not be read \(Reading the level failed \(0x88890004\)\)\. Set it in Windows: Win\+R, mmsys\.cpl, Recording, Microphone \(Ortoo Test Device\), Properties, Levels\.$/), `the line (${J(logSince(at))})`);
     const w = st.logs.find((l) => l.at >= at && /could not be read/.test(l.text));
     check(w && w.tone === 'warn', `a warning (${J(w)})`);
     const nd = readDev();
     delete nd.fail;
     writeDev(nd);
+    setLevel(65);
     await modemOn();
+    if (q()) await answer(false);
   });
 
   await scenario('forget', 'Forget: the levels gone; Turn modem on runs no script', async () => {

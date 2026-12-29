@@ -7646,7 +7646,6 @@ async function modemPowerRequest({ on, force, anyway }) {
     connectVara(); // closes the command and data connections; none again while off
     closeKiss();
     addLog('sys', 'Modem off: turning the modem off.');
-    rxHandOver('off').catch((err) => debug(`recording level at Modem off: ${err.message}`)); // (recording level) beside the modem's stop
   } else {
     setState({ modemOff: { ...state.modemOff, phase: 'starting', note: '' } });
     addLog('sys', 'Turn modem on: starting the modem.');
@@ -7686,6 +7685,7 @@ function modemPowerDone(run, r) {
       setState({ modemOff: { phase: 'off', since: Date.now(), note: warning } });
       addLog('sys', `Modem off: the radio is free for another program. ${APP_NAME} does not connect to the modem until you turn it on.`);
       if (warning) addLog('sys', warning, { tone: 'warn' });
+      rxHandOver('off').catch((err) => debug(`recording level at Modem off: ${err.message}`)); // (recording level, review R1) once the modem is off
       return;
     }
     // Not stopped (Stop's "press Ctrl+C in the modem window"), or no answer: the modem counts as still on.
@@ -7698,6 +7698,7 @@ function modemPowerDone(run, r) {
       const note = `Modem off did not report back within ${secondsText(MODEM_POWER_WAIT_MS.off)}: the modem may still be running (look at its window). Turn modem on connects to it again.`;
       setState({ modemOff: { phase: 'off', since: Date.now(), note } });
       addLog('sys', note, { tone: 'warn' });
+      rxHandOver('off').catch((err) => debug(`recording level at Modem off: ${err.message}`)); // it stays off: VARA FM may come next
       return;
     }
     const text = `Modem off failed: ${[summary, press].filter(Boolean).join(' ')} The modem is still on.`;
@@ -7743,7 +7744,7 @@ function modemPowerDone(run, r) {
 // (-DevicesFile: Core Audio is never used); ORTOO_RXLEVEL_VARA_POLL_MS: how often VARAFM.exe is
 // looked for while the modem is off.
 const RX_TIMEOUT_MS = 15000;
-const RX_STOP_WAIT_MS = 20000; // Stop waits at most this long for the level before it stops Ortoo
+const RX_STOP_WAIT_MS = 2 * RX_TIMEOUT_MS + 5000; // (review R7) Stop waits at most this long (a read and a set) before it stops Ortoo
 const RX_VARA_POLL_MS = Number(process.env.ORTOO_RXLEVEL_VARA_POLL_MS) || 15000;
 function rxScript() {
   const own = process.env.ORTOO_RXLEVEL_PS1;
@@ -7814,17 +7815,18 @@ const rxWindowsText = (name) => `Set it in Windows: Win+R, mmsys.cpl, Recording,
 function rxFail(what, r, name) {
   addLog('sys', `The recording level could not be ${what} (${r.error}). ${rxWindowsText(name)}`, { tone: 'warn' });
 }
-// Set the level (and unmute); the line says so. true when Windows has it (+-1: coarse USB codecs).
+// Set the level (and unmute); the line says so. The script's answer when Windows has it (+-1: coarse
+// USB codecs), else null.
 async function rxSetTo(level, forWhat, unmute = false) {
   const name = rxDeviceName();
   const r = await rxRun(['-Set', String(level), ...(unmute ? ['-Unmute'] : [])]);
-  if (!r.ok) { rxFail('set', r, name); return false; }
+  if (!r.ok) { rxFail('set', r, name); return null; }
   if (!rxNear(r.level, level)) {
     addLog('sys', `The recording level could not be set to ${level}: Windows shows ${r.level}. ${rxWindowsText(r.name)}`, { tone: 'warn' });
-    return false;
+    return null;
   }
   addLog('sys', `Recording level set to ${r.level} ${forWhat} (it was ${r.was})${unmute && r.wasMuted ? '; unmuted' : ''}.`);
-  return true;
+  return r;
 }
 // The question (state.rxLevel): { id, dir: 'off' (for the other program) | 'on' (for Ortoo),
 // device, level (found), target, muted, text, hint, setLabel, keepLabel }.
@@ -7850,35 +7852,52 @@ function rxAsk(q) {
 }
 // Ortoo hands the radio over: how 'off' (Modem off: a question, or autoOff) or 'stop' (Stop from
 // the page: setOther, the box's checkbox; the still running box's Stop: autoOff).
+let rxHandOvers = 0; // (review R6) an Audio Level Check opened before a hand-over learns nothing when it closes
 async function rxHandOver(how, setOther) {
   const name = rxActive();
-  if (!name) return;
+  if (!name) return null;
+  rxHandOvers++;
+  if (state.rxLevel) setState({ rxLevel: null }); // (review R3) a question about the other direction is over, read or not
   const r = await rxRun([]);
-  if (!r.ok) { rxFail('read', r, name); return; }
+  if (!r.ok) { rxFail('read', r, name); return null; }
   const rx = rxSettings();
   const d = { ...rxDev(rx, r.name) };
   const other = rxNum(d.other);
   if (!rxNear(r.level, other)) d.ortoo = r.level; // never the other program's level (left in place)
-  rxSave({ ...rx, devices: { ...(rx.devices || {}), [rxKey(r.name)]: d }, armed: { name: r.name, id: r.id, vara: false, at: Date.now() } });
-  if (state.rxLevel) setState({ rxLevel: null }); // a question still open is over
+  // (review R4) VARA FM seen since the last hand-over of this device (Modem off, then Stop) still counts.
+  const prev = rx.armed && typeof rx.armed === 'object' ? rx.armed : null;
+  const vara = !!(prev && prev.vara === true && prev.id === r.id && prev.name === r.name);
+  rxSave({ ...rx, devices: { ...(rx.devices || {}), [rxKey(r.name)]: d }, armed: { name: r.name, id: r.id, vara, at: Date.now() } });
   if (other === null) {
     addLog('sys', `Recording level ${r.level} noted for ${APP_NAME} (${r.name}). ${APP_NAME} learns the other program's level when it takes the radio back: Turn modem on, or Start ${APP_NAME}.`);
-    return;
+    return null;
   }
-  if (rxNear(r.level, other)) return; // the other program's level already
+  if (rxNear(r.level, other)) return null; // the other program's level already
   const auto = how === 'stop' && typeof setOther === 'boolean' ? setOther : rx.autoOff === true;
-  if (auto) { await rxSetTo(other, `for ${rxOtherName(d)}`); return; }
-  if (how === 'stop') return;
+  if (auto) return rxSetTo(other, `for ${rxOtherName(d)}`);
+  if (how === 'stop') return null;
   rxAsk({ dir: 'off', device: r.name, level: r.level, target: other, muted: false, other: rxOtherName(d) });
+  return null;
+}
+// (review R2) Stop did not start after the level was set for the other program: Ortoo keeps the radio,
+// so its level back, and no hand-over.
+async function rxStopFailed(set) {
+  const rx = rxSettings();
+  if (rx.armed) { const next = { ...rx }; delete next.armed; rxSave(next); }
+  if (set && rxNum(set.was) !== null) await rxSetTo(set.was, `back for ${APP_NAME} (Stop did not start)`);
 }
 // Ortoo takes the radio back: Turn modem on (the modem started) or Start.
 async function rxTakeBack(how) {
   const name = rxActive();
   if (!name) return;
   const rx0 = rxSettings();
+  if (state.rxLevel) setState({ rxLevel: null }); // (review R3) a question about the other direction is over, read or not
   if (rxNum(rxDev(rx0, name).ortoo) === null && !rx0.armed) return; // nothing learned: no script
   const r = await rxRun([]);
   if (!r.ok) { rxFail('read', r, name); return; }
+  // (review R5) VARA FM looked for first: settings.json is read again after that wait, just before it is saved.
+  const armed0 = rxSettings().armed;
+  const varaSeen = !!(armed0 && (armed0.vara === true || await varaRunning()));
   const rx = rxSettings();
   const d = { ...rxDev(rx, r.name) };
   const ortoo = rxNum(d.ortoo);
@@ -7886,7 +7905,7 @@ async function rxTakeBack(how) {
   const learn = ortoo !== null && armed && armed.id === r.id && armed.name === r.name && !rxNear(r.level, ortoo);
   if (learn) {
     d.other = r.level;
-    d.otherVara = armed.vara === true || await varaRunning();
+    d.otherVara = varaSeen;
   }
   const next = { ...rx, devices: { ...(rx.devices || {}), [rxKey(r.name)]: d } };
   delete next.armed;
@@ -7942,6 +7961,8 @@ async function rxRequest(body) {
   if (action === 'answer') {
     const q = state.rxLevel;
     if (!q || q.id !== body.id) return { status: 409, body: { error: 'That question is no longer open.' } };
+    // (review R3) Ortoo's level only while the modem is on, the other program's only while it is off.
+    if ((q.dir === 'on') === !!state.modemOff) { setState({ rxLevel: null }); return { status: 409, body: { error: 'That question is no longer open.' } }; }
     if (typeof body.set !== 'boolean') return { status: 400, body: { error: 'Invalid set' } };
     setState({ rxLevel: null });
     if (body.set && body.always === true) rxSave({ ...rxSettings(), [q.dir === 'on' ? 'autoOn' : 'autoOff']: true });
@@ -7976,15 +7997,16 @@ async function rxRequest(body) {
     const id = body.id;
     if (typeof id !== 'string' || !id || id.length > 64) return { status: 400, body: { error: 'Invalid id' } };
     if (action === 'lvOpen') {
-      if (!rxActive()) return { status: 200, body: {} };
+      if (!rxActive() || state.modemOff) return { status: 200, body: {} };
       if (rxLvOpen.size > 20) rxLvOpen.clear();
-      rxLvOpen.set(id, rxRun([]));
+      rxLvOpen.set(id, { read: rxRun([]), handOvers: rxHandOvers });
       return { status: 200, body: {} };
     }
     const opened = rxLvOpen.get(id);
     rxLvOpen.delete(id);
-    if (!opened || !rxActive()) return { status: 200, body: {} };
-    const o = await opened;
+    // (review R6) Not while the modem is off, nor when Ortoo handed the radio over since it opened.
+    if (!opened || !rxActive() || state.modemOff || opened.handOvers !== rxHandOvers) return { status: 200, body: {} };
+    const o = await opened.read;
     const r = await rxRun([]);
     if (!o.ok || !r.ok) return { status: 200, body: {} };
     const rx = rxSettings();
@@ -8045,12 +8067,13 @@ async function stopRequest({ force, patForce, rxOther } = {}) {
   await patEnd(`Stop ${APP_NAME}`); // Winlink (Pat): asked above if it was in a session
   // (recording level) Ortoo's level noted, and the other program's set if the box's checkbox says so
   // (rxOther; none: the still running box, rxLevel.autoOff), before Stop ends this process.
-  await Promise.race([rxHandOver('stop', typeof rxOther === 'boolean' ? rxOther : undefined).catch((err) => debug(`recording level at Stop: ${err.message}`)),
-    new Promise((resolve) => { setTimeout(resolve, RX_STOP_WAIT_MS).unref(); })]);
+  const rxSet = await Promise.race([rxHandOver('stop', typeof rxOther === 'boolean' ? rxOther : undefined).catch((err) => { debug(`recording level at Stop: ${err.message}`); return null; }),
+    new Promise((resolve) => { setTimeout(() => resolve(null), RX_STOP_WAIT_MS).unref(); })]);
   let failed;
   try { failed = await launchOutside(stopScript(), ['-BoxUnlessClean'], process.env.ORTOO_STOP_CMD, 'stop'); } catch (err) { failed = err.message; }
   if (failed) {
     stopAt = 0;
+    await rxStopFailed(rxSet).catch((err) => debug(`recording level after Stop did not start: ${err.message}`));
     const text = `Stop ${APP_NAME} did not start: ${failed}`;
     addLog('sys', text);
     return { status: 500, body: { error: text } };

@@ -436,14 +436,16 @@ first.
    window, and when you close the Audio Level Check.
 2. When Ortoo takes the radio back after that (Turn modem on, or Start
    Ortoo after Stop Ortoo), a level that is not Ortoo's is noted as the
-   other program's. Not if the radio interface was unplugged or moved to
-   another USB port meanwhile (Windows then gives it a default level).
+   other program's. Not if Windows sees another device meanwhile (the
+   radio interface moved to another USB port: Windows then gives it a
+   default level).
 3. Then it asks: "The recording level is 1. Set it back to 65 for Ortoo?"
    Set to 65, or Keep 1. A muted device: it offers to unmute it as well.
 4. After Modem off only it asks: "Ortoo noted the recording level of
    Microphone (USB Audio Device): 65. Set it to 1 for VARA FM (its level
    last time)?" It says "the other program" until it has seen VARA FM
-   running in between.
+   running while the modem was off (or still running when it took the
+   radio back).
 5. The Stop Ortoo box has "Also set the recording level to 1 for VARA FM"
    under Stop Ortoo.
 "Do this every time without asking" (with Set): no more questions that

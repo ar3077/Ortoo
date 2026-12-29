@@ -1237,9 +1237,9 @@ scenario('rxlevel', '(recording level) the Full Guide (5, 6), the Quick Start (4
   check(/^The recording level \(VARA FM on the same radio interface\):$/m.test(section(g, 6)), 'Full Guide, 6: the heading "The recording level (VARA FM on the same radio interface):"');
   for (const w of [
     'Ortoo notes its own level at Modem off only, at Stop Ortoo from its window, and when you close the Audio Level Check.',
-    'a level that is not Ortoo\'s is noted as the other program\'s. Not if the radio interface was unplugged or moved to another USB port meanwhile',
+    'a level that is not Ortoo\'s is noted as the other program\'s. Not if Windows sees another device meanwhile (the radio interface moved to another USB port',
     `Then it asks: "${onT}" Set to 65, or Keep 1. A muted device: it offers to unmute it as well.`,
-    `After Modem off only it asks: "${offT}" It says "the other program" until it has seen VARA FM running in between.`,
+    `After Modem off only it asks: "${offT}" It says "the other program" until it has seen VARA FM running while the modem was off (or still running when it took the radio back).`,
     `The Stop Ortoo box has "${stopT}" under Stop Ortoo.`,
     '"Do this every time without asking" (with Set)',
     'Settings > Chat Setup..., Recording level: what was noted, Forget,',

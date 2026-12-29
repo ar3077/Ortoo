@@ -1815,7 +1815,10 @@ async function rxAnswer(set) {
   const id = rxShown;
   const always = set && $('rx-always').checked;
   $('dlg-rxlevel').close();
-  try { await api('/api/rxlevel', { action: 'answer', id, set, ...(always ? { always: true } : {}) }); } catch (err) { if (set) toast(err.message); }
+  try { await api('/api/rxlevel', { action: 'answer', id, set, ...(always ? { always: true } : {}) }); } catch (err) {
+    // (review R10) Not answered (no answer from Ortoo): the question again, if it is still open.
+    if (err instanceof TypeError || !/no longer open/.test(err.message)) { toast(err.message); rxShown = null; renderRxLevel(); }
+  }
 }
 $('rx-set').addEventListener('click', () => rxAnswer(true));
 $('rx-keep').addEventListener('click', () => rxAnswer(false));
