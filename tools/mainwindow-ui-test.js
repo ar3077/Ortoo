@@ -7,7 +7,8 @@
 // ORTOO_P018_SHOTS=<folder>: screenshots at 900x600, 1280x720 and 1440x900.
 //
 //   openin       Settings > Chat Setup: "Open Ortoo in: its own window / my browser", its own
-//                window when settings.json has none; saved as settings.openIn; a bad value refused
+//                window when settings.json has none; saved as settings.openIn; a bad value refused;
+//                no flex box in the page with loose text beside the app name (odd word gaps)
 //   window-line  opened in its own window (/?window=app, as Start opens it): one information line
 //                "Closing this window does not stop Ortoo: the station stays on the air. Use Stop
 //                Ortoo."; the address loses ?window=app, so a reload adds none; the plain address none
@@ -235,6 +236,13 @@ let edge;
       check(m.shown && /^Open Ortoo in: its own window my browser Used the next time Start Ortoo opens Ortoo\.$/.test(m.text), `shown: "${m.text}"`);
       check(JSON.stringify(m.values) === JSON.stringify(['window', 'browser']), `two choices, window and browser (${JSON.stringify(m.values)})`);
       check(m.checked === 'window', `its own window when settings.json has none (${m.checked})`);
+      // (0.1.9 release prep, item 2) No odd gaps between words: no flex box anywhere in the page
+      // (every dialog) has loose text beside the app name's <span data-app-name> (each would be
+      // its own flex item, the gap between them); such text goes in one <span>.
+      const gaps = await evalIn(`[...document.querySelectorAll('body *')].filter((e) => /flex/.test(getComputedStyle(e).display)
+        && [...e.childNodes].some((n) => n.nodeType === 3 && n.textContent.trim()) && [...e.children].some((c) => c.matches('[data-app-name]')))
+        .map((e) => (e.id ? '#' + e.id + ' ' : '') + e.textContent.replace(/\\s+/g, ' ').trim().slice(0, 60))`);
+      check(Array.isArray(gaps) && gaps.length === 0, `no flex box with loose text beside the app name (${JSON.stringify(gaps)})`);
       // (the tick box of stillbox-setting, before any Save writes it)
       check(!('stillRunningBox' in readSettings()) && (await evalIn(`document.querySelector('#form-settings input[name="stillRunningBox"]').checked`)) === true,
         'settings.json has no stillRunningBox: "When the last Ortoo window closes, ask what to do" ticked');
