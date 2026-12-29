@@ -30,7 +30,8 @@
 //              4; nothing in the chat log file
 //   fold-sn    (Q3) the S/N is the LAST burst's: K9XYZ's run, the S/N changed after burst 2 ->
 //              the monitor line ends with the new one; the S/N line before its frame (setUnprotoSnOrder
-//              'before') is matched too; K2NOS (no UNPROTO SN): "S/N -"
+//              'before') is matched too; K2NOS (no UNPROTO SN): "S/N -"; the line's time is the
+//              latest burst's (4 s after burst 2's), not the first's
 //   fold-new   a second run: a second monitor line; "Level test 1/4 from N3LO" sent by K9XYZ (the
 //              source is not the named call) is an ordinary Broadcast (a message line and its own
 //              monitor line), not marked levelTest; so is a typed "Level test, burst 1 of 2, S/N
@@ -370,12 +371,16 @@ scenario('fold-sn', '(Q3) the S/N of the LAST burst; a line before its frame mat
     await start(K9XYZ, t, 30);
     const two = await becomes(async () => (await levelLines(K1ABC, 'K9XYZ', b0)).some((l) => l.text === 'Level test from K9XYZ: burst 2 of 4, S/N 18.5 dB'), 6000);
     check(two, `burst 2: ${(await levelLines(K1ABC, 'K9XYZ', b0)).map((l) => `"${l.text}"`).join(' | ')}`);
+    const at2 = ((await levelLines(K1ABC, 'K9XYZ', b0))[0] || {}).ts;
     mock.setSnr('K9XYZ', 'K1ABC', 7);
     await waitEnd(K9XYZ, l0, 12000);
     const want = 'Level test from K9XYZ: burst 4 of 4, S/N 7.0 dB';
     await becomes(async () => (await levelLines(K1ABC, 'K9XYZ', b0)).some((l) => l.text === want), 15000);
     let ls = await levelLines(K1ABC, 'K9XYZ', b0);
     check(ls.length === 1 && ls[0].text === want, `the last burst's S/N: ${ls.map((l) => `"${l.text}"`).join(' | ')}`);
+    // (0.1.9 release prep, item 1) The line's time is the latest burst's, not the first: burst 4
+    // came 4 s after burst 2 (2 s apart here).
+    check(ls[0] && at2 && ls[0].ts - at2 >= 3000 && ls[0].ts <= ls[0].at, `the time is the latest burst's: burst 2 at ${at2}, now ${ls[0] ? ls[0].ts : '-'} (+${ls[0] && at2 ? ls[0].ts - at2 : '-'} ms)`);
     mock.setSnr('K9XYZ', 'K1ABC', 18.5);
     // The UNPROTO SN line before its frame.
     mock.setUnprotoSnOrder('before');

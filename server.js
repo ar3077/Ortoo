@@ -6691,18 +6691,18 @@ function levelTestCopy(f) {
 const levelFoldText = (run) => `Level test from ${run.src}: burst ${run.last} of ${run.total}`
   + `${run.heard < run.last ? ` (${run.heard} heard)` : ''}, S/N ${run.sn === null ? '-' : `${fmtDb(run.sn)} dB`}`;
 
-// (0.1.9 part 3, item 2) The run's Comms Monitor line: new, or changed in place (its time stays
-// the first burst's). Kept while the monitor is hidden (the server keeps every line); never in
+// (0.1.9 part 3, item 2) The run's Comms Monitor line: new, or changed in place (its time is the
+// latest burst's: 0.1.9 release prep, item 1). Kept while the monitor is hidden (the server keeps every line); never in
 // the messages or the chat log file. levelTest: the Audio Level Check shows the latest one; at: when
 // the line last changed (review R3: the page picks the newest after missed events).
 function levelFoldShow(run) {
-  const fields = { db: run.sn === null ? null : Number(fmtDb(run.sn)), text: levelFoldText(run), at: Date.now() };
+  const fields = { ts: run.lastAt, db: run.sn === null ? null : Number(fmtDb(run.sn)), text: levelFoldText(run), at: Date.now() };
   if (run.mon && monitor.includes(run.mon)) {
     Object.assign(run.mon, fields);
     monitorUpdate(run.mon);
     return;
   }
-  run.mon = { id: ++monitorSeq, ts: run.mon ? run.mon.ts : Date.now(), kind: 'BCST', levelTest: true, ...fields };
+  run.mon = { id: ++monitorSeq, kind: 'BCST', levelTest: true, ...fields };
   monitor.push(run.mon);
   if (monitor.length > MONITOR_MAX) monitor.shift();
   broadcast('monitor', run.mon);
