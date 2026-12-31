@@ -145,6 +145,35 @@ for (const name of headFiles.filter((n) => /\.html$/i.test(n))) {
 
 if (!news && !warnings) console.log('nothing new: every file at his main is in the list or left out');
 
+// server.js readApproved's rules (names, counts, sizes, forms): what it would refuse.
+function draftProblems(d) {
+  const FILE_RE = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,80}\.(html|txt)$/;
+  const FROM_RE = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,80}$/;
+  const RESERVED = /^(con|prn|aux|nul|com\d|lpt\d)(\.|$)/i;
+  const out = []; const names = new Set(); let all = 0;
+  if (!d.files.length || d.files.length > 20) out.push(`${d.files.length} files (1 to 20)`);
+  for (const f of d.files) {
+    const from = f.from || f.file;
+    if (!FILE_RE.test(f.file) || RESERVED.test(f.file)) out.push(`file name ${JSON.stringify(f.file)}`);
+    if (f.from !== undefined && (!FROM_RE.test(f.from) || RESERVED.test(f.from))) out.push(`"from" ${JSON.stringify(f.from)}`);
+    if (names.has(f.file.toLowerCase()) || names.has(`from:${from.toLowerCase()}`)) out.push(`${f.file} named twice`);
+    names.add(f.file.toLowerCase()); names.add(`from:${from.toLowerCase()}`);
+    if (f.bytes < 1 || f.bytes > 1000000) out.push(`${f.file}: ${f.bytes} bytes (1 to 1000000)`);
+    all += f.bytes;
+  }
+  if (all > 4000000) out.push(`${all} bytes in all (at most 4000000)`);
+  const seen = new Set();
+  if (!d.forms.length) out.push('no forms');
+  for (const e of d.forms) {
+    if (!e.form || e.form.length > 200 || !e.name || e.name.length > 60) out.push(`a form's "form" or "name" (${JSON.stringify(e.name)})`);
+    if (!/\.html$/.test(e.file) || !d.files.some((f) => f.file === e.file)) out.push(`"${e.name}": ${JSON.stringify(e.file)} is not a listed .html file`);
+    if (seen.has(e.form)) out.push(`"${e.form}" twice`);
+    seen.add(e.form);
+    for (const k of ['version', 'token', 'updated', 'formVersion']) if (e[k] !== undefined && (typeof e[k] !== 'string' || !e[k] || e[k].length > 60)) out.push(`"${e.name}": "${k}"`);
+  }
+  return out;
+}
+
 // --draft: the list proposed for his HEAD.
 if (opt.draft) {
   const keep = list.files.filter((f) => headFiles.includes(f.from || f.file));
@@ -155,7 +184,15 @@ if (opt.draft) {
   });
   const forms = (Array.isArray(list.forms) ? list.forms : []).filter((e) => files.some((f) => f.file === e.file)).map((e) => {
     const i = info[(list.files.find((f) => f.file === e.file) || {}).from || e.file];
-    return i && i.FORM_UPDATED && e.updated ? { ...e, updated: i.FORM_UPDATED } : { ...e };
+    if (!i) return { ...e };
+    // His constants at HEAD refresh "updated" and "version"; a changed form name or token is his
+    // form's identity: a filled form of the old one may no longer open in it. Checked by hand.
+    const n = { ...e };
+    if (i.FORM_UPDATED && e.updated) n.updated = i.FORM_UPDATED;
+    if (i.FORM_VERSION && e.version) n.version = i.FORM_VERSION;
+    if (e.token && i.FORM_NAME && i.FORM_NAME !== e.token) console.log(`draft: ${e.file}: FORM_NAME is now "${i.FORM_NAME}" (the list's token "${e.token}"): check "token" and "form" before you commit`);
+    if (i.form && i.form !== e.form) console.log(`draft: ${e.file}: its form is now "${i.form}" (the list has "${e.form}"): check "form" before you commit`);
+    return n;
   });
   for (const a of added) {
     const i = info[a.file] || {};
@@ -171,6 +208,12 @@ if (opt.draft) {
     format: 1, set: list.set + 1, repo: list.repo, commit: head, date: headDate, minOrtoo: list.minOrtoo,
     files, forms, leftOut,
   };
+  // Ortoo's own rules for the list (server.js readApproved): a draft it would refuse is not written.
+  const bad = draftProblems(draft);
+  if (bad.length) {
+    for (const b of bad) console.log(`draft: Ortoo would refuse it: ${b}`);
+    fail(`the draft breaks Ortoo's rules for the list (above): not written; leave the file out (leftOut) or name it in "file" and "from" by hand`);
+  }
   try { fs.writeFileSync(opt.draft, `${JSON.stringify(draft, null, 2)}\n`); } catch (e) { fail(`${opt.draft}: ${e.code || e.message}`); }
   console.log(`draft written: ${opt.draft} (set ${draft.set}): read it, then copy it to forms\\approved.json and commit it`);
   console.log('(the built-in forms in forms\\ and forms.json are not changed: that is a new built-in set, by hand)');

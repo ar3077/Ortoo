@@ -379,6 +379,7 @@ function setState(patch) {
   state.closing = closingNow();
   // (0.1.10 B) why the forms install can't run now, kept current (null at load: no TDZ here)
   if (state.formsUpdate) { const block = formsInstallBlock(); if (state.formsUpdate.block !== block) state.formsUpdate = { ...state.formsUpdate, block }; }
+  if (state.formsUpdate && state.formsUpdate.block) formsBlockRecheck(); // a hold may end with no setState
   broadcast('state', state);
   flushUpdateLine(); // an update line held while something went on (0.1.3 item 1)
 }
@@ -7498,8 +7499,8 @@ function serveForm(file, form, res, blank = false) {
 // app forms\ (a form the set dropped: not listed, but its files still open in the viewer).
 // Offered only to an installed release build. Tests (a test build or a checkout only; a release
 // build never uses it, and so makes no forms checks while it is set): ORTOO_FORMS_API (the fake
-// GitHub's base URL: only http://127.0.0.1 or http://localhost), ORTOO_FORMS_TIMEOUT_MS (10 s per
-// request). The timings are the update check's (ORTOO_UPDATE_START_MS, ORTOO_UPDATE_EVERY_MS).
+// GitHub's base URL: only http://127.0.0.1 or http://localhost), ORTOO_FORMS_TIMEOUT_MS (10 s: the
+// wait for an answer, then for each piece of it), ORTOO_FORMS_BLOCK_RECHECK_MS. The timings are the update check's (ORTOO_UPDATE_START_MS, ORTOO_UPDATE_EVERY_MS).
 const FORMS_API_ENV = process.env.ORTOO_FORMS_API || '';
 const FORMS_API_LOCAL = /^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?\/?$/.test(FORMS_API_ENV);
 const FORMS_API = (FORMS_API_ENV && FORMS_API_LOCAL ? FORMS_API_ENV : 'https://api.github.com').replace(/\/+$/, '');
@@ -7609,9 +7610,9 @@ function checkSetDir(dir) {
 function formsSetStartup() {
   const part = `${FORMS_SET_DIR}.partial`; const old = `${FORMS_SET_DIR}.old`;
   try {
-    if (fs.existsSync(part)) { fs.rmSync(part, { recursive: true, force: true }); debug('forms update: removed forms-k6oli.partial (an install that did not finish)'); }
-    if (!fs.existsSync(FORMS_SET_DIR) && fs.existsSync(old)) { fs.renameSync(old, FORMS_SET_DIR); debug('forms update: forms-k6oli.old put back (an install stopped between its renames)'); }
-    else if (fs.existsSync(old)) fs.rmSync(old, { recursive: true, force: true });
+    if (fs.existsSync(part)) { fs.rmSync(part, RM_RETRY); debug('forms update: removed forms-k6oli.partial (an install that did not finish)'); }
+    if (!fs.existsSync(FORMS_SET_DIR) && fs.existsSync(old)) { fsRetry(() => fs.renameSync(old, FORMS_SET_DIR)); debug('forms update: forms-k6oli.old put back (an install stopped between its renames)'); }
+    else if (fs.existsSync(old)) fs.rmSync(old, RM_RETRY);
   } catch (err) { debug(`forms update: tidying ${FORMS_SET_DIR}: ${err.code || err.message}`); }
   formsSet = checkSetDir(FORMS_SET_DIR);
   if (formsSet) {
@@ -7635,6 +7636,19 @@ function formsOfferState(list, extra = {}) {
     phase: 'offered', error: null, block: '', ...extra,
   };
 }
+// While Install is blocked, its block is looked at again every FORMS_BLOCK_RECHECK_MS: a hold
+// (a link's 60 s, an update or Stop that failed) can end with no setState of its own.
+const FORMS_BLOCK_RECHECK_MS = envMs('ORTOO_FORMS_BLOCK_RECHECK_MS', 3000);
+let formsBlockTimer = null;
+function formsBlockRecheck() {
+  if (formsBlockTimer) return;
+  formsBlockTimer = setTimeout(() => {
+    formsBlockTimer = null;
+    if (state.formsUpdate && state.formsUpdate.block !== formsInstallBlock()) setState({});
+    else if (state.formsUpdate && state.formsUpdate.block) formsBlockRecheck();
+  }, FORMS_BLOCK_RECHECK_MS);
+  formsBlockTimer.unref();
+}
 // Why Install can't run now ('' if it can).
 function formsInstallBlock() {
   if (formsJob) return 'The newer forms are installing already.';
@@ -7642,33 +7656,55 @@ function formsInstallBlock() {
   return linkWorkBlock();
 }
 const formsFail = (why) => Object.assign(new Error(why), { why });
-// A body read up to max bytes (more: null).
-async function readCapped(res, max) {
+// A file system step tried again for a moment while Windows holds a file just written (a virus
+// scan, the search indexer): EPERM, EACCES, EBUSY.
+function fsRetry(step) {
+  for (let i = 0; ; i++) {
+    try { return step(); } catch (err) {
+      if (i >= 5 || !['EPERM', 'EACCES', 'EBUSY'].includes(err.code)) throw err; // at most 0.5 s
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100);
+    }
+  }
+}
+const RM_RETRY = { recursive: true, force: true, maxRetries: 3, retryDelay: 100 }; // 0.6 s at most
+// A body read up to max bytes (more: null); each piece calls onPiece.
+async function readCapped(res, max, onPiece = () => {}) {
   const parts = []; let n = 0;
+  if (!res.body) return Buffer.alloc(0);
   for await (const c of res.body) {
+    onPiece();
     n += c.length;
     if (n > max) return null;
     parts.push(Buffer.from(c));
   }
   return Buffer.concat(parts);
 }
-// GET url (raw, the update check's headers): { status, body (null: over max) }.
+// GET url (raw, the update check's headers): { status, body (null: over max) }. FORMS_TIMEOUT_MS
+// is the wait for the answer and then for each piece of its body: a large file on a slow link
+// still comes in, a stalled one does not hang the install.
 async function formsGet(url, max, what) {
   debug(`forms update: GET ${url}`);
-  let res;
+  const ctl = new AbortController();
+  let timer = null;
+  const arm = () => { clearTimeout(timer); timer = setTimeout(() => ctl.abort(Object.assign(new Error('no data'), { name: 'TimeoutError' })), FORMS_TIMEOUT_MS); timer.unref(); };
+  const timedOut = (err) => err.name === 'TimeoutError' || (ctl.signal.aborted && ctl.signal.reason && ctl.signal.reason.name === 'TimeoutError');
+  arm();
   try {
-    res = await fetch(url, { headers: FORMS_HEADERS, signal: AbortSignal.timeout(FORMS_TIMEOUT_MS) });
-  } catch (err) {
-    debug(`forms update: ${err.name}: ${err.message}${err.cause ? ` (${err.cause.code || err.cause.message})` : ''}`);
-    throw formsFail(err.name === 'TimeoutError' ? `GitHub did not answer within ${secondsText(FORMS_TIMEOUT_MS)}.` : 'Could not reach GitHub (no internet?).');
-  }
-  let body;
-  try { body = res.ok ? await readCapped(res, max) : Buffer.from(await res.text()); } catch (err) {
-    debug(`forms update: ${what}: ${err.name}: ${err.message}${err.cause ? ` (${err.cause.code || err.cause.message})` : ''}`);
-    throw formsFail(err.name === 'TimeoutError' ? `GitHub did not answer within ${secondsText(FORMS_TIMEOUT_MS)}.` : `The download of ${what} stopped.`);
-  }
-  debug(`forms update: HTTP ${res.status}, ${body ? `${body.length} bytes` : `over ${max} bytes`}`);
-  return { status: res.status, body };
+    let res;
+    try {
+      res = await fetch(url, { headers: FORMS_HEADERS, signal: ctl.signal });
+    } catch (err) {
+      debug(`forms update: ${err.name}: ${err.message}${err.cause ? ` (${err.cause.code || err.cause.message})` : ''}`);
+      throw formsFail(timedOut(err) ? `GitHub did not answer within ${secondsText(FORMS_TIMEOUT_MS)}.` : 'Could not reach GitHub (no internet?).');
+    }
+    let body;
+    try { arm(); body = await readCapped(res, res.ok ? max : 4096, arm); } catch (err) {
+      debug(`forms update: ${what}: ${err.name}: ${err.message}${err.cause ? ` (${err.cause.code || err.cause.message})` : ''}`);
+      throw formsFail(timedOut(err) ? `GitHub did not answer within ${secondsText(FORMS_TIMEOUT_MS)}.` : `The download of ${what} stopped.`);
+    }
+    debug(`forms update: HTTP ${res.status}, ${body ? `${body.length} bytes` : `over ${res.ok ? max : 4096} bytes`}`);
+    return { status: res.status, body };
+  } finally { clearTimeout(timer); }
 }
 // The check (by 'startup', 'daily' or 'hand'), or the one running: resolves to state.formsUpdate.
 function checkForms(by) {
@@ -7734,7 +7770,7 @@ async function installForms() {
   const old = `${FORMS_SET_DIR}.old`;
   const writeFail = (dir, err) => formsFail(`Could not write ${dir} (${err.code || err.message}).`);
   try {
-    try { fs.rmSync(part, { recursive: true, force: true }); fs.mkdirSync(part, { recursive: true }); } catch (err) { throw writeFail(part, err); }
+    try { fs.rmSync(part, RM_RETRY); fs.mkdirSync(part, { recursive: true }); } catch (err) { throw writeFail(part, err); }
     for (const f of list.files) {
       const url = `${FORMS_API}/repos/${FORMS_REPO}/contents/${encodeURIComponent(f.from)}?ref=${list.commit}`;
       const { status, body } = await formsGet(url, f.bytes, f.file);
@@ -7750,17 +7786,17 @@ async function installForms() {
     } catch (err) { throw writeFail(part, err); }
     // The switch, synchronous: no form request between the renames.
     try {
-      fs.rmSync(old, { recursive: true, force: true });
-      if (fs.existsSync(FORMS_SET_DIR)) fs.renameSync(FORMS_SET_DIR, old);
+      fs.rmSync(old, RM_RETRY);
+      if (fs.existsSync(FORMS_SET_DIR)) fsRetry(() => fs.renameSync(FORMS_SET_DIR, old));
     } catch (err) { throw writeFail(FORMS_SET_DIR, err); }
-    try { fs.renameSync(part, FORMS_SET_DIR); } catch (err) {
-      try { if (fs.existsSync(old) && !fs.existsSync(FORMS_SET_DIR)) fs.renameSync(old, FORMS_SET_DIR); } catch { /* startup puts it back */ }
+    try { fsRetry(() => fs.renameSync(part, FORMS_SET_DIR)); } catch (err) {
+      try { if (fs.existsSync(old) && !fs.existsSync(FORMS_SET_DIR)) fsRetry(() => fs.renameSync(old, FORMS_SET_DIR)); } catch { /* startup puts it back */ }
       throw writeFail(FORMS_SET_DIR, err);
     }
     formsSet = { dir: FORMS_SET_DIR, list };
-    try { fs.rmSync(old, { recursive: true, force: true }); } catch (err) { debug(`forms update: forms-k6oli.old not removed (${err.code || err.message}): removed at the next start`); }
+    try { fs.rmSync(old, RM_RETRY); } catch (err) { debug(`forms update: forms-k6oli.old not removed (${err.code || err.message}): removed at the next start`); }
   } catch (err) {
-    try { fs.rmSync(part, { recursive: true, force: true }); } catch { /* removed at the next start */ }
+    try { fs.rmSync(part, RM_RETRY); } catch { /* removed at the next start */ }
     formsJob = null;
     const failed = `The newer forms were not installed: ${err.why || `${err.message}.`} The forms you have are unchanged.`;
     debug(`forms update: ${failed}`);
@@ -7806,7 +7842,7 @@ function readDataJson(name) {
 // When Change... last started Station Setup (0: never): it stops this Ortoo within seconds, so a
 // second one (another tab, a second click) is refused meanwhile.
 let stationSetupAt = 0;
-const STATION_SETUP_HOLD_MS = 60000;
+const STATION_SETUP_HOLD_MS = envMs('ORTOO_SETUP_HOLD_MS', 60000); // (tests: shorter)
 // While Station Setup starts (it stops this Ortoo): the reason, else ''. As stopHeldText, the queue
 // calls no one meanwhile and Retry now is refused (0.1.3 item 9).
 const stationSetupHeldText = () => (stationSetupAt && Date.now() - stationSetupAt < STATION_SETUP_HOLD_MS ? 'Station Setup is opening already: Ortoo stops in a moment.' : '');
@@ -8392,6 +8428,7 @@ async function stopRequest({ force, patForce, rxOther } = {}) {
   try { failed = await launchOutside(stopScript(), ['-BoxUnlessClean'], process.env.ORTOO_STOP_CMD, 'stop'); } catch (err) { failed = err.message; }
   if (failed) {
     stopAt = 0;
+    if (state.formsUpdate) setState({}); // (0.1.10 B) its block no longer says Stop
     await rxStopFailed(rxSet).catch((err) => debug(`recording level after Stop did not start: ${err.message}`));
     const text = `Stop ${APP_NAME} did not start: ${failed}`;
     addLog('sys', text);

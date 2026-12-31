@@ -4030,6 +4030,18 @@ $o.v = Get-OrtooSetupValues $p (ConvertFrom-OrtooDeviceList $env:OT_PC) (Join-Pa
       const text = `${r.out}\n${r.err}`;
       check(r.code === 1 && started(a).length === 0 && re.test(text), `${what}: exit 1, Start not run, says why (exit ${r.code}; ${JSON.stringify(text.trim().split(/\r?\n/)[0])})`);
     }
+    // That copy running (a node.exe from its folder): refused, Start not run.
+    const a3 = app('test running', '0.1.10-dev+0123456789ab.a');
+    fs.mkdirSync(path.join(a3, 'node'), { recursive: true });
+    fs.copyFileSync(process.execPath, path.join(a3, 'node', 'node.exe'));
+    const live = spawn(path.join(a3, 'node', 'node.exe'), ['-e', 'setTimeout(() => {}, 60000)'], { stdio: 'ignore', windowsHide: true });
+    try {
+      await new Promise((res) => setTimeout(res, 500));
+      r = await run(a3, '-NoBrowser');
+      const text = `${r.out}\n${r.err}`;
+      check(r.code === 1 && started(a3).length === 0 && /is running/.test(text) && text.includes(String(live.pid)),
+        `that copy running (node.exe ${live.pid}): exit 1, Start not run, says so (exit ${r.code}; ${JSON.stringify(text.trim().split(/\r?\n/)[0])})`);
+    } finally { live.kill(); await new Promise((res) => { if (live.exitCode !== null) res(); else live.once('exit', res); }); }
   });
 
   await modemScenarios({ checkStarted });

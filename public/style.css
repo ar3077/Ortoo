@@ -838,6 +838,7 @@ dialog .openin .hint { flex-basis: 100%; margin: 0; }
 #m-forms.has-news::after { content: ''; position: absolute; top: 4px; right: 4px; width: 8px; height: 8px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 2px var(--page); }
 .toolbar .forms-menu #mi-forms-update { display: block; line-height: 1.4; } /* the text and "Install now" wrap as one line */
 .toolbar .forms-menu #mi-forms-update .link { color: var(--accent); text-decoration: underline; }
+.toolbar .forms-menu #mi-forms-update .keep, .toolbar .forms-menu #mi-forms-update .link { white-space: nowrap; }
 .toolbar .forms-menu #mi-forms-update:hover:not(:disabled) .link, .toolbar .forms-menu #mi-forms-update:focus-visible .link { color: #fff; }
 .forms-update-more { margin: 0 14px 4px; color: var(--muted); font-size: 13px; line-height: 1.4; }
 .forms-update-error { margin: 2px 14px 6px; color: var(--warn); font-size: 13px; line-height: 1.4; }

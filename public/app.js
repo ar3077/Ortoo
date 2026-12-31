@@ -3123,7 +3123,12 @@ function buildFormsMenu() {
   // (0.1.10 A) no link here: Help, README and the Full Guide have his repo's
   const note = Object.assign(document.createElement('p'), { className: 'forms-note', textContent: 'Forms by Oliver K6OLI. Each form opens in its own window or tab.' });
   formsUpdItems = formsUpdateItems();
+  const had = !formsMenu.hidden && formsMenu.contains(document.activeElement) ? document.activeElement.dataset.file || '' : null;
   formsMenu.replaceChildren(...formsUpdItems, ...items, document.createElement('hr'), folder, note);
+  if (had !== null) { // (0.1.10 B) rebuilt while the keyboard is in it: the same form, or the first item
+    const next = (had && items.find((b) => b.dataset.file === had)) || formsMenu.querySelector('button:not(:disabled), a');
+    if (next) next.focus();
+  }
 }
 
 // (0.1.10 B) Newer forms (state.formsUpdate; server.js "Forms update"): a dot on Forms until they
@@ -3144,7 +3149,9 @@ function formsUpdateItems() {
     b.textContent = 'Installing the newer forms...';
     b.disabled = true;
   } else {
-    b.append(`Newer forms are available (K6OLI, ${u.date}). `, Object.assign(document.createElement('span'), { className: 'link', textContent: 'Install now' }));
+    // "(K6OLI, <date>)." kept on one line: the date does not break at its hyphen
+    b.append('Newer forms are available ', Object.assign(document.createElement('span'), { className: 'keep', textContent: `(K6OLI, ${u.date}).` }), ' ',
+      Object.assign(document.createElement('span'), { className: 'link', textContent: 'Install now' }));
     b.disabled = !!u.block;
     b.title = u.block || `K6OLI's forms of ${u.date}, checked against ${appName}'s list. Nothing restarts.`;
   }
@@ -3169,12 +3176,17 @@ function renderFormsUpdate() {
   const btn = $('m-forms');
   btn.classList.toggle('has-news', !!u);
   if (u) btn.setAttribute('aria-label', 'Forms (newer forms are available)'); else btn.removeAttribute('aria-label');
-  if (was && !u) { loadForms(); return; } // installed (or no longer offered): the forms in use now
+  // The line goes or is redrawn; focus on it (keyboard in the open menu) moves to the line again,
+  // or else to the menu's first item that can take it: never lost to the page.
   const focused = formsUpdItems.includes(document.activeElement);
   for (const el of formsUpdItems) el.remove();
   formsUpdItems = formsUpdateItems();
   formsMenu.prepend(...formsUpdItems);
-  if (focused && formsUpdItems[0] && !formsUpdItems[0].disabled) formsUpdItems[0].focus();
+  if (focused && !formsMenu.hidden) {
+    const next = formsMenu.querySelector('button:not(:disabled), a');
+    if (next) next.focus(); else $('m-forms').focus();
+  }
+  if (was && !u) loadForms(); // installed (or no longer offered): the forms in use now
 }
 async function installNewerForms() {
   const u = state.formsUpdate;

@@ -15,7 +15,8 @@
 //   GET /repos/K6OLI/LAXNORTHEAST-FORMS/contents/<name>?ref=<gh.commit>  gh.files[name]
 //       gh.fileMode[name]: 'ok' (default) | 'wrong' (as many bytes, the last one changed) |
 //       'cut' (the first half, then a clean end) | 'reset' (the first half, then the connection
-//       reset) | 'status:<n>' (that status, no bytes) | 'delay:<ms>' (answers that late)
+//       reset) | 'status:<n>' (that status, no bytes) | 'delay:<ms>' (answers that late) |
+//       'drip:<ms>' (in 5 pieces, <ms> apart) | 'stall' (the first half, then nothing)
 //   anything else (another ref, another path)                            404
 // Every request is recorded, whatever its path. Nothing in here connects anywhere.
 //
@@ -93,6 +94,25 @@ async function fakeForms(port, host = '127.0.0.1') {
           return res.end(b);
         }
         if (mode === 'cut') { res.writeHead(200, { 'Content-Type': 'application/octet-stream' }); return res.end(bytes.subarray(0, bytes.length >> 1)); }
+        if (mode.startsWith('drip:')) {
+          const gap = Number(mode.slice(5));
+          // No Content-Length: with one, Node's server holds the pieces back until the end.
+          res.writeHead(200, { 'Content-Type': 'application/octet-stream' });
+          const step = Math.ceil(bytes.length / 5);
+          let at = 0;
+          const piece = () => {
+            if (res.destroyed) return;
+            res.write(bytes.subarray(at, at + step));
+            at += step;
+            if (at >= bytes.length) res.end(); else setTimeout(piece, gap);
+          };
+          return piece();
+        }
+        if (mode === 'stall') { // the headers and half the body go out (no Content-Length: see drip)
+          res.writeHead(200, { 'Content-Type': 'application/octet-stream' });
+          res.write(bytes.subarray(0, bytes.length >> 1));
+          return undefined;
+        }
         if (mode === 'reset') {
           res.writeHead(200, { 'Content-Type': 'application/octet-stream', 'Content-Length': bytes.length });
           res.write(bytes.subarray(0, bytes.length >> 1));

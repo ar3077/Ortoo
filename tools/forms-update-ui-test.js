@@ -271,10 +271,18 @@ let edge; let gh; let f;
       const { sid } = await openTab();
       await waitFor(() => ev(sid, "state.vara === 'online'"), 15000, 'the modem online');
       await offered(sid);
+      // The keyboard on the line (ArrowDown) when the call starts: focus stays in the menu.
+      await ev(sid, "(() => { const b = document.getElementById('m-forms'); b.focus(); b.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true })); return true; })()");
+      check(await ev(sid, "document.activeElement && document.activeElement.id === 'mi-forms-update'"), 'ArrowDown: on the line');
       await fetch(`http://127.0.0.1:${HTTP}/api/connect`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: J({ callsign: 'K1ABC' }) });
       await waitFor(() => f.calling, 3000, 'CONNECT');
+      // Calling greys the line (a new link then puts the cursor in the message box, by design).
+      await waitFor(() => ev(sid, "!!document.getElementById('mi-forms-update') && document.getElementById('mi-forms-update').disabled"), 3000, 'greyed while calling');
+      const FOCUS_IN_MENU = "(() => { const a = document.activeElement; return !!a && document.getElementById('forms-menu').contains(a) && !a.disabled && a.classList.contains('mi-form'); })()";
+      check(await ev(sid, FOCUS_IN_MENU), `greyed under the keyboard: focus on the first form, not lost (${J(await ev(sid, "document.activeElement ? (document.activeElement.id || document.activeElement.className || document.activeElement.tagName) : null"))})`);
       f.connected(CALL, 'K1ABC');
       await waitFor(() => ev(sid, "state.session === 'connected'"), 4000, 'linked');
+      await closeMenu(sid);
       await openMenu(sid);
       check(await becomes(async () => { const m = await menu(sid); return m.line && m.line.disabled && m.line.title === T_LINKED && m.line.text === T_LINE; }, 3000),
         `linked: the same line, disabled, tooltip "${T_LINKED}" (${J((await menu(sid)).line)})`);
@@ -327,8 +335,10 @@ let edge; let gh; let f;
       const fs1 = await attach(ft.targetId);
       await waitFor(() => ev(fs1, "document.readyState === 'complete' && !!window.__ortooFill"), 15000, 'ICS 213 loaded');
       await openMenu(tab1.sid);
-      await ev(tab1.sid, "document.getElementById('mi-forms-update').click(), true");
+      await ev(tab1.sid, "(() => { const b = document.getElementById('mi-forms-update'); b.focus(); b.click(); return true; })()");
       check(await becomes(async () => await toastText(tab1.sid) === T_DONE, 8000), `the toast "${T_DONE}" (${J(await toastText(tab1.sid))})`);
+      check(await becomes(() => ev(tab1.sid, "(() => { const a = document.activeElement; return !!a && document.getElementById('forms-menu').contains(a) && !a.disabled && !document.getElementById('mi-forms-update'); })()"), 3000),
+        `installed under the keyboard: focus on a menu item, not lost (${J(await ev(tab1.sid, "document.activeElement ? (document.activeElement.id || document.activeElement.textContent) : null"))})`);
       check(await toastOk(tab1.sid), 'the toast is a success (class ok), not the red of a refusal');
       await shot(tab1.sid, '6-after-toast', { x: 0, y: 0, width: 1100, height: 720 });
       for (const [what, sid] of [['tab 1', tab1.sid], ['tab 2', tab2.sid]]) {

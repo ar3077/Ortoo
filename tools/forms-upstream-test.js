@@ -232,6 +232,27 @@ const has = (r, line) => r.lines.includes(line);
       check(has(x, `draft written: ${draft} (set 2): read it, then copy it to forms\\approved.json and commit it`), '"draft written: ..."');
       check(git(REPO, 'rev-parse', 'HEAD') === head0 && git(REPO, 'status', '--porcelain') === st0, 'our repo unchanged (nothing committed)');
     });
+
+    await scenario('draft-checks', '--draft: a kept form\'s version refreshed, a changed FORM_NAME or form named; a name Ortoo refuses: no draft, exit 2', async () => {
+      const r = hisRepo();
+      commit(r, 'Beta V11, Alpha renamed', (wt) => {
+        fs.writeFileSync(path.join(wt, 'Beta.html'), form('Beta', { updated: '2027-01-05' }).replace("FORM_VERSION = 'V10'", "FORM_VERSION = 'V11'"));
+        fs.writeFileSync(path.join(wt, 'Alpha.html'), form('Alpha2', { updated: '2027-01-05' }));
+      });
+      const draft = path.join(workdir, 'draft-checks.json');
+      const x = run(r, approvedFor(r), ['--draft', draft]);
+      let d = null; try { d = JSON.parse(fs.readFileSync(draft, 'utf8')); } catch { /* none */ }
+      const b = d && d.forms.find((f) => f.file === 'Beta.html');
+      check(b && b.version === 'V11' && b.updated === '2027-01-05', `Beta: version V11, date 2027-01-05 (${J(b)})`);
+      check(has(x, 'draft: Alpha.html: FORM_NAME is now "Alpha2" (the list\'s token "Alpha"): check "token" and "form" before you commit'), 'Alpha\'s new FORM_NAME named');
+      check(has(x, 'draft: Alpha.html: its form is now "Alpha2 Form" (the list has "Alpha Form"): check "form" before you commit'), 'Alpha\'s new form named');
+      const r2 = hisRepo();
+      commit(r2, 'a name with a space', (wt) => fs.writeFileSync(path.join(wt, 'Bad Name.html'), form('Bad')));
+      const draft2 = path.join(workdir, 'draft-bad.json');
+      const y = run(r2, approvedFor(r2), ['--draft', draft2]);
+      check(y.code === 2 && !fs.existsSync(draft2), `exit 2, no draft (${y.code}, ${fs.existsSync(draft2) ? 'written' : 'none'})`);
+      check(has(y, 'draft: Ortoo would refuse it: file name "Bad Name.html"'), 'says which name');
+    });
   } catch (err) {
     out(`setup failed: ${err.stack || err.message}`);
     results.push({ name: 'setup', title: 'setup', ok: false });

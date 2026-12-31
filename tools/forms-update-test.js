@@ -418,6 +418,7 @@ let gh;
         ['file 5 reset halfway', 'reset', tStopped(fifth.file)],
         ['file 5 HTTP 404', 'status:404', tHttpFile(404, fifth.file)],
         ['file 5 too late', 'delay:3000', T_TIMEOUT],
+        ['file 5 stalls halfway', 'stall', T_TIMEOUT],
       ];
       for (const [what, mode, why] of cases) {
         gh.serve(s);
@@ -438,6 +439,17 @@ let gh;
           const again = await install(3);
           check(again.status === 200 && await fu() === null && exists(setDir(d)), `then installed again: 200 (${again.status} ${again.txt})`);
         }
+      }
+      // A slow link: file 5 in pieces 0.6 s apart, 2.4 s in all (over ORTOO_FORMS_TIMEOUT_MS): it comes in.
+      {
+        gh.serve(s);
+        gh.fileMode[up5] = 'drip:600';
+        const d5 = await startOrtoo(REPO, { env: FA, settings: QUIET });
+        await byHand();
+        await waitFor(fu, 3000, 'offered');
+        const r5 = await install(3);
+        check(r5.status === 200 && await fu() === null && exists(setDir(d5)), `file 5 slow but steady (2.4 s): installed (${r5.status} ${r5.txt})`);
+        gh.fileMode = {};
       }
       // The data folder's forms-k6oli.partial held open by another program: it can't be written.
       gh.serve(s);
@@ -565,12 +577,15 @@ let gh;
         check(fileReqs().length === 0, 'nothing downloaded');
         // Station Setup opening.
         f.reset(); f.calling = false; f.linked = false;
-        await startOrtoo(REPO, { env: { ...FA, ORTOO_SETUP_CMD: SETUP_CMD }, settings: { ...QUIET, ...ports } });
+        await startOrtoo(REPO, { env: { ...FA, ORTOO_SETUP_CMD: SETUP_CMD, ORTOO_SETUP_HOLD_MS: '4000', ORTOO_FORMS_BLOCK_RECHECK_MS: '500' }, settings: { ...QUIET, ...ports } });
         await byHand();
         await waitFor(fu, 3000, 'offered');
         const ss = await api('POST', '/api/station-setup');
         check(ss.status === 202, `Change... started (${ss.status})`);
         await refused('Station Setup opening', T_SETUP_HOLD);
+        // Its hold ends with no event of its own (here 4 s; Ortoo was not stopped): the block goes.
+        const freed = await waitFor(async () => { const x = await fu(); return x && x.block === '' ? x : null; }, 8000, 'block ""').catch(() => null);
+        check(!!freed, `the hold ended: block "" again (${J(await fu())})`);
         // An update installing (its download held: the fake sends half, then nothing).
         const payload = crypto.randomBytes(400000);
         ugh.reply = { status: 200, json: release('0.1.2', { base: `http://127.0.0.1:${UGH}`, asset: { size: payload.length, digest: `sha256:${sha(payload)}` } }) };
