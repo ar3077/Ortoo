@@ -56,8 +56,9 @@
     .btn-row, .btn, button, input[type="submit"], input[type="button"], input[type="reset"],
     input[type="file"], #gps-error, .ortoo-hidden { display: none !important; }
     /* (0.1.10 A) the red "Please select EXERCISE or REAL EVENT." (ICS 213 validates on import: a
-       file from before the choice would show it); DYFI's language box */
-    #event-type-error, .lang-box { display: none !important; }
+       file from before the choice would show it); DYFI's language box. (0.1.10 B) every red
+       "is required" line (.error-msg, all eight forms): a received file is shown, not checked */
+    #event-type-error, .error-msg, .lang-box { display: none !important; }
     select, input[type="checkbox"], input[type="radio"], label { pointer-events: none !important; }
     textarea { resize: none !important; overflow: hidden !important; }
     input, textarea, select { cursor: default !important; }

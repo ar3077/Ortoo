@@ -25,6 +25,9 @@
 //                folder, the form's bar says so, no warning after; Show folder; Send... opens Send
 //                File with the file in it, and it is sent (queued for W6ABC, the Sent copy the same
 //                bytes); Print: not blocked, the bar not printed, a PDF
+//   required-blank (0.1.10 B) a blank ICS 213 keeps its red "is required" lines: Save JSON with To,
+//                From and Call sign empty shows them (the viewer hides them: forms-test), and nothing
+//                is saved
 //   warn-close   a reload of a form with typed entries asks first (beforeunload); none untouched or
 //                once saved
 //   nested       a form opened by another form (ICS 214's HAvBED button) is saved by Ortoo too
@@ -425,6 +428,19 @@ let edge; let modem;
         check(!(await notice()), '× closes the notice');
       });
     }
+
+    // (0.1.10 B item 3) the viewer hides every .error-msg; a blank form keeps them.
+    await scenario('required-blank', 'a blank ICS 213 keeps its red "is required" lines: Save JSON with nothing filled in shows them', async () => {
+      const ics = REG.find((f) => f.token === 'ICS213');
+      const { sid } = await openForm(ics.file);
+      const n0 = filled().length;
+      check(await clickButton(sid, 'Save JSON'), 'its own Save JSON clicked, nothing filled in');
+      const shown = await waitFor(async () => { const s = await ev(sid, "[...document.querySelectorAll('.error-msg')].filter((e) => !!(e.offsetParent || e.getClientRects().length)).map((e) => e.id)"); return s.length ? s : null; }, 3000, 'a red line').catch(() => []);
+      check(['to-error', 'from-error', 'callsign-error'].every((x) => shown.includes(x)), `the red lines shown: ${shown.join(', ') || 'none'}`);
+      await sleep(500);
+      check(filled().length === n0, 'nothing saved');
+      await closeForms();
+    });
 
     await scenario('warn-close', 'a reload with typed entries asks first; untouched or saved, it does not', async () => {
       const ics = REG.find((f) => f.token === 'ICS213');

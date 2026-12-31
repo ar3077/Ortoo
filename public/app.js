@@ -160,11 +160,13 @@ async function askIfPatBusy(send, sendLabel) {
 }
 
 let toastTimer;
-function toast(text) {
+// ok: (0.1.10 B) a success, not the red of a refusal (the forms installed).
+function toast(text, ms = 3500, ok = false) {
+  ui.toast.classList.toggle('ok', ok);
   ui.toast.textContent = text;
   ui.toast.hidden = false;
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => { ui.toast.hidden = true; }, 3500);
+  toastTimer = setTimeout(() => { ui.toast.hidden = true; }, ms);
 }
 
 // ------------------------------------------------------------- render --
@@ -494,6 +496,7 @@ function renderSnr(connected) {
 
 function renderState() {
   monCallsOffer();
+  renderFormsUpdate(); // (0.1.10 B) the dot on Forms, the line in its menu
   const online = serverUp && state.vara === 'online';
   const idle = state.session === 'idle';
   const connected = online && state.session === 'connected';
@@ -3096,7 +3099,8 @@ let formSaved = null; // the last form saved: { name, text }
 const formFiles = new WeakMap(); // (fix2) a form window → the file saved from it last ({ name, text }), for its bar's buttons
 
 function buildFormsMenu() {
-  const items = formList.map((f) => {
+  // (0.1.10 B) a form a newer set left out: still in /api/forms for the viewer, not in the menu
+  const items = formList.filter((f) => f.listed !== false).map((f) => {
     const b = Object.assign(document.createElement('button'), { type: 'button', className: 'mi-form', textContent: f.name });
     b.setAttribute('role', 'menuitem');
     b.dataset.file = f.file;
@@ -3118,7 +3122,70 @@ function buildFormsMenu() {
   folder.addEventListener('click', () => { closeMenus(); api('/api/forms/open-folder', {}).catch((err) => toast(err.message)); });
   // (0.1.10 A) no link here: Help, README and the Full Guide have his repo's
   const note = Object.assign(document.createElement('p'), { className: 'forms-note', textContent: 'Forms by Oliver K6OLI. Each form opens in its own window or tab.' });
-  formsMenu.replaceChildren(...items, document.createElement('hr'), folder, note);
+  formsUpdItems = formsUpdateItems();
+  formsMenu.replaceChildren(...formsUpdItems, ...items, document.createElement('hr'), folder, note);
+}
+
+// (0.1.10 B) Newer forms (state.formsUpdate; server.js "Forms update"): a dot on Forms until they
+// are installed, and the line at the top of its menu, "Newer forms are available (K6OLI, <date>).
+// Install now": one menu item, its click installs them (POST /api/forms/install). Greyed while
+// something blocks it (state.formsUpdate.block, its tooltip); "Installing the newer forms..."; a
+// failure's text under the line, which stays. Installed: no dot, no line, /api/forms again (every
+// tab, from the state push: no reload).
+let formsUpdKey = 'null'; // the state.formsUpdate shown
+let formsUpdItems = [];   // the line's elements at the top of the menu
+const formsUpdNote = (className, textContent) => Object.assign(document.createElement('p'), { className, textContent });
+function formsUpdateItems() {
+  const u = state.formsUpdate;
+  if (!u) return [];
+  const b = Object.assign(document.createElement('button'), { type: 'button', id: 'mi-forms-update' });
+  b.setAttribute('role', 'menuitem');
+  if (u.phase === 'installing') {
+    b.textContent = 'Installing the newer forms...';
+    b.disabled = true;
+  } else {
+    b.append(`Newer forms are available (K6OLI, ${u.date}). `, Object.assign(document.createElement('span'), { className: 'link', textContent: 'Install now' }));
+    b.disabled = !!u.block;
+    b.title = u.block || `K6OLI's forms of ${u.date}, checked against ${appName}'s list. Nothing restarts.`;
+  }
+  b.addEventListener('click', installNewerForms);
+  const els = [b];
+  if (u.newForms && u.newForms.length) els.push(formsUpdNote('forms-update-more', `New: ${u.newForms.join(', ')}`));
+  if (u.gone && u.gone.length) els.push(formsUpdNote('forms-update-more', `No longer listed: ${u.gone.join(', ')}`));
+  if (u.phase === 'failed' && u.error) {
+    const e = formsUpdNote('forms-update-error', u.error);
+    e.setAttribute('role', 'alert');
+    els.push(e);
+  }
+  els.push(document.createElement('hr'));
+  return els;
+}
+function renderFormsUpdate() {
+  const u = state.formsUpdate || null;
+  const key = JSON.stringify(u);
+  if (key === formsUpdKey) return;
+  const was = formsUpdKey !== 'null';
+  formsUpdKey = key;
+  const btn = $('m-forms');
+  btn.classList.toggle('has-news', !!u);
+  if (u) btn.setAttribute('aria-label', 'Forms (newer forms are available)'); else btn.removeAttribute('aria-label');
+  if (was && !u) { loadForms(); return; } // installed (or no longer offered): the forms in use now
+  const focused = formsUpdItems.includes(document.activeElement);
+  for (const el of formsUpdItems) el.remove();
+  formsUpdItems = formsUpdateItems();
+  formsMenu.prepend(...formsUpdItems);
+  if (focused && formsUpdItems[0] && !formsUpdItems[0].disabled) formsUpdItems[0].focus();
+}
+async function installNewerForms() {
+  const u = state.formsUpdate;
+  if (!u || u.phase === 'installing' || u.block) return;
+  try {
+    const r = await api('/api/forms/install', { set: u.set });
+    toast(r.text, 10000, true);
+  } catch (err) {
+    // A failed install shows under the line (state.formsUpdate.error); anything else here.
+    if (!(state.formsUpdate && state.formsUpdate.phase === 'failed')) toast(err.message);
+  }
 }
 function loadForms() {
   return api('/api/forms').then((l) => { formList = Array.isArray(l) ? l : []; buildFormsMenu(); }).catch(() => {});

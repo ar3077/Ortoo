@@ -308,6 +308,7 @@ const state = {
   // (modem off) the modem turned off from the page (settings.json modemOff kept over a restart): { phase:
   // 'stopping' | 'off' | 'starting', since, note }, else null. While set, NO connection to the modem's ports.
   modemOff: settings.modemOff === true ? { phase: 'off', since: Date.now(), note: '' } : null,
+  formsUpdate: null,      // (0.1.10 B) newer forms offered: { set, date, newForms, gone, phase, error, block }: see "Forms update"
   rxLevel: null,          // (recording level) the question in the page: { id, dir, device, level, target, muted, text, hint, setLabel, keepLabel }: see "Recording level"
 };
 // The running level test (server side: its timers and the tab that started it); see "Level test bursts".
@@ -376,6 +377,8 @@ function setState(patch) {
   if (patch.session === 'idle' && !('route' in patch)) state.route = []; // a session's path ends with it
   state.transfers = transfersNow();
   state.closing = closingNow();
+  // (0.1.10 B) why the forms install can't run now, kept current (null at load: no TDZ here)
+  if (state.formsUpdate) { const block = formsInstallBlock(); if (state.formsUpdate.block !== block) state.formsUpdate = { ...state.formsUpdate, block }; }
   broadcast('state', state);
   flushUpdateLine(); // an update line held while something went on (0.1.3 item 1)
 }
@@ -7368,7 +7371,19 @@ function serveGuide(which, res) {
 // the form's Save JSON to the Ortoo window that opened it (public/app.js "Forms"), which saves it
 // with POST /api/forms/save in Documents\Ortoo\Filled forms.
 
-const FORMS_DIRS = [...new Set([path.join(path.dirname(SETTINGS_PATH), 'forms'), path.join(__dirname, 'forms')].map((d) => path.resolve(d)))];
+const FORMS_HAND_DIR = path.resolve(path.join(path.dirname(SETTINGS_PATH), 'forms'));
+const FORMS_APP_DIR = path.resolve(path.join(__dirname, 'forms'));
+// (0.1.10 B) Where forms come from, in order: <data>\forms (by hand), forms-k6oli (a newer set
+// installed, see "Forms update": its forms from its checked approved.json), the app's forms\ (with a
+// set in use, its forms that the set left out are not listed in the menu but still open).
+function FORMS_SOURCES() {
+  const set = activeFormsSet();
+  const src = [];
+  if (FORMS_HAND_DIR !== FORMS_APP_DIR) src.push({ dir: FORMS_HAND_DIR, hand: true });
+  if (set) src.push({ dir: set.dir, forms: set.list.forms });
+  src.push({ dir: FORMS_APP_DIR, unlisted: !!set });
+  return src;
+}
 const FORM_LOADER_PATH = path.join(__dirname, 'form-loader.js');
 const FORM_CSP = [
   "default-src 'none'",
@@ -7404,14 +7419,16 @@ const FORM_NEW_CSP = [
 function formsRegistry() {
   const all = [];
   const seen = new Set();
-  for (const dir of FORMS_DIRS) {
-    const regFile = path.join(dir, 'forms.json');
-    let reg;
-    try {
-      reg = JSON.parse(fs.readFileSync(regFile, 'utf8').replace(/^\uFEFF/, ''));
-    } catch (err) {
-      if (err.code !== 'ENOENT') debug(`forms: could not read ${regFile}: ${err.message}`);
-      continue;
+  for (const { dir, forms, unlisted } of FORMS_SOURCES()) {
+    const regFile = path.join(dir, forms ? 'approved.json' : 'forms.json');
+    let reg = forms ? { forms } : null;
+    if (!reg) {
+      try {
+        reg = JSON.parse(fs.readFileSync(regFile, 'utf8').replace(/^\uFEFF/, ''));
+      } catch (err) {
+        if (err.code !== 'ENOENT') debug(`forms: could not read ${regFile}: ${err.message}`);
+        continue;
+      }
     }
     const list = reg && Array.isArray(reg.forms) ? reg.forms : null;
     if (!list) { debug(`forms: ${regFile} has no "forms" list; ignored`); continue; }
@@ -7423,7 +7440,7 @@ function formsRegistry() {
       if (seen.has(f.form)) continue; // a data-folder form wins over the app's
       if (!fs.existsSync(path.join(dir, f.file))) { debug(`forms: ${regFile}: "${f.form}": ${f.file} not found; entry ignored`); continue; }
       seen.add(f.form);
-      all.push({ ...f, dir });
+      all.push({ ...f, dir, listed: !unlisted });
     }
   }
   return all;
@@ -7458,6 +7475,307 @@ function serveForm(file, form, res, blank = false) {
   });
   return res.end(html);
 }
+// ----------------------------------------------------------- forms update --
+// (0.1.10 B, C:\temp\forms-update-proposal.txt 4) "Newer forms are available" in the Forms menu.
+// Ortoo's list of K6OLI's forms it approves (forms\approved.json on ar3077/Ortoo main, made by
+// tools/forms-upstream.js --draft) is asked for with every update check (the startup, the daily and
+// Help > Check for updates..., under "Check for updates when Ortoo starts"): GET
+// <GitHub>/repos/ar3077/Ortoo/contents/forms/approved.json?ref=main, raw, the update check's
+// headers, nothing about the station. Understood only as readApproved says. A list whose "set" is
+// above the set in use is offered: state.formsUpdate (null otherwise)
+//   { set, date, newForms: [names], gone: [names], phase: 'offered' | 'installing' | 'failed',
+//     error: the failed text | null, block: why Install can't run now ('', setState keeps it) }
+// No line in the messages. POST /api/forms/install { set } (a click only) downloads each file from
+// <GitHub>/repos/K6OLI/LAXNORTHEAST-FORMS/contents/<from or file>?ref=<commit> (raw; the host is
+// fixed here, the list names only plain file names), checks its size and SHA-256 against the list,
+// writes <data>\forms-k6oli.partial, then its forms.json and approved.json (the list as served), and
+// renames it into <data>\forms-k6oli (the old one to .old, then deleted): synchronous, so no form
+// request comes between them. A .partial is never read: removed at startup and before an install. A
+// forms-k6oli.old without forms-k6oli (stopped between the renames) is put back at startup.
+// forms-k6oli is used only if every file matches the approved.json in it (checked at startup) and
+// its set is above the built-in one (app forms\approved.json). Forms then come from <data>\forms
+// (by hand: wins per "form", as before), forms-k6oli (the set whole: its forms listed in the menu),
+// app forms\ (a form the set dropped: not listed, but its files still open in the viewer).
+// Offered only to an installed release build. Tests (a test build or a checkout only; a release
+// build never uses it, and so makes no forms checks while it is set): ORTOO_FORMS_API (the fake
+// GitHub's base URL: only http://127.0.0.1 or http://localhost), ORTOO_FORMS_TIMEOUT_MS (10 s per
+// request). The timings are the update check's (ORTOO_UPDATE_START_MS, ORTOO_UPDATE_EVERY_MS).
+const FORMS_API_ENV = process.env.ORTOO_FORMS_API || '';
+const FORMS_API_LOCAL = /^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?\/?$/.test(FORMS_API_ENV);
+const FORMS_API = (FORMS_API_ENV && FORMS_API_LOCAL ? FORMS_API_ENV : 'https://api.github.com').replace(/\/+$/, '');
+const FORMS_LIST_URL = `${FORMS_API}/repos/ar3077/Ortoo/contents/forms/approved.json?ref=main`;
+const FORMS_REPO = 'K6OLI/LAXNORTHEAST-FORMS';
+const FORMS_TIMEOUT_MS = envMs('ORTOO_FORMS_TIMEOUT_MS', 10000);
+const FORMS_LIST_MAX = 64 * 1024;
+const FORMS_FILE_MAX = 1000000;
+const FORMS_ALL_MAX = 4000000;
+const FORMS_FILES_MAX = 20;
+const FORMS_SET_DIR = path.join(path.dirname(path.resolve(SETTINGS_PATH)), 'forms-k6oli');
+const FORMS_HEADERS = { 'User-Agent': 'Ortoo', Accept: 'application/vnd.github.raw', 'X-GitHub-Api-Version': '2022-11-28' };
+const FORM_FILE_RE = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,80}\.(html|txt)$/;
+const FORM_FROM_RE = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,80}$/;
+const WIN_RESERVED_RE = /^(con|prn|aux|nul|com\d|lpt\d)(\.|$)/i;
+let formsSet = null;    // forms-k6oli as checked at startup or installed: { dir, list }, else null
+let formsOffer = null;  // the newer set the last check found: { list, text }
+let formsRun = null;    // the check now running (a promise)
+let formsJob = null;    // the install now going: { set }
+let formsDailyTimer = null;
+// Why this copy makes no forms checks ('' if it does).
+function formsWhy() {
+  const release = INSTALLED && VERSION_RE.test(ABOUT.version);
+  if (FORMS_API_ENV) {
+    if (!FORMS_API_LOCAL) return 'ORTOO_FORMS_API is not a local test address (http://127.0.0.1 or http://localhost): no forms checks.';
+    if (release) return 'ORTOO_FORMS_API is set: a release build never uses a test address, so it makes no forms checks.';
+    return '';
+  }
+  if (!INSTALLED) return `This copy of ${APP_NAME} runs from a folder, not from the installer: it is not offered newer forms.`;
+  if (!VERSION_RE.test(ABOUT.version)) return `This is a test build (${ABOUT.version}): it is not offered newer forms.`;
+  return '';
+}
+const formsOrtooVersion = () => (/^\d+\.\d+\.\d+/.exec(ABOUT.version) || ['0.0.0'])[0];
+const notUnderstood = (why) => Object.assign(new Error(why), { notUnderstood: true });
+// An approved list (approved.json) as Ortoo understands it: { set, date, commit, minOrtoo, files,
+// forms }; else it throws notUnderstood(why). minOrtoo is checked by the caller.
+function readApproved(j) {
+  const str = (v, max) => typeof v === 'string' && v.length > 0 && v.length <= max;
+  if (!j || typeof j !== 'object' || Array.isArray(j)) throw notUnderstood('not a JSON object');
+  if (j.format !== 1) throw notUnderstood(`format ${JSON.stringify(j.format)}, not 1`);
+  if (!Number.isInteger(j.set) || j.set < 1) throw notUnderstood('"set" is not a whole number');
+  if (j.repo !== FORMS_REPO) throw notUnderstood(`"repo" is not ${FORMS_REPO}`);
+  if (typeof j.commit !== 'string' || !/^[0-9a-f]{40}$/.test(j.commit)) throw notUnderstood('"commit" is not 40 hex digits');
+  if (typeof j.date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(j.date)) throw notUnderstood('"date" is not YYYY-MM-DD');
+  if (typeof j.minOrtoo !== 'string' || !VERSION_RE.test(j.minOrtoo)) throw notUnderstood('"minOrtoo" is not X.Y.Z');
+  if (!Array.isArray(j.files) || !j.files.length || j.files.length > FORMS_FILES_MAX) throw notUnderstood(`"files" is not a list of 1 to ${FORMS_FILES_MAX}`);
+  const names = new Set(); const froms = new Set(); let all = 0;
+  const files = j.files.map((f) => {
+    if (!f || typeof f !== 'object') throw notUnderstood('a file is not an object');
+    if (typeof f.file !== 'string' || !FORM_FILE_RE.test(f.file) || WIN_RESERVED_RE.test(f.file)) throw notUnderstood(`file name ${JSON.stringify(f.file)}`);
+    if (f.from !== undefined && (typeof f.from !== 'string' || !FORM_FROM_RE.test(f.from) || WIN_RESERVED_RE.test(f.from))) throw notUnderstood(`"from" ${JSON.stringify(f.from)}`);
+    const from = f.from || f.file;
+    if (names.has(f.file.toLowerCase()) || froms.has(from.toLowerCase())) throw notUnderstood(`${f.file} named twice`);
+    names.add(f.file.toLowerCase()); froms.add(from.toLowerCase());
+    if (!Number.isInteger(f.bytes) || f.bytes < 1 || f.bytes > FORMS_FILE_MAX) throw notUnderstood(`${f.file}: "bytes" is not 1 to ${FORMS_FILE_MAX}`);
+    if (typeof f.sha256 !== 'string' || !/^[0-9a-f]{64}$/.test(f.sha256)) throw notUnderstood(`${f.file}: "sha256" is not 64 hex digits`);
+    all += f.bytes;
+    return { file: f.file, from, bytes: f.bytes, sha256: f.sha256 };
+  });
+  if (all > FORMS_ALL_MAX) throw notUnderstood(`the files are over ${FORMS_ALL_MAX} bytes in all`);
+  if (!Array.isArray(j.forms) || !j.forms.length) throw notUnderstood('"forms" is not a list');
+  const seen = new Set();
+  const forms = j.forms.map((f) => {
+    if (!f || typeof f !== 'object' || !str(f.form, 200) || !str(f.name, 60)) throw notUnderstood('a form without "form" or "name"');
+    if (typeof f.file !== 'string' || !/\.html$/.test(f.file) || !names.has(f.file.toLowerCase()) || !files.some((x) => x.file === f.file)) throw notUnderstood(`"${f.name}": ${JSON.stringify(f.file)} is not a listed .html file`);
+    if (seen.has(f.form)) throw notUnderstood(`"${f.form}" twice`);
+    seen.add(f.form);
+    const e = { form: f.form, name: f.name, file: f.file };
+    for (const k of ['version', 'token', 'updated', 'formVersion']) {
+      if (f[k] === undefined) continue;
+      if (!str(f[k], 60)) throw notUnderstood(`"${f.name}": "${k}"`);
+      e[k] = f[k];
+    }
+    return e;
+  });
+  return { set: j.set, date: j.date, commit: j.commit, minOrtoo: j.minOrtoo, files, forms };
+}
+// The set of the built-in forms (app forms\approved.json), 0 if it has none.
+function builtinFormsSet() {
+  try { return readApproved(JSON.parse(fs.readFileSync(path.join(__dirname, 'forms', 'approved.json'), 'utf8').replace(/^\uFEFF/, ''))).set; } catch { return 0; }
+}
+// forms-k6oli, if it is used now: { dir, list }.
+const activeFormsSet = () => (formsSet && formsSet.list.set > builtinFormsSet() ? formsSet : null);
+const formsSetInUse = () => Math.max(builtinFormsSet(), activeFormsSet() ? formsSet.list.set : 0);
+const sha256Hex = (b) => crypto.createHash('sha256').update(b).digest('hex');
+// A set folder whose every file matches its approved.json: { dir, list }; else null (why: debug).
+function checkSetDir(dir) {
+  let list;
+  try {
+    const text = fs.readFileSync(path.join(dir, 'approved.json'), 'utf8');
+    if (text.length > FORMS_LIST_MAX) throw notUnderstood('approved.json is over 64 kB');
+    list = readApproved(JSON.parse(text.replace(/^\uFEFF/, '')));
+  } catch (err) {
+    if (err.code === 'ENOENT' && !fs.existsSync(dir)) return null;
+    debug(`forms update: forms-k6oli not used: approved.json: ${err.message}`);
+    return null;
+  }
+  if (versionCmp(list.minOrtoo, formsOrtooVersion()) > 0) { debug(`forms update: forms-k6oli not used: it needs ${APP_NAME} ${list.minOrtoo}`); return null; }
+  for (const f of list.files) {
+    let b = null;
+    try { b = fs.readFileSync(path.join(dir, f.file)); } catch { /* below */ }
+    if (!b || b.length !== f.bytes || sha256Hex(b) !== f.sha256) { debug(`forms update: forms-k6oli not used: ${f.file} does not match its approved.json`); return null; }
+  }
+  return { dir, list };
+}
+// At startup: a half-finished install undone, forms-k6oli checked.
+function formsSetStartup() {
+  const part = `${FORMS_SET_DIR}.partial`; const old = `${FORMS_SET_DIR}.old`;
+  try {
+    if (fs.existsSync(part)) { fs.rmSync(part, { recursive: true, force: true }); debug('forms update: removed forms-k6oli.partial (an install that did not finish)'); }
+    if (!fs.existsSync(FORMS_SET_DIR) && fs.existsSync(old)) { fs.renameSync(old, FORMS_SET_DIR); debug('forms update: forms-k6oli.old put back (an install stopped between its renames)'); }
+    else if (fs.existsSync(old)) fs.rmSync(old, { recursive: true, force: true });
+  } catch (err) { debug(`forms update: tidying ${FORMS_SET_DIR}: ${err.code || err.message}`); }
+  formsSet = checkSetDir(FORMS_SET_DIR);
+  if (formsSet) {
+    const b = builtinFormsSet();
+    debug(formsSet.list.set > b ? `forms update: forms-k6oli: set ${formsSet.list.set} in use`
+      : `forms update: forms-k6oli has set ${formsSet.list.set}; the built-in forms are set ${b}: it is not used`);
+  }
+}
+// The forms now listed in the Forms menu that come with Ortoo or a set (not those by hand).
+function listedSetForms() {
+  const set = activeFormsSet();
+  if (set) return set.list.forms;
+  try { return JSON.parse(fs.readFileSync(path.join(__dirname, 'forms', 'forms.json'), 'utf8').replace(/^\uFEFF/, '')).forms || []; } catch { return []; }
+}
+function formsOfferState(list, extra = {}) {
+  const now = listedSetForms();
+  return {
+    set: list.set, date: list.date,
+    newForms: list.forms.filter((f) => !now.some((x) => x.form === f.form)).map((f) => f.name),
+    gone: now.filter((x) => !list.forms.some((f) => f.form === x.form)).map((x) => x.name),
+    phase: 'offered', error: null, block: '', ...extra,
+  };
+}
+// Why Install can't run now ('' if it can).
+function formsInstallBlock() {
+  if (formsJob) return 'The newer forms are installing already.';
+  if (updateJob || installPrep) return `An update is starting: ${APP_NAME} stops in a moment.`;
+  return linkWorkBlock();
+}
+const formsFail = (why) => Object.assign(new Error(why), { why });
+// A body read up to max bytes (more: null).
+async function readCapped(res, max) {
+  const parts = []; let n = 0;
+  for await (const c of res.body) {
+    n += c.length;
+    if (n > max) return null;
+    parts.push(Buffer.from(c));
+  }
+  return Buffer.concat(parts);
+}
+// GET url (raw, the update check's headers): { status, body (null: over max) }.
+async function formsGet(url, max, what) {
+  debug(`forms update: GET ${url}`);
+  let res;
+  try {
+    res = await fetch(url, { headers: FORMS_HEADERS, signal: AbortSignal.timeout(FORMS_TIMEOUT_MS) });
+  } catch (err) {
+    debug(`forms update: ${err.name}: ${err.message}${err.cause ? ` (${err.cause.code || err.cause.message})` : ''}`);
+    throw formsFail(err.name === 'TimeoutError' ? `GitHub did not answer within ${secondsText(FORMS_TIMEOUT_MS)}.` : 'Could not reach GitHub (no internet?).');
+  }
+  let body;
+  try { body = res.ok ? await readCapped(res, max) : Buffer.from(await res.text()); } catch (err) {
+    debug(`forms update: ${what}: ${err.name}: ${err.message}${err.cause ? ` (${err.cause.code || err.cause.message})` : ''}`);
+    throw formsFail(err.name === 'TimeoutError' ? `GitHub did not answer within ${secondsText(FORMS_TIMEOUT_MS)}.` : `The download of ${what} stopped.`);
+  }
+  debug(`forms update: HTTP ${res.status}, ${body ? `${body.length} bytes` : `over ${max} bytes`}`);
+  return { status: res.status, body };
+}
+// The check (by 'startup', 'daily' or 'hand'), or the one running: resolves to state.formsUpdate.
+function checkForms(by) {
+  if (formsWhy()) return Promise.resolve(state.formsUpdate);
+  if (formsJob) return Promise.resolve(state.formsUpdate);
+  if (formsRun) return formsRun;
+  formsRun = (async () => {
+    try {
+      const { status, body } = await formsGet(FORMS_LIST_URL, FORMS_LIST_MAX, 'approved.json');
+      if (status !== 200) throw formsFail(`GitHub answered HTTP ${status} (${by} check).`);
+      if (!body) throw notUnderstood('over 64 kB');
+      let j;
+      try { j = JSON.parse(body.toString('utf8').replace(/^\uFEFF/, '')); } catch { throw notUnderstood('not JSON'); }
+      const list = readApproved(j);
+      if (versionCmp(list.minOrtoo, formsOrtooVersion()) > 0) throw notUnderstood(`set ${list.set} needs ${APP_NAME} ${list.minOrtoo} (this is ${formsOrtooVersion()})`);
+      const inUse = formsSetInUse();
+      debug(`forms update: set ${list.set} (in use ${inUse})`);
+      if (formsJob) return state.formsUpdate; // an install began meanwhile: its state stays
+      if (list.set > inUse) {
+        formsOffer = { list, text: body.toString('utf8') };
+        const keep = state.formsUpdate && state.formsUpdate.set === list.set && state.formsUpdate.phase === 'failed' ? { phase: 'failed', error: state.formsUpdate.error } : {};
+        setState({ formsUpdate: formsOfferState(list, keep) });
+      } else if (state.formsUpdate || formsOffer) { formsOffer = null; setState({ formsUpdate: null }); }
+    } catch (err) {
+      debug(`forms update: ${err.notUnderstood ? 'not understood: ' : ''}${err.message}`);
+    } finally { formsRun = null; armDailyFormsCheck(); }
+    return state.formsUpdate;
+  })();
+  return formsRun;
+}
+function armDailyFormsCheck() {
+  if (formsWhy()) return;
+  clearTimeout(formsDailyTimer);
+  formsDailyTimer = setTimeout(() => {
+    if (settings.checkUpdates === false) { debug('forms update: no daily check (Check for updates when Ortoo starts is off)'); armDailyFormsCheck(); return; }
+    checkForms('daily');
+  }, UPDATE_EVERY_MS);
+  formsDailyTimer.unref();
+}
+function scheduleStartupFormsCheck() {
+  const why = formsWhy();
+  if (why) { debug(`forms update: no checks: ${why}`); return; }
+  setTimeout(() => {
+    if (settings.checkUpdates === false) { debug('forms update: no startup check (Check for updates when Ortoo starts is off)'); armDailyFormsCheck(); return; }
+    checkForms('startup');
+  }, UPDATE_START_MS).unref();
+}
+// The forms in <data>\forms that a set's forms are hidden behind: their names.
+function handCopiesOf(list) {
+  const dir = FORMS_SOURCES()[0];
+  if (!dir.hand) return [];
+  let reg = null;
+  try { reg = JSON.parse(fs.readFileSync(path.join(dir.dir, 'forms.json'), 'utf8').replace(/^\uFEFF/, '')); } catch { return []; }
+  const own = (reg && Array.isArray(reg.forms) ? reg.forms : []).filter((f) => f && typeof f.file === 'string' && fs.existsSync(path.join(dir.dir, path.basename(f.file))));
+  return list.forms.filter((f) => own.some((o) => o.form === f.form)).map((f) => f.name);
+}
+// Installs the offered set; resolves to the toast's text, or throws formsFail (the failed text).
+async function installForms() {
+  const { list, text } = formsOffer;
+  formsJob = { set: list.set };
+  setState({ formsUpdate: { ...state.formsUpdate, phase: 'installing', error: null } });
+  const part = `${FORMS_SET_DIR}.partial`;
+  const old = `${FORMS_SET_DIR}.old`;
+  const writeFail = (dir, err) => formsFail(`Could not write ${dir} (${err.code || err.message}).`);
+  try {
+    try { fs.rmSync(part, { recursive: true, force: true }); fs.mkdirSync(part, { recursive: true }); } catch (err) { throw writeFail(part, err); }
+    for (const f of list.files) {
+      const url = `${FORMS_API}/repos/${FORMS_REPO}/contents/${encodeURIComponent(f.from)}?ref=${list.commit}`;
+      const { status, body } = await formsGet(url, f.bytes, f.file);
+      if (status !== 200) throw formsFail(`GitHub answered with an error (HTTP ${status}) for ${f.file}.`);
+      const ok = !!body && body.length === f.bytes && sha256Hex(body) === f.sha256;
+      debug(`forms update: ${f.file} ${body ? body.length : `over ${f.bytes}`} sha256 ${ok ? 'ok' : 'MISMATCH'}`);
+      if (!ok) throw formsFail(`${f.file} does not match ${APP_NAME}'s list.`);
+      try { fs.writeFileSync(path.join(part, f.file), body); } catch (err) { throw writeFail(part, err); }
+    }
+    try {
+      fs.writeFileSync(path.join(part, 'forms.json'), `${JSON.stringify({ comment: `K6OLI's forms, set ${list.set} (${list.date}), installed by ${APP_NAME} from its approved list. See approved.json.`, forms: list.forms }, null, 2)}\n`);
+      fs.writeFileSync(path.join(part, 'approved.json'), text);
+    } catch (err) { throw writeFail(part, err); }
+    // The switch, synchronous: no form request between the renames.
+    try {
+      fs.rmSync(old, { recursive: true, force: true });
+      if (fs.existsSync(FORMS_SET_DIR)) fs.renameSync(FORMS_SET_DIR, old);
+    } catch (err) { throw writeFail(FORMS_SET_DIR, err); }
+    try { fs.renameSync(part, FORMS_SET_DIR); } catch (err) {
+      try { if (fs.existsSync(old) && !fs.existsSync(FORMS_SET_DIR)) fs.renameSync(old, FORMS_SET_DIR); } catch { /* startup puts it back */ }
+      throw writeFail(FORMS_SET_DIR, err);
+    }
+    formsSet = { dir: FORMS_SET_DIR, list };
+    try { fs.rmSync(old, { recursive: true, force: true }); } catch (err) { debug(`forms update: forms-k6oli.old not removed (${err.code || err.message}): removed at the next start`); }
+  } catch (err) {
+    try { fs.rmSync(part, { recursive: true, force: true }); } catch { /* removed at the next start */ }
+    formsJob = null;
+    const failed = `The newer forms were not installed: ${err.why || `${err.message}.`} The forms you have are unchanged.`;
+    debug(`forms update: ${failed}`);
+    setState({ formsUpdate: { ...state.formsUpdate, phase: 'failed', error: failed } });
+    throw formsFail(failed);
+  }
+  formsJob = null;
+  formsOffer = null;
+  debug(`forms update: installed set ${list.set} in ${FORMS_SET_DIR}`);
+  setState({ formsUpdate: null });
+  const own = handCopiesOf(list);
+  const ownText = own.length ? ` Your own ${own.length > 1 ? 'copies' : 'copy'} of ${own.join(', ')} in ${FORMS_SOURCES()[0].dir} ${own.length > 1 ? 'are' : 'is'} still used.` : '';
+  return `Forms installed (K6OLI, ${list.date}). A form open now keeps its old version until you open it again.${ownText}`;
+}
+
 const MIME = {
   '.html': 'text/html; charset=utf-8',
   '.js': 'text/javascript; charset=utf-8',
@@ -8063,6 +8381,7 @@ async function stopRequest({ force, patForce, rxOther } = {}) {
   const repeating = repeatingRefusal(force === true, `Stop ${APP_NAME}`, `Stopping ${APP_NAME}`);
   if (repeating) return { status: 409, body: repeating };
   stopAt = Date.now();
+  if (state.formsUpdate) setState({}); // (0.1.10 B) its block now says so
   stillClose('Stop'); // a box still open (a question about Stop): Stop runs now
   await patEnd(`Stop ${APP_NAME}`); // Winlink (Pat): asked above if it was in a session
   // (recording level) Ortoo's level noted, and the other program's set if the box's checkbox says so
@@ -8640,11 +8959,13 @@ const routes = {
     const why2 = stationChangeBlock(); // again: Pat's answer took time (a Stop or a second Change... meanwhile)
     if (why2) return sendJson(res, 409, { error: why2 });
     stationSetupAt = Date.now();
+    if (state.formsUpdate) setState({}); // (0.1.10 B) its block now says so
     await patEnd('Station Setup'); // Winlink (Pat): asked above if it was in a session
     let failed;
     try { failed = await startStationSetup(); } catch (err) { failed = err.message; }
     if (failed) {
       stationSetupAt = 0;
+      if (state.formsUpdate) setState({});
       addLog('sys', `Station Setup did not start: ${failed}`);
       return sendJson(res, 500, { error: `Station Setup did not start: ${failed}` });
     }
@@ -8694,6 +9015,7 @@ const routes = {
   // Help > Check for updates... (see "Update check").
   'GET /api/update': (req, res) => sendJson(res, 200, updateInfo()),
   'POST /api/update/check': async (req, res) => {
+    checkForms('hand'); // (0.1.10 B) newer forms too (its own rules; its answer in state.formsUpdate)
     const why = updateWhy();
     if (why) return sendJson(res, 409, { error: why });
     sendJson(res, 200, { update: await checkForUpdate('hand') });
@@ -9455,7 +9777,20 @@ const routes = {
   // Forms viewer registry (the data folder's and the app's forms.json): which form shows which JSON.
   // (0.1.10 A) also updated (the form's FORM_UPDATED: V10 alone no longer tells two V10s apart) and
   // formVersion (a form whose JSON has no "form", DYFI: what its "form_version" starts with).
-  'GET /api/forms': (req, res) => sendJson(res, 200, formsRegistry().map(({ form, name, file, version, token, updated, formVersion }) => ({ form, name, file, version, token, updated, formVersion }))),
+  'GET /api/forms': (req, res) => sendJson(res, 200, formsRegistry().map(({ form, name, file, version, token, updated, formVersion, listed }) => ({ form, name, file, version, token, updated, formVersion, listed }))),
+  // (0.1.10 B) Install the newer forms the last check found ({ set }): see "Forms update". Only as
+  // JSON; the body is read before anything is checked. 200 { text } (the toast) or 502 { error }.
+  'POST /api/forms/install': async (req, res) => {
+    if (!isJsonPost(req)) return sendJson(res, 415, { error: UPDATE_JSON });
+    const { set } = await readBody(req).catch(() => ({}));
+    const why = formsWhy();
+    if (why) return sendJson(res, 409, { error: why });
+    if (formsJob) return sendJson(res, 409, { error: 'The newer forms are installing already.' });
+    if (!formsOffer || set !== formsOffer.list.set) return sendJson(res, 400, { error: 'Those are not the newer forms the last check found: check for updates again.' });
+    const busy = formsInstallBlock();
+    if (busy) return sendJson(res, 409, { error: busy });
+    try { return sendJson(res, 200, { text: await installForms() }); } catch (err) { return sendJson(res, 502, { error: err.message }); }
+  },
 
   // (p018 round 3, P4) A filled form's JSON, from Ortoo's own page (foreignOrigin refuses the form's
   // sandboxed window and other sites), into Documents\Ortoo\Filled forms: the form's own file name
@@ -9696,6 +10031,8 @@ function onListening(port) {
   debug(`http: listening on 127.0.0.1:${port}${port !== HTTP_PORT ? ` (port ${HTTP_PORT} was busy)` : ''}`);
   debug(`settings: ${SETTINGS_PATH}`);
   scheduleStartupUpdateCheck();
+  formsSetStartup(); // (0.1.10 B) forms-k6oli tidied and checked, then its check
+  scheduleStartupFormsCheck();
   debug(`Modem: host=${settings.varaHost} cmdPort=${settings.varaCmdPort} dataPort=${settings.varaDataPort} `
     + `callsign=${settings.callsign}`);
   debug(`debug log: ${DEBUG_LOG}`);

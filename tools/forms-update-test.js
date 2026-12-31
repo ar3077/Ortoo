@@ -216,12 +216,15 @@ function newerSet({ set = 3, drop = [], extra = {}, edit = null } = {}) {
     files[f.file] = fs.readFileSync(path.join(REPO, 'forms', f.file));
   }
   files['OrtooTestForm.html'] = TEST_FORM;
-  const forms = [...BUILTIN.forms.filter((x) => !drop.includes(x.name)), NEW_ENTRY];
+  const forms = [...BUILTIN.forms.filter((x) => !drop.includes(x.name)), NEW_ENTRY].map((x) => ({ ...x })); // copies: edit changes them
   const s = makeSet({ set, date: '2027-01-05', files, from: { 'LICENSE-LAXNORTHEAST.txt': 'LICENSE' }, forms, extra });
   if (edit) { edit(s.list); s.text = JSON.stringify(s.list, null, 2); }
   return s;
 }
-const fileOrder = (s) => s.list.files.map((f) => f.file);
+// The built-in list as served, its minOrtoo this checkout's version (it is 0.1.10 in the file; a
+// checkout before the version bump is older).
+const PKG = JSON.parse(fs.readFileSync(path.join(REPO, 'package.json'), 'utf8'));
+const builtinText = () => JSON.stringify({ ...BUILTIN, minOrtoo: PKG.version }, null, 2);
 
 let gh;
 (async () => {
@@ -259,7 +262,7 @@ let gh;
 
     await scenario('nothing-new', 'the list names the built-in set: nothing offered, downloaded or written', async () => {
       const s = makeSet({ set: BUILTIN.set, date: BUILTIN.date, commit: BUILTIN.commit, files: { x: Buffer.from('x') }, forms: [] });
-      gh.list = { status: 200, text: fs.readFileSync(path.join(REPO, 'forms', 'approved.json'), 'utf8') };
+      gh.list = { status: 200, text: builtinText() };
       gh.files = s.files;
       gh.requests = [];
       const d = await startOrtoo(REPO, { env: FA, settings: QUIET });
@@ -338,7 +341,7 @@ let gh;
       await byHand();
       check(await becomes(async () => { const x = await fu(); return x && J(x.gone) === J(['SitRep']); }, 3000), `SitRep dropped: gone ["SitRep"] (${J(await fu())})`);
       gh.serve(makeSet({ set: 2, files: { x: Buffer.from('x') }, forms: [{ form: 'x', name: 'x', file: 'x.html' }] }));
-      gh.list = { status: 200, text: fs.readFileSync(path.join(REPO, 'forms', 'approved.json'), 'utf8') };
+      gh.list = { status: 200, text: builtinText() };
       await byHand();
       check(await becomes(async () => await fu() === null, 3000), 'the list back at set 2: nothing offered (null)');
     });
@@ -473,7 +476,7 @@ let gh;
       check(exists(setDir(d)) && await fu() === null, 'installed once');
       // A check while one installs changes nothing.
       gh.serve(newerSet({ set: 4 }));
-      gh.fileMode[newerSet({ set: 4 }).list.files[2].file] = 'delay:1500';
+      gh.fileMode[newerSet({ set: 4 }).list.files[2].file] = 'delay:900'; // under ORTOO_FORMS_TIMEOUT_MS (1.5 s)
       await byHand();
       await waitFor(async () => { const x = await fu(); return x && x.set === 4; }, 3000, 'set 4 offered');
       const p = install(4);

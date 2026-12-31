@@ -140,6 +140,7 @@ const menu = (sid) => ev(sid, `(() => { const d = document.getElementById('forms
 const openMenu = (sid) => ev(sid, "(() => { const m = document.getElementById('forms-menu'); if (m.hidden) document.getElementById('m-forms').click(); return !m.hidden; })()");
 const closeMenu = (sid) => ev(sid, "(() => { const m = document.getElementById('forms-menu'); if (!m.hidden) document.getElementById('m-forms').click(); return m.hidden; })()");
 const toastText = (sid) => ev(sid, "(() => { const t = document.getElementById('toast'); return t && !t.hidden ? t.textContent : null; })()");
+const toastOk = (sid) => ev(sid, "document.getElementById('toast').classList.contains('ok')");
 
 // --------------------------------------------------------------- servers --
 let ortoo = null;
@@ -187,7 +188,7 @@ function newerSet({ drop = [] } = {}) {
     if (!(e && drop.includes(e.name))) files[f.file] = fs.readFileSync(path.join(REPO, 'forms', f.file));
   }
   files['OrtooTestForm.html'] = fs.readFileSync(path.join(__dirname, 'update', 'test-form.html'));
-  return makeSet({ set: 3, date: '2027-01-05', files, from: { 'LICENSE-LAXNORTHEAST.txt': 'LICENSE' }, forms: [...BUILTIN.forms.filter((x) => !drop.includes(x.name)), NEW_ENTRY] });
+  return makeSet({ set: 3, date: '2027-01-05', files, from: { 'LICENSE-LAXNORTHEAST.txt': 'LICENSE' }, forms: [...BUILTIN.forms.filter((x) => !drop.includes(x.name)), NEW_ENTRY].map((x) => ({ ...x })) });
 }
 const offered = async (sid) => {
   await byHand();
@@ -215,7 +216,8 @@ let edge; let gh; let f;
     };
 
     await scenario('none', 'nothing newer: no dot, no line', async () => {
-      gh.list = { status: 200, text: fs.readFileSync(path.join(REPO, 'forms', 'approved.json'), 'utf8') };
+      // the built-in list (its minOrtoo this checkout's version: before the bump it is older)
+      gh.list = { status: 200, text: JSON.stringify({ ...BUILTIN, minOrtoo: JSON.parse(fs.readFileSync(path.join(REPO, 'package.json'), 'utf8')).version }) };
       await startOrtoo();
       const { sid } = await openTab();
       await byHand();
@@ -327,6 +329,7 @@ let edge; let gh; let f;
       await openMenu(tab1.sid);
       await ev(tab1.sid, "document.getElementById('mi-forms-update').click(), true");
       check(await becomes(async () => await toastText(tab1.sid) === T_DONE, 8000), `the toast "${T_DONE}" (${J(await toastText(tab1.sid))})`);
+      check(await toastOk(tab1.sid), 'the toast is a success (class ok), not the red of a refusal');
       await shot(tab1.sid, '6-after-toast', { x: 0, y: 0, width: 1100, height: 720 });
       for (const [what, sid] of [['tab 1', tab1.sid], ['tab 2', tab2.sid]]) {
         const b = await formsBtn(sid);

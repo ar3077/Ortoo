@@ -32,6 +32,9 @@
 //    view-real     an ICS 213 REAL EVENT file: REAL EVENT picked, no EXERCISE bar
 //    view-old-ics213  an ICS 213 file from before aa0f57e (no eventType): no red
 //                  "Please select EXERCISE or REAL EVENT." in the viewer
+//    view-required  (0.1.10 B) an ICS 213 file with To, From and Call sign empty:
+//                  none of its red "is required" lines (.error-msg) in the viewer;
+//                  view-v10 checks the same in all eight
 //    view-dyfi-name  DYFI files (no "form"): "DYFI.json" (as Winlink sends it)
 //                  opens in DYFI; renamed, by its "form_version", which counts
 //                  before a token in the name (DYFI's names hold the typed id:
@@ -340,6 +343,8 @@ function startFormsOrtoo(made) {
   // without a "form": named as Winlink sends it, renamed (its form_version), renamed without one.
   const ics = made[ICS213_FILE] && made[ICS213_FILE].json;
   if (ics) ids.real = addRow('20261222_1200_UTC_ICS213_Real_N0FRM.json', JSON.stringify({ ...ics, eventType: 'REAL EVENT' }, null, 2));
+  // (0.1.10 B item 3) To, From and Call sign empty: ICS 213 checks them on import
+  ids.emptyIcs = addRow('20261231_1200_UTC_ICS213_Empty_N0FRM.json', JSON.stringify({ form: ICS213, version: SHIPPED_VERSION, eventType: 'EXERCISE', messageDetails: { to: '', from: '', subject: 'to and from left empty', message: 'no call sign' } }, null, 2));
   ids.oldIcs = addRow('20261210_1200_UTC_ICS213_Old_N0FRM.json', JSON.stringify({ form: ICS213, version: SHIPPED_VERSION, messageDetails: { to: 'Net Control', from: 'Pat Test', subject: 'made before aa0f57e', message: 'no eventType' } }, null, 2));
   const dyfi = made[DYFI_FILE] && made[DYFI_FILE].json;
   if (dyfi) {
@@ -426,6 +431,8 @@ async function view(rowId) {
 // EXERCISE or REAL EVENT.").
 const BANNER = `(() => { const b = document.getElementById('exercise-banner'); if (!b) return null;
   const r = b.getBoundingClientRect(); return { shown: getComputedStyle(b).display !== 'none' && r.height > 0, text: b.textContent.trim() }; })()`;
+// (0.1.10 B item 3) every red "is required" line (.error-msg) shown in the viewer: its id or text.
+const REQUIRED = `[...document.querySelectorAll('.error-msg')].filter((e) => !!(e.offsetParent || e.getClientRects().length)).map((e) => e.id || e.textContent.trim())`;
 const AIDS = `['lang-select', 'hospital-quick-select', 'facility-quick-select', 'event-type-error']
   .filter((id) => { const e = document.getElementById(id); return e && !!(e.offsetParent || e.getClientRects().length); })`;
 // The bar on screen and with print media (as Print and Print Form lay it out).
@@ -485,6 +492,8 @@ async function formsScenarios(ids, made) {
         `${file}: read-only, nothing to click, export or import (editable ${JSON.stringify(editable)}, buttons ${JSON.stringify(v.snap.buttons)}, file inputs ${v.snap.files}, export/import ${v.snap.exportImport})`);
       const aids = await evalIn(AIDS, v.frame);
       check(!aids.length, `${file}: no editing aid shown (${aids.join(', ') || 'none'})`);
+      const req = await evalIn(REQUIRED, v.frame);
+      check(!req.length, `${file}: no red "is required" line (${req.join(', ') || 'none'})`);
       check(v.snap.radios['event-type'] === 'EXERCISE', `${file}: EXERCISE picked in the form (${JSON.stringify(v.snap.radios['event-type'])})`);
       const b = await bannerIn(v.frame);
       check(b.screen && b.screen.shown && /EXERCISE \/ DRILL/.test(b.screen.text) && b.paper && b.paper.shown,
@@ -508,6 +517,17 @@ async function formsScenarios(ids, made) {
     check(v.title === `${ICS213} · ${SHIPPED_VERSION}` && shown, `"${v.title}", its subject shown (${shown})`);
     check(!aids.includes('event-type-error'), `no red line (shown: ${aids.join(', ') || 'none'})`);
     check(v.snap.radios['event-type'] === undefined, `neither EXERCISE nor REAL EVENT picked (${JSON.stringify(v.snap.radios)})`);
+  });
+
+  // (0.1.10 B item 3)
+  await scenario('view-required', 'an ICS 213 with To, From and Call sign empty: no red "is required" line in the viewer', async () => {
+    if (!ids.emptyIcs) { check(false, 'no ICS 213 file was made'); return; }
+    const v = await view(ids.emptyIcs);
+    const shown = Object.values(v.snap.fields).some((x) => x.value === 'to and from left empty');
+    check(v.title === `${ICS213} · ${SHIPPED_VERSION}` && shown, `"${v.title}", its subject shown (${shown})`);
+    const all = await evalIn("[...document.querySelectorAll('.error-msg')].map((e) => e.id)", v.frame);
+    const req = await evalIn(REQUIRED, v.frame);
+    check(all.includes('to-error') && all.includes('callsign-error') && !req.length, `none of ICS 213's ${all.length} red lines shown (${req.join(', ') || 'none'})`);
   });
 
   await scenario('view-dyfi-name', 'DYFI files (no "form"): "DYFI.json" opens in DYFI; renamed, by its form_version, also with another form\'s token in the name; renamed without one: readable fields', async () => {

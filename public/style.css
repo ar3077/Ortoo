@@ -808,6 +808,7 @@ dialog label.check.stop-rx { margin: -4px 0 10px calc(9.5em + 28px + 12px); font
   border-radius: 4px;
   box-shadow: 0 4px 14px rgb(0 0 0 / .5);
 }
+.toast.ok { background: var(--linked); border-color: var(--primary-edge); } /* (0.1.10 B) a success: the forms installed */
 
 /* p018 step 1: Chat Setup > Window, "Open Ortoo in:" and its two choices on one line */
 dialog .openin { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 16px; }
@@ -831,6 +832,15 @@ dialog .openin .hint { flex-basis: 100%; margin: 0; }
 .toolbar .forms-menu button:hover:not(:disabled), .toolbar .forms-menu button:focus-visible { background: var(--primary); color: #fff; outline: none; }
 .toolbar .forms-menu button:disabled { opacity: .6; }
 .forms-note { margin: 4px 14px 8px; color: var(--muted); font-size: 13px; line-height: 1.4; } /* (0.1.10 A) last in the menu: no link below */
+/* (0.1.10 B) newer forms: a dot on Forms until they are installed; the line at the top of its menu,
+   "Install now" in the link look; what is new, and a failure's text, under it */
+#m-forms { position: relative; }
+#m-forms.has-news::after { content: ''; position: absolute; top: 4px; right: 4px; width: 8px; height: 8px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 2px var(--page); }
+.toolbar .forms-menu #mi-forms-update { display: block; line-height: 1.4; } /* the text and "Install now" wrap as one line */
+.toolbar .forms-menu #mi-forms-update .link { color: var(--accent); text-decoration: underline; }
+.toolbar .forms-menu #mi-forms-update:hover:not(:disabled) .link, .toolbar .forms-menu #mi-forms-update:focus-visible .link { color: #fff; }
+.forms-update-more { margin: 0 14px 4px; color: var(--muted); font-size: 13px; line-height: 1.4; }
+.forms-update-error { margin: 2px 14px 6px; color: var(--warn); font-size: 13px; line-height: 1.4; }
 
 /* A filled form saved: a card above the status bar, until closed or the next one */
 .form-saved {

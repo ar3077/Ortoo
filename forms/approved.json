@@ -1,0 +1,128 @@
+{
+  "comment": "Ortoo's approved K6OLI forms set (forms/README.md). Made by tools/forms-upstream.js --draft, never by hand.",
+  "format": 1,
+  "set": 2,
+  "repo": "K6OLI/LAXNORTHEAST-FORMS",
+  "commit": "aa0f57e03b62e09bda7ba56bd0f8a8f1af6bbd11",
+  "date": "2026-12-22",
+  "minOrtoo": "0.1.10",
+  "files": [
+    {
+      "file": "LAXNORTHEAST_CheckInOut.html",
+      "bytes": 91523,
+      "sha256": "7212e1516e7ee0216df3b3027f3276f4f7047377d0a2f5653dd12dccc639e989"
+    },
+    {
+      "file": "LAXNORTHEAST_DYFI.html",
+      "bytes": 204184,
+      "sha256": "54ebc09a9c88e0de547dff4f754172f06595d689a0912570e531c7284f87b293"
+    },
+    {
+      "file": "LAXNORTHEAST_EDCAPACITYPOLL.html",
+      "bytes": 63543,
+      "sha256": "2fea8418f3aa4fc6171ae8ad7affdc22b14fe81d3a167b1024e697934e1410e3"
+    },
+    {
+      "file": "LAXNORTHEAST_HAvBED.html",
+      "bytes": 63759,
+      "sha256": "673e9045bf87c8058214fcb18907c915afa717720c84d005d7038b6f3fcb11ef"
+    },
+    {
+      "file": "LAXNORTHEAST_ICS213.html",
+      "bytes": 67421,
+      "sha256": "95e7625c8444183f393e1cf49ba07ec989269f598bfb8fe2131fea4c2fa753a9"
+    },
+    {
+      "file": "LAXNORTHEAST_ICS214.html",
+      "bytes": 83183,
+      "sha256": "8bce87bf1b201a25056784af9f89023c82c95fc7e1deff54256896eb3eee3f37"
+    },
+    {
+      "file": "LAXNORTHEAST_ResourceRequest.html",
+      "bytes": 75015,
+      "sha256": "ef5562467bcaaeb04a887075b482218a764f8b94d9790b10ddeebd48f24b9cf6"
+    },
+    {
+      "file": "LAXNORTHEAST_SitRep.html",
+      "bytes": 58403,
+      "sha256": "1116795c2845aeb4ff56657229472981538557f099bd6aad5e6f324a1b416a0f"
+    },
+    {
+      "file": "LICENSE-LAXNORTHEAST.txt",
+      "from": "LICENSE",
+      "bytes": 1069,
+      "sha256": "6abd697b52a8c927ef178d62f5052bc6b7d2f67209936ffdf2d5e47e8a1e7007"
+    }
+  ],
+  "forms": [
+    {
+      "form": "LA County HAvBED",
+      "name": "HAvBED",
+      "file": "LAXNORTHEAST_HAvBED.html",
+      "version": "V10",
+      "token": "HAvBED",
+      "updated": "2026-12-22"
+    },
+    {
+      "form": "ICS 213 General Message",
+      "name": "ICS 213",
+      "file": "LAXNORTHEAST_ICS213.html",
+      "version": "V10",
+      "token": "ICS213",
+      "updated": "2026-12-22"
+    },
+    {
+      "form": "ICS214",
+      "name": "ICS 214",
+      "file": "LAXNORTHEAST_ICS214.html",
+      "version": "V10",
+      "token": "ICS214",
+      "updated": "2026-12-22"
+    },
+    {
+      "form": "LA County Medical Resource Request",
+      "name": "Resource Request",
+      "file": "LAXNORTHEAST_ResourceRequest.html",
+      "version": "V10",
+      "token": "ResourceRequest",
+      "updated": "2026-12-22"
+    },
+    {
+      "form": "LA County MCI ED Capacity Poll",
+      "name": "ED Capacity Poll",
+      "file": "LAXNORTHEAST_EDCAPACITYPOLL.html",
+      "version": "V10",
+      "token": "EDC",
+      "updated": "2026-12-22"
+    },
+    {
+      "form": "SitRep — Situation Report",
+      "name": "SitRep",
+      "file": "LAXNORTHEAST_SitRep.html",
+      "version": "V10",
+      "token": "SitRep",
+      "updated": "2026-12-22"
+    },
+    {
+      "form": "LAXNORTHEAST Check-In/Check-Out",
+      "name": "Check-In / Check-Out",
+      "file": "LAXNORTHEAST_CheckInOut.html",
+      "version": "V10",
+      "token": "CheckInOut",
+      "updated": "2026-12-22"
+    },
+    {
+      "form": "DYFI - Did You Feel It?",
+      "name": "DYFI",
+      "file": "LAXNORTHEAST_DYFI.html",
+      "version": "V10",
+      "token": "DYFI",
+      "updated": "2026-12-22",
+      "formVersion": "DYFI Winlink form"
+    }
+  ],
+  "leftOut": [
+    "LAXNORTHEAST_Forms_Guide.md",
+    "*.txt"
+  ]
+}

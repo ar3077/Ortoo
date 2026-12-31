@@ -290,6 +290,11 @@
 //                  unless -Api), ORTOO_UPDATE_AS a=0.1.1,b=0.1.2 (unless -As), ORTOO_UPDATE_REAL_SETUP=1,
 //                  ORTOO_SETTINGS <data>\settings.json, ORTOO_UPDATE_CMD cleared; a release, no
 //                  version.txt, an -Api not on this PC: exit 1, Start not run.
+// forms-hand-start (0.1.10 B) tools\update\forms-hand-start.ps1 (the by-hand forms update), the
+//                  same way: a test build (with or without a -TestLabel) started with ORTOO_FORMS_API
+//                  (http://127.0.0.1:7998 unless -Api), ORTOO_UPDATE_START_MS 5000, ORTOO_SETTINGS
+//                  <data>\settings.json, ORTOO_UPDATE_API / _AS / _CMD / _REAL_SETUP cleared; a release
+//                  build, no version.txt, an -Api not on this PC: exit 1, Start not run.
 
 'use strict';
 
@@ -3972,6 +3977,53 @@ $o.v = Get-OrtooSetupValues $p (ConvertFrom-OrtooDeviceList $env:OT_PC) (Join-Pa
       ['release', '0.1.1', '', /not a test build/, 'a release (version.txt "Ortoo 0.1.1")'],
       ['no version', null, '', /no version\.txt/, 'no version.txt'],
       ['far api', '0.1.1-dev+0123456789ab.a', "-Api 'http://example.com:7999'", /127\.0\.0\.1/, 'an -Api not on this PC'],
+    ]) {
+      const a = app(name, version);
+      r = await run(a, extra);
+      const text = `${r.out}\n${r.err}`;
+      check(r.code === 1 && started(a).length === 0 && re.test(text), `${what}: exit 1, Start not run, says why (exit ${r.code}; ${JSON.stringify(text.trim().split(/\r?\n/)[0])})`);
+    }
+  });
+
+  // (0.1.10 B) The by-hand forms update: a release build never uses ORTOO_FORMS_API.
+  await scenario('forms-hand-start', 'tools\\update\\forms-hand-start.ps1 (the by-hand forms update): starts an installed test build with ORTOO_FORMS_API (local only), ORTOO_UPDATE_START_MS 5000 and its data folder\'s ORTOO_SETTINGS, the update test variables cleared; refuses a release build, a copy with no version.txt, an address not on this PC', async () => {
+    const root = path.join(workdir, 'forms hand start');
+    const hs = path.join(REPO, 'tools', 'update', 'forms-hand-start.ps1');
+    const J = JSON.stringify;
+    check(fs.existsSync(hs), `${hs} is there`);
+    const raw = fs.readFileSync(hs);
+    check(![...raw].some((b) => b > 127) && raw.includes('\r\n') && !/[^\r]\n/.test(raw.toString('latin1')), 'ASCII, CRLF');
+    const q = (s) => `'${String(s).replace(/'/g, "''")}'`;
+    const app = (name, version) => {
+      const a = path.join(root, name);
+      fs.mkdirSync(path.join(a, 'bin'), { recursive: true });
+      if (version) fs.writeFileSync(path.join(a, 'version.txt'), `Ortoo ${version} (abcdef1234567890abcdef1234567890abcdef12), VardeFM 0.3.2-ortoo.7, Node 24.23.0, built 2026-12-31T00:00:00Z\r\n`);
+      fs.writeFileSync(path.join(a, 'bin', 'ortoo-start.ps1'), [
+        '# ortoo-start.ps1 stand-in (scripts-test forms-hand-start): records its run.',
+        'param([switch]$NoBrowser, [int]$Timeout = 20, [string]$Answer, [switch]$NoPageBox)',
+        '$line = "NoBrowser=$NoBrowser Forms=$env:ORTOO_FORMS_API Start=$env:ORTOO_UPDATE_START_MS Api=$env:ORTOO_UPDATE_API As=$env:ORTOO_UPDATE_AS Real=$env:ORTOO_UPDATE_REAL_SETUP Cmd=$env:ORTOO_UPDATE_CMD Settings=$env:ORTOO_SETTINGS"',
+        "Add-Content -LiteralPath (Join-Path $PSScriptRoot 'started.txt') -Value $line",
+        '',
+      ].join('\r\n'));
+      return a;
+    };
+    const data = path.join(root, "data o'test");
+    fs.mkdirSync(data, { recursive: true });
+    const run = (a, extra = '') => ps(`$ErrorActionPreference = 'Stop'; & ${q(hs)} -App ${q(a)} -Data ${q(data)} ${extra}; exit $LASTEXITCODE`,
+      { ORTOO_UPDATE_CMD: 'C:\\not-used.js', ORTOO_UPDATE_API: 'http://127.0.0.1:1', ORTOO_UPDATE_AS: '0.1.1', ORTOO_UPDATE_REAL_SETUP: '1' });
+    const started = (a) => (readText(path.join(a, 'bin', 'started.txt')) || '').trim().split(/\r?\n/).filter(Boolean);
+    const settings = path.join(data, 'settings.json');
+    const a1 = app('test a', '0.1.10-dev+0123456789ab.a');
+    let r = await run(a1, '-NoBrowser');
+    check(r.code === 0 && J(started(a1)) === J([`NoBrowser=True Forms=http://127.0.0.1:7998 Start=5000 Api= As= Real= Cmd= Settings=${settings}`]),
+      `a test build: Start run once, ORTOO_FORMS_API the default, the update variables cleared (exit ${r.code}; ${J(started(a1))})`);
+    const a2 = app('test no label', '0.1.10-dev+0123456789ab');
+    r = await run(a2, "-Api 'http://localhost:3561'");
+    check(r.code === 0 && J(started(a2)) === J([`NoBrowser=False Forms=http://localhost:3561 Start=5000 Api= As= Real= Cmd= Settings=${settings}`]), `a test build without a label, -Api given (exit ${r.code}; ${J(started(a2))})`);
+    for (const [name, version, extra, re, what] of [
+      ['release', '0.1.10', '', /not a test build/, 'a release build (version.txt "Ortoo 0.1.10")'],
+      ['no version', null, '', /no version\.txt/, 'no version.txt'],
+      ['far api', '0.1.10-dev+0123456789ab.a', "-Api 'http://example.com:7998'", /127\.0\.0\.1/, 'an -Api not on this PC'],
     ]) {
       const a = app(name, version);
       r = await run(a, extra);

@@ -32,18 +32,47 @@ no forms installed at all, a file that has a `"form"` value gets the banner
 
 ## Where Ortoo looks for forms
 
-Two folders, each with its own `forms.json`; either may be missing:
+Up to three folders, in this order; any may be missing:
 
 1. `forms\` in the data folder: the folder of `settings.json` (`ORTOO_SETTINGS`;
-   the planned installer puts it in `%LOCALAPPDATA%\Ortoo`, so there it is
-   `%LOCALAPPDATA%\Ortoo\forms`). Survives updates. A form here wins over the
-   app's with the same `"form"` value.
-2. `forms\` in the app folder (this folder).
+   the installer puts it in `%LOCALAPPDATA%\Ortoo`, so there it is
+   `%LOCALAPPDATA%\Ortoo\forms`), with its own `forms.json`. Survives updates. A
+   form here wins over the others with the same `"form"` value.
+2. `forms-k6oli\` in the data folder: a newer set of K6OLI's forms installed from
+   the Forms menu (below), used whole, and only while its set is above this
+   folder's.
+3. `forms\` in the app folder (this folder). With a newer set in use, a form
+   here that the set left out is not listed in the menu, but its files still
+   open in the viewer.
 
 An entry counts only if its HTML file is in the same folder; otherwise the debug
 log says so and the app's copy of that form (if any) is used. A `forms.json` that
 isn't valid, or has no `"forms"` list, is ignored (debug log).
 
+
+## Newer forms: the approved list (`approved.json`)
+
+`approved.json` here lists the set of K6OLI's forms that ships in this folder:
+its number (`set`), his repo and commit, the date, `minOrtoo`, every file with
+its size and SHA-256 (over his git blob, LF), the `forms.json` entries and what
+was left out on purpose (`leftOut`). The copy on `ar3077/Ortoo` main is the
+list Ortoo checks against: it is made by `node tools/forms-upstream.js --draft
+<file>` (which reads his repo and writes a proposal), read, and committed. It is
+never made by hand.
+
+With each update check (the startup check, the daily one and Help > Check for
+updates..., under "Check for updates when Ortoo starts"; an installed release
+only), Ortoo also asks GitHub for that list. A list whose `set` is above the one
+in use is offered in the Forms menu: "Newer forms are available (K6OLI,
+<date>). Install now", and a dot on Forms until it is installed. Nothing is
+downloaded before the click. The click downloads each file from his repo at
+the listed commit (api.github.com only), checks its size and SHA-256, writes
+them to `forms-k6oli.partial\` in the data folder with `forms.json` and
+`approved.json`, and renames that to `forms-k6oli\`: nothing restarts. A file
+that does not match, or a download that stops, changes nothing. At startup a
+leftover `.partial` is removed, and `forms-k6oli\` is used only if every file
+still matches its `approved.json`. `forms-k6oli\` is not in the data backups;
+it can be installed again.
 
 ## Adding or updating a form
 
@@ -82,9 +111,11 @@ address and earthquake lookups do not work).
 
 - Clears the date/time values the form fills in at startup, so a blank field in
   the file stays blank.
-- Hides the red "Please select EXERCISE or REAL EVENT." (ICS 213 checks the
-  file on import; one made before the choice existed would show it). His
-  EXERCISE bar shows as the form shows it, on screen and in print.
+- Hides every red "is required" line (`.error-msg`), "Please select EXERCISE or
+  REAL EVENT." among them (ICS 213 checks the file on import; one made before
+  the choice existed, or with a field left empty, would show them). A blank
+  form keeps them. His EXERCISE bar shows as the form shows it, on screen and in
+  print.
 - Makes every field read-only; hides buttons, the Export/Import sections, the
   language toggle and DYFI's language box, the hospital quick-selects and the
   email-subject bar. The

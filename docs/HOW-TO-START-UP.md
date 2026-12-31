@@ -481,6 +481,18 @@ Source: https://github.com/K6OLI/LAXNORTHEAST-FORMS
 DYFI is USGS's earthquake report: Ortoo sends it over the air like any form;
 it does not report to USGS.
 
+Newer forms: when Oliver's forms have a newer version and Ortoo's list on
+GitHub approves it, Forms on the toolbar has a dot and its menu starts with
+"Newer forms are available (K6OLI, [date]). Install now". Click it: Ortoo
+downloads them from GitHub, checks each file against its list (SHA-256) and
+uses them at once. Nothing restarts, and nothing is installed without your
+click. A form open then keeps its old version until you open it again. The
+line is greyed during a call, a link or a file (point at it to see why).
+Ortoo asks with Check for updates (section 10, the same setting); only an
+installed release asks. The newer forms go in
+%LOCALAPPDATA%\Ortoo\forms-k6oli, which is not in the data backups (they can
+be installed again). Your own forms (below) still win.
+
 To fill in a form: Forms on the toolbar, then the form. It opens blank in
 its own window or tab. Fill it in and click the form's own Save JSON. Ortoo
 saves the file in Documents\Ortoo\Filled forms and shows "saved" with
@@ -658,9 +670,9 @@ log. "Check for updates when Ortoo starts" (Chat Setup, on by default) asks
 line in the messages only when a newer version is out. Click that line (or
 Tab to it and press Enter) to open Check for updates. During a call, a link
 or a level test, that line waits until it ends. Ortoo sends GitHub nothing
-but the request itself and, for Install, the download: no call sign, no
-settings, nothing about your station. GitHub sees your internet address, as
-with any web page.
+but two requests (a newer Ortoo, newer forms: section 8) and, for Install,
+the download: no call sign, no settings, nothing about your station. GitHub
+sees your internet address, as with any web page.
 Only an installed release checks; a test build does not. To install by hand
 instead, follow the steps below.
 
