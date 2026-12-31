@@ -62,7 +62,8 @@
 //                 Deliveries, the guides, "Leave the modem and KISS ports as they are", "the radio
 //                 interface (Digirig, SignaLink, AIOC)"; (forms ship 5) a Forms entry naming each forms.json
 //                 form, "LAXNORTHEAST forms", "by Oliver K6OLI", MIT, his repo's link in a new tab
-//                 (target _blank, rel noopener); no Check-In / Check-Out; (2h 0b) CQ: with no link a
+//                 (target _blank, rel noopener); Check-In / Check-Out only as his form's name; (0.1.10 A)
+//                 the DYFI sentence (Ortoo does not report to USGS); (2h 0b) CQ: with no link a
 //                 small box first, Via 1 / Via 2 shared with Broadcast's; Broadcast: "CQ shows and
 //                 uses the same Vias: change or clear them in either."
 //   routes        /help/* : GET only, fixed paths (/help/guide/x, /help/../server.js: no file)
@@ -633,11 +634,15 @@ let edge;
       // (forms ship 5) a Forms entry: the shipped forms by Oliver K6OLI (MIT), his repo in a new tab; no Check-In/Out.
       const fd = await ddOf('Forms');
       const names = JSON.parse(fs.readFileSync(path.join(REPO, 'forms', 'forms.json'), 'utf8')).forms.map((f) => f.name);
-      check(dts.includes('Forms') && names.length === 6 && names.every((n) => fd.includes(n)), `a Forms entry naming the shipped forms (${names.filter((n) => !fd.includes(n)).join(', ') || 'all named'}; "${fd.slice(0, 160)}")`);
+      check(dts.includes('Forms') && names.length === 8 && names.every((n) => fd.includes(n)), `a Forms entry naming the eight shipped forms (${names.filter((n) => !fd.includes(n)).join(', ') || 'all named'}; "${fd.slice(0, 160)}")`);
+      // (0.1.10 A) DYFI: Ortoo does not report to USGS
+      const dyfi = "DYFI is USGS's earthquake report: Ortoo sends it over the air like any form; it does not report to USGS.";
+      check(fd.includes(dyfi), `Forms: "${dyfi}"`);
       check(/LAXNORTHEAST forms/.test(fd) && /by Oliver K6OLI/.test(fd) && /\bMIT\b/.test(fd), 'Forms: "LAXNORTHEAST forms", "by Oliver K6OLI", MIT');
       const fa = await evalIn("(() => { const d = [...document.querySelectorAll('#dlg-help dt')].find((x) => x.textContent.trim() === 'Forms'); const a = d && d.nextElementSibling.querySelector('a'); return a ? { href: a.getAttribute('href'), target: a.target, rel: a.rel } : null; })()");
       check(fa && fa.href === 'https://github.com/K6OLI/LAXNORTHEAST-FORMS' && fa.target === '_blank' && /noopener/.test(fa.rel), `Forms: the link to his repo, in a new tab (${JSON.stringify(fa)})`);
-      check(!/check-?\s*(in|out)\b/i.test(t), 'no Check-In / Check-Out in Help');
+      const other = (t.split('Check-In / Check-Out').join('').match(/.{0,40}check-?\s*(in|out)\b.{0,40}/i) || [null])[0];
+      check(!other, `Check-In / Check-Out in Help only as his form's name (${JSON.stringify(other || 'none other')})`);
       await evalIn("document.getElementById('dlg-help').close(), true");
     });
 

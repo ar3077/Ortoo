@@ -464,13 +464,15 @@ let mock; let edge; let raw;
       };
       // The maintainer's forms are left as they are: their own uppercasing
       // (the cursor moves to the end; not checked here).
-      for (const f of ['ICS213', 'ICS214', 'HAvBED', 'EDCAPACITYPOLL', 'ResourceRequest', 'SitRep']) {
-        await open(f, '#callsign');
-        await prep('#callsign', '', 0);
+      // (0.1.10 A) his CheckInOut and DYFI too (DYFI's call sign field is #user_id).
+      for (const [f, sel] of [['ICS213', '#callsign'], ['ICS214', '#callsign'], ['HAvBED', '#callsign'], ['EDCAPACITYPOLL', '#callsign'],
+        ['ResourceRequest', '#callsign'], ['SitRep', '#callsign'], ['CheckInOut', '#callsign'], ['DYFI', '#user_id']]) {
+        await open(f, sel);
+        await prep(sel, '', 0);
         await typeText('k1');
         await paste('ab');
-        const v = (await fieldState('#callsign')).v;
-        check(v === 'K1AB', `${f} #callsign (form unchanged): typing "k1" and pasting "ab" -> "${v}"`);
+        const v = (await fieldState(sel)).v;
+        check(v === 'K1AB', `${f} ${sel} (form unchanged): typing "k1" and pasting "ab" -> "${v}"`);
       }
     });
   } catch (err) {

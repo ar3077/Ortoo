@@ -16,15 +16,25 @@
 //    inside the sandboxed form frame:
 //    view-hostile  an ICS 213 with hostile values: shown as text, nothing runs
 //    view-noform   a HAvBED without a "form" value: matched by its file name
-//    shipped       (forms ship 1) forms\ holds K6OLI's six LAXNORTHEAST forms V10
-//                  as they are at f4177c8 (git blob ids = his, the pin file
-//                  forms\LAXNORTHEAST-SOURCE.txt says so), his MIT licence as
-//                  LICENSE-LAXNORTHEAST.txt, forms.json = those six (form, file,
-//                  version V10, token = the form's FORM_NAME); no Check-In/Out
-//    view-v10      each of the six: a made-up file, made by the form itself (its
-//                  own buildJSON after every text field got a marker), opens
-//                  in its form: every marker shown, read-only, nothing to click,
-//                  export or import
+//    shipped       (forms ship 1; 0.1.10 A) forms\ holds K6OLI's eight LAXNORTHEAST
+//                  forms V10 as they are at aa0f57e (git blob ids = his, the pin
+//                  file forms\LAXNORTHEAST-SOURCE.txt says so), his MIT licence as
+//                  LICENSE-LAXNORTHEAST.txt, forms.json = those eight (form, file,
+//                  version V10, token = the form's FORM_NAME, updated = its
+//                  FORM_UPDATED; DYFI, whose JSON has no "form": formVersion);
+//                  not Ortoo's old Check-In / Check-Out
+//    view-v10      each of the eight: a made-up EXERCISE file, made by the form
+//                  itself (its own buildJSON after every text field got a marker
+//                  and EXERCISE was picked), opens in its form: every marker shown,
+//                  read-only, nothing to click, export or import, no editing aid
+//                  (quick selects, DYFI's language box); his EXERCISE bar shows on
+//                  screen and on paper (print media)
+//    view-real     an ICS 213 REAL EVENT file: REAL EVENT picked, no EXERCISE bar
+//    view-old-ics213  an ICS 213 file from before aa0f57e (no eventType): no red
+//                  "Please select EXERCISE or REAL EVENT." in the viewer
+//    view-dyfi-name  DYFI files (no "form"): "DYFI.json" (as Winlink sends it)
+//                  opens in DYFI; renamed, by its "form_version"; renamed without
+//                  one: readable fields
 //    view-v08      a V08 HAvBED file in the V10 form: the version banner
 //    view-edc-token  ED Capacity Poll files without "form": "..._MCI_EDC_..."
 //                  (older) and "..._EDC_..." (V10) both match it
@@ -164,17 +174,24 @@ const NOFORM = { version: regOf('LA County HAvBED').version, referenceNo: 'REF-7
 
 // (forms ship 1) What ships: Oliver K6OLI's LAXNORTHEAST forms (MIT), unchanged, at this commit.
 const HIS_REPO = 'https://github.com/K6OLI/LAXNORTHEAST-FORMS';
-const HIS_COMMIT = 'f4177c80f8a69d15c118b1a637636f258e1d0c6b';
+const HIS_COMMIT = 'aa0f57e03b62e09bda7ba56bd0f8a8f1af6bbd11';
 const SHIPPED_VERSION = 'V10';
-// [file, JSON "form", forms.json name, token (= the form's FORM_NAME), his git blob id]
+const SHIPPED_UPDATED = '2026-12-22'; // every form's FORM_UPDATED at aa0f57e
+const DYFI_FORM_VERSION = 'DYFI Winlink form'; // DYFI's JSON has no "form": its "form_version" starts so
+// [file, forms.json "form", forms.json name, token (= the form's FORM_NAME), his git blob id,
+//  the "form" value the form writes into its JSON (null: none, DYFI)]
 const SHIPPED = [
-  ['LAXNORTHEAST_EDCAPACITYPOLL.html', 'LA County MCI ED Capacity Poll', 'ED Capacity Poll', 'EDC', '22bf994ef1805c76c0a5c589e414190e491a0bfc'],
-  ['LAXNORTHEAST_HAvBED.html', 'LA County HAvBED', 'HAvBED', 'HAvBED', '46d5eeacffca8ac03e6f5497420613b1253a3e2c'],
-  ['LAXNORTHEAST_ICS213.html', 'ICS 213 General Message', 'ICS 213', 'ICS213', 'a1037fc350e7540a0d19210265624b3ea47928be'],
-  ['LAXNORTHEAST_ICS214.html', 'ICS214', 'ICS 214', 'ICS214', 'ada02d17631791240283bf5cf30ec5bb84c16783'],
-  ['LAXNORTHEAST_ResourceRequest.html', 'LA County Medical Resource Request', 'Resource Request', 'ResourceRequest', '0a0da2caa9ddbaafb45378bdb5ce5fac6a440c03'],
-  ['LAXNORTHEAST_SitRep.html', 'SitRep \u2014 Situation Report', 'SitRep', 'SitRep', 'f290284802380db3059cdf41beacf0878419bb5d'],
+  ['LAXNORTHEAST_EDCAPACITYPOLL.html', 'LA County MCI ED Capacity Poll', 'ED Capacity Poll', 'EDC', '7eada50fb517a18742a49d131cbb136bd7474419', 'LA County MCI ED Capacity Poll'],
+  ['LAXNORTHEAST_HAvBED.html', 'LA County HAvBED', 'HAvBED', 'HAvBED', '9577ad6d8d5338e390b96d2b7326de20df325987', 'LA County HAvBED'],
+  ['LAXNORTHEAST_ICS213.html', 'ICS 213 General Message', 'ICS 213', 'ICS213', '092e5969d4997c6df9d7a54e975a12575fb6cc72', 'ICS 213 General Message'],
+  ['LAXNORTHEAST_ICS214.html', 'ICS214', 'ICS 214', 'ICS214', '49f4faada2bba3a872898e966ea6ace6f51f488d', 'ICS214'],
+  ['LAXNORTHEAST_ResourceRequest.html', 'LA County Medical Resource Request', 'Resource Request', 'ResourceRequest', 'cca4b752d6fac2eefa39e19b1e38dc574d305f6c', 'LA County Medical Resource Request'],
+  ['LAXNORTHEAST_SitRep.html', 'SitRep \u2014 Situation Report', 'SitRep', 'SitRep', 'de2ce13933b7f5f8602781e0bbcb83d6ac026d63', 'SitRep \u2014 Situation Report'],
+  ['LAXNORTHEAST_CheckInOut.html', 'LAXNORTHEAST Check-In/Check-Out', 'Check-In / Check-Out', 'CheckInOut', '04dc82d75ed25fcf5af71d06d68e7bba5b790252', 'LAXNORTHEAST Check-In/Check-Out'],
+  ['LAXNORTHEAST_DYFI.html', 'DYFI - Did You Feel It?', 'DYFI', 'DYFI', 'd7ce49c8c4caf45dc9297a816bdac7625fa63ce9', null],
 ];
+const DYFI_FILE = 'LAXNORTHEAST_DYFI.html';
+const ICS213_FILE = 'LAXNORTHEAST_ICS213.html';
 const LICENSE_FILE = 'LICENSE-LAXNORTHEAST.txt';
 const HIS_LICENSE_BLOB = '613a926949e89aaebe8a2d7a43db5cc901909c3b'; // his LICENSE
 const PIN_FILE = 'LAXNORTHEAST-SOURCE.txt';
@@ -202,13 +219,15 @@ async function run() {
 
 // (forms ship 1) The files in forms\: his, unchanged, listed as they are.
 async function shippedScenario() {
-  await scenario('shipped', `forms\\ holds K6OLI's six LAXNORTHEAST forms ${SHIPPED_VERSION} unchanged (blob ids = his at ${HIS_COMMIT.slice(0, 7)}), his MIT licence, the pin file; forms.json lists exactly them; no Check-In/Out`, async () => {
+  await scenario('shipped', `forms\\ holds K6OLI's eight LAXNORTHEAST forms ${SHIPPED_VERSION} unchanged (blob ids = his at ${HIS_COMMIT.slice(0, 7)}), his MIT licence, the pin file; forms.json lists exactly them; not Ortoo's old Check-In / Check-Out`, async () => {
     const names = fs.readdirSync(FORMS_DIR);
     const lax = names.filter((n) => /^LAXNORTHEAST_.*\.html$/i.test(n)).sort();
     const want = SHIPPED.map((s) => s[0]).sort();
-    check(JSON.stringify(lax) === JSON.stringify(want), `the form files are his six: ${lax.join(', ')}`);
-    check(!names.some((n) => /check-?(in|out)/i.test(n)), `no Check-In / Check-Out file (${names.filter((n) => /check/i.test(n)).join(', ') || 'none'})`);
-    for (const [file, form, , token, blob] of SHIPPED) {
+    check(JSON.stringify(lax) === JSON.stringify(want), `the form files are his eight: ${lax.join(', ')}`);
+    // (0.1.10 A) his Check-In / Check-Out ships; Ortoo's own old two (removed 12-14) do not
+    check(!names.some((n) => /^LAXNORTHEAST_Check(In|Out)\.html$/i.test(n)) && !REG.some((e) => /^Check-(In|Out)$/.test(e.form)),
+      `not Ortoo's old Check-In / Check-Out (no LAXNORTHEAST_CheckIn.html / _CheckOut.html, no form "Check-In" / "Check-Out": ${names.filter((n) => /check/i.test(n)).join(', ') || 'none'})`);
+    for (const [file, , , token, blob, jsonForm] of SHIPPED) {
       const p = path.join(FORMS_DIR, file);
       if (!fs.existsSync(p)) { check(false, `${file}: missing`); continue; }
       const got = blobId(p);
@@ -216,12 +235,15 @@ async function shippedScenario() {
       const html = fs.readFileSync(p, 'utf8');
       const ver = (/const FORM_VERSION\s*=\s*'([^']*)'/.exec(html) || [])[1];
       const name = (/const FORM_NAME\s*=\s*'([^']*)'/.exec(html) || [])[1];
+      const upd = (/const FORM_UPDATED\s*=\s*'([^']*)'/.exec(html) || [])[1];
       const f = (/\bform\s*:\s*(['"])(.*?)\1/.exec(html) || [])[2];
-      check(ver === SHIPPED_VERSION && name === token && f === form, `${file}: FORM_VERSION ${ver}, FORM_NAME ${name}, JSON form "${f}"`);
+      const jsonOk = jsonForm ? f === jsonForm : f === undefined && html.includes(`'${DYFI_FORM_VERSION} Ver`);
+      check(ver === SHIPPED_VERSION && name === token && upd === SHIPPED_UPDATED && jsonOk,
+        `${file}: FORM_VERSION ${ver}, FORM_NAME ${name}, FORM_UPDATED ${upd}, JSON form ${jsonForm ? `"${f}"` : `none (${f === undefined ? 'none' : `"${f}"`}), form_version "${DYFI_FORM_VERSION} Ver..."`}`);
     }
-    const reg = REG.map((e) => `${e.file}|${e.form}|${e.name}|${e.version}|${e.token}`).sort();
-    const regWant = SHIPPED.map(([file, form, name, token]) => `${file}|${form}|${name}|${SHIPPED_VERSION}|${token}`).sort();
-    check(JSON.stringify(reg) === JSON.stringify(regWant), `forms.json lists exactly the six, ${SHIPPED_VERSION}, token = FORM_NAME${JSON.stringify(reg) === JSON.stringify(regWant) ? '' : ` (has: ${reg.join('; ')})`}`);
+    const reg = REG.map((e) => `${e.file}|${e.form}|${e.name}|${e.version}|${e.token}|${e.updated}|${e.formVersion || ''}`).sort();
+    const regWant = SHIPPED.map(([file, form, name, token, , jsonForm]) => `${file}|${form}|${name}|${SHIPPED_VERSION}|${token}|${SHIPPED_UPDATED}|${jsonForm ? '' : DYFI_FORM_VERSION}`).sort();
+    check(JSON.stringify(reg) === JSON.stringify(regWant), `forms.json lists exactly the eight, ${SHIPPED_VERSION}, token = FORM_NAME, updated ${SHIPPED_UPDATED}, DYFI's formVersion "${DYFI_FORM_VERSION}"${JSON.stringify(reg) === JSON.stringify(regWant) ? '' : ` (has: ${reg.join('; ')})`}`);
     const lic = path.join(FORMS_DIR, LICENSE_FILE);
     const licText = fs.existsSync(lic) ? fs.readFileSync(lic, 'utf8') : '';
     check(licText && blobId(lic) === HIS_LICENSE_BLOB && /^MIT License/.test(licText) && licText.includes('Copyright (c) 2026 Oliver K6OLI'),
@@ -240,7 +262,8 @@ async function shippedScenario() {
 }
 
 // (forms ship 1) A made-up file per shipped form, made by the form itself: opened as a
-// file, every free-text field gets a marker, and the form's own buildJSON() writes the JSON.
+// file, every free-text field gets a marker, EXERCISE is picked (0.1.10 A: all eight have the
+// choice), and the form's own buildJSON() writes the JSON.
 async function makeV10Files() {
   const made = {};
   for (const [file, form] of SHIPPED) {
@@ -260,11 +283,13 @@ async function makeV10Files() {
           el.value = m;
           markers.push(m);
         });
+        const ex = document.getElementById('event-exercise');
+        if (ex) { ex.checked = true; ex.dispatchEvent(new Event('change', { bubbles: true })); }
         const j = buildJSON();
-        return { json: typeof j === 'string' ? JSON.parse(j) : j, markers };
+        return { json: typeof j === 'string' ? JSON.parse(j) : j, markers, exercise: !!ex };
       })()`);
       const text = JSON.stringify(r.json);
-      made[file] = { json: r.json, markers: r.markers.filter((m) => text.includes(`"${m}"`)), form };
+      made[file] = { json: r.json, markers: r.markers.filter((m) => text.includes(`"${m}"`)), form, exercise: r.exercise };
     } catch (err) {
       made[file] = { error: err.message };
     }
@@ -293,6 +318,18 @@ function startFormsOrtoo(made) {
   for (const [file, , , token] of SHIPPED) {
     const m = made[file];
     if (m && m.json) ids[`v10:${file}`] = addRow(`20261214_1200_UTC_${token}_${SHIPPED_VERSION}_TST_Test_N0FRM.json`, JSON.stringify(m.json, null, 2));
+  }
+  // (0.1.10 A) an ICS 213 REAL EVENT; an ICS 213 from before aa0f57e (no eventType); DYFI files
+  // without a "form": named as Winlink sends it, renamed (its form_version), renamed without one.
+  const ics = made[ICS213_FILE] && made[ICS213_FILE].json;
+  if (ics) ids.real = addRow('20261222_1200_UTC_ICS213_Real_N0FRM.json', JSON.stringify({ ...ics, eventType: 'REAL EVENT' }, null, 2));
+  ids.oldIcs = addRow('20261210_1200_UTC_ICS213_Old_N0FRM.json', JSON.stringify({ form: ICS213, version: SHIPPED_VERSION, messageDetails: { to: 'Net Control', from: 'Pat Test', subject: 'made before aa0f57e', message: 'no eventType' } }, null, 2));
+  const dyfi = made[DYFI_FILE] && made[DYFI_FILE].json;
+  if (dyfi) {
+    ids.dyfiWinlink = addRow('DYFI.json', JSON.stringify(dyfi, null, 2));
+    ids.dyfiRenamed = addRow('quake report N0FRM.json', JSON.stringify(dyfi, null, 2));
+    const { form_version: _fv, ...noVersion } = dyfi;
+    ids.dyfiBare = addRow('quake report 2 N0FRM.json', JSON.stringify(noVersion, null, 2));
   }
   ids.v08 = addRow('20261204_1400_UTC_HAvBED_V08_TST_Test_Hospital_N0FRM.json', JSON.stringify({ form: 'LA County HAvBED', version: 'V08', hospital: 'Test Hospital', comments: 'a V08 file' }, null, 2));
   ids.edcOld = addRow('20261204_1320_UTC_MCI_EDC_TST_Test_Hospital_N0FRM.json', JSON.stringify({ version: 'V01', hospital: 'Test Hospital', comments: 'edc old name' }, null, 2));
@@ -365,6 +402,26 @@ async function view(rowId) {
   };
 }
 
+// (0.1.10 A) His EXERCISE bar in the form frame: { shown, text } (null: none), and its editing
+// aids still shown in the viewer (quick selects, DYFI's language box, the red "Please select
+// EXERCISE or REAL EVENT.").
+const BANNER = `(() => { const b = document.getElementById('exercise-banner'); if (!b) return null;
+  const r = b.getBoundingClientRect(); return { shown: getComputedStyle(b).display !== 'none' && r.height > 0, text: b.textContent.trim() }; })()`;
+const AIDS = `['lang-select', 'hospital-quick-select', 'facility-quick-select', 'event-type-error']
+  .filter((id) => { const e = document.getElementById(id); return e && !!(e.offsetParent || e.getClientRects().length); })`;
+// The bar on screen and with print media (as Print and Print Form lay it out).
+async function bannerIn(frame) {
+  const media = async (m) => {
+    await send('Emulation.setEmulatedMedia', { media: m });
+    if (frame.sessionId) await send('Emulation.setEmulatedMedia', { media: m }, frame.sessionId);
+    await sleep(150);
+  };
+  const screen = await evalIn(BANNER, frame);
+  await media('print');
+  const paper = await evalIn(BANNER, frame).finally(() => media(''));
+  return { screen, paper };
+}
+
 // The viewer on the forms in forms\ (made-up files), then the real samples if present.
 async function formsScenarios(ids, made) {
   await openPage(HTTP);
@@ -395,6 +452,7 @@ async function formsScenarios(ids, made) {
     for (const [file, form] of SHIPPED) {
       const m = made[file];
       if (!m || !m.json) { check(false, `${file}: no made-up file (${m ? m.error : 'none'})`); continue; }
+      check(m.exercise && /^exercise$/i.test(m.json.eventType || ''), `${file}: the form has EXERCISE / REAL EVENT; the file says ${JSON.stringify(m.json.eventType)}`);
       const id = ids[`v10:${file}`];
       const v = await view(id).catch((err) => ({ title: `(${err.message})`, banners: [], snap: null }));
       if (!v.snap) { check(false, `${file}: not opened in its form ${v.title}`); continue; }
@@ -406,7 +464,47 @@ async function formsScenarios(ids, made) {
       check(m.markers.length > 0 && !missing.length, `${file}: all ${m.markers.length} values from the file shown${missing.length ? `; missing ${missing.join(', ')}` : ''}`);
       check(!editable.length && !v.snap.buttons.length && !v.snap.files && !v.snap.exportImport,
         `${file}: read-only, nothing to click, export or import (editable ${JSON.stringify(editable)}, buttons ${JSON.stringify(v.snap.buttons)}, file inputs ${v.snap.files}, export/import ${v.snap.exportImport})`);
+      const aids = await evalIn(AIDS, v.frame);
+      check(!aids.length, `${file}: no editing aid shown (${aids.join(', ') || 'none'})`);
+      check(v.snap.radios['event-type'] === 'EXERCISE', `${file}: EXERCISE picked in the form (${JSON.stringify(v.snap.radios['event-type'])})`);
+      const b = await bannerIn(v.frame);
+      check(b.screen && b.screen.shown && /EXERCISE \/ DRILL/.test(b.screen.text) && b.paper && b.paper.shown,
+        `${file}: his EXERCISE bar on screen and on paper (${JSON.stringify(b)})`);
     }
+  });
+
+  // (0.1.10 A)
+  await scenario('view-real', 'an ICS 213 REAL EVENT file: REAL EVENT picked, no EXERCISE bar', async () => {
+    if (!ids.real) { check(false, 'no ICS 213 file was made'); return; }
+    const v = await view(ids.real);
+    const b = await bannerIn(v.frame);
+    check(v.snap.radios['event-type'] === 'REAL EVENT' && !v.banners.length, `REAL EVENT picked (${JSON.stringify(v.snap.radios)}), no banner of Ortoo's (${JSON.stringify(v.banners)})`);
+    check(b.screen && !b.screen.shown && b.paper && !b.paper.shown, `no EXERCISE bar on screen or paper (${JSON.stringify(b)})`);
+  });
+
+  await scenario('view-old-ics213', 'an ICS 213 from before aa0f57e (no eventType): no red "Please select EXERCISE or REAL EVENT."', async () => {
+    const v = await view(ids.oldIcs);
+    const aids = await evalIn(AIDS, v.frame);
+    const shown = Object.values(v.snap.fields).some((x) => x.value === 'made before aa0f57e');
+    check(v.title === `${ICS213} · ${SHIPPED_VERSION}` && shown, `"${v.title}", its subject shown (${shown})`);
+    check(!aids.includes('event-type-error'), `no red line (shown: ${aids.join(', ') || 'none'})`);
+    check(v.snap.radios['event-type'] === undefined, `neither EXERCISE nor REAL EVENT picked (${JSON.stringify(v.snap.radios)})`);
+  });
+
+  await scenario('view-dyfi-name', 'DYFI files (no "form"): "DYFI.json" opens in DYFI; renamed, by its form_version; renamed without one: readable fields', async () => {
+    const e = regOf('DYFI - Did You Feel It?');
+    if (!ids.dyfiWinlink) { check(false, 'no DYFI file was made'); return; }
+    for (const [k, what] of [['dyfiWinlink', '"DYFI.json"'], ['dyfiRenamed', `renamed, "form_version": "${DYFI_FORM_VERSION} ..."`]]) {
+      const v = await view(ids[k]).catch((err) => ({ title: `(${err.message})`, snap: { fields: {} } }));
+      const marks = made[DYFI_FILE].markers.filter((x) => !Object.values(v.snap.fields).some((f) => f.value === x));
+      check(v.title === `${e.form} · ${e.version}` && !marks.length, `${what}: "${v.title}", every value shown${marks.length ? ` (missing ${marks.join(', ')})` : ''}`);
+    }
+    await closeView();
+    await evalIn(`openView(${JSON.stringify(ids.dyfiBare)})`);
+    await waitFor(() => evalIn("document.getElementById('dlg-view').open && !document.getElementById('view-generic').hidden"), 5000, 'fields view').catch(() => {});
+    const st = await evalIn("({ frame: !!document.querySelector('#view-form iframe'), title: document.getElementById('view-title').textContent, generic: !document.getElementById('view-generic').hidden })");
+    check(!st.frame && st.generic && st.title === 'quake report 2 N0FRM.json', `renamed, no form_version: readable fields (${JSON.stringify(st)})`);
+    await closeView();
   });
 
   await scenario('view-v08', `a V08 HAvBED file in the ${SHIPPED_VERSION} form: the version banner`, async () => {

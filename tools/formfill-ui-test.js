@@ -1,7 +1,7 @@
 // formfill-ui-test.js - (p018 round 3, P4) Forms: the toolbar's Forms menu, a blank form in its own
 // window or tab, its own Save JSON saved by Ortoo in Documents\Ortoo\Filled forms, "saved" with
 // Send... and Show folder, the normal download when Ortoo's page is gone, the warning before closing
-// a form with unsaved entries; fill, save, send and print for all six forms (headless Edge).
+// a form with unsaved entries; fill, save, send and print for all eight forms (headless Edge).
 //
 //   node tools/formfill-ui-test.js [workdir] [--only a,b]
 //
@@ -9,16 +9,18 @@
 // Documents is a folder in the workdir (ORTOO_DOCUMENTS), Explorer a script that notes the path
 // (ORTOO_EXPLORER_CMD). ORTOO_FORM_PRINTS=<folder>: each form's print as a PDF there too.
 //
-//   menu         Forms right after Send File; its menu: the six forms of forms.json by name, in its
-//                order, then "Forms by Oliver K6OLI. Each form opens in its own window or tab." and
-//                the link to github.com/K6OLI/LAXNORTHEAST-FORMS; arrow keys, Esc
+//   menu         Forms right after Send File; its menu: the eight forms of forms.json by name, in its
+//                order (tooltip: its form, version and FORM_UPDATED), then "Forms by Oliver K6OLI.
+//                Each form opens in its own window or tab." and (0.1.10 A) no link to his GitHub
+//                (Help, README and the Full Guide have it); arrow keys, Esc
 //   route        GET /forms/new/<file>: the form unchanged on disk, one script added before </body>;
 //                no network, no form posts, sandboxed (scripts, modals, downloads, popups; not its
 //                origin); an unknown file 404
 //   save-api     POST /api/forms/save: written as sent in Documents\Ortoo\Filled forms; the same name
 //                again " (1)" (as received files); folders taken off the name; ".json" added; not JSON, over 256 kB or not
 //                from Ortoo's page refused; POST /api/forms/show-folder only for a file there
-//   each-form    all six: opens blank from the menu; typed entries warn before closing; its own Save
+//   each-form    all eight: opens blank from the menu; typed entries warn before closing; EXERCISE
+//                picked: his EXERCISE bar shows, on screen and on paper; its own Save
 //                JSON: saved by Ortoo (the file as the form made it), "saved" with Send... and Show
 //                folder, the form's bar says so, no warning after; Show folder; Send... opens Send
 //                File with the file in it, and it is sent (queued for W6ABC, the Sent copy the same
@@ -36,8 +38,11 @@
 //   slow-save    (review) Ortoo slow to write the file (ORTOO_FORM_SAVE_DELAY_FILE: 5 s): the form
 //                waits once Ortoo has it, so it is saved once, in Filled forms, and not downloaded
 //   send-rules   (review) the "saved" card's Send... greyed as Send File is, with its reason
+//   dyfi-offline (0.1.10 A) DYFI filled in and saved with no network: its address, earthquake, HamDB
+//                and GPS helpers each end with their own offline text (GPS an error, not a hang), no
+//                request leaves the PC (CDP Network)
 //   (p018 fix2)
-//   menu         also "Open Filled forms folder" after the forms, above the K6OLI link: the folder made
+//   menu         also "Open Filled forms folder" after the forms, above the K6OLI line: the folder made
 //                if it is not there, Explorer opens it; POST /api/forms/open-folder only from Ortoo
 //   bar-actions  after saving, the form's own bar has Send... and Show folder: Show folder selects the
 //                file in Explorer, Send... opens Ortoo's Send File with it (refused with the reason when
@@ -99,15 +104,21 @@ const filled = () => (fs.existsSync(FILLED) ? fs.readdirSync(FILLED).sort() : []
 const shownInExplorer = () => (fs.existsSync(explorerOut) ? fs.readFileSync(explorerOut, 'utf8').split(/\r?\n/).filter(Boolean) : []);
 const REG = JSON.parse(fs.readFileSync(path.join(REPO, 'forms', 'forms.json'), 'utf8').replace(/^\uFEFF/, '')).forms;
 
-// The fields typed in each form (the ones its Save JSON needs, and a marker to find in the file).
+// The fields typed in each form (the ones its Save JSON needs, and a marker to find in the file);
+// click: the choices picked (0.1.10 A: EXERCISE / REAL EVENT is required in all eight; DYFI: felt).
+const EX = ['event-exercise'];
 const FILL = {
-  'LAXNORTHEAST_ICS213.html': { to: ['to-name', 'Net Control'], from: ['from-name', 'Pat Test'], cs: ['callsign', 'N3LO'], subj: ['subject', 'Test'], mark: 'message-content' },
-  'LAXNORTHEAST_SitRep.html': { cs: ['callsign', 'N3LO'], inc: ['incident-name', 'Drill'], mark: 'sit-desc' },
-  'LAXNORTHEAST_HAvBED.html': { cs: ['callsign', 'N3LO'], mark: 'hospital-name' },
-  'LAXNORTHEAST_EDCAPACITYPOLL.html': { cs: ['callsign', 'N3LO'], by: ['completed-by', 'Pat Test'], mark: 'hospital-name' },
-  'LAXNORTHEAST_ResourceRequest.html': { req: ['reqName', 'Pat Test'], mark: 'incidentName' },
-  'LAXNORTHEAST_ICS214.html': { cs: ['callsign', 'N3LO'], prep: ['preparer-name', 'Pat Test'], mark: 'incident-name' },
+  'LAXNORTHEAST_ICS213.html': { click: EX, to: ['to-name', 'Net Control'], from: ['from-name', 'Pat Test'], cs: ['callsign', 'N3LO'], subj: ['subject', 'Test'], mark: 'message-content' },
+  'LAXNORTHEAST_SitRep.html': { click: EX, cs: ['callsign', 'N3LO'], inc: ['incident-name', 'Drill'], mark: 'sit-desc' },
+  'LAXNORTHEAST_HAvBED.html': { click: EX, cs: ['callsign', 'N3LO'], mark: 'hospital-name' },
+  'LAXNORTHEAST_EDCAPACITYPOLL.html': { click: EX, cs: ['callsign', 'N3LO'], by: ['completed-by', 'Pat Test'], mark: 'hospital-name' },
+  'LAXNORTHEAST_ResourceRequest.html': { click: EX, req: ['reqName', 'Pat Test'], mark: 'incidentName' },
+  'LAXNORTHEAST_ICS214.html': { click: EX, cs: ['callsign', 'N3LO'], prep: ['preparer-name', 'Pat Test'], mark: 'incident-name' },
+  'LAXNORTHEAST_CheckInOut.html': { click: EX, cs: ['callsign', 'N3LO'], mark: 'incident-name' },
+  'LAXNORTHEAST_DYFI.html': { click: [...EX, 'felt-yes'], addr: ['ciim_mapAddress', '100 Test Street, Pasadena'], cs: ['user_id', 'N3LO'], mark: 'comments' },
 };
+// His EXERCISE bar: shown (laid out) in this window?
+const exerciseBar = (sid) => ev(sid, "(() => { const b = document.getElementById('exercise-banner'); return !!b && getComputedStyle(b).display !== 'none' && b.getBoundingClientRect().height > 0; })()");
 
 // ------------------------------------------------------------------- CDP --
 // One browser connection, flat sessions: Ortoo's page and each form's window.
@@ -220,7 +231,8 @@ const post = async (p, body, headers = {}) => {
 // Fill one form, save it with its own Save JSON; resolves { name, text } of the saved file.
 async function fillAndSave(f, sid, marker) {
   const plan = FILL[f.file];
-  for (const [k, v] of Object.entries(plan)) if (k !== 'mark') await type(sid, v[0], v[1]);
+  for (const c of plan.click || []) await ev(sid, `(() => { const e = document.getElementById(${JSON.stringify(c)}); e.scrollIntoView(); e.click(); return e.checked; })()`);
+  for (const [k, v] of Object.entries(plan)) if (k !== 'mark' && k !== 'click') await type(sid, v[0], v[1]);
   await type(sid, plan.mark, marker);
   check(await ev(sid, `document.getElementById(${JSON.stringify(plan.mark)}).value === ${JSON.stringify(marker)}`), `${f.name}: typed in`);
   const n0 = filled().length;
@@ -251,21 +263,24 @@ let edge; let modem;
     await waitFor(async () => (await fetch(`${base}/api/state`)).ok, 20000, 'Ortoo');
     await openOrtoo();
 
-    await scenario('menu', 'the toolbar: Forms right after Send File; its menu: the six forms, the line about them, the link to K6OLI\'s GitHub; arrow keys and Esc', async () => {
+    await scenario('menu', 'the toolbar: Forms right after Send File; its menu: the eight forms, the line about them, no link to K6OLI\'s GitHub; arrow keys and Esc', async () => {
       const bar = await ev(P, "[...document.querySelector('.toolbar').children].filter((e) => e.matches('button, .menu')).map((e) => (e.matches('.menu') ? e.querySelector('button') : e).id)");
       check(bar.indexOf('m-forms') === bar.indexOf('m-sendfile') + 1, `Forms right after Send File (${bar.join(', ')})`);
       check(/^Forms/.test(await ev(P, "document.getElementById('m-forms').textContent.trim()")) && await ev(P, "document.getElementById('m-forms').getAttribute('aria-haspopup')") === 'menu', 'labelled Forms, opens a menu');
       await ev(P, "document.getElementById('m-forms').click(), true");
       const m = await ev(P, `(() => { const d = document.getElementById('forms-menu'); return { shown: !d.hidden, exp: document.getElementById('m-forms').getAttribute('aria-expanded'),
         items: [...d.querySelectorAll('.mi-form')].map((b) => [b.textContent.trim(), b.dataset.file]),
-        note: (d.querySelector('.forms-note') || {}).textContent, link: d.querySelector('a#forms-github') && [d.querySelector('a#forms-github').href, d.querySelector('a#forms-github').target, d.querySelector('a#forms-github').rel] }; })()`);
+        tips: [...d.querySelectorAll('.mi-form')].map((b) => b.title),
+        note: (d.querySelector('.forms-note') || {}).textContent, links: [...d.querySelectorAll('a')].map((a) => a.href), last: d.lastElementChild && d.lastElementChild.className }; })()`);
       check(m.shown && m.exp === 'true', 'the menu opens');
-      check(JSON.stringify(m.items) === JSON.stringify(REG.map((f) => [f.name, f.file])), `the six forms by name, in forms.json's order: ${m.items.map((x) => x[0]).join(', ')}`);
-      check(m.note === 'Forms by Oliver K6OLI. Each form opens in its own window or tab.', `the line: "${m.note}"`);
-      check(m.link && m.link[0] === 'https://github.com/K6OLI/LAXNORTHEAST-FORMS' && m.link[1] === '_blank' && /noopener/.test(m.link[2]), `the link ${JSON.stringify(m.link)}`);
-      const fo = await ev(P, `(() => { const d = document.getElementById('forms-menu'); const b = d.querySelector('#forms-folder'); const a = d.querySelector('a#forms-github'); const last = [...d.querySelectorAll('.mi-form')].pop();
-        return b ? { text: b.textContent.trim(), role: b.getAttribute('role'), aboveLink: !!(b.compareDocumentPosition(a) & Node.DOCUMENT_POSITION_FOLLOWING), afterForms: !!(last.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING) } : null; })()`);
-      check(fo && fo.text === 'Open Filled forms folder' && fo.role === 'menuitem' && fo.aboveLink && fo.afterForms, `"Open Filled forms folder" after the forms, above the K6OLI link (${JSON.stringify(fo)})`);
+      check(JSON.stringify(m.items) === JSON.stringify(REG.map((f) => [f.name, f.file])) && m.items.length === 8, `the eight forms by name, in forms.json's order: ${m.items.map((x) => x[0]).join(', ')}`);
+      const tipsWant = REG.map((f) => `${f.form} (${f.version}, ${f.updated}): opens blank in its own window or tab`);
+      check(JSON.stringify(m.tips) === JSON.stringify(tipsWant), `each tooltip: its form, version and date (${JSON.stringify(m.tips[0])})`);
+      check(m.note === 'Forms by Oliver K6OLI. Each form opens in its own window or tab.' && m.last === 'forms-note', `the line, last in the menu: "${m.note}" (last: ${m.last})`);
+      check(!m.links.length, `no link in the menu (${JSON.stringify(m.links)})`);
+      const fo = await ev(P, `(() => { const d = document.getElementById('forms-menu'); const b = d.querySelector('#forms-folder'); const n = d.querySelector('.forms-note'); const last = [...d.querySelectorAll('.mi-form')].pop();
+        return b ? { text: b.textContent.trim(), role: b.getAttribute('role'), aboveNote: !!(b.compareDocumentPosition(n) & Node.DOCUMENT_POSITION_FOLLOWING), afterForms: !!(last.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING) } : null; })()`);
+      check(fo && fo.text === 'Open Filled forms folder' && fo.role === 'menuitem' && fo.aboveNote && fo.afterForms, `"Open Filled forms folder" after the forms, above the K6OLI line (${JSON.stringify(fo)})`);
       const inside = await ev(P, "(() => { const r = document.getElementById('forms-menu').getBoundingClientRect(); return r.left >= 0 && r.right <= innerWidth && r.bottom <= innerHeight; })()");
       check(inside, 'inside the window');
       await ev(P, "document.querySelector('#forms-menu .mi-form').focus(), true");
@@ -355,8 +370,12 @@ let edge; let modem;
         const saved = await fillAndSave(f, sid, marker);
         check(!!saved, `${f.name}: saved by Ortoo in Filled forms: ${saved && saved.name}`);
         if (!saved) return;
+        const screenBar = await exerciseBar(sid);
         let json = null; try { json = JSON.parse(saved.text); } catch { /* checked below */ }
-        check(json && json.form === f.form, `${f.name}: the file as the form made it ("form": ${json && JSON.stringify(json.form)})`);
+        // DYFI's JSON has no "form" (USGS's keys): its form_version names it (forms.json formVersion)
+        check(json && (f.formVersion ? json.form === undefined && String(json.form_version).startsWith(f.formVersion) : json.form === f.form),
+          `${f.name}: the file as the form made it ("form": ${json && JSON.stringify(json.form)}${f.formVersion ? `, "form_version": ${json && JSON.stringify(json.form_version)}` : ''})`);
+        check(json && /^exercise$/i.test(json.eventType || ''), `${f.name}: EXERCISE in the file ("eventType": ${json && JSON.stringify(json.eventType)})`);
         check(/\.json$/.test(saved.name) && saved.name.includes(f.token === 'EDC' ? 'EDC' : f.token), `${f.name}: the form's own file name (${saved.name})`);
         const n = await waitFor(notice, 5000, 'the notice').catch(() => null);
         check(n && n.text === `${f.name} saved: ${saved.name}` && n.send && n.folder, `Ortoo: ${JSON.stringify(n)}`);
@@ -385,8 +404,10 @@ let edge; let modem;
         // Print: how it prints (print media, a PDF), then its own Print Form
         await send('Emulation.setEmulatedMedia', { media: 'print' }, sid);
         const pm = await ev(sid, `(() => { const b = document.getElementById('ortoo-fill-bar'); const m = document.getElementById(${JSON.stringify(plan.mark)}); return { bar: !b || getComputedStyle(b).display === 'none', mark: m.value === ${JSON.stringify(marker)} && m.getClientRects().length > 0 }; })()`);
+        const paperBar = await exerciseBar(sid);
         await send('Emulation.setEmulatedMedia', { media: '' }, sid);
         check(pm.bar && pm.mark, `${f.name}: printed with the entry, without Ortoo's bar ${JSON.stringify(pm)}`);
+        check(screenBar && paperBar, `${f.name}: EXERCISE picked: his EXERCISE bar on screen (${screenBar}) and on paper (${paperBar})`);
         const pdf = await send('Page.printToPDF', { printBackground: true }, sid);
         const buf = Buffer.from((pdf.result && pdf.result.data) || '', 'base64');
         check(buf.length > 20000 && buf.subarray(0, 5).toString() === '%PDF-', `${f.name}: a PDF of ${buf.length} bytes${pdf.error ? ` (${pdf.error.message})` : ''}`);
@@ -628,6 +649,42 @@ let edge; let modem;
       })()`);
       check(r.ping.tb && r.ping.dis && r.ping.tip === r.ping.tbTip && /pinging K1PER/.test(r.ping.tip), `while pinging: greyed, "${r.ping.tip}"`);
       check(!r.back.tb && !r.back.dis, `after: Send... again (${JSON.stringify(r.back)})`);
+    });
+
+    // (0.1.10 A) DYFI without the internet: its four helpers fail politely, nothing leaves the PC.
+    await scenario('dyfi-offline', 'DYFI filled in with no network: its address, earthquake, HamDB and GPS helpers end with their offline texts; no request leaves the PC; saved', async () => {
+      const dyfi = REG.find((f) => f.token === 'DYFI');
+      const { sid } = await openForm(dyfi.file);
+      await send('Network.enable', {}, sid);
+      const n0 = events.length;
+      const status = (id) => ev(sid, `(() => { const e = document.getElementById(${JSON.stringify(id)}); return e ? e.textContent.trim() : null; })()`);
+      await type(sid, 'ciim_mapAddress', '100 Test Street, Pasadena');
+      await ev(sid, "document.getElementById('btn-geocode').click(), true");
+      const geo = await waitFor(async () => { const t = await status('loc-lookup-status'); return t && !/Looking up/.test(t) && t; }, 10000, 'the address lookup').catch(() => null);
+      check(geo === 'Offline or geocoding service unavailable. Enter coordinates manually or use Hospital Quick Select.', `address lookup: "${geo}"`);
+      await ev(sid, "document.getElementById('btn-quake-lookup').click(), true");
+      const quake = await waitFor(async () => { const t = await status('quake-lookup-status'); return t && !/Querying/.test(t) && t; }, 10000, 'the earthquake lookup').catch(() => null);
+      check(quake === 'Offline or USGS API unreachable. You may enter an Event ID manually or leave it blank.', `earthquake lookup: "${quake}"`);
+      await type(sid, 'user_id', 'N3LO');
+      await ev(sid, "document.getElementById('btn-hamdb').click(), true");
+      const ham = await waitFor(async () => { const t = await status('hamdb-hint'); return t && /HamDB/.test(t) && t; }, 10000, 'the HamDB lookup').catch(() => null);
+      check(ham === 'Error connecting to HamDB.', `HamDB: "${ham}"`);
+      await ev(sid, "document.getElementById('btn-gps').click(), true");
+      const gps = await waitFor(async () => { const t = await status('loc-lookup-status'); return t && !/Requesting/.test(t) && t !== geo && t; }, 12000, 'GPS').catch(() => null);
+      check(!!gps && /^(GPS error: |Geolocation is not supported)/.test(gps), `GPS: an error, not a hang ("${gps}")`);
+      await sleep(500);
+      const reqs = events.slice(n0).filter((e) => e.sessionId === sid && e.method === 'Network.requestWillBeSent').map((e) => ({ id: e.params.requestId, url: e.params.request.url }));
+      const outside = reqs.filter((r) => !/^(http:\/\/127\.0\.0\.1[:/]|data:|blob:|about:)/.test(r.url));
+      const answered = new Set(events.slice(n0).filter((e) => e.sessionId === sid && e.method === 'Network.responseReceived').map((e) => e.params.requestId));
+      const failed = new Map(events.slice(n0).filter((e) => e.sessionId === sid && e.method === 'Network.loadingFailed').map((e) => [e.params.requestId, e.params.blockedReason || e.params.errorText]));
+      const got = outside.filter((r) => answered.has(r.id) || !failed.has(r.id));
+      check(!got.length, `no request left the PC: ${outside.length} tried, each blocked (${outside.map((r) => `${new URL(r.url).host} ${failed.get(r.id)}`).join('; ') || 'none tried'})${got.length ? `; NOT blocked: ${got.map((r) => r.url).join(', ')}` : ''}`);
+      const marker = `formfill DYFI offline ${Date.now().toString(36)}`;
+      const saved = await fillAndSave(dyfi, sid, marker);
+      let json = null; try { json = JSON.parse(saved.text); } catch { /* below */ }
+      check(json && json.ciim_mapAddress === '100 Test Street, Pasadena' && json.fldSituation_felt === '1' && json.user_id === 'N3LO' && json.comments === marker,
+        `saved without any lookup: ${saved && saved.name} (address, felt, call sign, comments as typed)`);
+      await closeForms();
     });
   } catch (err) {
     out(`error: ${err.stack || err.message}`);

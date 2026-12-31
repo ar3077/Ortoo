@@ -69,9 +69,10 @@
 // forms-migrate (forms ship 4) the Full Guide: section 3's copy list has no forms folder (Ortoo
 //             ships the forms; -Migrate copies none); section 8 doesn't say the move copies them.
 // forms-credit (forms ship 5) the Full Guide's section 8 names the forms Ortoo ships (each forms.json
-//             "name": ICS 213, ICS 214, HAvBED, Resource Request, ED Capacity Poll, SitRep), "by Oliver
-//             K6OLI", MIT and his repo's link; neither guide mentions Check-In / Check-Out; README.md
-//             has a "## Forms" section with the credit and link, and its Licence section says "the
+//             "name": ICS 213, ICS 214, HAvBED, Resource Request, ED Capacity Poll, SitRep, Check-In /
+//             Check-Out, DYFI), "by Oliver K6OLI", MIT and his repo's link; neither guide mentions
+//             Check-In / Check-Out but as his form's name (0.1.10 A); README.md has a "## Forms"
+//             section naming each form, with the credit and link, and its Licence section says "the
 //             LAXNORTHEAST forms (MIT)".
 // modem-off   (Modem off V1) the Full Guide's "Free the radio for another program (VARA FM)" in
 //             section 6 (Modem off only, the bar as app.js has it, Turn modem on, the restart rule,
@@ -670,19 +671,22 @@ scenario('forms-migrate', '(forms ship 4) the Full Guide: section 3\'s copy list
     `Full Guide, 8: does not say the move from the bundle copies forms (${JSON.stringify((s8.match(/[^.]*(bundle|section 3)[^.]*\./i) || ['none'])[0])})`);
 });
 
+const HIS_CHECK = 'Check-In / Check-Out'; // (0.1.10 A) the forms.json name of K6OLI's CheckInOut
 scenario('forms-credit', '(forms ship 5) the shipped forms credited: the Full Guide, 8 (names, by Oliver K6OLI, MIT, the link); no Check-In/Out in either guide; README\'s Forms section and Licence sentence', () => {
   const LINK = 'https://github.com/K6OLI/LAXNORTHEAST-FORMS';
   let names = [];
   try { names = JSON.parse(readText(path.join(REPO, 'forms', 'forms.json'))).forms.map((f) => f.name); } catch { /* below */ }
-  check(names.length === 6, `forms.json: six names (${names.join(', ')})`);
+  check(names.length === 8, `forms.json: eight names (${names.join(', ')})`);
   const s8 = flat(section(readText(GUIDE), 8));
   const missing = names.filter((n) => !s8.includes(n));
   check(names.length && missing.length === 0, `Full Guide, 8: names every shipped form (missing: ${missing.join(', ') || 'none'})`);
   check(/LAXNORTHEAST forms/.test(s8) && /by Oliver K6OLI/.test(s8), 'Full Guide, 8: "LAXNORTHEAST forms" and "by Oliver K6OLI"');
   check(/\bMIT\b/.test(s8) && s8.includes(LINK), `Full Guide, 8: MIT and ${LINK}`);
+  // (0.1.10 A) "Check-In / Check-Out" only as the name of his form (Ortoo's own old two are gone).
+  const otherCheck = (t) => (flat(t).split(HIS_CHECK).join('').match(/[^\n]{0,40}check-?\s*(in|out)\b[^\n]{0,40}/i) || [null])[0];
   for (const [f, label] of [[GUIDE, 'the Full Guide'], [QS, 'the Quick Start']]) {
     const t = readText(f);
-    check(t.length > 0 && !/check-?\s*(in|out)\b/i.test(t), `${label}: no Check-In / Check-Out (${JSON.stringify((t.match(/[^\n]*check-?\s*(in|out)\b[^\n]*/i) || ['none'])[0])})`);
+    check(t.length > 0 && !otherCheck(t), `${label}: Check-In / Check-Out only as his form's name (${JSON.stringify(otherCheck(t) || 'none other')})`);
   }
   const readme = readText(path.join(REPO, 'README.md'));
   const fm = /^## Forms\n([\s\S]*?)(?=^## |(?![\s\S]))/m.exec(readme);
@@ -690,7 +694,9 @@ scenario('forms-credit', '(forms ship 5) the shipped forms credited: the Full Gu
   check(!!fm && /by Oliver K6OLI/.test(fs_) && fs_.includes(LINK) && /\bMIT\b/.test(fs_), `README.md: a "## Forms" section with "by Oliver K6OLI", MIT and the link (${JSON.stringify(fs_.slice(0, 160))})`);
   const lic = flat((/^## Licence\n([\s\S]*?)(?=^## |(?![\s\S]))/m.exec(readme) || [])[1] || '');
   check(lic.includes('the LAXNORTHEAST forms (MIT)'), `README.md, Licence: "the LAXNORTHEAST forms (MIT)" (${JSON.stringify(lic.slice(-200))})`);
-  check(!/[^\x00-\x7F]/.test(readme) && !/check-?\s*(in|out)\b/i.test(readme), 'README.md: ASCII, no Check-In / Check-Out');
+  const missingRm = names.filter((n) => !fs_.includes(n));
+  check(names.length && !missingRm.length, `README.md, Forms: names every shipped form (missing: ${missingRm.join(', ') || 'none'})`);
+  check(!/[^\x00-\x7F]/.test(readme) && !otherCheck(readme), `README.md: ASCII, Check-In / Check-Out only as his form's name (${JSON.stringify(otherCheck(readme) || 'none other')})`);
 });
 
 scenario('independence', '(2h) README.md: the independence paragraph word for word; never "Winlink replacement" / "replacement for Winlink"', () => {
@@ -881,11 +887,13 @@ scenario('round3-docs', '(p018 round 3) Forms, the Deliveries search, the Comms 
   const help = (html.match(/<dialog id="dlg-help">(.*?)<\/dialog>/) || [])[1] || '';
   const forms = (help.match(/<dt>Forms<\/dt><dd>(.*?)<\/dd>/) || [])[1] || '';
   for (const w of [
-    '<em>Forms</em> on the toolbar lists the forms that come with <span data-app-name>Ortoo</span>, the LAXNORTHEAST forms V10 by Oliver K6OLI (MIT licence): ICS 213, ICS 214, HAvBED, Resource Request, ED Capacity Poll and SitRep (<a href="https://github.com/K6OLI/LAXNORTHEAST-FORMS" target="_blank" rel="noopener">github.com/K6OLI/LAXNORTHEAST-FORMS</a>). Each opens blank in its own window or tab.',
+    '<em>Forms</em> on the toolbar lists the forms that come with <span data-app-name>Ortoo</span>, the LAXNORTHEAST forms V10 by Oliver K6OLI (MIT licence): ICS 213, ICS 214, HAvBED, Resource Request, ED Capacity Poll, SitRep, Check-In / Check-Out and DYFI (<a href="https://github.com/K6OLI/LAXNORTHEAST-FORMS" target="_blank" rel="noopener">github.com/K6OLI/LAXNORTHEAST-FORMS</a>). Each opens blank in its own window or tab.',
+    // (0.1.10 A) DYFI: what it is and what Ortoo does with it; the lookups offline
+    "DYFI is USGS's earthquake report: <span data-app-name>Ortoo</span> sends it over the air like any form; it does not report to USGS.",
     "Fill it in and click the form's own <em>Save JSON</em>: <span data-app-name>Ortoo</span> saves the file in Documents\\Ortoo\\Filled forms and shows <em>saved</em>, with <em>Send...</em> (Send File with the file in it) and <em>Show folder</em>.",
     "If <span data-app-name>Ortoo</span>'s window was closed after the form opened, the browser downloads the file instead (to Downloads): send it with <em>Send File</em>. A reloaded <span data-app-name>Ortoo</span> page still saves it.",
     '<em>Send...</em> is greyed when Send File is (point at it to see why).',
-    'Closing a form with entries not saved asks first. <em>Print Form</em> prints it. A form opened from <span data-app-name>Ortoo</span> cannot reach the internet, so its <em>HamDB</em> lookup does not work there.',
+    'Closing a form with entries not saved asks first. <em>Print Form</em> prints it. A form opened from <span data-app-name>Ortoo</span> cannot reach the internet, so its online lookups (<em>HamDB</em>, and DYFI\'s address and earthquake lookups) do not work there.',
     'A form file (.json) you send or receive opens in its form, read-only, when you click its name in Deliveries.',
   ]) check(forms.includes(w), `Help, Forms: "${w.slice(0, 100)}..."`);
   check(!/reloaded after the form opened/.test(forms + flat(readText(GUIDE))), 'Help and the Full Guide: no "closed or reloaded" (a reloaded page still saves the form)');
@@ -906,7 +914,9 @@ scenario('round3-docs', '(p018 round 3) Forms, the Deliveries search, the Comms 
   for (const w of [
     'To fill in a form: Forms on the toolbar, then the form. It opens blank in its own window or tab. Fill it in and click the form\'s own Save JSON. Ortoo saves the file in Documents\\Ortoo\\Filled forms and shows "saved" with Send... (Send File with the file in it) and Show folder.',
     'If Ortoo\'s window was closed after the form opened, the file goes to Downloads instead: send it with Send File. A reloaded Ortoo page still saves it.',
-    'Closing a form with entries not saved asks first. Print Form prints it. A form opened from Ortoo cannot reach the internet (no HamDB lookup).',
+    'Closing a form with entries not saved asks first. Print Form prints it. A form opened from Ortoo cannot reach the internet (no HamDB lookup, and no address or earthquake lookup in DYFI).',
+    // (0.1.10 A)
+    'DYFI is USGS\'s earthquake report: Ortoo sends it over the air like any form; it does not report to USGS.',
   ]) check(s8.includes(w), `Full Guide, 8: "${w.slice(0, 100)}..."`);
   const qs = flat(readText(QS));
   const qw = '- Forms: pick one, fill it in, click its Save JSON, then Send... in Ortoo.';
