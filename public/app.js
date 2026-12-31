@@ -3899,15 +3899,16 @@ let viewFrame = null; // the form's sandboxed iframe while one is shown
 
 // The form a JSON file belongs to: by its "form" value; only if it has none,
 // by a registry token in the file name ("..._HAvBED_V08_...", "20261031 ICS214 ...").
-// No "form" value: the token as a word of the file name; else (0.1.10 A) a form whose JSON never
-// has a "form" (DYFI) by the start of its "form_version" (formVersion in forms.json), so a
-// renamed file still opens in it.
+// No "form" value: (0.1.10 A) a form whose JSON never has a "form" (DYFI) by the start of its
+// "form_version" (formVersion in forms.json), so a renamed file still opens in it; this comes before
+// the file name, which can hold another form's token (DYFI's holds the typed event id:
+// "..._DYFI_HAvBED-drill_..."). Else the token as a word of the file name.
 function matchForm(registry, data, fileName) {
   if (typeof data.form === 'string' && data.form.trim()) return registry.find((f) => f.form === data.form) || null;
-  return registry.find((f) => f.token
-    && new RegExp(`(^|[_\\s.$-])${f.token.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}([_\\s.-]|$)`, 'i').test(fileName))
-    || (typeof data.form_version === 'string' && registry.find((f) => typeof f.formVersion === 'string' && f.formVersion
-      && data.form_version.startsWith(f.formVersion))) || null;
+  const byVersion = typeof data.form_version === 'string'
+    && registry.find((f) => typeof f.formVersion === 'string' && f.formVersion && data.form_version.startsWith(f.formVersion));
+  return byVersion || registry.find((f) => f.token
+    && new RegExp(`(^|[_\\s.$-])${f.token.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}([_\\s.-]|$)`, 'i').test(fileName)) || null;
 }
 
 function addViewBanner(text) {

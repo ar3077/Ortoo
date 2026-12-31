@@ -18,12 +18,13 @@ id, and says how to update them.
 ## How a file is matched to a form
 
 1. The JSON's `"form"` value, compared with `form` in `forms.json`.
-2. If the file has no `"form"` value: the file name, looking for the registry
-   `token` as a separate word, e.g. `..._HAvBED_V08_...` or `20261031 ICS214 ...`
-   (separated by `_`, space, `-` or `.`).
-3. Still none: a registry `formVersion` that the JSON's `"form_version"` starts
-   with. DYFI's JSON (USGS's own keys) never has a `"form"`; this way a renamed
-   DYFI file still opens in DYFI.
+2. If the file has no `"form"` value: a registry `formVersion` that the JSON's
+   `"form_version"` starts with. DYFI's JSON (USGS's own keys) never has a
+   `"form"`; this way a renamed DYFI file still opens in DYFI, also when its
+   name holds another form's token (DYFI's name holds the typed event id).
+3. Still none: the file name, looking for the registry `token` as a separate
+   word, e.g. `..._HAvBED_V08_...` or `20261031 ICS214 ...` (separated by `_`,
+   space, `-` or `.`).
 
 No match (or invalid JSON): Ortoo shows a readable generic view instead. With
 no forms installed at all, a file that has a `"form"` value gets the banner
@@ -56,9 +57,9 @@ isn't valid, or has no `"forms"` list, is ignored (debug log).
    | `name`    | short name for the viewer title and version banner           |
    | `file`    | the HTML file name in the same folder (a plain name, no path) |
    | `version` | the form version this file is (e.g. `V08`); a JSON whose `"version"` differs gets a banner: "This file is HAvBED V09; Ortoo has V08. Some fields may not display." |
-   | `token`   | file-name word used when a JSON has no `"form"` value        |
+   | `token`   | file-name word used when a JSON has no `"form"` value (rule 3) |
    | `updated` | optional: the form's date (its `FORM_UPDATED`), in the Forms menu tooltip with the version |
-   | `formVersion` | optional, for a form whose JSON has no `"form"`: the start of its `"form_version"` (rule 3) |
+   | `formVersion` | optional, for a form whose JSON has no `"form"`: the start of its `"form_version"` (rule 2) |
 
 3. No restart needed: `forms.json` and the HTML are read on each view.
 

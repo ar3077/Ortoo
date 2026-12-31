@@ -33,8 +33,10 @@
 //    view-old-ics213  an ICS 213 file from before aa0f57e (no eventType): no red
 //                  "Please select EXERCISE or REAL EVENT." in the viewer
 //    view-dyfi-name  DYFI files (no "form"): "DYFI.json" (as Winlink sends it)
-//                  opens in DYFI; renamed, by its "form_version"; renamed without
-//                  one: readable fields
+//                  opens in DYFI; renamed, by its "form_version", which counts
+//                  before a token in the name (DYFI's names hold the typed id:
+//                  "..._DYFI_HAvBED-drill-3_..."); renamed without one: readable
+//                  fields
 //    view-v08      a V08 HAvBED file in the V10 form: the version banner
 //    view-edc-token  ED Capacity Poll files without "form": "..._MCI_EDC_..."
 //                  (older) and "..._EDC_..." (V10) both match it
@@ -328,6 +330,8 @@ function startFormsOrtoo(made) {
   if (dyfi) {
     ids.dyfiWinlink = addRow('DYFI.json', JSON.stringify(dyfi, null, 2));
     ids.dyfiRenamed = addRow('quake report N0FRM.json', JSON.stringify(dyfi, null, 2));
+    // (review) DYFI's own file name holds the typed event / exercise id: one that is another form's token
+    ids.dyfiClash = addRow('EXERCISE_20261231_1200_UTC_DYFI_HAvBED-drill-3_N0FRM.json', JSON.stringify(dyfi, null, 2));
     const { form_version: _fv, ...noVersion } = dyfi;
     ids.dyfiBare = addRow('quake report 2 N0FRM.json', JSON.stringify(noVersion, null, 2));
   }
@@ -491,10 +495,11 @@ async function formsScenarios(ids, made) {
     check(v.snap.radios['event-type'] === undefined, `neither EXERCISE nor REAL EVENT picked (${JSON.stringify(v.snap.radios)})`);
   });
 
-  await scenario('view-dyfi-name', 'DYFI files (no "form"): "DYFI.json" opens in DYFI; renamed, by its form_version; renamed without one: readable fields', async () => {
+  await scenario('view-dyfi-name', 'DYFI files (no "form"): "DYFI.json" opens in DYFI; renamed, by its form_version, also with another form\'s token in the name; renamed without one: readable fields', async () => {
     const e = regOf('DYFI - Did You Feel It?');
     if (!ids.dyfiWinlink) { check(false, 'no DYFI file was made'); return; }
-    for (const [k, what] of [['dyfiWinlink', '"DYFI.json"'], ['dyfiRenamed', `renamed, "form_version": "${DYFI_FORM_VERSION} ..."`]]) {
+    for (const [k, what] of [['dyfiWinlink', '"DYFI.json"'], ['dyfiRenamed', `renamed, "form_version": "${DYFI_FORM_VERSION} ..."`],
+      ['dyfiClash', 'its id "HAvBED-drill-3" in the name (another form\'s token): by its form_version first']]) {
       const v = await view(ids[k]).catch((err) => ({ title: `(${err.message})`, snap: { fields: {} } }));
       const marks = made[DYFI_FILE].markers.filter((x) => !Object.values(v.snap.fields).some((f) => f.value === x));
       check(v.title === `${e.form} · ${e.version}` && !marks.length, `${what}: "${v.title}", every value shown${marks.length ? ` (missing ${marks.join(', ')})` : ''}`);
@@ -527,7 +532,11 @@ async function formsScenarios(ids, made) {
     return;
   }
   await scenario('view-existing', 'the real sample files still open in their forms', async () => {
-    for (const f of Object.keys(ids).filter((k) => k.endsWith('.json') && !/Check(In|Out)/.test(k))) {
+    // Ortoo's own old Check-In / Check-Out samples ("_CheckIn_", "_CheckOut_"): those forms are gone.
+    // (review) not his CheckInOut: a sample of it is opened like any other.
+    const old = Object.keys(ids).filter((k) => k.endsWith('.json') && /_Check(In|Out)_/.test(k));
+    if (old.length) out(`   (not opened: ${old.length} sample(s) of Ortoo's old Check-In / Check-Out)`);
+    for (const f of Object.keys(ids).filter((k) => k.endsWith('.json') && !/_Check(In|Out)_/.test(k))) {
       const v = await view(ids[f]);
       const filled = Object.values(v.snap.fields).filter((x) => x.value).length;
       check(filled > 3 && / · /.test(v.title), `${f.slice(0, 48)}…: "${v.title}", ${filled} fields filled`);
