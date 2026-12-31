@@ -1,0 +1,59 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Ortoo Test Form</title>
+<!-- A made-up form for the forms update's tests and the by-hand run (tools/update/
+     serve-forms-fake.js): the "brand-new form" of a made-up newer set. Not one of K6OLI's.
+     It fills, saves (Blob + a.click, as his forms) and loads its own JSON. -->
+<style>
+  body { font: 15px system-ui, sans-serif; margin: 24px; max-width: 640px; }
+  h1 { font-size: 20px; }
+  label { display: block; margin: 12px 0 4px; }
+  input, textarea { width: 100%; box-sizing: border-box; font: inherit; padding: 4px; }
+  .bar { margin-top: 16px; display: flex; gap: 8px; }
+</style>
+</head>
+<body>
+<h1>Ortoo Test Form</h1>
+<p id="what">A made-up form for testing the forms update. It is not one of K6OLI's forms.</p>
+<label for="callsign">Call sign</label>
+<input id="callsign" name="callsign">
+<label for="message">Message</label>
+<textarea id="message" name="message" rows="4"></textarea>
+<div class="bar">
+  <button type="button" id="btn-save" onclick="saveJSON()">Save JSON</button>
+  <button type="button" onclick="document.getElementById('json-upload').click()">Load JSON File</button>
+  <input type="file" id="json-upload" accept=".json" style="display:none" onchange="loadJSONFile(event)">
+</div>
+<script>
+const FORM_NAME = 'OrtooTestForm';
+const FORM_VERSION = 'T1';
+const FORM_UPDATED = '2027-01-05';
+function buildJSON() {
+  return { form: 'Ortoo Test Form', version: FORM_VERSION,
+    callsign: document.getElementById('callsign').value, message: document.getElementById('message').value };
+}
+function saveJSON() {
+  const data = buildJSON();
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' }));
+  a.download = FORM_NAME + '_' + (data.callsign || 'NOCALL') + '.json';
+  a.click();
+}
+function loadJSONFile(e) {
+  const f = e.target.files && e.target.files[0];
+  if (!f) return;
+  const r = new FileReader();
+  r.onload = () => {
+    try {
+      const d = JSON.parse(r.result);
+      document.getElementById('callsign').value = d.callsign || '';
+      document.getElementById('message').value = d.message || '';
+    } catch (err) { alert('Not a JSON file: ' + err.message); }
+  };
+  r.readAsText(f);
+}
+</script>
+</body>
+</html>

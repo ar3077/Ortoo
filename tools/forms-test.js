@@ -257,7 +257,22 @@ async function shippedScenario() {
     check(pin && !/[^\x00-\x7F]/.test(pin) && pin.includes(HIS_REPO) && pin.includes(HIS_COMMIT)
       && JSON.stringify(Object.entries(pinned).sort()) === JSON.stringify(Object.entries(pinWant).sort()),
     `forms\\${PIN_FILE}: ASCII, his repo and commit, one "<blob>  <file>" line per form and the licence (${Object.keys(pinned).length} lines)`);
+    // (0.1.10 B) forms\approved.json: the built-in set (2) is exactly these files, as git stores
+    // them (LF: the SHA-256 the forms update checks downloads against), and forms.json's forms.
+    let ap = null;
+    try { ap = JSON.parse(fs.readFileSync(path.join(FORMS_DIR, 'approved.json'), 'utf8')); } catch (e) { check(false, `forms\\approved.json: ${e.message}`); }
+    if (ap) {
+      const lf = (p) => Buffer.from(fs.readFileSync(p, 'utf8').replace(/\r\n/g, '\n'), 'utf8');
+      const filesWant = [...SHIPPED.map((s) => s[0]).sort().map((file) => ({ file })), { file: LICENSE_FILE, from: 'LICENSE' }]
+        .map((f) => { const b = lf(path.join(FORMS_DIR, f.file)); return { ...f, bytes: b.length, sha256: crypto.createHash('sha256').update(b).digest('hex') }; });
+      check(ap.format === 1 && ap.set === 2 && ap.repo === 'K6OLI/LAXNORTHEAST-FORMS' && ap.commit === HIS_COMMIT && ap.date === SHIPPED_UPDATED && ap.minOrtoo === '0.1.10',
+        `forms\\approved.json: format 1, set 2, his repo, commit ${HIS_COMMIT.slice(0, 7)}, date ${SHIPPED_UPDATED}, minOrtoo 0.1.10 (${JSON.stringify({ set: ap.set, commit: ap.commit, date: ap.date, minOrtoo: ap.minOrtoo })})`);
+      check(JSON.stringify(ap.files) === JSON.stringify(filesWant), `forms\\approved.json: the eight forms and the licence (from LICENSE), each its bytes and SHA-256 as git stores it (${(ap.files || []).length} files)`);
+      check(JSON.stringify(ap.forms) === JSON.stringify(REG), 'forms\\approved.json: its forms = forms.json\'s');
+      check(JSON.stringify(ap.leftOut) === JSON.stringify(['LAXNORTHEAST_Forms_Guide.md', '*.txt']), `forms\\approved.json: leftOut ${JSON.stringify(ap.leftOut)}`);
+    }
     const readme = fs.readFileSync(path.join(FORMS_DIR, 'README.md'), 'utf8');
+    check(readme.includes('approved.json') && readme.includes('forms-k6oli'), 'forms\\README.md: approved.json and forms-k6oli');
     check(readme.includes('Oliver K6OLI') && readme.includes(HIS_REPO) && readme.includes(PIN_FILE) && readme.includes(LICENSE_FILE),
       'forms\\README.md: the credit (Oliver K6OLI), his repo, the licence and the pin file');
   });

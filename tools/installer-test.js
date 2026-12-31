@@ -395,6 +395,8 @@ async function run() {
     check(lax.length >= 6 && lax.every((f) => files.includes(f)) && ['app/forms/LICENSE-LAXNORTHEAST.txt', 'app/forms/LAXNORTHEAST-SOURCE.txt'].every((f) => files.includes(f)),
       `the LAXNORTHEAST forms ship: every forms.json file (${lax.length}), LICENSE-LAXNORTHEAST.txt, LAXNORTHEAST-SOURCE.txt`);
     check(!/Stripped:/.test(bLog) && !/LAXNORTHEAST forms must not ship/.test(bLog), 'build.log: nothing stripped');
+    // (0.1.10 B) the built-in set's number comes from app\forms\approved.json
+    check(files.includes('app/forms/approved.json'), 'app\\forms\\approved.json ships (the built-in forms\' set)');
 
     // bin\: HEAD's bin\, ASCII
     const binHead = git('ls-tree', '--name-only', 'HEAD', 'bin/').stdout.split('\n').filter(Boolean).sort();

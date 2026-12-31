@@ -141,6 +141,10 @@
 //             Guide, 10: the same before "Update:", with the 20 s, the updates folder (the last
 //             two Setup.exe, Setup's log) and "GitHub sees your internet address". (update line)
 //             Both: the startup line is a link ("Click that line (or Tab to it and press Enter)").
+// forms-update-docs (0.1.10 B) newer forms: Help's Forms entry (the dot, the line, the click, the
+//             check against the list, nothing restarts, an open form, greyed, the same check and
+//             setting, installed releases only, own forms still win) and the Full Guide, 8 (the
+//             same, and forms-k6oli, not in the data backups).
 // width      no line of either guide is over 80 columns, but a command line (indented 5 or more).
 // stop-docs  (0.1.3 item 8) Settings > Stop Ortoo...: Help's Settings entry (as Stop Ortoo in the
 //             Start menu; not while a call, a link, a file, a queued delivery, a ping, a level
@@ -991,7 +995,8 @@ scenario('update-docs', '(update stages 1 and 2, the update line) Help: Check fo
     // (0.1.3 item 1) and once a day while it runs; a line found during a call or a link waits.
     '<em>Check for updates when Ortoo starts</em> (Chat Setup, on by default) asks once at each start and once a day while it runs, and writes one line in the messages only when a newer version is out.',
     'to open this window. During a call, a link or a level test, that line waits until it ends.',
-    'It sends GitHub nothing but the request and, for Install, the download: no call sign, no settings.', 'Only an installed release checks.']) {
+    // (0.1.10 B) the second request: newer forms
+    'It sends GitHub nothing but two requests (one for a newer <span data-app-name>Ortoo</span>, one for newer forms: see <em>Forms</em>) and, for Install, the download: no call sign, no settings.', 'Only an installed release checks.']) {
     check(dd.includes(w), `Help, Check for updates: "${w}"`);
   }
   check(!dd.includes('Install it with its Setup.exe'), 'Help: the stage 1 hand-install sentence is gone');
@@ -1006,7 +1011,7 @@ scenario('update-docs', '(update stages 1 and 2, the update line) Help: Check fo
     'The downloaded Setup.exe files are kept in %LOCALAPPDATA%\\Ortoo\\updates (the last two, for a roll back), with Setup\'s log.',
     '"Check for updates when Ortoo starts" (Chat Setup, on by default) asks 20 seconds after each start and once a day while it runs, and writes one line in the messages only when a newer version is out.',
     'to open Check for updates. During a call, a link or a level test, that line waits until it ends.',
-    'Ortoo sends GitHub nothing but the request itself and, for Install, the download: no call sign, no settings, nothing about your station. GitHub sees your internet address, as with any web page.',
+    'Ortoo sends GitHub nothing but two requests (a newer Ortoo, newer forms: section 8) and, for Install, the download: no call sign, no settings, nothing about your station. GitHub sees your internet address, as with any web page.',
     'Only an installed release checks; a test build does not.',
     'To install by hand instead, follow the steps below.']) {
     check(s10.includes(w), `Full Guide, 10: "${w}"`);
@@ -1017,6 +1022,30 @@ scenario('update-docs', '(update stages 1 and 2, the update line) Help: Check fo
   check(!s10.includes('Install it as below.'), 'Full Guide, 10: the stage 1 "Install it as below." is gone');
   check(!s10.includes('asks once, 20 seconds after each start, and writes'), 'Full Guide, 10: the once-per-start-only wording is gone (0.1.3 item 1)');
   check(s10.indexOf('Check for updates: in Ortoo') >= 0 && s10.indexOf('Check for updates: in Ortoo') < s10.indexOf('Update: 1. Download'), 'Full Guide, 10: before "Update: 1. Download ..."');
+});
+
+// (0.1.10 B) Newer forms: Help's Forms entry and the Full Guide, 8.
+scenario('forms-update-docs', '(0.1.10 B) newer forms: Help, Forms and the Full Guide, 8 (the dot, the line, the click, the check against the list, nothing restarts, an open form, greyed, the same check and setting, installed releases only, own forms still win; the Full Guide: the folder, not in the backups)', () => {
+  const html = flat(readText(path.join(REPO, 'public', 'index.html')));
+  const dd = (html.match(/<dt>Forms<\/dt><dd>(.*?)<\/dd>/) || [])[1] || '';
+  for (const w of ['When a newer version of his forms is out and <span data-app-name>Ortoo</span>\'s list on GitHub approves it, <em>Forms</em> has a dot and its menu starts with <em>Newer forms are available (K6OLI, <i>date</i>). Install now</em>.',
+    'A click downloads them from GitHub, checks each file against the list (SHA-256) and uses them at once: nothing restarts, and nothing is installed without your click.',
+    'A form open then keeps its old version until you open it again.',
+    'The line is greyed during a call, a link or a file (point at it to see why).',
+    '<span data-app-name>Ortoo</span> asks with <em>Check for updates</em> (the same setting); only an installed release asks.',
+    'Your own forms (Full Guide, 8) still win.']) {
+    check(dd.includes(w), `Help, Forms: "${w}"`);
+  }
+  const s8 = flat(section(readText(GUIDE), 8));
+  for (const w of ['Newer forms: when Oliver\'s forms have a newer version and Ortoo\'s list on GitHub approves it, Forms on the toolbar has a dot and its menu starts with "Newer forms are available (K6OLI, [date]). Install now".',
+    'Click it: Ortoo downloads them from GitHub, checks each file against its list (SHA-256) and uses them at once. Nothing restarts, and nothing is installed without your click.',
+    'A form open then keeps its old version until you open it again.',
+    'The line is greyed during a call, a link or a file (point at it to see why).',
+    'Ortoo asks with Check for updates (section 10, the same setting); only an installed release asks.',
+    'The newer forms go in %LOCALAPPDATA%\\Ortoo\\forms-k6oli, which is not in the data backups (they can be installed again).',
+    'Your own forms (below) still win.']) {
+    check(s8.includes(w), `Full Guide, 8: "${w}"`);
+  }
 });
 
 // (0.1.3 item 8) Stop Ortoo from the page: Help, Quick Start 6, the Full Guide 6.
