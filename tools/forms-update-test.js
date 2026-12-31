@@ -275,6 +275,37 @@ let gh;
       check(debugOf(d).includes(`forms update: set ${BUILTIN.set} (in use ${BUILTIN.set})`), `debug "forms update: set ${BUILTIN.set} (in use ${BUILTIN.set})"`);
     });
 
+    await scenario('min-ortoo', '(0.1.10) minOrtoo compares as numbers: the built-in list (0.1.10) as it is; 0.1.9 and 0.1.10 offered, 0.1.11 and 0.2.0 not; installed with 0.1.9: used after a restart', async () => {
+      check(PKG.version === '0.1.10', `package.json says 0.1.10 (${PKG.version})`);
+      // forms\approved.json exactly as committed (minOrtoo 0.1.10): understood, the set in use.
+      gh.list = { status: 200, text: fs.readFileSync(path.join(REPO, 'forms', 'approved.json'), 'utf8') };
+      gh.requests = [];
+      let d = await startOrtoo(REPO, { env: FA, settings: QUIET });
+      await byHand();
+      await sleep(800);
+      check(debugOf(d).includes(`forms update: set ${BUILTIN.set} (in use ${BUILTIN.set})`) && !debugOf(d).includes('not understood'), `the committed list: "set ${BUILTIN.set} (in use ${BUILTIN.set})", not refused`);
+      for (const [min, offered] of [['0.1.9', true], ['0.1.10', true], ['0.1.11', false], ['0.2.0', false], ['0.0.99', true]]) {
+        gh.serve(newerSet({ edit: (l) => { l.minOrtoo = min; } }));
+        d = await startOrtoo(REPO, { env: FA, settings: QUIET });
+        await byHand();
+        await sleep(800);
+        const u = await fu();
+        check(offered ? !!u && u.set === 3 : u === null, `minOrtoo ${min}: ${offered ? 'offered' : 'not offered'} (${J(u)})`);
+        if (!offered) check(debugOf(d).includes(`not understood: set 3 needs Ortoo ${min} (this is 0.1.10)`), `debug "set 3 needs Ortoo ${min} (this is 0.1.10)"`);
+      }
+      // Installed with minOrtoo 0.1.9, then a restart: forms-k6oli is used (its check at startup).
+      const s = newerSet({ edit: (l) => { l.minOrtoo = '0.1.9'; } });
+      gh.serve(s);
+      d = await startOrtoo(REPO, { env: FA, settings: QUIET });
+      await byHand();
+      await waitFor(fu, 3000, 'offered');
+      const r = await install(3);
+      check(r.status === 200, `installed (${r.status} ${r.txt})`);
+      await startOrtoo(REPO, { env: FA, settings: QUIET, dataDir: d });
+      const names = (await formsList()).filter((x) => x.listed !== false).map((x) => x.name);
+      check(names.includes('Ortoo Test Form') && !debugOf(d).includes('forms-k6oli not used'), `after a restart forms-k6oli is used (${names.join(', ')})`);
+    });
+
     await scenario('not-understood', 'a list Ortoo does not understand, an error or no answer: nothing offered, nothing written', async () => {
       const big = newerSet({ extra: { pad: 'x'.repeat(70 * 1024) } });
       const many = newerSet({ edit: (l) => { for (let i = 0; i < 12; i++) l.files.push({ file: `f${i}.txt`, bytes: 1, sha256: 'a'.repeat(64) }); } });

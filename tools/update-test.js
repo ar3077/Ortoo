@@ -420,6 +420,17 @@ let gh;
       }
     });
 
+    await scenario('two-digit', '(0.1.10) versions compare as numbers, not text: 0.1.10 is newer than 0.1.9, and 0.1.9 older than 0.1.10', async () => {
+      for (const [as, v, newer] of [['0.1.9', '0.1.10', true], ['0.1.9', '0.1.9', false], ['0.1.10', '0.1.9', false], ['0.1.10', '0.1.10', false],
+        ['0.1.10', '0.1.11', true], ['0.1.10', '0.2.0', true], ['0.1.10', '0.1.2', false], ['0.9.10', '0.10.0', true]]) {
+        await startOrtoo(REPO, { env: { ...AS, ORTOO_UPDATE_AS: as }, settings: QUIET });
+        gh.reply = { status: 200, json: release(v) };
+        const c = await api('POST', '/api/update/check');
+        const u = c.json && c.json.update;
+        check(u && u.phase === 'result' && u.current === as && u.latest && u.latest.version === v && u.latest.newer === newer, `acting as ${as}, release ${v}: newer ${newer} (${J(u)})`);
+      }
+    });
+
     await scenario('body-line', 'the body\'s first line: "Update: Optional" / "Update: All stations together" only', async () => {
       await startOrtoo(REPO, { env: AS, settings: QUIET });
       for (const [body, want] of [
