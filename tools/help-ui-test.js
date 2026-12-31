@@ -57,8 +57,8 @@
 //   git-heads     commit read from .git without git: a branch in packed-refs, a detached HEAD,
 //                 a worktree's ".git" file (gitdir + commondir)
 //   topics        Help topics... opens the Help dialog; old wording gone ("must be running",
-//                 "in a build with one", VARA (but in the Recording level entry, where VARA FM is the
-//                 program sharing the radio), "0.3.2-ortoo.2", "Plug the Digirig"); there: Station Setup,
+//                 "in a build with one", VARA anywhere, also at the start of an entry (but in the
+//                 Recording level entry, where VARA FM is the program sharing the radio), "0.3.2-ortoo.2", "Plug the Digirig"); there: Station Setup,
 //                 Deliveries, the guides, "Leave the modem and KISS ports as they are", "the radio
 //                 interface (Digirig, SignaLink, AIOC)"; (forms ship 5) a Forms entry naming each forms.json
 //                 form, "LAXNORTHEAST forms", "by Oliver K6OLI", MIT, his repo's link in a new tab
@@ -599,9 +599,11 @@ let edge;
       const dts = await evalIn("[...document.querySelectorAll('#dlg-help dt')].map((d) => d.textContent.trim())");
       // (recording level, 0.1.9) The Recording level entry names VARA FM as the program that shares the
       // radio interface (not as Ortoo's modem): the old wording is looked for everywhere else.
+      // (0.1.9 release prep 2) VARA with no \b: textContent joins an entry's dt and dd with no space
+      // ("SettingsVARA FM ..."), so a VARA at the start of an entry was not found.
       const tOld = await evalIn("(() => { const c = document.getElementById('dlg-help').cloneNode(true); const dt = [...c.querySelectorAll('dt')].find((d) => d.textContent.trim() === 'Recording level'); if (dt) { dt.nextElementSibling.remove(); dt.remove(); } return c.textContent.replace(/\\s+/g, ' '); })()");
       check(/Recording level/.test(dts.join('|')) && tOld.length < t.length, 'the Recording level entry found (left out of the old-wording check)');
-      for (const [re, what] of [[/must be running/i, '"must be running"'], [/in a build with one/i, '"in a build with one"'], [/\bVARA\b/i, 'VARA'], [/0\.3\.2-ortoo\.2/, '"0.3.2-ortoo.2"']]) {
+      for (const [re, what] of [[/must be running/i, '"must be running"'], [/in a build with one/i, '"in a build with one"'], [/VARA/i, 'VARA'], [/0\.3\.2-ortoo\.2/, '"0.3.2-ortoo.2"']]) {
         check(!re.test(tOld), `no ${what}`);
       }
       check(/Station Setup/.test(t), 'names Station Setup');

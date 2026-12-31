@@ -17,7 +17,12 @@
 //               an untagged (older, VARA FM) one fills the target only
 //   sendfile    the Send File dialog shows To / Via
 //   settings    Chat Setup has no Modem choice, and saving it works
-//   texts       index.html never names VARA FM
+//   texts       index.html never names VARA FM, but in the two recording level parts (0.1.9),
+//               where VARA FM is the program sharing the radio interface: the Chat Setup
+//               group "Recording level" (fieldset#rx-settings) and the Help entry "Recording
+//               level" (its dt and dd). Only those two are left out, each found once; the check
+//               itself is shown to fail on VARA FM in another Help entry and in another Chat
+//               Setup group (Window)
 //   pages       (orange 2) GET /api/pages: 1 with the page open, 0 when it navigates away
 //               (within 1 s: pagehide closes the EventSource), 1 again
 //   bfcache     away and back through the history (the back/forward cache): one
@@ -184,10 +189,31 @@ let ortoo; let edge; let startOrtoo;
       check(saved.modem === 'auto' || saved.modem === undefined, `settings.json modem ${JSON.stringify(saved.modem)}`);
     });
 
-    await scenario('texts', 'index.html never names VARA FM', async () => {
+    await scenario('texts', 'index.html never names VARA FM (but in the recording level group and Help entry)', async () => {
       const html = await (await fetch(`http://127.0.0.1:${HTTP}/`)).text();
-      const hits = html.split('\n').filter((l) => /VARA/.test(l)).map((l) => l.trim().slice(0, 80));
-      check(hits.length === 0, `lines naming VARA: ${hits.length ? JSON.stringify(hits) : 'none'}`);
+      // (recording level, 0.1.9) The two parts where VARA FM is named on purpose (the program that
+      // shares the radio interface, not Ortoo's modem). Each is cut out only if found exactly once.
+      const RX_GROUP = /<fieldset id="rx-settings">[\s\S]*?<\/fieldset>/g;
+      const RX_HELP = /<dt>Recording level<\/dt><dd>[\s\S]*?<\/dd>/g;
+      const vara = (h) => {
+        const parts = [RX_GROUP, RX_HELP].map((re) => (h.match(re) || []));
+        let rest = h;
+        for (const re of [RX_GROUP, RX_HELP]) rest = rest.replace(re, '');
+        const hits = rest.split('\n').filter((l) => /VARA/.test(l)).map((l) => l.trim().slice(0, 80));
+        return { counts: parts.map((p) => p.length), named: parts.map((p) => p.some((x) => /VARA FM/.test(x))), hits };
+      };
+      const r = vara(html);
+      check(r.counts[0] === 1 && r.counts[1] === 1, `the Chat Setup group "Recording level" and the Help entry "Recording level" found once each (${r.counts.join(', ')})`);
+      check(r.named[0] && r.named[1], `both name VARA FM (so the cut is what lets them: ${r.named.join(', ')})`);
+      check(r.hits.length === 0, `lines naming VARA elsewhere: ${r.hits.length ? JSON.stringify(r.hits) : 'none'}`);
+      // The check is no wider than that: VARA FM put in another Help entry, or in another Chat
+      // Setup group, is found.
+      const helpDt = (html.match(/<dt>(?!Recording level<)[^<]+<\/dt><dd>/) || [])[0];
+      const winLegend = '<legend>Window</legend>';
+      check(!!helpDt && html.includes(winLegend), `another Help entry (${helpDt ? helpDt.slice(4, 40) : 'none'}) and the Window group found`);
+      if (helpDt) check(vara(html.replace(helpDt, `${helpDt}VARA FM `)).hits.length === r.hits.length + 1, 'VARA FM in another Help entry: found');
+      check(vara(html.replace(winLegend, `${winLegend}\n<p>VARA FM</p>`)).hits.length === r.hits.length + 1, 'VARA FM in the Chat Setup group Window: found');
+      check(html.includes('<legend>Station</legend>') && vara(html.replace('<legend>Station</legend>', '<legend>Station</legend>\n<p>VARA FM</p>')).hits.length === r.hits.length + 1, 'VARA FM in the Chat Setup group Station: found');
     });
 
     // Last: it navigates the page away and back.
