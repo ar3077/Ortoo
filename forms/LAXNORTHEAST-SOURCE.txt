@@ -1,19 +1,23 @@
 LAXNORTHEAST forms shipped with Ortoo: where they come from.
 
 repo    https://github.com/K6OLI/LAXNORTHEAST-FORMS
-commit  f4177c80f8a69d15c118b1a637636f258e1d0c6b  (V10, 2026-12-04)
+commit  aa0f57e03b62e09bda7ba56bd0f8a8f1af6bbd11  (V10, 2026-12-22)
 author  Oliver K6OLI. License: MIT (LICENSE-LAXNORTHEAST.txt, his LICENSE verbatim).
 
 The files are his, unchanged: each git blob id below is the one in his repo at
 that commit (tools/forms-test.js, scenario shipped, checks it). To update: copy
 the new files from his repo, write the new commit and blob ids here, update
-forms.json (version, token = the form's FORM_NAME) and run forms-test.
+forms.json (version, token = the form's FORM_NAME, updated = its FORM_UPDATED)
+and run forms-test. Not taken from his repo: the Forms Guide and the .txt
+Winlink Express templates.
 
 <git blob id>                             <file>
-22bf994ef1805c76c0a5c589e414190e491a0bfc  LAXNORTHEAST_EDCAPACITYPOLL.html
-46d5eeacffca8ac03e6f5497420613b1253a3e2c  LAXNORTHEAST_HAvBED.html
-a1037fc350e7540a0d19210265624b3ea47928be  LAXNORTHEAST_ICS213.html
-ada02d17631791240283bf5cf30ec5bb84c16783  LAXNORTHEAST_ICS214.html
-0a0da2caa9ddbaafb45378bdb5ce5fac6a440c03  LAXNORTHEAST_ResourceRequest.html
-f290284802380db3059cdf41beacf0878419bb5d  LAXNORTHEAST_SitRep.html
+04dc82d75ed25fcf5af71d06d68e7bba5b790252  LAXNORTHEAST_CheckInOut.html
+d7ce49c8c4caf45dc9297a816bdac7625fa63ce9  LAXNORTHEAST_DYFI.html
+7eada50fb517a18742a49d131cbb136bd7474419  LAXNORTHEAST_EDCAPACITYPOLL.html
+9577ad6d8d5338e390b96d2b7326de20df325987  LAXNORTHEAST_HAvBED.html
+092e5969d4997c6df9d7a54e975a12575fb6cc72  LAXNORTHEAST_ICS213.html
+49f4faada2bba3a872898e966ea6ace6f51f488d  LAXNORTHEAST_ICS214.html
+cca4b752d6fac2eefa39e19b1e38dc574d305f6c  LAXNORTHEAST_ResourceRequest.html
+de2ce13933b7f5f8602781e0bbcb83d6ac026d63  LAXNORTHEAST_SitRep.html
 613a926949e89aaebe8a2d7a43db5cc901909c3b  LICENSE-LAXNORTHEAST.txt

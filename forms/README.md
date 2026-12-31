@@ -9,7 +9,7 @@ own **Load JSON** file input.
 ## The LAXNORTHEAST forms
 
 The forms here are Oliver K6OLI's LAXNORTHEAST forms (ICS 213, ICS 214, HAvBED,
-Resource Request, ED Capacity Poll, SitRep), from
+Resource Request, ED Capacity Poll, SitRep, Check-In / Check-Out, DYFI), from
 https://github.com/K6OLI/LAXNORTHEAST-FORMS, under the MIT licence
 (`LICENSE-LAXNORTHEAST.txt`, his LICENSE verbatim). They ship with Ortoo
 unchanged: `LAXNORTHEAST-SOURCE.txt` names his commit and each file's git blob
@@ -21,6 +21,9 @@ id, and says how to update them.
 2. If the file has no `"form"` value: the file name, looking for the registry
    `token` as a separate word, e.g. `..._HAvBED_V08_...` or `20261031 ICS214 ...`
    (separated by `_`, space, `-` or `.`).
+3. Still none: a registry `formVersion` that the JSON's `"form_version"` starts
+   with. DYFI's JSON (USGS's own keys) never has a `"form"`; this way a renamed
+   DYFI file still opens in DYFI.
 
 No match (or invalid JSON): Ortoo shows a readable generic view instead. With
 no forms installed at all, a file that has a `"form"` value gets the banner
@@ -54,6 +57,8 @@ isn't valid, or has no `"forms"` list, is ignored (debug log).
    | `file`    | the HTML file name in the same folder (a plain name, no path) |
    | `version` | the form version this file is (e.g. `V08`); a JSON whose `"version"` differs gets a banner: "This file is HAvBED V09; Ortoo has V08. Some fields may not display." |
    | `token`   | file-name word used when a JSON has no `"form"` value        |
+   | `updated` | optional: the form's date (its `FORM_UPDATED`), in the Forms menu tooltip with the version |
+   | `formVersion` | optional, for a form whose JSON has no `"form"`: the start of its `"form_version"` (rule 3) |
 
 3. No restart needed: `forms.json` and the HTML are read on each view.
 
@@ -62,7 +67,8 @@ isn't valid, or has no `"forms"` list, is ignored (debug log).
 Forms on Ortoo's toolbar lists the forms of `forms.json` (both folders, as
 above). Each opens blank in its own window or tab, from `/forms/new/<file>`:
 the HTML unchanged on disk, with `public/form-fill.js` added on the fly, in a
-sandbox with no network (no fetch, no form posts; HamDB lookups do not work).
+sandbox with no network (no fetch, no form posts; HamDB lookups and DYFI's
+address and earthquake lookups do not work).
 
 - The form's own **Save JSON** is handed to the Ortoo window that opened it,
   which saves the file in `Documents\Ortoo\Filled forms` (never over a file
@@ -75,8 +81,12 @@ sandbox with no network (no fetch, no form posts; HamDB lookups do not work).
 
 - Clears the date/time values the form fills in at startup, so a blank field in
   the file stays blank.
+- Hides the red "Please select EXERCISE or REAL EVENT." (ICS 213 checks the
+  file on import; one made before the choice existed would show it). His
+  EXERCISE bar shows as the form shows it, on screen and in print.
 - Makes every field read-only; hides buttons, the Export/Import sections, the
-  language toggle, the hospital quick-select and the email-subject bar. The
+  language toggle and DYFI's language box, the hospital quick-selects and the
+  email-subject bar. The
   Radio Operator section stays visible.
 - Runs the form in a sandboxed frame that can't reach Ortoo (received files are
   untrusted: anyone on the air can send one).

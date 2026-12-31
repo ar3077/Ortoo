@@ -326,6 +326,11 @@ input.locked-field, textarea.locked-field, select.locked-field {
     .section-activity { break-before: auto; }
 
     .purpose-bar { font-size: 7pt; padding: 5px 10px; border-top: none; border-radius: 0; }
+    .exercise-banner {
+        -webkit-print-color-adjust: exact; print-color-adjust: exact;
+        padding: 5px 10px; font-size: 8.5pt; border-width: 2px;
+    }
+    .event-class-group, .error-msg { display: none !important; }
 }
 
     /* ── Email Subject Bar ── */
@@ -363,6 +368,36 @@ input.locked-field, textarea.locked-field, select.locked-field {
     tr.drag-over-below {
         border-bottom: 2px solid var(--navy) !important;
     }
+    /* ── Exercise Banner & Event Classification Pills ── */
+    .exercise-banner {
+        background: var(--warn-bg);
+        border: 2px solid var(--gold);
+        color: var(--warn);
+        padding: 10px 16px;
+        font-weight: 800;
+        font-size: 0.92rem;
+        letter-spacing: 0.05em;
+        text-align: center;
+        text-transform: uppercase;
+    }
+    .pill-group { display: flex; gap: 10px; flex-wrap: wrap; }
+    .mode-pill {
+        position: relative;
+        display: inline-flex; align-items: center; justify-content: center; gap: 7px;
+        flex: 1 1 140px; padding: 9px 14px;
+        border: 2px solid var(--border); border-radius: var(--radius);
+        background: var(--white); color: var(--text-secondary);
+        font-weight: 700; font-size: 0.88rem; letter-spacing: 0.03em;
+        cursor: pointer; user-select: none; margin-bottom: 0; transition: all 0.15s;
+    }
+    .mode-pill input[type="radio"] {
+        position: absolute; opacity: 0; width: 1px; height: 1px; pointer-events: none;
+    }
+    .mode-pill:focus-within { outline: 3px solid var(--gold); outline-offset: 2px; }
+    .mode-pill.pill-exercise.active { background: var(--warn-bg); border-color: var(--gold); color: var(--warn); }
+    .mode-pill.pill-real.active { background: var(--danger-bg); border-color: #C53030; color: var(--danger); }
+    .mode-pill.locked-field { cursor: not-allowed; opacity: 0.85; }
+    .error-msg { color: var(--danger); font-size: 0.82rem; font-weight: 600; margin-top: 5px; display: none; }
 </style>
 </head>
 <body>
@@ -396,6 +431,9 @@ input.locked-field, textarea.locked-field, select.locked-field {
     </div>
 </header>
 
+<!-- Exercise Banner (visible on screen AND print when EXERCISE selected) -->
+<div id="exercise-banner" class="exercise-banner" style="display:none;">⚠ EXERCISE / DRILL — NOT A REAL EVENT</div>
+
 <!-- Viewer mode notice banner -->
 <div id="viewer-banner" class="viewer-banner" style="display:none;">
     <div class="banner-text">
@@ -408,6 +446,20 @@ input.locked-field, textarea.locked-field, select.locked-field {
 <!-- ══════════════════════════════════════════════════════ SECTION 1–2: Incident & Op Period -->
 <section class="first">
     <h2><span class="field-num">1–2</span> Incident Name &amp; Operational Period</h2>
+    <div class="field-group event-class-group">
+        <label class="required">Event Classification</label>
+        <div class="pill-group" role="radiogroup" aria-label="Event Classification">
+            <label class="mode-pill pill-exercise" for="event-exercise">
+                <input type="radio" name="event-type" id="event-exercise" value="EXERCISE">
+                <span>EXERCISE</span>
+            </label>
+            <label class="mode-pill pill-real" for="event-real">
+                <input type="radio" name="event-type" id="event-real" value="REAL EVENT">
+                <span>REAL EVENT</span>
+            </label>
+        </div>
+        <div class="error-msg" id="event-type-error">Please select EXERCISE or REAL EVENT.</div>
+    </div>
     <div class="field-group">
         <label for="incident-name" class="required">1. Incident Name</label>
         <input type="text" id="incident-name" placeholder="Name assigned to the incident" autocomplete="off">
@@ -666,7 +718,7 @@ input.locked-field, textarea.locked-field, select.locked-field {
     <strong>Copies to:</strong> Supervisors → Documentation Unit; individuals retain a copy &nbsp;
     <strong>Form:</strong> ICS 214 v3.1 &nbsp;|&nbsp;
     <strong>Form Version:</strong> V10 &nbsp;|&nbsp;
-    <strong>Updated:</strong> 2026-12-04
+    <strong>Updated:</strong> 2026-12-22
 </footer>
 
 </form>
@@ -684,7 +736,7 @@ let activityCount = 0;
    keeping them here avoids any temporal-dead-zone hazard. */
 const FORM_NAME = 'ICS214';
 const FORM_VERSION = 'V10';
-const FORM_UPDATED = '2026-12-04';
+const FORM_UPDATED = '2026-12-22';
 const UTC_FIELD = 'utc-datetime';
 const LOC_FIELD = 'operator-location';
 const CS_FIELD  = 'callsign';
@@ -783,7 +835,40 @@ function populateFacilitySelects() {
     });
 }
 
+/* ── Event Classification (EXERCISE / REAL EVENT) ── */
+function getSelectedEventType() {
+    return document.querySelector('input[name="event-type"]:checked')?.value || '';
+}
+
+function syncEventClassification() {
+    const evType = getSelectedEventType();
+    document.querySelectorAll('.event-class-group .mode-pill').forEach(lbl => {
+        const input = lbl.querySelector('input[type="radio"]');
+        lbl.classList.toggle('active', Boolean(input && input.checked));
+    });
+    const banner = document.getElementById('exercise-banner');
+    if (banner) banner.style.display = (evType === 'EXERCISE') ? 'block' : 'none';
+    if (evType) {
+        const err = document.getElementById('event-type-error');
+        if (err) err.style.display = 'none';
+    }
+}
+
+function validateEventType() {
+    const evType = getSelectedEventType();
+    const err = document.getElementById('event-type-error');
+    if (!evType) {
+        if (err) err.style.display = 'block';
+        const grp = document.querySelector('.event-class-group');
+        if (grp && typeof grp.scrollIntoView === 'function') grp.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        return false;
+    }
+    if (err) err.style.display = 'none';
+    return true;
+}
+
 function onFormChange() {
+    syncEventClassification();
     updateEmailSubject();
     autoSaveJSONOnchange();
 }
@@ -1130,6 +1215,7 @@ function buildJSON() {
     return {
         form:    'ICS214',
         version: FORM_VERSION,
+        eventType: getSelectedEventType(),
         incident: {
             name: document.getElementById('incident-name').value.trim(),
             operationalPeriod: {
@@ -1167,6 +1253,7 @@ function buildJSON() {
    EXPORT ACTIONS
 ══════════════════════════════════════════════════════ */
 async function downloadJSON() {
+    if (!validateEventType()) return;
     const now = new Date();
     setUTC(now);
     const data = buildJSON();
@@ -1200,6 +1287,7 @@ async function downloadJSON() {
 }
 
 function prepareWinlinkSubmission() {
+    if (!validateEventType()) return false;
     const incName  = document.getElementById('incident-name').value.trim();
     const callsign = document.getElementById('callsign').value.trim();
     if (!incName || !callsign) {
@@ -1228,6 +1316,13 @@ function prepareWinlinkSubmission() {
 ══════════════════════════════════════════════════════ */
 function applyJSONObject(d) {
     if (!d) return;
+    const evEx = document.getElementById('event-exercise');
+    const evReal = document.getElementById('event-real');
+    if (evEx && evReal) {
+        const evRaw = String(d.eventType || d.event_type || '').toUpperCase();
+        evEx.checked = (evRaw === 'EXERCISE');
+        evReal.checked = (evRaw === 'REAL EVENT');
+    }
     const s = (id, val) => {
         if (val !== undefined && val !== null)
             document.getElementById(id).value = val;
@@ -1364,6 +1459,7 @@ function setFormLock(lock) {
             el.classList.toggle('locked-field', lock);
         });
         sec.querySelectorAll('button').forEach(btn => { btn.disabled = lock; });
+        sec.querySelectorAll('.mode-pill').forEach(lbl => { lbl.classList.toggle('locked-field', lock); });
     });
     document.querySelectorAll('.header-buttons button').forEach(btn => { btn.disabled = lock; });
     document.querySelectorAll('.drag-handle').forEach(h => { h.draggable = !lock; });
@@ -1488,6 +1584,7 @@ document.addEventListener('DOMContentLoaded', () => {
     });
 
     checkAndLoadWinlinkData();
+    syncEventClassification();
 });
 
 /* ════════════════════════════════════════════════════════
@@ -1566,7 +1663,10 @@ function buildJsonFilename(now = new Date()) {
     const fac = resolveFacilityCode();
     const detail = sanitizeFileSegment(getSubjectOrRequestNumber(), true);
     const cs = sanitizeFileSegment((document.getElementById(CS_FIELD)?.value || '').toUpperCase(), false);
-    return [date, time, 'UTC', fac, FORM_NAME, detail, cs].filter(Boolean).join('_') + '.json';
+    const parts = [];
+    if (getSelectedEventType() === 'EXERCISE') parts.push('EXERCISE');
+    parts.push(date, time, 'UTC', fac, FORM_NAME, detail, cs);
+    return parts.filter(Boolean).join('_') + '.json';
 }
 
 function updateEmailSubject() {
@@ -1577,7 +1677,12 @@ function updateEmailSubject() {
     const detail = String(getSubjectOrRequestNumber() || '').trim();
     const cs = (document.getElementById(CS_FIELD)?.value || '').trim().toUpperCase();
     const el = document.getElementById('email-subject');
-    if (el) el.textContent = [date, time, 'UTC', fac, FORM_NAME, detail, cs].filter(Boolean).join(' ');
+    if (el) {
+        const parts = [];
+        if (getSelectedEventType() === 'EXERCISE') parts.push('EXERCISE');
+        parts.push(date, time, 'UTC', fac, FORM_NAME, detail, cs);
+        el.textContent = parts.filter(Boolean).join(' ');
+    }
 }
 
 function copyEmailSubject() {

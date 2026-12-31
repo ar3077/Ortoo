@@ -237,7 +237,7 @@ async function shippedScenario() {
       const name = (/const FORM_NAME\s*=\s*'([^']*)'/.exec(html) || [])[1];
       const upd = (/const FORM_UPDATED\s*=\s*'([^']*)'/.exec(html) || [])[1];
       const f = (/\bform\s*:\s*(['"])(.*?)\1/.exec(html) || [])[2];
-      const jsonOk = jsonForm ? f === jsonForm : f === undefined && html.includes(`'${DYFI_FORM_VERSION} Ver`);
+      const jsonOk = jsonForm ? f === jsonForm : f === undefined && html.includes(`form_version', \`${DYFI_FORM_VERSION} Ver`);
       check(ver === SHIPPED_VERSION && name === token && upd === SHIPPED_UPDATED && jsonOk,
         `${file}: FORM_VERSION ${ver}, FORM_NAME ${name}, FORM_UPDATED ${upd}, JSON form ${jsonForm ? `"${f}"` : `none (${f === undefined ? 'none' : `"${f}"`}), form_version "${DYFI_FORM_VERSION} Ver..."`}`);
     }

@@ -830,9 +830,7 @@ dialog .openin .hint { flex-basis: 100%; margin: 0; }
 }
 .toolbar .forms-menu button:hover:not(:disabled), .toolbar .forms-menu button:focus-visible { background: var(--primary); color: #fff; outline: none; }
 .toolbar .forms-menu button:disabled { opacity: .6; }
-.forms-note { margin: 4px 14px 2px; color: var(--muted); font-size: 13px; line-height: 1.4; }
-.forms-menu a { display: block; padding: 2px 14px 8px; color: var(--accent); font-size: 13px; }
-.forms-menu a:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.forms-note { margin: 4px 14px 8px; color: var(--muted); font-size: 13px; line-height: 1.4; } /* (0.1.10 A) last in the menu: no link below */
 
 /* A filled form saved: a card above the status bar, until closed or the next one */
 .form-saved {

@@ -356,11 +356,12 @@ input.locked-field, textarea.locked-field, select.locked-field {
     .tri-del { background: #FFF0D0 !important; color: #7A4F00 !important; border-color: #C48A00 !important; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
     .tri-min { background: #D6F0DE !important; color: #1A5C2A !important; border-color: #1A5C2A !important; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
 
-    /* Checkbox Pill (Exercise) — keep the checked state visible on paper */
-    .check-pill.active, .check-pill:has(input:checked) {
-        background: #1B2A4A !important; border-color: #1B2A4A !important;
-        color: white !important; -webkit-print-color-adjust: exact; print-color-adjust: exact;
+    /* Checkbox Pill (Legacy) & Unified Event Classification */
+    .exercise-banner {
+        -webkit-print-color-adjust: exact; print-color-adjust: exact;
+        padding: 5px 10px; font-size: 8.5pt; border-width: 2px;
     }
+    .event-class-group, .error-msg { display: none !important; }
 
     .capacity-table th {
         background: #1B2A4A !important; -webkit-print-color-adjust: exact; print-color-adjust: exact;
@@ -372,6 +373,36 @@ input.locked-field, textarea.locked-field, select.locked-field {
 
     .purpose-bar { font-size: 7pt; padding: 5px 10px; border-top: none; border-radius: 0; }
 }
+/* ── Exercise Banner & Event Classification Pills ── */
+.exercise-banner {
+    background: var(--warn-bg);
+    border: 2px solid var(--gold);
+    color: var(--warn);
+    padding: 10px 16px;
+    font-weight: 800;
+    font-size: 0.92rem;
+    letter-spacing: 0.05em;
+    text-align: center;
+    text-transform: uppercase;
+}
+.pill-group { display: flex; gap: 10px; flex-wrap: wrap; }
+.mode-pill {
+    position: relative;
+    display: inline-flex; align-items: center; justify-content: center; gap: 7px;
+    flex: 1 1 140px; padding: 9px 14px;
+    border: 2px solid var(--border); border-radius: var(--radius);
+    background: var(--white); color: var(--text-secondary);
+    font-weight: 700; font-size: 0.88rem; letter-spacing: 0.03em;
+    cursor: pointer; user-select: none; margin-bottom: 0; transition: all 0.15s;
+}
+.mode-pill input[type="radio"] {
+    position: absolute; opacity: 0; width: 1px; height: 1px; pointer-events: none;
+}
+.mode-pill:focus-within { outline: 3px solid var(--gold); outline-offset: 2px; }
+.mode-pill.pill-exercise.active { background: var(--warn-bg); border-color: var(--gold); color: var(--warn); }
+.mode-pill.pill-real.active { background: var(--danger-bg); border-color: #C53030; color: var(--danger); }
+.mode-pill.locked-field { cursor: not-allowed; opacity: 0.85; }
+.error-msg { color: var(--danger); font-size: 0.82rem; font-weight: 600; margin-top: 5px; display: none; }
     </style>
 </head>
 <body>
@@ -400,6 +431,9 @@ input.locked-field, textarea.locked-field, select.locked-field {
     </div>
 </header>
 
+<!-- Exercise Banner (visible on screen AND print when EXERCISE selected) -->
+<div id="exercise-banner" class="exercise-banner" style="display:none;">⚠ EXERCISE / DRILL — NOT A REAL EVENT</div>
+
 <!-- Viewer mode notice banner -->
 <div id="viewer-banner" class="viewer-banner" style="display:none;">
     <div class="banner-text">
@@ -414,6 +448,20 @@ input.locked-field, textarea.locked-field, select.locked-field {
    ============================================================================ -->
 <section class="first">
     <h2>Incident Information</h2>
+    <div class="field-group event-class-group">
+        <label class="required">Event Classification</label>
+        <div class="pill-group" role="radiogroup" aria-label="Event Classification">
+            <label class="mode-pill pill-exercise" for="event-exercise">
+                <input type="radio" name="event-type" id="event-exercise" value="EXERCISE">
+                <span>EXERCISE</span>
+            </label>
+            <label class="mode-pill pill-real" for="event-real">
+                <input type="radio" name="event-type" id="event-real" value="REAL EVENT">
+                <span>REAL EVENT</span>
+            </label>
+        </div>
+        <div class="error-msg" id="event-type-error">Please select EXERCISE or REAL EVENT.</div>
+    </div>
     <div class="field-group no-print">
         <label for="hospital-quick-select">Quick Selection (Hospital Directory)</label>
         <select id="hospital-quick-select" onchange="selectTopFacility(this)">
@@ -436,14 +484,6 @@ input.locked-field, textarea.locked-field, select.locked-field {
                 <button class="btn btn-secondary btn-sm" type="button" onclick="updateLocalTime('poll-datetime')">Now</button>
             </div>
         </div>
-    </div>
-    <div class="field-group">
-        <label class="field-label">Exercise / Drill</label>
-        <label class="check-pill" id="exercise-pill" for="exercise-mode">
-            <input type="checkbox" id="exercise-mode" onchange="toggleExercise()">
-            EXERCISE — Drill Only
-        </label>
-        <p class="helper-text">Check during drills/tests. Tags the JSON output and Winlink subject line with "EXERCISE" to prevent confusion with real operations.</p>
     </div>
 </section>
 
@@ -605,7 +645,7 @@ input.locked-field, textarea.locked-field, select.locked-field {
     <strong>Origination:</strong> Hospitals via Amateur Radio; fax to Medical Alert Center at (562) 906-4300 or send via Winlink to LAC-MAC within 60 minutes of request. &nbsp;
     <strong>Form:</strong> MCI ED Capacity Poll &nbsp;|&nbsp;
     <strong>Form Version:</strong> V10 &nbsp;|&nbsp;
-    <strong>Updated:</strong> 2026-12-04
+    <strong>Updated:</strong> 2026-12-22
 </footer>
 
 </div>
@@ -617,7 +657,7 @@ input.locked-field, textarea.locked-field, select.locked-field {
 <script>
     const FORM_NAME = 'EDC';
     const FORM_VERSION = 'V10';
-    const FORM_UPDATED = '2026-12-04';
+    const FORM_UPDATED = '2026-12-22';
     const TOP_FAC_FIELD = 'hospital-name';
     const UTC_FIELD = 'utc-datetime';
     const LOC_FIELD = 'operator-location';
@@ -729,6 +769,7 @@ input.locked-field, textarea.locked-field, select.locked-field {
     }
 
     function onFormChange() {
+        syncEventClassification();
         updateEmailSubject();
     }
 
@@ -816,12 +857,36 @@ input.locked-field, textarea.locked-field, select.locked-field {
         onFormChange();
     }
 
-    /* ── Exercise / Drill toggle ── */
-    function toggleExercise() {
-        const ex = document.getElementById('exercise-mode');
-        const pill = document.getElementById('exercise-pill');
-        if (pill) pill.classList.toggle('active', ex.checked);
-        onFormChange();
+    /* ── Event Classification (EXERCISE / REAL EVENT) ── */
+    function getSelectedEventType() {
+        return document.querySelector('input[name="event-type"]:checked')?.value || '';
+    }
+
+    function syncEventClassification() {
+        const evType = getSelectedEventType();
+        document.querySelectorAll('.event-class-group .mode-pill').forEach(lbl => {
+            const input = lbl.querySelector('input[type="radio"]');
+            lbl.classList.toggle('active', Boolean(input && input.checked));
+        });
+        const banner = document.getElementById('exercise-banner');
+        if (banner) banner.style.display = (evType === 'EXERCISE') ? 'block' : 'none';
+        if (evType) {
+            const err = document.getElementById('event-type-error');
+            if (err) err.style.display = 'none';
+        }
+    }
+
+    function validateEventType() {
+        const evType = getSelectedEventType();
+        const err = document.getElementById('event-type-error');
+        if (!evType) {
+            if (err) err.style.display = 'block';
+            const grp = document.querySelector('.event-class-group');
+            if (grp && typeof grp.scrollIntoView === 'function') grp.scrollIntoView({ behavior: 'smooth', block: 'center' });
+            return false;
+        }
+        if (err) err.style.display = 'none';
+        return true;
     }
 
     /* ── GPS ── */
@@ -875,7 +940,8 @@ input.locked-field, textarea.locked-field, select.locked-field {
             hospital: document.getElementById('hospital-name').value,
             incident: document.getElementById('incident').value,
             pollLocalTime: document.getElementById('poll-datetime').value,
-            exercise: document.getElementById('exercise-mode').checked,
+            eventType: getSelectedEventType(),
+            exercise: getSelectedEventType() === 'EXERCISE',
             capacity,
             comments: document.getElementById('comments').value,
             reporter: {
@@ -897,6 +963,7 @@ input.locked-field, textarea.locked-field, select.locked-field {
     }
 
     function downloadJSON() {
+        if (!validateEventType()) return;
         const now = new Date();
         setUTC(now);
         const data = buildJSON();
@@ -909,6 +976,7 @@ input.locked-field, textarea.locked-field, select.locked-field {
 
     /* ── Winlink submission ── */
     function prepareWinlinkSubmission() {
+        if (!validateEventType()) return false;
         const required = ['hospital-name', 'callsign'];
         if (required.some(id => !document.getElementById(id)?.value.trim())) {
             alert('Please complete Hospital Name and Callsign before submitting.');
@@ -947,7 +1015,21 @@ input.locked-field, textarea.locked-field, select.locked-field {
         if (d.hospital) document.getElementById('hospital-name').value = d.hospital;
         if (d.incident) document.getElementById('incident').value = d.incident;
         if (d.pollLocalTime) document.getElementById('poll-datetime').value = d.pollLocalTime;
-        if (d.exercise !== undefined) document.getElementById('exercise-mode').checked = !!d.exercise;
+        const evEx = document.getElementById('event-exercise');
+        const evReal = document.getElementById('event-real');
+        if (evEx && evReal) {
+            const evRaw = String(d.eventType || d.event_type || '').toUpperCase();
+            if (evRaw === 'EXERCISE' || evRaw === 'REAL EVENT') {
+                evEx.checked = (evRaw === 'EXERCISE');
+                evReal.checked = (evRaw === 'REAL EVENT');
+            } else if (typeof d.exercise === 'boolean') {
+                evEx.checked = d.exercise;
+                evReal.checked = !d.exercise;
+            } else {
+                evEx.checked = false;
+                evReal.checked = false;
+            }
+        }
         if (d.capacity) {
             Object.keys(CAPACITY_ID_MAP).forEach(k => {
                 const el = document.getElementById(CAPACITY_ID_MAP[k]);
@@ -970,7 +1052,7 @@ input.locked-field, textarea.locked-field, select.locked-field {
                 if (d.comms.location.lon) document.getElementById('longitude').value = d.comms.location.lon;
             }
         }
-        toggleExercise();
+        onFormChange();
         document.getElementById('json-upload').value = '';
     }
 
@@ -1015,7 +1097,10 @@ input.locked-field, textarea.locked-field, select.locked-field {
         const fac = resolveFacilityCode();
         const detail = sanitizeFileSegment(getSubjectOrRequestNumber(), true);
         const cs = sanitizeFileSegment((document.getElementById(CS_FIELD)?.value || '').toUpperCase(), false);
-        return [date, time, 'UTC', fac, FORM_NAME, detail, cs].filter(Boolean).join('_') + '.json';
+        const parts = [];
+        if (getSelectedEventType() === 'EXERCISE') parts.push('EXERCISE');
+        parts.push(date, time, 'UTC', fac, FORM_NAME, detail, cs);
+        return parts.filter(Boolean).join('_') + '.json';
     }
 
     function updateEmailSubject() {
@@ -1028,7 +1113,7 @@ input.locked-field, textarea.locked-field, select.locked-field {
         const el = document.getElementById('email-subject');
         if (el) {
             const parts = [];
-            if (document.getElementById('exercise-mode')?.checked) parts.push('EXERCISE');
+            if (getSelectedEventType() === 'EXERCISE') parts.push('EXERCISE');
             parts.push(date, time, 'UTC', fac, FORM_NAME, detail, cs);
             el.textContent = parts.filter(Boolean).join(' ');
         }
@@ -1072,6 +1157,7 @@ input.locked-field, textarea.locked-field, select.locked-field {
                 el.classList.toggle('locked-field', lock);
             });
             sec.querySelectorAll('button').forEach(btn => { btn.disabled = lock; });
+            sec.querySelectorAll('.mode-pill').forEach(lbl => { lbl.classList.toggle('locked-field', lock); });
         });
 
         const banner = document.getElementById('viewer-banner');
@@ -1170,6 +1256,7 @@ input.locked-field, textarea.locked-field, select.locked-field {
         setUTC();
         setupAutoUpdate();
         checkAndLoadWinlinkData();
+        syncEventClassification();
     };
 </script>
 </body>

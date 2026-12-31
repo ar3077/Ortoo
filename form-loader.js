@@ -55,6 +55,9 @@
     .email-subject-bar, .modal-overlay, .no-print-col, .no-print-row, .drag-handle,
     .btn-row, .btn, button, input[type="submit"], input[type="button"], input[type="reset"],
     input[type="file"], #gps-error, .ortoo-hidden { display: none !important; }
+    /* (0.1.10 A) the red "Please select EXERCISE or REAL EVENT." (ICS 213 validates on import: a
+       file from before the choice would show it); DYFI's language box */
+    #event-type-error, .lang-box { display: none !important; }
     select, input[type="checkbox"], input[type="radio"], label { pointer-events: none !important; }
     textarea { resize: none !important; overflow: hidden !important; }
     input, textarea, select { cursor: default !important; }
@@ -81,10 +84,13 @@
         });
       }
     }
-    // The hospital quick-select is an editing aid, not report content.
-    const quick = document.getElementById('facility-quick-select');
-    const group = quick && quick.closest('.field-group');
-    if (group) group.classList.add('ortoo-hidden');
+    // The hospital quick-selects are editing aids, not report content (0.1.10 A: CheckInOut and
+    // DYFI have #hospital-quick-select).
+    for (const id of ['facility-quick-select', 'hospital-quick-select']) {
+      const quick = document.getElementById(id);
+      const group = quick && quick.closest('.field-group');
+      if (group) group.classList.add('ortoo-hidden');
+    }
   }
 
   // Textareas grow to show all their text (no hidden scroll box).

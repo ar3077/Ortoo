@@ -475,8 +475,11 @@ Windows SmartScreen on Setup.exe: see section 2, step 2.
 8. FORMS
 --------
 Ortoo comes with the LAXNORTHEAST forms V10, by Oliver K6OLI (MIT licence):
-ICS 213, ICS 214, HAvBED, Resource Request, ED Capacity Poll and SitRep.
+ICS 213, ICS 214, HAvBED, Resource Request, ED Capacity Poll, SitRep,
+Check-In / Check-Out and DYFI.
 Source: https://github.com/K6OLI/LAXNORTHEAST-FORMS
+DYFI is USGS's earthquake report: Ortoo sends it over the air like any form;
+it does not report to USGS.
 
 To fill in a form: Forms on the toolbar, then the form. It opens blank in
 its own window or tab. Fill it in and click the form's own Save JSON. Ortoo
@@ -490,7 +493,8 @@ If Ortoo's window was closed after the form opened, the file goes to
 Downloads instead: send it with Send File. A reloaded Ortoo page still saves
 it.
 Closing a form with entries not saved asks first. Print Form prints it. A
-form opened from Ortoo cannot reach the internet (no HamDB lookup).
+form opened from Ortoo cannot reach the internet (no HamDB lookup, and no
+address or earthquake lookup in DYFI).
 ICS 214's Live File Autosave does not work in Ortoo: use Save JSON.
 
 A form file (.json) you send or receive opens in its form, read-only: click its

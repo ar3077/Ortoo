@@ -3090,7 +3090,6 @@ $('clear-yes').addEventListener('click', () => {
 // Then #form-saved: "<form> saved: <file>", with Send... (Send File with the file in it) and Show
 // folder. Anything else gets no answer. With this tab closed, the form downloads the file itself.
 const FORM_MAX = 256 * 1024;
-const FORMS_REPO = 'https://github.com/K6OLI/LAXNORTHEAST-FORMS';
 let formList = [];
 const formWindows = new WeakMap(); // a window opened here → its forms.json entry (closed ones drop out)
 let formSaved = null; // the last form saved: { name, text }
@@ -3102,7 +3101,9 @@ function buildFormsMenu() {
     b.setAttribute('role', 'menuitem');
     b.dataset.file = f.file;
     b.dataset.form = f.form;
-    b.title = `${f.form}${f.version ? ` (${f.version})` : ''}: opens blank in its own window or tab`;
+    // (0.1.10 A) the form's date too: V10 alone no longer tells two V10s apart
+    const ver = [f.version, f.updated].filter((x) => typeof x === 'string' && x).join(', ');
+    b.title = `${f.form}${ver ? ` (${ver})` : ''}: opens blank in its own window or tab`;
     b.addEventListener('click', () => { closeMenus(); openBlankForm(f); });
     return b;
   });
@@ -3115,11 +3116,9 @@ function buildFormsMenu() {
   const folder = Object.assign(document.createElement('button'), { type: 'button', id: 'forms-folder', textContent: 'Open Filled forms folder', title: 'Documents\\Ortoo\\Filled forms (made if it is not there yet)' });
   folder.setAttribute('role', 'menuitem');
   folder.addEventListener('click', () => { closeMenus(); api('/api/forms/open-folder', {}).catch((err) => toast(err.message)); });
+  // (0.1.10 A) no link here: Help, README and the Full Guide have his repo's
   const note = Object.assign(document.createElement('p'), { className: 'forms-note', textContent: 'Forms by Oliver K6OLI. Each form opens in its own window or tab.' });
-  const link = Object.assign(document.createElement('a'), { id: 'forms-github', href: FORMS_REPO, target: '_blank', rel: 'noopener', textContent: 'github.com/K6OLI/LAXNORTHEAST-FORMS' });
-  link.setAttribute('role', 'menuitem');
-  link.addEventListener('click', () => closeMenus());
-  formsMenu.replaceChildren(...items, document.createElement('hr'), folder, note, link);
+  formsMenu.replaceChildren(...items, document.createElement('hr'), folder, note);
 }
 function loadForms() {
   return api('/api/forms').then((l) => { formList = Array.isArray(l) ? l : []; buildFormsMenu(); }).catch(() => {});
@@ -3900,10 +3899,15 @@ let viewFrame = null; // the form's sandboxed iframe while one is shown
 
 // The form a JSON file belongs to: by its "form" value; only if it has none,
 // by a registry token in the file name ("..._HAvBED_V08_...", "20261031 ICS214 ...").
+// No "form" value: the token as a word of the file name; else (0.1.10 A) a form whose JSON never
+// has a "form" (DYFI) by the start of its "form_version" (formVersion in forms.json), so a
+// renamed file still opens in it.
 function matchForm(registry, data, fileName) {
   if (typeof data.form === 'string' && data.form.trim()) return registry.find((f) => f.form === data.form) || null;
   return registry.find((f) => f.token
-    && new RegExp(`(^|[_\\s.$-])${f.token.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}([_\\s.-]|$)`, 'i').test(fileName)) || null;
+    && new RegExp(`(^|[_\\s.$-])${f.token.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}([_\\s.-]|$)`, 'i').test(fileName))
+    || (typeof data.form_version === 'string' && registry.find((f) => typeof f.formVersion === 'string' && f.formVersion
+      && data.form_version.startsWith(f.formVersion))) || null;
 }
 
 function addViewBanner(text) {

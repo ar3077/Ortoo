@@ -9453,7 +9453,9 @@ const routes = {
   },
 
   // Forms viewer registry (the data folder's and the app's forms.json): which form shows which JSON.
-  'GET /api/forms': (req, res) => sendJson(res, 200, formsRegistry().map(({ form, name, file, version, token }) => ({ form, name, file, version, token }))),
+  // (0.1.10 A) also updated (the form's FORM_UPDATED: V10 alone no longer tells two V10s apart) and
+  // formVersion (a form whose JSON has no "form", DYFI: what its "form_version" starts with).
+  'GET /api/forms': (req, res) => sendJson(res, 200, formsRegistry().map(({ form, name, file, version, token, updated, formVersion }) => ({ form, name, file, version, token, updated, formVersion }))),
 
   // (p018 round 3, P4) A filled form's JSON, from Ortoo's own page (foreignOrigin refuses the form's
   // sandboxed window and other sites), into Documents\Ortoo\Filled forms: the form's own file name

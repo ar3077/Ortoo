@@ -1,0 +1,3661 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Did You Feel It? (DYFI) — Earthquake Intensity Report</title>
+    <style>
+/* ============================================================================
+   LA COUNTY HOSPITAL FORMS DESIGN SYSTEM v10 (Updated: 2026-12-22)
+   Single-File Standalone HTML + Winlink Express Composer & Viewer Pattern
+   USGS "Did You Feel It?" (DYFI) — Strict Canonical JSON Schema
+   ============================================================================ */
+:root {
+    --navy:          #1B2A4A;
+    --navy-mid:      #2C4270;
+    --navy-light:    #E8EDF5;
+    --surface:       #F4F6F9;
+    --white:         #FFFFFF;
+    --border:        #BFC8D6;
+    --border-dark:   #8596AB;
+
+    --gold:          #B8860B;
+    --gold-light:    #FFF3CD;
+    --info:          #0B6090;
+    --info-bg:       #E0F0FA;
+    --warn:          #7A4F00;
+    --warn-bg:       #FFF0D0;
+    --ok:            #1A5C2A;
+    --ok-bg:         #D6F0DE;
+    --danger:        #8B1A1A;
+    --danger-bg:     #FAE0E0;
+
+    --text-primary:  #1B2A4A;
+    --text-secondary:#4A5A72;
+    --text-muted:    #6E7F96;
+    --radius:        8px;
+    --shadow-sm:     0 1px 4px rgba(27,42,74,0.08);
+}
+
+* { box-sizing: border-box; margin: 0; padding: 0; }
+
+body {
+    font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
+    background: var(--surface);
+    color: var(--text-primary);
+    line-height: 1.55;
+    padding: 16px;
+    font-size: 16px;
+}
+
+.container { max-width: 950px; margin: 0 auto; }
+
+/* ── Header & Banners ── */
+header {
+    background: var(--navy);
+    color: var(--white);
+    border-radius: var(--radius) var(--radius) 0 0;
+    padding: 16px 24px 14px;
+    border-bottom: 4px solid var(--gold);
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 16px;
+    flex-wrap: wrap;
+}
+.header-left { flex: 1 1 320px; min-width: 0; }
+.header-badge {
+    display: inline-block;
+    background: var(--gold); color: var(--navy);
+    font-size: 0.7rem; font-weight: 700;
+    letter-spacing: 0.08em; text-transform: uppercase;
+    padding: 3px 10px; border-radius: 20px; margin-bottom: 8px;
+}
+header h1        { font-size: 1.45rem; font-weight: 700; margin-bottom: 3px; }
+header .subtitle { font-size: 0.82rem; opacity: 0.88; }
+
+.lang-box {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    min-width: 155px;
+}
+.lang-box label {
+    color: rgba(255,255,255,0.85);
+    font-size: 0.72rem;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    margin-bottom: 0;
+}
+#lang-select {
+    background: var(--white);
+    color: var(--navy);
+    border: 2px solid var(--gold);
+    border-radius: var(--radius);
+    padding: 6px 10px;
+    font-size: 0.88rem;
+    font-weight: 700;
+    cursor: pointer;
+}
+
+.exercise-banner {
+    background: var(--warn-bg);
+    border: 2px solid var(--gold);
+    color: var(--warn);
+    padding: 10px 16px;
+    font-weight: 800;
+    font-size: 0.92rem;
+    letter-spacing: 0.05em;
+    text-align: center;
+    text-transform: uppercase;
+}
+
+.viewer-banner {
+    background: var(--info-bg);
+    border: 2px solid var(--info);
+    color: var(--info);
+    border-radius: var(--radius);
+    padding: 10px 16px;
+    margin: 12px 0;
+    font-weight: 600;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+}
+.viewer-banner .banner-text { display: flex; align-items: center; gap: 8px; }
+
+/* ── Sections & Form Controls ── */
+section {
+    background: var(--white);
+    border: 1px solid var(--border);
+    border-top: none;
+    padding: 18px 22px;
+    box-shadow: var(--shadow-sm);
+}
+section:first-of-type, section.first { border-top: 1px solid var(--border); }
+section:last-of-type { border-radius: 0 0 var(--radius) var(--radius); }
+
+.operator-section { border-top: 3px solid var(--navy) !important; background: var(--white); }
+.export-section   { border-top: 3px solid var(--gold) !important; }
+.import-section   { background: var(--navy-light); border-top: 3px solid var(--text-muted) !important; }
+
+h2 {
+    font-size: 0.78rem; font-weight: 700;
+    color: var(--navy); text-transform: uppercase; letter-spacing: 0.06em;
+    padding-bottom: 8px; margin-bottom: 14px;
+    border-bottom: 2px solid var(--navy-light);
+    display: flex; align-items: center; gap: 8px;
+}
+h2::before {
+    content: ''; display: block;
+    width: 4px; height: 15px;
+    background: var(--gold); border-radius: 2px; flex-shrink: 0;
+}
+
+.section-note {
+    font-size: 0.82rem; color: var(--text-muted);
+    margin-top: -6px; margin-bottom: 12px;
+}
+
+.field-group { margin-bottom: 14px; }
+.field-group:last-child { margin-bottom: 0; }
+
+label {
+    display: block; font-weight: 600;
+    font-size: 0.82rem; color: var(--text-secondary); margin-bottom: 5px;
+}
+label.required::after { content: " *"; color: var(--danger); font-weight: 700; }
+
+input[type="text"], input[type="date"], input[type="time"],
+input[type="number"], select, textarea {
+    width: 100%; padding: 9px 12px;
+    border: 2px solid var(--border); border-radius: var(--radius);
+    font-size: 0.95rem; font-family: inherit;
+    color: var(--text-primary); background: var(--white);
+    transition: border-color 0.15s, box-shadow 0.15s;
+}
+textarea { resize: vertical; line-height: 1.5; }
+input:focus, select:focus, textarea:focus {
+    outline: none; border-color: var(--navy-mid);
+    box-shadow: 0 0 0 3px rgba(44,66,112,0.18);
+}
+input.locked-field, textarea.locked-field, select.locked-field {
+    background-color: var(--surface) !important;
+    color: var(--text-primary);
+    cursor: not-allowed;
+    border-color: var(--border);
+}
+
+.input-action { display: flex; gap: 8px; }
+.input-action input { flex: 1; }
+.helper-text { font-size: 0.76rem; color: var(--text-muted); font-style: italic; margin-top: 3px; }
+.error-msg   { color: var(--danger); font-size: 0.82rem; font-weight: 600; margin-top: 5px; display: none; }
+.status-msg  { font-size: 0.82rem; font-weight: 600; margin-top: 6px; padding: 7px 10px; border-radius: var(--radius); display: none; }
+.status-info { background: var(--info-bg); color: var(--info); border: 1px solid var(--info); }
+.status-ok   { background: var(--ok-bg); color: var(--ok); border: 1px solid var(--ok); }
+.status-warn { background: var(--warn-bg); color: var(--warn); border: 1px solid var(--gold); }
+.status-err  { background: var(--danger-bg); color: var(--danger); border: 1px solid var(--danger); }
+
+.grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+.grid-3 { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 14px; }
+@media (max-width: 640px) {
+    .grid-2, .grid-3 { grid-template-columns: 1fr; }
+}
+
+/* Segmented Pills */
+.pill-group { display: flex; gap: 10px; flex-wrap: wrap; }
+.mode-pill {
+    position: relative;
+    display: inline-flex; align-items: center; justify-content: center; gap: 7px;
+    flex: 1 1 150px; padding: 9px 14px;
+    border: 2px solid var(--border); border-radius: var(--radius);
+    background: var(--white); color: var(--text-secondary);
+    font-weight: 700; font-size: 0.88rem; letter-spacing: 0.02em;
+    cursor: pointer; user-select: none; margin-bottom: 0; transition: all 0.15s;
+}
+.mode-pill input[type="radio"] {
+    position: absolute; opacity: 0; width: 1px; height: 1px; pointer-events: none;
+}
+.mode-pill:focus-within { outline: 3px solid var(--gold); outline-offset: 2px; }
+.mode-pill.pill-exercise.active { background: var(--warn-bg); border-color: var(--gold); color: var(--warn); }
+.mode-pill.pill-real.active     { background: var(--danger-bg); border-color: #C53030; color: var(--danger); }
+.mode-pill.pill-yes.active      { background: var(--ok-bg); border-color: var(--ok); color: var(--ok); }
+.mode-pill.pill-no.active       { background: var(--navy-light); border-color: var(--navy); color: var(--navy); }
+.mode-pill.locked-field { cursor: not-allowed; opacity: 0.85; }
+
+/* Recent Earthquakes Cards */
+.quake-list {
+    display: grid;
+    grid-template-columns: 1fr;
+    gap: 8px;
+    margin-top: 8px;
+}
+.quake-card {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    width: 100%;
+    text-align: left;
+    padding: 10px 12px;
+    border: 2px solid var(--border);
+    border-radius: var(--radius);
+    background: var(--surface);
+    color: var(--text-primary);
+    cursor: pointer;
+    font-family: inherit;
+    transition: all 0.15s;
+}
+.quake-card:hover { border-color: var(--navy-mid); background: var(--navy-light); }
+.quake-card.selected { border-color: var(--ok); background: var(--ok-bg); }
+.quake-mag {
+    min-width: 58px;
+    text-align: center;
+    padding: 5px 8px;
+    border-radius: 6px;
+    background: var(--navy);
+    color: var(--white);
+    font-weight: 800;
+    font-size: 0.92rem;
+}
+.quake-info { flex: 1; min-width: 0; }
+.quake-place { font-weight: 700; font-size: 0.9rem; }
+.quake-meta  { font-size: 0.78rem; color: var(--text-secondary); }
+
+/* Damage Checkboxes */
+.damage-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
+}
+@media (max-width: 640px) {
+    .damage-grid { grid-template-columns: 1fr; }
+}
+.dmg-item {
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+    padding: 8px 10px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    background: var(--white);
+    font-size: 0.85rem;
+    font-weight: 600;
+    color: var(--text-primary);
+    cursor: pointer;
+    margin-bottom: 0;
+}
+.dmg-item input[type="checkbox"] {
+    width: 16px; height: 16px; margin-top: 2px;
+    accent-color: var(--navy); flex-shrink: 0; cursor: pointer;
+}
+.dmg-item.checked {
+    background: var(--warn-bg);
+    border-color: var(--gold);
+}
+.dmg-item.dmg-none.checked {
+    background: var(--ok-bg);
+    border-color: var(--ok);
+}
+.dmg-item.locked-field { cursor: not-allowed; opacity: 0.85; }
+
+/* Live MMI Card */
+.mmi-card {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    padding: 14px 18px;
+    border: 2px solid var(--border-dark);
+    border-radius: var(--radius);
+    background: var(--navy-light);
+}
+.mmi-badge {
+    min-width: 72px;
+    height: 72px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    border-radius: var(--radius);
+    background: #FFFFFF;
+    color: #1B2A4A;
+    border: 2px solid #8596AB;
+    font-weight: 900;
+    line-height: 1.05;
+}
+.mmi-roman { font-size: 1.65rem; }
+.mmi-num   { font-size: 0.7rem; opacity: 0.85; }
+.mmi-details { flex: 1; }
+.mmi-strength { font-size: 1.08rem; font-weight: 800; color: var(--navy); }
+.mmi-desc { font-size: 0.84rem; color: var(--text-secondary); margin-top: 3px; }
+
+/* Collapsible ShakeAlert Supplement */
+details.eew-details {
+    background: var(--white);
+    border: 1px solid var(--border);
+    border-top: none;
+    padding: 14px 22px;
+    box-shadow: var(--shadow-sm);
+}
+details.eew-details summary {
+    cursor: pointer;
+    font-size: 0.82rem;
+    font-weight: 700;
+    color: var(--navy);
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    user-select: none;
+    list-style-position: inside;
+}
+details.eew-details[open] summary {
+    margin-bottom: 14px;
+    padding-bottom: 8px;
+    border-bottom: 2px solid var(--navy-light);
+}
+
+.other-input { margin-top: 6px; }
+
+/* Buttons & Export */
+.btn {
+    display: inline-flex; align-items: center; gap: 6px;
+    padding: 9px 18px; border: none; border-radius: var(--radius);
+    font-size: 0.9rem; font-weight: 600; cursor: pointer;
+    transition: all 0.15s; white-space: nowrap; font-family: inherit;
+}
+.btn:focus-visible { outline: 3px solid var(--gold); outline-offset: 2px; }
+.btn-primary   { background: var(--navy); color: var(--white); }
+.btn-primary:hover   { background: var(--navy-mid); }
+.btn-secondary { background: var(--text-muted); color: var(--white); }
+.btn-secondary:hover { background: var(--text-secondary); }
+.btn-gold      { background: var(--gold); color: var(--white); }
+.btn-gold:hover      { background: var(--warn); }
+.btn-sm  { padding: 6px 13px; font-size: 0.82rem; }
+.btn-xs  { padding: 3px 8px;  font-size: 0.75rem; }
+input.btn, button.btn { width: auto; }
+.btn-row { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+
+.email-subject-bar {
+    display: flex; align-items: center; gap: 10px;
+    padding: 9px 14px; margin-bottom: 12px;
+    background: var(--navy-light); border: 1px solid var(--border);
+    border-radius: var(--radius); font-size: 0.85rem; flex-wrap: wrap;
+}
+.email-subject-label { font-weight: 700; color: var(--text-secondary); white-space: nowrap; }
+.email-subject-text {
+    font-family: 'Courier New', monospace; font-size: 0.82rem;
+    color: var(--text-primary); flex: 1; min-width: 0; word-break: break-all;
+}
+
+.purpose-bar {
+    background: var(--navy-light); border: 1px solid var(--border); border-top: none;
+    padding: 10px 16px; font-size: 0.76rem; color: var(--text-muted); line-height: 1.5;
+    border-radius: 0 0 var(--radius) var(--radius);
+}
+.purpose-bar strong { color: var(--text-secondary); }
+
+/* ── Print Styles ── */
+@media print {
+    @page { size: letter portrait; margin: 0.35in 0.4in; }
+    body { background: white; padding: 0; font-size: 9pt; color: #000; line-height: 1.3; }
+    .container { max-width: 100%; }
+    header {
+        background: #1B2A4A !important; color: white !important;
+        -webkit-print-color-adjust: exact; print-color-adjust: exact;
+        border-radius: 0; padding: 7px 12px; border-bottom: 3px solid #B8860B;
+    }
+    .header-badge, .lang-box { display: none !important; }
+    header h1 { font-size: 11.5pt; }
+    header .subtitle { font-size: 7.5pt; }
+    .exercise-banner {
+        -webkit-print-color-adjust: exact; print-color-adjust: exact;
+        padding: 5px 10px; font-size: 8.5pt; border-width: 2px;
+    }
+    .export-section, .import-section, .operator-section,
+    .btn-row, .btn, .no-print, .viewer-banner, .error-msg, .status-msg,
+    .event-class-group, .quake-list { display: none !important; }
+    section, details.eew-details {
+        box-shadow: none !important; border: 1px solid #888 !important;
+        border-top: none !important; border-radius: 0; padding: 6px 10px;
+    }
+    section:first-of-type, section.first { border-top: 1px solid #888 !important; }
+    details.eew-details:not([open]) { display: none !important; }
+    h2 { font-size: 8pt; padding-bottom: 3px; margin-bottom: 6px; border-bottom-width: 1px; }
+    h2::before { display: none; }
+    label { font-size: 7pt; margin-bottom: 2px; }
+    input, select, textarea { padding: 2px 5px; font-size: 8.5pt; border: 1px solid #888; border-radius: 2px; color: #000 !important; }
+    .mode-pill:not(.active) { display: none !important; }
+    .dmg-item:not(.checked) { display: none !important; }
+    .mmi-badge { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+    input::placeholder, textarea::placeholder,
+    input::-webkit-input-placeholder, textarea::-webkit-input-placeholder {
+        color: transparent !important; opacity: 0 !important;
+    }
+    input.print-empty-dt, input.print-empty-dt::-webkit-datetime-edit { color: transparent !important; }
+    .field-group { margin-bottom: 5px; }
+    .grid-2, .grid-3 { gap: 6px; }
+    .purpose-bar { font-size: 6.5pt; padding: 4px 10px; }
+}
+    </style>
+</head>
+<body>
+<div class="container">
+<form id="laxnortheast-dyfi-form"
+      method="post"
+      action="http://{FormServer}:{FormPort}"
+      enctype="multipart/form-data"
+      onsubmit="return prepareWinlinkSubmission();">
+
+    <!-- Winlink Express submission & single-file viewer injection fields (no Winlink coordinate variables) -->
+    <input type="hidden" name="attached_file" id="winlink-attached-file" value="DYFI.json">
+    <input type="hidden" name="EVENTType" id="winlink-event-type" value="">
+    <textarea name="attached_text" id="winlink-attached-text" hidden>{var attached_text}</textarea>
+    <textarea name="Msg" id="winlink-message-body" hidden>{var Msg}</textarea>
+    <textarea name="Message" id="winlink-message" hidden>{var Message}</textarea>
+    <textarea name="parseme" id="parseme" hidden>{var parseme}</textarea>
+
+    <!-- ========================================================================
+         HEADER + 6-LANGUAGE USGS SELECTOR
+         ======================================================================== -->
+    <header>
+        <div class="header-left">
+            <div class="header-badge">Los Angeles County</div>
+            <h1 data-i18n="title">Did You Feel It? (DYFI)</h1>
+            <div class="subtitle" data-i18n="subtitle">USGS Earthquake Intensity Report · Macroseismic &amp; ShakeAlert Feedback</div>
+        </div>
+        <div class="lang-box no-print">
+            <label for="lang-select" data-i18n="lbl_language">Language</label>
+            <select id="lang-select" aria-label="Language">
+                <option value="en">English</option>
+                <option value="es">Español</option>
+                <option value="zh-cn">简体中文</option>
+                <option value="zh-tw">繁體中文</option>
+                <option value="de">Deutsch</option>
+                <option value="ja">日本語</option>
+            </select>
+        </div>
+    </header>
+
+    <!-- Exercise Banner -->
+    <div id="exercise-banner" class="exercise-banner" style="display:none;" data-i18n="exercise_banner">⚠ EXERCISE / DRILL — NOT A REAL EVENT</div>
+
+    <!-- Viewer mode banner -->
+    <div id="viewer-banner" class="viewer-banner" style="display:none;">
+        <div class="banner-text">
+            <span>📩</span>
+            <span id="banner-msg" data-i18n="viewer_locked">Viewing Received Winlink Report (Read-only mode)</span>
+        </div>
+        <button type="button" class="btn btn-secondary btn-sm" id="btn-toggle-lock" onclick="toggleFormLock()">🔓 Unlock All Fields</button>
+    </div>
+
+    <!-- ========================================================================
+         1. EVENT CLASSIFICATION, EARTHQUAKE LOOKUP & TIME
+         ======================================================================== -->
+    <section class="first" id="sec-event">
+        <h2 data-i18n="sec1_title">1. Event Classification &amp; Earthquake Time</h2>
+
+        <div class="field-group event-class-group">
+            <label class="required" data-i18n="lbl_event_type">Event Classification</label>
+            <div class="pill-group" role="radiogroup" aria-label="Event Classification">
+                <label class="mode-pill pill-exercise" for="event-exercise">
+                    <input type="radio" name="event-type" id="event-exercise" value="EXERCISE">
+                    <span data-i18n="opt_exercise">EXERCISE</span>
+                </label>
+                <label class="mode-pill pill-real" for="event-real">
+                    <input type="radio" name="event-type" id="event-real" value="Real Event">
+                    <span data-i18n="opt_real">REAL EVENT</span>
+                </label>
+            </div>
+            <div class="error-msg" id="event-type-error" data-i18n="err_event_type">Please select EXERCISE or REAL EVENT.</div>
+        </div>
+
+        <div id="exercise-id-wrap" class="field-group" style="display:none;">
+            <label for="exercise_id" data-i18n="lbl_exercise_id">Exercise ID (Optional)</label>
+            <input type="text" id="exercise_id" placeholder="e.g., 2026SHAKEOUT" autocomplete="off">
+            <div class="helper-text" data-i18n="hlp_exercise_id">Alphanumeric exercise identifier used by organizers to group drill reports.</div>
+        </div>
+
+        <div id="real-event-wrap" class="field-group" style="display:none;">
+            <label for="eventid" data-i18n="lbl_event_id">USGS Event ID (Optional)</label>
+            <div class="input-action">
+                <input type="text" id="eventid" placeholder="e.g., ci40812345 or us7000abcd" autocomplete="off">
+                <button type="button" class="btn btn-primary btn-sm no-print" id="btn-quake-lookup" onclick="lookupRecentQuakes()" data-i18n="btn_find_quakes">🌎 Find Earthquakes (Last 24h, 100 mi)</button>
+            </div>
+            <div class="helper-text" data-i18n="hlp_event_id">When online, click Find Earthquakes to list events from the last 24 hours within 100 miles of your coordinates.</div>
+            <div id="quake-lookup-status" class="status-msg"></div>
+            <div id="quake-results" class="quake-list"></div>
+        </div>
+
+        <div class="grid-2" style="margin-top:12px;">
+            <div class="field-group" style="margin-bottom:0;">
+                <label for="quake-date" data-i18n="lbl_date">Date of Earthquake (Local)</label>
+                <input type="date" id="quake-date">
+            </div>
+            <div class="field-group" style="margin-bottom:0;">
+                <label for="quake-time" data-i18n="lbl_time">Time of Earthquake (Local 24h)</label>
+                <div class="input-action">
+                    <input type="time" id="quake-time">
+                    <button type="button" class="btn btn-secondary btn-sm no-print" id="btn-quake-now" onclick="setQuakeNow()" data-i18n="btn_now">Now</button>
+                </div>
+            </div>
+        </div>
+        <div class="helper-text" style="margin-top:6px;">
+            <span data-i18n="hlp_ciim_time">USGS time string:</span> <strong id="ciim-time-preview">—</strong>
+        </div>
+    </section>
+
+    <!-- ========================================================================
+         2. DID YOU FEEL IT? & LOCATION
+         ======================================================================== -->
+    <section id="sec-location">
+        <h2 data-i18n="sec2_title">2. Did You Feel It? &amp; Location</h2>
+
+        <div class="field-group">
+            <label class="required" data-i18n="lbl_felt">Did you feel the earthquake?</label>
+            <div class="pill-group" role="radiogroup" aria-label="Did you feel the earthquake?">
+                <label class="mode-pill pill-yes" for="felt-yes">
+                    <input type="radio" name="felt-radio" id="felt-yes" value="1">
+                    <span data-i18n="opt_felt_yes">Yes — I felt it</span>
+                </label>
+                <label class="mode-pill pill-no" for="felt-no">
+                    <input type="radio" name="felt-radio" id="felt-no" value="0">
+                    <span data-i18n="opt_felt_no">No — I did not feel it</span>
+                </label>
+            </div>
+            <div class="error-msg" id="felt-error" data-i18n="err_felt">Please indicate whether you felt the earthquake.</div>
+        </div>
+
+        <div class="field-group no-print">
+            <label for="hospital-quick-select" data-i18n="lbl_hosp_select">Quick Selection (LA County Hospital Directory)</label>
+            <select id="hospital-quick-select" onchange="selectHospital(this)">
+                <option value="" data-i18n="opt_select_hosp">-- Select Hospital / Facility --</option>
+            </select>
+        </div>
+
+        <div class="field-group">
+            <label for="ciim_mapAddress" class="required" data-i18n="lbl_address">Your Location (Street Address, City, State, or ZIP Code)</label>
+            <div class="input-action">
+                <input type="text" id="ciim_mapAddress" data-i18n-placeholder="ph_address" placeholder="e.g., 100 W California Blvd, Pasadena, CA 91105" autocomplete="off">
+                <button type="button" class="btn btn-secondary btn-sm no-print" id="btn-geocode" onclick="lookupAddressCoords()" data-i18n="btn_geocode">🔍 Lookup Address / ZIP</button>
+            </div>
+            <div id="loc-lookup-status" class="status-msg"></div>
+            <div class="error-msg" id="loc-error" data-i18n="err_loc">Please enter your location address/city/ZIP and valid coordinates.</div>
+        </div>
+
+        <div class="grid-3">
+            <div class="field-group">
+                <label for="ciim_mapLat" data-i18n="lbl_lat">Latitude (Decimal)</label>
+                <input type="number" id="ciim_mapLat" step="any" placeholder="34.133700">
+            </div>
+            <div class="field-group">
+                <label for="ciim_mapLon" data-i18n="lbl_lon">Longitude (Decimal)</label>
+                <input type="number" id="ciim_mapLon" step="any" placeholder="-118.151900">
+            </div>
+            <div class="field-group">
+                <label for="grid-preview" data-i18n="lbl_grid">Maidenhead Grid (Display Only)</label>
+                <input type="text" id="grid-preview" readonly placeholder="Auto">
+            </div>
+        </div>
+
+        <div class="btn-row no-print">
+            <button type="button" class="btn btn-primary btn-sm" id="btn-gps" onclick="getGPS()" data-i18n="btn_gps">📡 Get GPS</button>
+            <button type="button" class="btn btn-secondary btn-sm" id="btn-osm" onclick="checkOSM()" data-i18n="btn_osm">🗺 Verify on Map</button>
+        </div>
+        <div class="helper-text" style="margin-top:6px;">
+            <span data-i18n="lbl_loc_source">Location source:</span> <strong id="loc-source-display">Manual / Not set</strong>
+        </div>
+    </section>
+
+    <!-- ========================================================================
+         SECTIONS 3–6 (HIDDEN WHEN "NO — NOT FELT" SELECTED)
+         ======================================================================== -->
+    <div id="felt-sections-wrap">
+
+        <!-- 3. YOUR SITUATION -->
+        <section id="sec-situation">
+            <h2 data-i18n="sec3_title">3. Your Situation</h2>
+            <div class="grid-2">
+                <div class="field-group">
+                    <label for="fldSituation_situation" data-i18n="q_situation">What was your situation?</label>
+                    <select id="fldSituation_situation">
+                        <option value="" data-i18n="opt_unspecified">Not specified</option>
+                        <option value="inside" data-i18n="opt_sit_inside">Inside a building</option>
+                        <option value="outside" data-i18n="opt_sit_outside">Outside a building</option>
+                        <option value="veh_stopped" data-i18n="opt_sit_veh_stopped">In a stopped vehicle</option>
+                        <option value="veh_moving" data-i18n="opt_sit_veh_moving">In a moving vehicle</option>
+                        <option value="other" data-i18n="opt_other">Other</option>
+                    </select>
+                    <input type="text" id="fldSituation_situation_other" class="other-input" data-i18n-placeholder="ph_other_desc" placeholder="If other, please describe" style="display:none;">
+                </div>
+                <div class="field-group">
+                    <label for="fldSituation_floor" data-i18n="q_floor">Which floor were you on?</label>
+                    <select id="fldSituation_floor">
+                        <option value="" data-i18n="opt_unspecified">Not specified</option>
+                        <option value="underground" data-i18n="opt_fl_underground">Underground</option>
+                        <option value="ground" data-i18n="opt_fl_ground">Ground floor</option>
+                        <option value="floor2" data-i18n="opt_fl_2">2nd Floor</option>
+                        <option value="floor3" data-i18n="opt_fl_3">3rd Floor</option>
+                        <option value="other" data-i18n="opt_fl_other">Other / Higher</option>
+                    </select>
+                    <input type="text" id="ifHigherPleaseDescribe" class="other-input" data-i18n-placeholder="ph_higher_desc" placeholder="If higher / other, please describe" style="display:none;">
+                </div>
+                <div class="field-group">
+                    <label for="fldSituation_structureStories" data-i18n="q_stories">How tall is the building?</label>
+                    <select id="fldSituation_structureStories">
+                        <option value="" data-i18n="opt_unspecified">Not specified</option>
+                        <option value="story1" data-i18n="opt_st_1">1 Story</option>
+                        <option value="story2" data-i18n="opt_st_2">2 Stories</option>
+                        <option value="story3" data-i18n="opt_st_3">3 Stories</option>
+                        <option value="other" data-i18n="opt_st_other">Other / Taller</option>
+                    </select>
+                    <input type="text" id="howTallPleaseDescribe" class="other-input" data-i18n-placeholder="ph_taller_desc" placeholder="If taller / other, please describe" style="display:none;">
+                </div>
+                <div class="field-group">
+                    <label for="fldSituation_sleep" data-i18n="q_sleep">Were you asleep?</label>
+                    <select id="fldSituation_sleep">
+                        <option value="" data-i18n="opt_unspecified">Not specified</option>
+                        <option value="no" data-i18n="opt_no">No</option>
+                        <option value="slept" data-i18n="opt_sl_slept">Slept through it</option>
+                        <option value="woke" data-i18n="opt_sl_woke">Woke up</option>
+                    </select>
+                </div>
+                <div class="field-group" style="grid-column:1 / -1;">
+                    <label for="fldSituation_others" data-i18n="q_others">Did others nearby feel it?</label>
+                    <select id="fldSituation_others">
+                        <option value="" data-i18n="opt_unspecified">Not specified</option>
+                        <option value="2" data-i18n="opt_oth_2">No others felt it</option>
+                        <option value="3" data-i18n="opt_oth_3">Some felt it, but most did not</option>
+                        <option value="4" data-i18n="opt_oth_4">Most felt it</option>
+                        <option value="5" data-i18n="opt_oth_5">Everyone / almost everyone felt it</option>
+                    </select>
+                </div>
+            </div>
+        </section>
+
+        <!-- 4. YOUR EXPERIENCE -->
+        <section id="sec-experience">
+            <h2 data-i18n="sec4_title">4. Your Experience</h2>
+            <div class="grid-2">
+                <div class="field-group">
+                    <label for="fldExperience_shaking" data-i18n="q_shaking">How would you describe the shaking?</label>
+                    <select id="fldExperience_shaking">
+                        <option value="" data-i18n="opt_unspecified">Not specified</option>
+                        <option value="0" data-i18n="opt_shk_0">Not felt</option>
+                        <option value="1" data-i18n="opt_shk_1">Weak</option>
+                        <option value="2" data-i18n="opt_shk_2">Mild</option>
+                        <option value="3" data-i18n="opt_shk_3">Moderate</option>
+                        <option value="4" data-i18n="opt_shk_4">Strong</option>
+                        <option value="5" data-i18n="opt_shk_5">Violent</option>
+                    </select>
+                </div>
+                <div class="field-group">
+                    <label for="fldExperience_reaction" data-i18n="q_reaction">How did you react?</label>
+                    <select id="fldExperience_reaction">
+                        <option value="" data-i18n="opt_unspecified">Not specified</option>
+                        <option value="0" data-i18n="opt_rx_0">No reaction / not felt</option>
+                        <option value="1" data-i18n="opt_rx_1">Very little reaction</option>
+                        <option value="2" data-i18n="opt_rx_2">Excitement</option>
+                        <option value="3" data-i18n="opt_rx_3">Somewhat frightened</option>
+                        <option value="4" data-i18n="opt_rx_4">Very frightened</option>
+                        <option value="5" data-i18n="opt_rx_5">Extremely frightened</option>
+                    </select>
+                </div>
+                <div class="field-group">
+                    <label for="fldExperience_response" data-i18n="q_response">How did you respond?</label>
+                    <select id="fldExperience_response">
+                        <option value="" data-i18n="opt_unspecified">Not specified</option>
+                        <option value="no_action" data-i18n="opt_rsp_none">Took no action</option>
+                        <option value="doorway" data-i18n="opt_rsp_doorway">Moved to doorway</option>
+                        <option value="duck" data-i18n="opt_rsp_duck">Dropped and covered</option>
+                        <option value="ran_outside" data-i18n="opt_rsp_outside">Ran outside</option>
+                        <option value="other" data-i18n="opt_other">Other</option>
+                    </select>
+                    <input type="text" id="fldExperience_response_other" class="other-input" data-i18n-placeholder="ph_other_desc" placeholder="If other, please describe" style="display:none;">
+                </div>
+                <div class="field-group">
+                    <label for="fldExperience_stand" data-i18n="q_stand">Was it difficult to stand and/or walk?</label>
+                    <select id="fldExperience_stand">
+                        <option value="" data-i18n="opt_unspecified">Not specified</option>
+                        <option value="0" data-i18n="opt_no">No</option>
+                        <option value="1" data-i18n="opt_yes">Yes</option>
+                    </select>
+                </div>
+            </div>
+        </section>
+
+        <!-- 5. EFFECTS ON OBJECTS & SURROUNDINGS -->
+        <section id="sec-effects">
+            <h2 data-i18n="sec5_title">5. Effects on Objects &amp; Surroundings</h2>
+            <div class="grid-2">
+                <div class="field-group">
+                    <label for="fldEffects_doors" data-i18n="q_doors">Did you notice swinging of doors or other free-hanging objects?</label>
+                    <select id="fldEffects_doors">
+                        <option value="" data-i18n="opt_unspecified">Not specified</option>
+                        <option value="0" data-i18n="opt_no">No</option>
+                        <option value="1 slight" data-i18n="opt_dr_slight">Yes, slight swinging</option>
+                        <option value="1 violent" data-i18n="opt_dr_violent">Yes, violent swinging</option>
+                    </select>
+                </div>
+                <div class="field-group">
+                    <label for="fldEffects_sounds" data-i18n="q_sounds">Did you hear creaking or other noises?</label>
+                    <select id="fldEffects_sounds">
+                        <option value="" data-i18n="opt_unspecified">Not specified</option>
+                        <option value="0" data-i18n="opt_no">No</option>
+                        <option value="1 slight" data-i18n="opt_snd_slight">Yes, slight noise</option>
+                        <option value="1 loud" data-i18n="opt_snd_loud">Yes, loud noise</option>
+                    </select>
+                </div>
+                <div class="field-group">
+                    <label for="fldEffects_shelved" data-i18n="q_shelved">Did objects fall off shelves?</label>
+                    <select id="fldEffects_shelved">
+                        <option value="" data-i18n="opt_unspecified">Not specified</option>
+                        <option value="0" data-i18n="opt_no">No</option>
+                        <option value="0 rattled_slightly" data-i18n="opt_shv_rattle_slight">Rattled slightly</option>
+                        <option value="0 rattled_loudly " data-i18n="opt_shv_rattle_loud">Rattled loudly</option>
+                        <option value="1 few_toppled_or_fell" data-i18n="opt_shv_few">A few toppled or fell off</option>
+                        <option value="2 many_toppled_or_fell" data-i18n="opt_shv_many">Many or nearly everything fell off</option>
+                    </select>
+                </div>
+                <div class="field-group">
+                    <label for="fldEffects_pictures" data-i18n="q_pictures">Did pictures on walls move or get knocked askew?</label>
+                    <select id="fldEffects_pictures">
+                        <option value="" data-i18n="opt_unspecified">Not specified</option>
+                        <option value="0" data-i18n="opt_no">No</option>
+                        <option value="1 did_not_fall " data-i18n="opt_pic_nofall">Yes, but did not fall</option>
+                        <option value="1 some_fell" data-i18n="opt_pic_fell">Yes, and some fell</option>
+                    </select>
+                </div>
+                <div class="field-group">
+                    <label for="fldEffects_furniture" data-i18n="q_furniture">Did any furniture or appliances slide, topple over, or become displaced?</label>
+                    <select id="fldEffects_furniture">
+                        <option value="" data-i18n="opt_unspecified">Not specified</option>
+                        <option value="0" data-i18n="opt_no">No</option>
+                        <option value="1" data-i18n="opt_yes">Yes</option>
+                    </select>
+                </div>
+                <div class="field-group">
+                    <label for="fldEffects_appliances" data-i18n="q_appliances">Was a heavy appliance (refrigerator/range) affected?</label>
+                    <select id="fldEffects_appliances">
+                        <option value="" data-i18n="opt_unspecified">Not specified</option>
+                        <option value="0" data-i18n="opt_no">No</option>
+                        <option value="fell" data-i18n="opt_app_fell">Yes, some contents fell out</option>
+                        <option value="shifted" data-i18n="opt_app_shifted">Yes, shifted by inches</option>
+                        <option value="shifted_foot" data-i18n="opt_app_foot">Yes, shifted by a foot or more</option>
+                        <option value="overturned" data-i18n="opt_app_overturned">Yes, overturned</option>
+                    </select>
+                </div>
+                <div class="field-group" style="grid-column:1 / -1;">
+                    <label for="fldEffects_walls" data-i18n="q_walls">Were free-standing walls or fences damaged?</label>
+                    <select id="fldEffects_walls">
+                        <option value="" data-i18n="opt_unspecified">Not specified</option>
+                        <option value="0" data-i18n="opt_no">No</option>
+                        <option value="cracked" data-i18n="opt_wall_cracked">Yes, some were cracked</option>
+                        <option value="fell_partial" data-i18n="opt_wall_partial">Yes, some partially fell</option>
+                        <option value="fell_complete" data-i18n="opt_wall_complete">Yes, some fell completely</option>
+                    </select>
+                </div>
+            </div>
+        </section>
+
+        <!-- 6. BUILDING DAMAGE -->
+        <section id="sec-damage">
+            <h2 data-i18n="sec6_title">6. Building Damage</h2>
+            <p class="section-note" data-i18n="hlp_damage">Check all that apply to your building.</p>
+            <div class="damage-grid">
+                <label class="dmg-item dmg-none"><input type="checkbox" class="dmg-check" value="_none"><span data-i18n="dmg_none">No damage</span></label>
+                <label class="dmg-item"><input type="checkbox" class="dmg-check" value="_crackmin"><span data-i18n="dmg_crackmin">Hairline cracks in walls</span></label>
+                <label class="dmg-item"><input type="checkbox" class="dmg-check" value="_crackwallfew"><span data-i18n="dmg_crackwallfew">A few large cracks in walls</span></label>
+                <label class="dmg-item"><input type="checkbox" class="dmg-check" value="_crackwallmany"><span data-i18n="dmg_crackwallmany">Many large cracks in walls</span></label>
+                <label class="dmg-item"><input type="checkbox" class="dmg-check" value="_tilesfell"><span data-i18n="dmg_tilesfell">Ceiling tiles or lighting fixtures fell</span></label>
+                <label class="dmg-item"><input type="checkbox" class="dmg-check" value="_crackchim"><span data-i18n="dmg_crackchim">Cracks in chimney</span></label>
+                <label class="dmg-item"><input type="checkbox" class="dmg-check" value="_crackwindows"><span data-i18n="dmg_crackwindows">One or several cracked windows</span></label>
+                <label class="dmg-item"><input type="checkbox" class="dmg-check" value="_brokenwindows"><span data-i18n="dmg_brokenwindows">Many windows cracked or some broken out</span></label>
+                <label class="dmg-item"><input type="checkbox" class="dmg-check" value="_masonryfell"><span data-i18n="dmg_masonryfell">Masonry fell from block or brick wall(s)</span></label>
+                <label class="dmg-item"><input type="checkbox" class="dmg-check" value="_majoroldchim"><span data-i18n="dmg_majoroldchim">Old chimney, major damage or fell down</span></label>
+                <label class="dmg-item"><input type="checkbox" class="dmg-check" value="_majormodernchim"><span data-i18n="dmg_majormodernchim">Modern chimney, major damage or fell down</span></label>
+                <label class="dmg-item"><input type="checkbox" class="dmg-check" value="_tiltedwall"><span data-i18n="dmg_tiltedwall">Side walls tilted over / collapsed completely</span></label>
+                <label class="dmg-item"><input type="checkbox" class="dmg-check" value="_porch"><span data-i18n="dmg_porch">Separation of porch, balcony, or addition from building</span></label>
+                <label class="dmg-item"><input type="checkbox" class="dmg-check" value="_move"><span data-i18n="dmg_move">Building permanently shifted over foundation</span></label>
+            </div>
+        </section>
+    </div>
+
+    <!-- ========================================================================
+         LIVE CALCULATED MMI INTENSITY
+         ======================================================================== -->
+    <section id="sec-mmi">
+        <h2 data-i18n="sec_mmi_title">Calculated Shaking Intensity (MMI)</h2>
+        <div class="mmi-card">
+            <div class="mmi-badge" id="mmi-badge">
+                <div class="mmi-roman" id="mmi-roman">I</div>
+                <div class="mmi-num" id="mmi-num">MMI 1</div>
+            </div>
+            <div class="mmi-details">
+                <div class="mmi-strength" id="mmi-strength">Not Felt</div>
+                <div class="mmi-desc" id="mmi-desc">Not felt except by a very few under especially favorable conditions.</div>
+            </div>
+        </div>
+    </section>
+
+    <!-- ========================================================================
+         7. ADDITIONAL COMMENTS
+         ======================================================================== -->
+    <section id="sec-comments">
+        <h2 data-i18n="sec7_title">7. Additional Comments</h2>
+        <div class="field-group">
+            <label for="comments" data-i18n="lbl_comments">Comments (Optional)</label>
+            <textarea id="comments" rows="3" data-i18n-placeholder="ph_comments" placeholder="Additional observations about shaking duration, direction, or facility impact…"></textarea>
+        </div>
+    </section>
+
+    <!-- ========================================================================
+         OPTIONAL SHAKEALERT / EEW SUPPLEMENT (ALL 24 CANONICAL USGS sup_* KEYS)
+         ======================================================================== -->
+    <details class="eew-details" id="sec-shakealert">
+        <summary data-i18n="sec_eew_title">Optional: Earthquake Early Warning / ShakeAlert Supplement</summary>
+        <div class="grid-2">
+            <div class="field-group">
+                <label for="sup_initial" data-i18n="q_sup_initial">Did you receive an earthquake early warning alert?</label>
+                <select id="sup_initial">
+                    <option value="" data-i18n="opt_unspecified">Not specified</option>
+                    <option value="yes" data-i18n="opt_yes">Yes</option>
+                    <option value="sup_no_expected" data-i18n="opt_sup_no_expected">I did not receive an alert, but I expected to receive one</option>
+                    <option value="no" data-i18n="opt_no">No</option>
+                </select>
+            </div>
+            <div class="field-group">
+                <label for="sup_whenReceived" data-i18n="q_sup_whenReceived">When did you receive the alert relative to shaking?</label>
+                <select id="sup_whenReceived">
+                    <option value="" data-i18n="opt_unspecified">Not specified</option>
+                    <option value="sup_before" data-i18n="opt_sup_before">Before</option>
+                    <option value="sup_during" data-i18n="opt_sup_during">During</option>
+                    <option value="sup_after" data-i18n="opt_sup_after">After</option>
+                </select>
+            </div>
+            <div class="field-group">
+                <label for="sup_howLongBeforeFelt" data-i18n="q_sup_howLongBeforeFelt">How long before you felt shaking did the alert arrive?</label>
+                <select id="sup_howLongBeforeFelt">
+                    <option value="" data-i18n="opt_unspecified">Not specified</option>
+                    <option value="sup_before_1" data-i18n="opt_sup_before_1">1-5 seconds</option>
+                    <option value="sup_before_6" data-i18n="opt_sup_before_6">6-10 seconds</option>
+                    <option value="sup_before_11" data-i18n="opt_sup_before_11">11-15 seconds</option>
+                    <option value="sup_warn_0" data-i18n="opt_sup_warn_0">0-2 seconds</option>
+                    <option value="sup_warn_dontknow" data-i18n="opt_dontknow">I don't know</option>
+                    <option value="sup_expect_notfelt" data-i18n="opt_shk_0">Not felt</option>
+                    <option value="sup_other" data-i18n="opt_other">Other</option>
+                </select>
+                <input type="text" id="sup_howLongBeforeFeltOther" class="other-input" data-i18n-placeholder="ph_other_desc" placeholder="If other, please describe" style="display:none;">
+            </div>
+            <div class="field-group">
+                <label for="sup_whereReceived" data-i18n="q_sup_whereReceived">Where were you when you received the alert?</label>
+                <select id="sup_whereReceived">
+                    <option value="" data-i18n="opt_unspecified">Not specified</option>
+                    <option value="sup_homeInside" data-i18n="opt_sup_homeInside">At home, inside</option>
+                    <option value="sup_homeOutside" data-i18n="opt_sup_homeOutside">At home, outside</option>
+                    <option value="sup_workSchool" data-i18n="opt_sup_workSchool">At work or school</option>
+                    <option value="sup_movingVeh" data-i18n="opt_sit_veh_moving">In a moving vehicle</option>
+                    <option value="sup_publicPlace" data-i18n="opt_sup_publicPlace">In a public space (mall, hospital, park, etc.)</option>
+                    <option value="sup_publicTransit" data-i18n="opt_sup_publicTransit">On public transit</option>
+                    <option value="sup_other" data-i18n="opt_other">Other</option>
+                </select>
+                <input type="text" id="sup_whereReceivedOther" class="other-input" data-i18n-placeholder="ph_other_desc" placeholder="If other, please describe" style="display:none;">
+            </div>
+            <div class="field-group">
+                <label for="sup_aloneOrOthers" data-i18n="q_sup_aloneOrOthers">Were you alone or with others?</label>
+                <select id="sup_aloneOrOthers">
+                    <option value="" data-i18n="opt_unspecified">Not specified</option>
+                    <option value="sup_alone" data-i18n="opt_sup_alone">Alone</option>
+                    <option value="sup_adult" data-i18n="opt_sup_adult">With other adults</option>
+                    <option value="sup_small" data-i18n="opt_sup_small">With small dependent children only</option>
+                    <option value="sup_adultdependent" data-i18n="opt_sup_adultdependent">With other adults and dependent children</option>
+                    <option value="sup_special" data-i18n="opt_sup_special">With others who have special needs</option>
+                </select>
+            </div>
+            <div class="field-group">
+                <label for="sup_alertUsefulness" data-i18n="q_sup_alertUsefulness">How useful was the alert?</label>
+                <select id="sup_alertUsefulness">
+                    <option value="" data-i18n="opt_unspecified">Not specified</option>
+                    <option value="sup_useful_5" data-i18n="opt_sup_useful_5">Extremely useful</option>
+                    <option value="sup_useful_4" data-i18n="opt_sup_useful_4">Somewhat useful</option>
+                    <option value="sup_useful_3" data-i18n="opt_sup_useful_3">Neither useful nor useless</option>
+                    <option value="sup_useful_2" data-i18n="opt_sup_useful_2">Somewhat useless</option>
+                    <option value="sup_useful_1" data-i18n="opt_sup_useful_1">Totally useless</option>
+                </select>
+            </div>
+            <div class="field-group">
+                <label for="sup_actionTake" data-i18n="q_sup_actionTake">What action did you take after receiving the alert?</label>
+                <select id="sup_actionTake">
+                    <option value="" data-i18n="opt_unspecified">Not specified</option>
+                    <option value="sup_noAction" data-i18n="opt_sup_noAction">Took no action, too little time to respond</option>
+                    <option value="sup_safe" data-i18n="opt_sup_safe">Took no action, already in a place of safety</option>
+                    <option value="sup_brace" data-i18n="opt_sup_brace">Took no action, but mentally braced</option>
+                    <option value="sup_move" data-i18n="opt_sup_move">Moved away from hazards near me</option>
+                    <option value="sup_exit" data-i18n="opt_sup_exit">Exited the building I was in</option>
+                    <option value="sup_stand" data-i18n="opt_sup_stand">Stood in a doorway</option>
+                    <option value="sup_drop" data-i18n="opt_sup_drop">Dropped, covered and held on</option>
+                    <option value="sup_act" data-i18n="opt_sup_act">Acted to protect others near me</option>
+                    <option value="sup_pull" data-i18n="opt_sup_pull">Pulled vehicle over and stopped</option>
+                    <option value="sup_other" data-i18n="opt_other">Other</option>
+                </select>
+            </div>
+            <div class="field-group">
+                <label for="sup_warningNeed" data-i18n="q_sup_warningNeed">How much warning time do you need?</label>
+                <select id="sup_warningNeed">
+                    <option value="" data-i18n="opt_unspecified">Not specified</option>
+                    <option value="sup_warn_60" data-i18n="opt_sup_warn_60">More than 1 minute</option>
+                    <option value="sup_warn_31" data-i18n="opt_sup_warn_31">31-60 seconds</option>
+                    <option value="sup_warn_21" data-i18n="opt_sup_warn_21">21-30 seconds</option>
+                    <option value="sup_warn_11" data-i18n="opt_sup_warn_11">11-20 seconds</option>
+                    <option value="sup_warn_6" data-i18n="opt_sup_warn_6">6-10 seconds</option>
+                    <option value="sup_warn_3" data-i18n="opt_sup_warn_3">3-5 seconds</option>
+                    <option value="sup_warn_2" data-i18n="opt_sup_warn_2">2-3 seconds</option>
+                </select>
+            </div>
+            <div class="field-group">
+                <label for="sup_expectedShaking" data-i18n="q_sup_expectedShaking">How did actual shaking compare to what you expected?</label>
+                <select id="sup_expectedShaking">
+                    <option value="" data-i18n="opt_unspecified">Not specified</option>
+                    <option value="sup_expect_less" data-i18n="opt_sup_expect_less">Less severe than I expected</option>
+                    <option value="sup_expect_same" data-i18n="opt_sup_expect_same">About what I expected</option>
+                    <option value="sup_expect_more" data-i18n="opt_sup_expect_more">More severe than I expected</option>
+                </select>
+            </div>
+            <div class="field-group">
+                <label for="sup_preferAlert" data-i18n="q_sup_preferAlert">For which earthquakes would you prefer to be alerted?</label>
+                <select id="sup_preferAlert">
+                    <option value="" data-i18n="opt_unspecified">Not specified</option>
+                    <option value="sup_alertAll" data-i18n="opt_sup_alertAll">All earthquakes, even very small ones</option>
+                    <option value="sup_alertDisrupt" data-i18n="opt_sup_alertDisrupt">Earthquakes that disrupt my activities</option>
+                    <option value="sup_alertDamage" data-i18n="opt_sup_alertDamage">Only major earthquakes that could cause damage</option>
+                    <option value="sup_alertNone" data-i18n="opt_sup_alertNone">Not to be alerted for any earthquake</option>
+                </select>
+            </div>
+            <div class="field-group">
+                <label for="sup_adequateWarning" data-i18n="q_sup_adequateWarning">Do you consider the warning message adequate?</label>
+                <select id="sup_adequateWarning">
+                    <option value="" data-i18n="opt_unspecified">Not specified</option>
+                    <option value="sup_adequate" data-i18n="opt_sup_adequate">Adequate</option>
+                    <option value="sup_magnitude" data-i18n="opt_sup_magnitude">Inadequate, need to add magnitude</option>
+                    <option value="sup_map" data-i18n="opt_sup_map">Inadequate, need to add epicenter map</option>
+                    <option value="sup_timeleft" data-i18n="opt_sup_timeleft">Inadequate, need to add time left until shaking</option>
+                    <option value="sup_timer" data-i18n="opt_sup_timer">Inadequate, need to add countdown timer</option>
+                </select>
+            </div>
+            <div class="field-group">
+                <label for="sup_postEq" data-i18n="q_sup_postEq">How useful was post-earthquake information?</label>
+                <select id="sup_postEq">
+                    <option value="" data-i18n="opt_unspecified">Not specified</option>
+                    <option value="sup_useful" data-i18n="opt_sup_useful">Useful</option>
+                    <option value="sup_notuseful" data-i18n="opt_sup_notuseful">Not useful</option>
+                    <option value="sup_notreceived" data-i18n="opt_sup_notreceived">I did not receive this information</option>
+                    <option value="sup_other" data-i18n="opt_other">Other</option>
+                </select>
+                <input type="text" id="sup_postEqOther" class="other-input" data-i18n-placeholder="ph_other_desc" placeholder="If other, please describe" style="display:none;">
+            </div>
+            <div class="field-group">
+                <label for="sup_alertDelivery" data-i18n="q_sup_alertDelivery">How was the alert delivered?</label>
+                <select id="sup_alertDelivery">
+                    <option value="" data-i18n="opt_unspecified">Not specified</option>
+                    <option value="sup_cellphone" data-i18n="opt_sup_cellphone">On my own cellphone (mobile device)</option>
+                    <option value="sup_others" data-i18n="opt_sup_others">Informed by others nearby</option>
+                    <option value="sup_emergency" data-i18n="opt_sup_emergency">Emergency alerts on TV or radio</option>
+                    <option value="sup_public" data-i18n="opt_sup_public">Public announcement at school or workplace</option>
+                    <option value="sup_road" data-i18n="opt_sup_road">Electronic road sign</option>
+                    <option value="sup_billboard" data-i18n="opt_sup_billboard">Digital billboard on a building</option>
+                    <option value="sup_other" data-i18n="opt_other">Other</option>
+                </select>
+                <input type="text" id="sup_alertDeliveryOther" class="other-input" data-i18n-placeholder="ph_other_desc" placeholder="If other, please describe" style="display:none;">
+            </div>
+            <div class="field-group">
+                <label for="sup_damagePast" data-i18n="q_sup_damagePast">Have you experienced earthquake damage in the past?</label>
+                <select id="sup_damagePast">
+                    <option value="" data-i18n="opt_unspecified">Not specified</option>
+                    <option value="yes" data-i18n="opt_yes">Yes</option>
+                    <option value="no" data-i18n="opt_no">No</option>
+                    <option value="sup_dontknow" data-i18n="opt_dontknow">I don't know</option>
+                </select>
+            </div>
+            <div class="field-group">
+                <label for="sup_firstAlert" data-i18n="q_sup_firstAlert">Was this your first earthquake early warning alert?</label>
+                <select id="sup_firstAlert">
+                    <option value="" data-i18n="opt_unspecified">Not specified</option>
+                    <option value="yes" data-i18n="opt_yes">Yes</option>
+                    <option value="no" data-i18n="opt_no">No</option>
+                    <option value="sup_dontknow" data-i18n="opt_dontknow">I don't know</option>
+                </select>
+            </div>
+            <div class="field-group">
+                <label for="sup_whatGender" data-i18n="q_sup_whatGender">Gender (Optional)</label>
+                <select id="sup_whatGender">
+                    <option value="" data-i18n="opt_unspecified">Not specified</option>
+                    <option value="sup_female" data-i18n="opt_sup_female">Female</option>
+                    <option value="sup_male" data-i18n="opt_sup_male">Male</option>
+                    <option value="sup_nonbinary" data-i18n="opt_sup_nonbinary">Non-binary</option>
+                    <option value="sup_noanswer" data-i18n="opt_sup_noanswer">Prefer not to answer</option>
+                    <option value="sup_whatGenderother" data-i18n="opt_other">Other</option>
+                </select>
+                <input type="text" id="sup_whatGenderOther" class="other-input" data-i18n-placeholder="ph_other_desc" placeholder="If other, please describe" style="display:none;">
+            </div>
+            <div class="field-group">
+                <label for="sup_ageGroup" data-i18n="q_sup_ageGroup">Age Group (Optional)</label>
+                <select id="sup_ageGroup">
+                    <option value="" data-i18n="opt_unspecified">Not specified</option>
+                    <option value="sup_age_under18" data-i18n="opt_sup_age_under18">Under 18</option>
+                    <option value="sup_age_18" data-i18n="opt_sup_age_18">18-24</option>
+                    <option value="sup_age_25" data-i18n="opt_sup_age_25">25-34</option>
+                    <option value="sup_age_35" data-i18n="opt_sup_age_35">35-44</option>
+                    <option value="sup_age_45" data-i18n="opt_sup_age_45">45-54</option>
+                    <option value="sup_age_55" data-i18n="opt_sup_age_55">55-64</option>
+                    <option value="sup_age_65" data-i18n="opt_sup_age_65">65-74</option>
+                    <option value="sup_age_75" data-i18n="opt_sup_age_75">75 or older</option>
+                </select>
+            </div>
+            <div class="field-group">
+                <label for="sup_levelEducation" data-i18n="q_sup_levelEducation">Education Level (Optional)</label>
+                <select id="sup_levelEducation">
+                    <option value="" data-i18n="opt_unspecified">Not specified</option>
+                    <option value="sup_edu_no" data-i18n="opt_sup_edu_no">No formal education</option>
+                    <option value="sup_edu_elem" data-i18n="opt_sup_edu_elem">Elementary school only</option>
+                    <option value="sup_edu_somehs" data-i18n="opt_sup_edu_somehs">Some high school</option>
+                    <option value="sup_edu_hs" data-i18n="opt_sup_edu_hs">High school graduate</option>
+                    <option value="sup_edu_somecol" data-i18n="opt_sup_edu_somecol">Some college</option>
+                    <option value="sup_edu_assoc" data-i18n="opt_sup_edu_assoc">Associate's degree (2 years)</option>
+                    <option value="sup_edu_bachelor" data-i18n="opt_sup_edu_bachelor">Bachelor's degree or equivalent</option>
+                    <option value="sup_edu_grad" data-i18n="opt_sup_edu_grad">Graduate degree</option>
+                </select>
+            </div>
+            <div class="field-group" style="grid-column:1 / -1;">
+                <label for="sup_contact_comments" data-i18n="q_sup_contact_comments">Early Warning Feedback / Contact Comments (Optional)</label>
+                <input type="text" id="sup_contact_comments" data-i18n-placeholder="ph_sup_comments" placeholder="Optional comments about the early warning alert">
+            </div>
+        </div>
+    </details>
+
+    <!-- ========================================================================
+         8. RADIO OPERATOR INFORMATION (ONLY user_id SENT IN USGS JSON)
+         ======================================================================== -->
+    <section class="operator-section" id="sec-operator">
+        <h2 data-i18n="sec_op_title">Radio Operator Information</h2>
+        <div class="grid-2">
+            <div class="field-group">
+                <label for="user_id" class="required" data-i18n="lbl_callsign">Callsign (USGS user_id)</label>
+                <div class="input-action">
+                    <input type="text" id="user_id" placeholder="e.g., N0HLP" autocomplete="off" oninput="this.value=this.value.toUpperCase()">
+                    <button type="button" class="btn btn-secondary btn-sm no-print" id="btn-hamdb" onclick="lookupHamDB()">🔍 HamDB</button>
+                </div>
+                <div class="helper-text" id="hamdb-hint"></div>
+                <div class="error-msg" id="callsign-error" data-i18n="err_callsign">Callsign is required.</div>
+            </div>
+            <div class="field-group">
+                <label for="utc-display" data-i18n="lbl_utc">UTC Submission Timestamp (Display Only)</label>
+                <div class="input-action">
+                    <input type="text" id="utc-display" readonly placeholder="YYYY-MM-DD HH:mm UTC">
+                    <button type="button" class="btn btn-primary btn-sm no-print" id="btn-utc" onclick="setUTC()" data-i18n="btn_update_utc">Update UTC</button>
+                </div>
+            </div>
+        </div>
+    </section>
+
+    <!-- ========================================================================
+         EXPORT REPORT
+         ======================================================================== -->
+    <section class="export-section">
+        <h2 data-i18n="sec_export_title">Export Report</h2>
+        <div class="email-subject-bar">
+            <span class="email-subject-label" data-i18n="lbl_subject">Suggested Winlink Subject:</span>
+            <span id="email-subject" class="email-subject-text">DYFI Automatic Entry - Winlink</span>
+            <button type="button" class="btn btn-secondary btn-xs" id="copy-subject-btn" onclick="copyEmailSubject()" data-i18n="btn_copy">📋 Copy</button>
+        </div>
+        <div class="btn-row">
+            <button type="button" class="btn btn-secondary" id="download-json" onclick="downloadJSON()" data-i18n="btn_save_json">💾 Save JSON</button>
+            <input class="btn btn-primary" type="submit" name="Submit" value="Winlink" id="winlink-submit">
+            <button type="button" class="btn btn-gold" id="btn-print" onclick="window.print()" data-i18n="btn_print">🖨 Print Form</button>
+        </div>
+    </section>
+
+    <!-- ========================================================================
+         IMPORT DATA
+         ======================================================================== -->
+    <section class="import-section">
+        <h2 data-i18n="sec_import_title">Import Data</h2>
+        <div class="btn-row">
+            <button type="button" class="btn btn-secondary" onclick="document.getElementById('json-upload').click()" data-i18n="btn_load_json">📂 Load JSON File</button>
+            <input type="file" id="json-upload" accept=".json,.txt" style="display:none" onchange="loadJSONFile(event)">
+        </div>
+        <p class="helper-text" data-i18n="hlp_import">Accepts raw USGS DYFI JSON or text wrapped in --- BEGIN json --- / --- END json ---.</p>
+    </section>
+
+    <!-- ========================================================================
+         FOOTER
+         ======================================================================== -->
+    <footer class="purpose-bar">
+        <strong>Purpose:</strong> USGS Did You Feel It? (DYFI) Earthquake Intensity Report &nbsp;|&nbsp;
+        <strong>Form:</strong> USGS DYFI &nbsp;|&nbsp;
+        <strong>Form Version:</strong> V10 &nbsp;|&nbsp;
+        <strong>Updated:</strong> 2026-12-22
+    </footer>
+</form>
+</div>
+
+<script>
+const FORM_NAME    = 'DYFI';
+const FORM_VERSION = 'V10';
+const FORM_UPDATED = '2026-12-22';
+
+// Canonical USGS JSON field order & strict allowlist
+const SUP_KEYS = [
+    'sup_initial', 'sup_whenReceived', 'sup_howLongBeforeFelt', 'sup_howLongBeforeFeltOther',
+    'sup_whereReceived', 'sup_whereReceivedOther', 'sup_aloneOrOthers', 'sup_alertUsefulness',
+    'sup_actionTake', 'sup_warningNeed', 'sup_expectedShaking', 'sup_preferAlert',
+    'sup_adequateWarning', 'sup_postEq', 'sup_postEqOther', 'sup_alertDelivery',
+    'sup_alertDeliveryOther', 'sup_damagePast', 'sup_firstAlert', 'sup_whatGender',
+    'sup_whatGenderOther', 'sup_ageGroup', 'sup_levelEducation', 'sup_contact_comments'
+];
+
+const HOSPITAL_DIRECTORY = [
+    {"code":"ACH","name":"Alhambra Hospital Medical Center","address":"100 South Raymond Avenue Alhambra, CA 91801","lat":"34.0905","lon":"-118.1441"},
+    {"code":"AHM","name":"Catalina Island Medical Center","address":"100 Falls Canyon Road Avalon, CA 90704","lat":"33.3392","lon":"-118.3308"},
+    {"code":"AMH","name":"USC Arcadia Hospital","address":"300 West Huntington Drive Arcadia, CA 91007","lat":"34.1340","lon":"-118.0422"},
+    {"code":"AVH","name":"Antelope Valley Medical Center","address":"1600 West Avenue J Lancaster, CA 93534","lat":"34.6892","lon":"-118.1588"},
+    {"code":"BEV","name":"Adventist Health White Memorial Montebello","address":"309 W. Beverly Boulevard Montebello, CA 90640","lat":"34.0150","lon":"-118.1006"},
+    {"code":"BMC","name":"Southern California Hospital at Culver City","address":"3828 Delmas Terrace Culver City, CA 90231","lat":"34.0232","lon":"-118.3969"},
+    {"code":"CAL","name":"Dignity Health-California Hospital Medical Center","address":"1401 South Grand Avenue Los Angeles, CA 90015","lat":"34.0372","lon":"-118.2657"},
+    {"code":"CHH","name":"Children's Hospital Los Angeles","address":"4650 Sunset Boulevard Los Angeles, CA 90027","lat":"34.0979","lon":"-118.2906"},
+    {"code":"CHP","name":"Community Hospital of Huntington Park","address":"2623 E. Slauson Ave. Huntington Park, CA 90023","lat":"33.9895","lon":"-118.2243"},
+    {"code":"CNT","name":"Centinela Hospital Medical Center","address":"555 East Hardy Street Inglewood, CA 90301","lat":"33.9492","lon":"-118.3483"},
+    {"code":"CPM","name":"Coast Plaza Hospital","address":"13100 Studebaker Road Norwalk, CA 90650","lat":"33.9126","lon":"-118.0985"},
+    {"code":"CSM","name":"Cedars Sinai Medical Center","address":"8700 Beverly Boulevard Los Angeles, CA 90048","lat":"34.0765","lon":"-118.3800"},
+    {"code":"DCH","name":"PIH Health Downey Hospital","address":"11500 Brookshire Avenue Downey, CA 90241","lat":"33.9344","lon":"-118.1312"},
+    {"code":"DFM","name":"Cedars Sinai Marina Del Rey Hospital","address":"4650 Lincoln Boulevard Marina Del Rey, CA 90291","lat":"33.9820","lon":"-118.4403"},
+    {"code":"DHL","name":"UCI Health - Lakewood","address":"3700 S. Street Lakewood, CA 90712","lat":"33.8598","lon":"-118.1483"},
+    {"code":"ELA","name":"East Los Angeles Doctors Hospital","address":"4060 East Whittier Boulevard Los Angeles, CA 90023","lat":"34.0238","lon":"-118.1842"},
+    {"code":"ENH","name":"Encino Hospital Medical Center","address":"16237 Ventura Boulevard Encino, CA 91436","lat":"34.1570","lon":"-118.4872"},
+    {"code":"FPH","name":"Emanate Health Foothill Presbyterian Hospital","address":"250 South Grand Avenue Glendora, CA 91749","lat":"34.1334","lon":"-117.8725"},
+    {"code":"GAR","name":"Garfield Medical Center","address":"525 North Garfield Avenue Monterey Park, CA 91754","lat":"34.0677","lon":"-118.1234"},
+    {"code":"GEM","name":"Greater El Monte Community Hospital","address":"1701 Santa Anita Avenue South El Monte, CA 91733","lat":"34.0478","lon":"-118.0434"},
+    {"code":"GMH","name":"Dignity Health-Glendale Memorial Hospital and Health Center","address":"1420 South Central Avenue Glendale, CA 91204","lat":"34.1284","lon":"-118.2576"},
+    {"code":"GSH","name":"PIH Health Good Samaritan Hospital","address":"1225 Wilshire Blvd. Los Angeles, CA 90017","lat":"34.0534","lon":"-118.2654"},
+    {"code":"GWT","name":"Adventist Health Glendale","address":"1509 East Wilson Terrace Glendale, CA 91206","lat":"34.1467","lon":"-118.2294"},
+    {"code":"HCH","name":"Providence Holy Cross Medical Center","address":"15031 Rinaldi Street Mission Hills, CA 91345","lat":"34.2792","lon":"-118.4603"},
+    {"code":"HGH","name":"Harbor-UCLA Medical Center","address":"1000 West Carson Street Torrance, CA 90502","lat":"33.8310","lon":"-118.2922"},
+    {"code":"HMH","name":"Huntington Hospital","address":"100 West California Boulevard Pasadena, CA 91105","lat":"34.1337","lon":"-118.1519"},
+    {"code":"HMN","name":"Henry Mayo Newhall Hospital","address":"23845 West McBean Parkway Valencia, CA 91355","lat":"34.3978","lon":"-118.5536"},
+    {"code":"HWH","name":"UCLA West Valley Medical Center","address":"7300 Medical Center Drive West Hills, CA 91307","lat":"34.2028","lon":"-118.6293"},
+    {"code":"ICH","name":"Emanate Health Inter-Community Hospital","address":"210 West San Bernardino Road Covina, CA 91723","lat":"34.0880","lon":"-117.8934"},
+    {"code":"KFA","name":"Kaiser Foundation Hospital - Baldwin Park","address":"1011 Baldwin Park Boulevard Baldwin Park, CA 91706","lat":"34.0654","lon":"-117.9859"},
+    {"code":"KFB","name":"Kaiser Foundation Hospital - Downey","address":"9333 Imperial Highway Downey, CA 90242","lat":"33.9175","lon":"-118.1288"},
+    {"code":"KFH","name":"Kaiser Foundation Hospital - South Bay","address":"25825 South Vermont Avenue Harbor City, CA 90710","lat":"33.7881","lon":"-118.2954"},
+    {"code":"KFL","name":"Kaiser Foundation Hospital - Los Angeles","address":"4867 Sunset Boulevard Los Angeles, CA 90027","lat":"34.0983","lon":"-118.2956"},
+    {"code":"KFO","name":"Kaiser Foundation Hospital - Woodland Hills","address":"5601 De Soto Avenue Woodland Hills, CA 91367","lat":"34.1713","lon":"-118.5886"},
+    {"code":"KFP","name":"Kaiser Foundation Hospital - Panorama City","address":"13652 Cantara Street Panorama City, CA 91402","lat":"34.2197","lon":"-118.4308"},
+    {"code":"KFW","name":"Kaiser Foundation Hospital- West Los Angeles","address":"6041 Cadillac Avenue Los Angeles, CA 90034","lat":"34.0381","lon":"-118.3759"},
+    {"code":"LAG","name":"UCI Health - Los Alamitos (Orange County)","address":"3751 Katella Avenue Los Alamitos, CA 90720","lat":"33.8044","lon":"-118.0665"},
+    {"code":"LBM","name":"MemorialCare Long Beach Medical Center","address":"2801 Atlantic Avenue Long Beach, CA 90806","lat":"33.8076","lon":"-118.1872"},
+    {"code":"LCH","name":"Palmdale Regional Medical Center","address":"38600 Medical Center Drive Palmdale, CA 93551","lat":"34.5835","lon":"-118.1445"},
+    {"code":"LCM","name":"Providence Little Company of Mary Medical Center - Torrance","address":"4101 Torrance Boulevard Torrance, CA 90503","lat":"33.8382","lon":"-118.3568"},
+    {"code":"LMC","name":"Los Angeles General Medical Center","address":"1200 North State Street Los Angeles, CA 90033","lat":"34.0604","lon":"-118.2088"},
+    {"code":"LPI","name":"La Palma Intercommunity Hospital (Orange County)","address":"7901 Walker Street La Palma, CA 90623","lat":"33.8477","lon":"-118.0377"},
+    {"code":"LRR","name":"Los Robles Regional Medical Center (Ventura County)","address":"215 West Janss Road Thousand Oaks, CA 91360","lat":"34.2076","lon":"-118.8822"},
+    {"code":"MAC","name":"LA County EMS Agency","address":"10100 Pioneer Blvd, Santa Fe Springs, CA 90670","lat":"33.9441","lon":"-118.0804"},
+    {"code":"MCP","name":"Mission Community Hospital","address":"14850 Roscoe Boulevard Panorama City, CA 91402","lat":"34.2213","lon":"-118.4568"},
+    {"code":"MHG","name":"Memorial Hospital of Gardena","address":"1145 West Redondo Beach Boulevard Gardena, CA 90247","lat":"33.8931","lon":"-118.2951"},
+    {"code":"MLK","name":"Martin Luther King, Jr. Community Hospital","address":"1680 East 120th Street Los Angeles, CA 90059","lat":"33.9242","lon":"-118.2442"},
+    {"code":"MPH","name":"Monterey Park Hospital","address":"900 South Atlantic Boulevard Monterey Park, CA 91754","lat":"34.0496","lon":"-118.1385"},
+    {"code":"NOR","name":"Norwalk Community Hospital","address":"13222 Bloomfield Avenue Norwalk, CA 90650","lat":"33.9107","lon":"-118.0639"},
+    {"code":"NRH","name":"Dignity Health-Northridge Hospital Medical Center","address":"18300 Roscoe Boulevard Northridge, CA 91328","lat":"34.2206","lon":"-118.5320"},
+    {"code":"OVM","name":"Olive View Medical Center","address":"14445 Olive View Drive Sylmar, CA 91342","lat":"34.3244","lon":"-118.4484"},
+    {"code":"PAC","name":"Pacifica Hospital of the Valley","address":"9449 San Fernando Road Sun Valley, CA 91352","lat":"34.2410","lon":"-118.3959"},
+    {"code":"PIH","name":"PIH Health Whittier Hospital","address":"12401 East Washington Boulevard Whittier, CA 90602","lat":"33.9685","lon":"-118.0484"},
+    {"code":"PLB","name":"College Medical Center","address":"2776 Pacific Avenue Long Beach, CA 90806","lat":"33.8073","lon":"-118.1931"},
+    {"code":"PVC","name":"Pomona Valley Hospital Medical Center","address":"1798 North Garey Avenue Pomona, CA 91767","lat":"34.0771","lon":"-117.7506"},
+    {"code":"QOA","name":"Hollywood Presbyterian Medical Center","address":"1300 North Vermont Avenue Los Angeles, CA 90027","lat":"34.0958","lon":"-118.2915"},
+    {"code":"QVH","name":"Emanate Health Queen of the Valley Hospital","address":"1115 South Sunset Avenue West Covina, CA 91790","lat":"34.0649","lon":"-117.9463"},
+    {"code":"SDC","name":"San Dimas Community Hospital","address":"1350 West Covina Boulevard San Dimas, CA 91773","lat":"34.0992","lon":"-117.8348"},
+    {"code":"SFM","name":"St. Francis Medical Center","address":"3630 East Imperial Highway Lynwood, CA 90262","lat":"33.9298","lon":"-118.2031"},
+    {"code":"SGC","name":"San Gabriel Valley Medical Center","address":"438 West La Tunas Drive San Gabriel, CA 91776","lat":"34.1026","lon":"-118.1052"},
+    {"code":"SJD","name":"St. Jude Medical Center (Orange County)","address":"101 East Valencia Mesa Drive Fullerton, CA 92635","lat":"33.8946","lon":"-117.9272"},
+    {"code":"SJH","name":"Providence Saint John's Health Center","address":"2121 Santa Monica Blvd. Santa Monica, CA 90404","lat":"34.0299","lon":"-118.4788"},
+    {"code":"SJS","name":"Providence Saint Joseph Medical Center","address":"501 South Buena Vista Street Burbank, CA 91505","lat":"34.1560","lon":"-118.3284"},
+    {"code":"SMH","name":"Santa Monica-UCLA Medical Center","address":"1250 16th Street Santa Monica, CA 90404","lat":"34.0275","lon":"-118.4863"},
+    {"code":"SMM","name":"Dignity Health-St. Mary Medical Center","address":"1050 Linden Avenue Long Beach, CA 90813","lat":"33.7800","lon":"-118.1859"},
+    {"code":"SOC","name":"Sherman Oaks Hospital","address":"4929 Van Nuys Boulevard Sherman Oaks, CA 91403","lat":"34.1603","lon":"-118.4489"},
+    {"code":"SPP","name":"Providence Little Company of Mary Medical Center - San Pedro","address":"1300 West Seventh Street San Pedro, CA 90732","lat":"33.7381","lon":"-118.3041"},
+    {"code":"TOR","name":"Torrance Memorial Medical Center","address":"3330 West Lomita Boulevard Torrance, CA 90505","lat":"33.8120","lon":"-118.3437"},
+    {"code":"TRM","name":"Providence Cedars-Sinai Tarzana Medical Center","address":"18321 Clark Street Tarzana, CA 91356","lat":"34.1699","lon":"-118.5312"},
+    {"code":"UCI","name":"UC Irvine Medical Center (Orange County)","address":"101 The City Drive, R007E62 Orange, CA 92868","lat":"33.7861","lon":"-117.8855"},
+    {"code":"UCL","name":"Ronald Reagan UCLA Medical Center","address":"757 Westwood Plaza Los Angeles, CA 90095","lat":"34.0662","lon":"-118.4460"},
+    {"code":"VHH","name":"USC Verdugo Hills Hospital","address":"1812 Verdugo Boulevard Glendale, CA 91208","lat":"34.2055","lon":"-118.2168"},
+    {"code":"VPH","name":"Valley Presbyterian Hospital","address":"15107 Van Owen Street Van Nuys, CA 91405","lat":"34.1941","lon":"-118.4625"},
+    {"code":"WHH","name":"Whittier Hospital Medical Center","address":"9080 Colima Road Whittier, CA 90605","lat":"33.9504","lon":"-118.0046"},
+    {"code":"WMH","name":"Adventist Health White Memorial","address":"1720 Caesar Chavez Avenue Los Angeles, CA 90033","lat":"34.0505","lon":"-118.2167"}
+];
+
+/* ── 6-Language USGS DYFI Translation Table ── */
+const I18N = {
+    en: {
+        title: "Did You Feel It? (DYFI)",
+        subtitle: "USGS Earthquake Intensity Report · Macroseismic & ShakeAlert Feedback",
+        lbl_language: "Language",
+        exercise_banner: "⚠ EXERCISE / DRILL — NOT A REAL EVENT",
+        viewer_locked: "Viewing Received Winlink Report (Read-only mode)",
+        sec1_title: "1. Event Classification & Earthquake Time",
+        lbl_event_type: "Event Classification",
+        opt_exercise: "EXERCISE",
+        opt_real: "REAL EVENT",
+        err_event_type: "Please select EXERCISE or REAL EVENT.",
+        lbl_exercise_id: "Exercise ID (Optional)",
+        hlp_exercise_id: "Alphanumeric exercise identifier used by organizers to group drill reports.",
+        lbl_event_id: "USGS Event ID (Optional)",
+        btn_find_quakes: "🌎 Find Earthquakes (Last 24h, 100 mi)",
+        hlp_event_id: "When online, click Find Earthquakes to list events from the last 24 hours within 100 miles of your coordinates.",
+        lbl_date: "Date of Earthquake (Local)",
+        lbl_time: "Time of Earthquake (Local 24h)",
+        btn_now: "Now",
+        hlp_ciim_time: "USGS time string:",
+        sec2_title: "2. Did You Feel It? & Location",
+        lbl_felt: "Did you feel the earthquake?",
+        opt_felt_yes: "Yes — I felt it",
+        opt_felt_no: "No — I did not feel it",
+        err_felt: "Please indicate whether you felt the earthquake.",
+        lbl_hosp_select: "Quick Selection (LA County Hospital Directory)",
+        opt_select_hosp: "-- Select Hospital / Facility --",
+        lbl_address: "Your Location (Street Address, City, State, or ZIP Code)",
+        ph_address: "e.g., 100 W California Blvd, Pasadena, CA 91105",
+        btn_geocode: "🔍 Lookup Address / ZIP",
+        err_loc: "Please enter your location address/city/ZIP and valid coordinates.",
+        lbl_lat: "Latitude (Decimal)",
+        lbl_lon: "Longitude (Decimal)",
+        lbl_grid: "Maidenhead Grid (Display Only)",
+        btn_gps: "📡 Get GPS",
+        btn_osm: "🗺 Verify on Map",
+        lbl_loc_source: "Location source:",
+        loc_not_set: "Manual / Not set",
+        sec3_title: "3. Your Situation",
+        q_situation: "What was your situation?",
+        q_floor: "Which floor were you on?",
+        q_stories: "How tall is the building?",
+        q_sleep: "Were you asleep?",
+        q_others: "Did others nearby feel it?",
+        sec4_title: "4. Your Experience",
+        q_shaking: "How would you describe the shaking?",
+        q_reaction: "How did you react?",
+        q_response: "How did you respond?",
+        q_stand: "Was it difficult to stand and/or walk?",
+        sec5_title: "5. Effects on Objects & Surroundings",
+        q_doors: "Did you notice swinging of doors or other free-hanging objects?",
+        q_sounds: "Did you hear creaking or other noises?",
+        q_shelved: "Did objects fall off shelves?",
+        q_pictures: "Did pictures on walls move or get knocked askew?",
+        q_furniture: "Did any furniture or appliances slide, topple over, or become displaced?",
+        q_appliances: "Was a heavy appliance (refrigerator/range) affected?",
+        q_walls: "Were free-standing walls or fences damaged?",
+        sec6_title: "6. Building Damage",
+        hlp_damage: "Check all that apply to your building.",
+        sec_mmi_title: "Calculated Shaking Intensity (MMI)",
+        sec7_title: "7. Additional Comments",
+        lbl_comments: "Comments (Optional)",
+        ph_comments: "Additional observations about shaking duration, direction, or facility impact…",
+        sec_eew_title: "Optional: Earthquake Early Warning / ShakeAlert Supplement",
+        sec_op_title: "Radio Operator Information",
+        lbl_callsign: "Callsign (USGS user_id)",
+        err_callsign: "Callsign is required.",
+        lbl_utc: "UTC Submission Timestamp (Display Only)",
+        btn_update_utc: "Update UTC",
+        sec_export_title: "Export Report",
+        lbl_subject: "Suggested Winlink Subject:",
+        btn_copy: "📋 Copy",
+        btn_save_json: "💾 Save JSON",
+        btn_print: "🖨 Print Form",
+        sec_import_title: "Import Data",
+        btn_load_json: "📂 Load JSON File",
+        hlp_import: "Accepts raw USGS DYFI JSON or text wrapped in --- BEGIN json --- / --- END json ---.",
+        opt_unspecified: "Not specified",
+        opt_no: "No",
+        opt_yes: "Yes",
+        opt_other: "Other",
+        opt_dontknow: "I don't know",
+        ph_other_desc: "If other, please describe",
+        ph_higher_desc: "If higher / other, please describe",
+        ph_taller_desc: "If taller / other, please describe",
+        ph_sup_comments: "Optional comments about the early warning alert",
+        opt_sit_inside: "Inside a building",
+        opt_sit_outside: "Outside a building",
+        opt_sit_veh_stopped: "In a stopped vehicle",
+        opt_sit_veh_moving: "In a moving vehicle",
+        opt_fl_underground: "Underground",
+        opt_fl_ground: "Ground floor",
+        opt_fl_2: "2nd Floor",
+        opt_fl_3: "3rd Floor",
+        opt_fl_other: "Other / Higher",
+        opt_st_1: "1 Story",
+        opt_st_2: "2 Stories",
+        opt_st_3: "3 Stories",
+        opt_st_other: "Other / Taller",
+        opt_sl_slept: "Slept through it",
+        opt_sl_woke: "Woke up",
+        opt_oth_2: "No others felt it",
+        opt_oth_3: "Some felt it, but most did not",
+        opt_oth_4: "Most felt it",
+        opt_oth_5: "Everyone / almost everyone felt it",
+        opt_shk_0: "Not felt",
+        opt_shk_1: "Weak",
+        opt_shk_2: "Mild",
+        opt_shk_3: "Moderate",
+        opt_shk_4: "Strong",
+        opt_shk_5: "Violent",
+        opt_rx_0: "No reaction / not felt",
+        opt_rx_1: "Very little reaction",
+        opt_rx_2: "Excitement",
+        opt_rx_3: "Somewhat frightened",
+        opt_rx_4: "Very frightened",
+        opt_rx_5: "Extremely frightened",
+        opt_rsp_none: "Took no action",
+        opt_rsp_doorway: "Moved to doorway",
+        opt_rsp_duck: "Dropped and covered",
+        opt_rsp_outside: "Ran outside",
+        opt_dr_slight: "Yes, slight swinging",
+        opt_dr_violent: "Yes, violent swinging",
+        opt_snd_slight: "Yes, slight noise",
+        opt_snd_loud: "Yes, loud noise",
+        opt_shv_rattle_slight: "Rattled slightly",
+        opt_shv_rattle_loud: "Rattled loudly",
+        opt_shv_few: "A few toppled or fell off",
+        opt_shv_many: "Many or nearly everything fell off",
+        opt_pic_nofall: "Yes, but did not fall",
+        opt_pic_fell: "Yes, and some fell",
+        opt_app_fell: "Yes, some contents fell out",
+        opt_app_shifted: "Yes, shifted by inches",
+        opt_app_foot: "Yes, shifted by a foot or more",
+        opt_app_overturned: "Yes, overturned",
+        opt_wall_cracked: "Yes, some were cracked",
+        opt_wall_partial: "Yes, some partially fell",
+        opt_wall_complete: "Yes, some fell completely",
+        dmg_none: "No damage",
+        dmg_crackmin: "Hairline cracks in walls",
+        dmg_crackwallfew: "A few large cracks in walls",
+        dmg_crackwallmany: "Many large cracks in walls",
+        dmg_tilesfell: "Ceiling tiles or lighting fixtures fell",
+        dmg_crackchim: "Cracks in chimney",
+        dmg_crackwindows: "One or several cracked windows",
+        dmg_brokenwindows: "Many windows cracked or some broken out",
+        dmg_masonryfell: "Masonry fell from block or brick wall(s)",
+        dmg_majoroldchim: "Old chimney, major damage or fell down",
+        dmg_majormodernchim: "Modern chimney, major damage or fell down",
+        dmg_tiltedwall: "Side walls tilted over / collapsed completely",
+        dmg_porch: "Separation of porch, balcony, or addition from building",
+        dmg_move: "Building permanently shifted over foundation",
+        q_sup_initial: "Did you receive an earthquake early warning alert?",
+        opt_sup_no_expected: "I did not receive an alert, but I expected to receive one",
+        q_sup_whenReceived: "When did you receive the alert relative to shaking?",
+        opt_sup_before: "Before",
+        opt_sup_during: "During",
+        opt_sup_after: "After",
+        q_sup_howLongBeforeFelt: "How long before you felt shaking did the alert arrive?",
+        opt_sup_before_1: "1-5 seconds",
+        opt_sup_before_6: "6-10 seconds",
+        opt_sup_before_11: "11-15 seconds",
+        opt_sup_warn_0: "0-2 seconds",
+        q_sup_whereReceived: "Where were you when you received the alert?",
+        opt_sup_homeInside: "At home, inside",
+        opt_sup_homeOutside: "At home, outside",
+        opt_sup_workSchool: "At work or school",
+        opt_sup_publicPlace: "In a public space (mall, hospital, park, etc.)",
+        opt_sup_publicTransit: "On public transit",
+        q_sup_aloneOrOthers: "Were you alone or with others?",
+        opt_sup_alone: "Alone",
+        opt_sup_adult: "With other adults",
+        opt_sup_small: "With small dependent children only",
+        opt_sup_adultdependent: "With other adults and dependent children",
+        opt_sup_special: "With others who have special needs",
+        q_sup_alertUsefulness: "How useful was the alert?",
+        opt_sup_useful_5: "Extremely useful",
+        opt_sup_useful_4: "Somewhat useful",
+        opt_sup_useful_3: "Neither useful nor useless",
+        opt_sup_useful_2: "Somewhat useless",
+        opt_sup_useful_1: "Totally useless",
+        q_sup_actionTake: "What action did you take after receiving the alert?",
+        opt_sup_noAction: "Took no action, too little time to respond",
+        opt_sup_safe: "Took no action, already in a place of safety",
+        opt_sup_brace: "Took no action, but mentally braced",
+        opt_sup_move: "Moved away from hazards near me",
+        opt_sup_exit: "Exited the building I was in",
+        opt_sup_stand: "Stood in a doorway",
+        opt_sup_drop: "Dropped, covered and held on",
+        opt_sup_act: "Acted to protect others near me",
+        opt_sup_pull: "Pulled vehicle over and stopped",
+        q_sup_warningNeed: "How much warning time do you need?",
+        opt_sup_warn_60: "More than 1 minute",
+        opt_sup_warn_31: "31-60 seconds",
+        opt_sup_warn_21: "21-30 seconds",
+        opt_sup_warn_11: "11-20 seconds",
+        opt_sup_warn_6: "6-10 seconds",
+        opt_sup_warn_3: "3-5 seconds",
+        opt_sup_warn_2: "2-3 seconds",
+        q_sup_expectedShaking: "How did actual shaking compare to what you expected?",
+        opt_sup_expect_less: "Less severe than I expected",
+        opt_sup_expect_same: "About what I expected",
+        opt_sup_expect_more: "More severe than I expected",
+        q_sup_preferAlert: "For which earthquakes would you prefer to be alerted?",
+        opt_sup_alertAll: "All earthquakes, even very small ones",
+        opt_sup_alertDisrupt: "Earthquakes that disrupt my activities",
+        opt_sup_alertDamage: "Only major earthquakes that could cause damage",
+        opt_sup_alertNone: "Not to be alerted for any earthquake",
+        q_sup_adequateWarning: "Do you consider the warning message adequate?",
+        opt_sup_adequate: "Adequate",
+        opt_sup_magnitude: "Inadequate, need to add magnitude",
+        opt_sup_map: "Inadequate, need to add epicenter map",
+        opt_sup_timeleft: "Inadequate, need to add time left until shaking",
+        opt_sup_timer: "Inadequate, need to add countdown timer",
+        q_sup_postEq: "How useful was post-earthquake information?",
+        opt_sup_useful: "Useful",
+        opt_sup_notuseful: "Not useful",
+        opt_sup_notreceived: "I did not receive this information",
+        q_sup_alertDelivery: "How was the alert delivered?",
+        opt_sup_cellphone: "On my own cellphone (mobile device)",
+        opt_sup_others: "Informed by others nearby",
+        opt_sup_emergency: "Emergency alerts on TV or radio",
+        opt_sup_public: "Public announcement at school or workplace",
+        opt_sup_road: "Electronic road sign",
+        opt_sup_billboard: "Digital billboard on a building",
+        q_sup_damagePast: "Have you experienced earthquake damage in the past?",
+        q_sup_firstAlert: "Was this your first earthquake early warning alert?",
+        q_sup_whatGender: "Gender (Optional)",
+        opt_sup_female: "Female",
+        opt_sup_male: "Male",
+        opt_sup_nonbinary: "Non-binary",
+        opt_sup_noanswer: "Prefer not to answer",
+        q_sup_ageGroup: "Age Group (Optional)",
+        opt_sup_age_under18: "Under 18",
+        opt_sup_age_18: "18-24",
+        opt_sup_age_25: "25-34",
+        opt_sup_age_35: "35-44",
+        opt_sup_age_45: "45-54",
+        opt_sup_age_55: "55-64",
+        opt_sup_age_65: "65-74",
+        opt_sup_age_75: "75 or older",
+        q_sup_levelEducation: "Education Level (Optional)",
+        opt_sup_edu_no: "No formal education",
+        opt_sup_edu_elem: "Elementary school only",
+        opt_sup_edu_somehs: "Some high school",
+        opt_sup_edu_hs: "High school graduate",
+        opt_sup_edu_somecol: "Some college",
+        opt_sup_edu_assoc: "Associate's degree (2 years)",
+        opt_sup_edu_bachelor: "Bachelor's degree or equivalent",
+        opt_sup_edu_grad: "Graduate degree",
+        q_sup_contact_comments: "Early Warning Feedback / Contact Comments (Optional)"
+    },
+    es: {
+        title: "¿Lo sintió? (DYFI)",
+        subtitle: "Informe de Intensidad Sísmica del USGS · Retroalimentación Macrosísmica y ShakeAlert",
+        lbl_language: "Idioma",
+        exercise_banner: "⚠ EJERCICIO / SIMULACRO — NO ES UN EVENTO REAL",
+        viewer_locked: "Viendo informe recibido de Winlink (modo de solo lectura)",
+        sec1_title: "1. Clasificación del Evento y Hora del Sismo",
+        lbl_event_type: "Clasificación del Evento",
+        opt_exercise: "EJERCICIO",
+        opt_real: "EVENTO REAL",
+        err_event_type: "Por favor seleccione EJERCICIO o EVENTO REAL.",
+        lbl_exercise_id: "ID de Ejercicio (Opcional)",
+        hlp_exercise_id: "Identificador alfanumérico de ejercicio utilizado por los organizadores para agrupar informes.",
+        lbl_event_id: "ID de Evento USGS (Opcional)",
+        btn_find_quakes: "🌎 Buscar Sismos (Últimas 24h, 100 mi)",
+        hlp_event_id: "Cuando esté en línea, haga clic en Buscar Sismos para listar eventos de las últimas 24 horas en un radio de 100 millas.",
+        lbl_date: "Fecha del Sismo (Local)",
+        lbl_time: "Hora del Sismo (Local 24h)",
+        btn_now: "Ahora",
+        hlp_ciim_time: "Cadena de hora USGS:",
+        sec2_title: "2. ¿Lo sintió? y Ubicación",
+        lbl_felt: "¿Sintió el terremoto?",
+        opt_felt_yes: "Sí — Lo sentí",
+        opt_felt_no: "No — No lo sentí",
+        err_felt: "Por favor indique si sintió el terremoto.",
+        lbl_hosp_select: "Selección Rápida (Directorio de Hospitales del Condado de LA)",
+        opt_select_hosp: "-- Seleccionar Hospital / Instalación --",
+        lbl_address: "Su Ubicación (Dirección, Ciudad, Estado o Código Postal)",
+        ph_address: "ej., 100 W California Blvd, Pasadena, CA 91105",
+        btn_geocode: "🔍 Buscar Dirección / CP",
+        err_loc: "Por favor ingrese su dirección/ciudad/CP y coordenadas válidas.",
+        lbl_lat: "Latitud (Decimal)",
+        lbl_lon: "Longitud (Decimal)",
+        lbl_grid: "Cuadrícula Maidenhead (Solo visualización)",
+        btn_gps: "📡 Obtener GPS",
+        btn_osm: "🗺 Verificar en Mapa",
+        lbl_loc_source: "Fuente de ubicación:",
+        loc_not_set: "Manual / Sin establecer",
+        sec3_title: "3. Su Situación",
+        q_situation: "¿Cuál era su situación?",
+        q_floor: "¿En qué piso se encontraba?",
+        q_stories: "¿Cuántos pisos tiene el edificio?",
+        q_sleep: "¿Estaba dormido?",
+        q_others: "¿Otros cercanos lo sintieron?",
+        sec4_title: "4. Su Experiencia",
+        q_shaking: "¿Cómo describiría el movimiento?",
+        q_reaction: "¿Cómo reaccionó?",
+        q_response: "¿Cómo respondió?",
+        q_stand: "¿Le fue difícil estar de pie o caminar?",
+        sec5_title: "5. Efectos en Objetos y Alrededores",
+        q_doors: "¿Notó el balanceo de puertas u otros objetos colgantes?",
+        q_sounds: "¿Escuchó crujidos u otros ruidos?",
+        q_shelved: "¿Se cayeron objetos de los estantes?",
+        q_pictures: "¿Se movieron o se torcieron los cuadros en las paredes?",
+        q_furniture: "¿Se deslizó, volcó o desplazó algún mueble o electrodoméstico?",
+        q_appliances: "¿Se vio afectado un electrodoméstico pesado (refrigerador/estufa)?",
+        q_walls: "¿Se dañaron muros o cercas independientes?",
+        sec6_title: "6. Daños en el Edificio",
+        hlp_damage: "Marque todo lo que corresponda a su edificio.",
+        sec_mmi_title: "Intensidad Calculada (MMI)",
+        sec7_title: "7. Comentarios Adicionales",
+        lbl_comments: "Comentarios (Opcional)",
+        ph_comments: "Observaciones adicionales sobre duración, dirección o impacto en la instalación…",
+        sec_eew_title: "Opcional: Suplemento de Alerta Temprana / ShakeAlert",
+        sec_op_title: "Información del Operador de Radio",
+        lbl_callsign: "Indicativo (USGS user_id)",
+        err_callsign: "El indicativo es obligatorio.",
+        lbl_utc: "Marca de Tiempo UTC de Envío (Solo visualización)",
+        btn_update_utc: "Actualizar UTC",
+        sec_export_title: "Exportar Informe",
+        lbl_subject: "Asunto Sugerido para Winlink:",
+        btn_copy: "📋 Copiar",
+        btn_save_json: "💾 Guardar JSON",
+        btn_print: "🖨 Imprimir Formulario",
+        sec_import_title: "Importar Datos",
+        btn_load_json: "📂 Cargar Archivo JSON",
+        hlp_import: "Acepta JSON USGS DYFI sin procesar o texto envuelto en --- BEGIN json --- / --- END json ---.",
+        opt_unspecified: "No especificado",
+        opt_no: "No",
+        opt_yes: "Sí",
+        opt_other: "Otro",
+        opt_dontknow: "No sé",
+        ph_other_desc: "Si es otro, describa por favor",
+        ph_higher_desc: "Si es más alto / otro, describa por favor",
+        ph_taller_desc: "Si es más alto / otro, describa por favor",
+        ph_sup_comments: "Comentarios opcionales sobre la alerta temprana",
+        opt_sit_inside: "Dentro de un edificio",
+        opt_sit_outside: "Fuera de un edificio",
+        opt_sit_veh_stopped: "En un vehículo detenido",
+        opt_sit_veh_moving: "En un vehículo en movimiento",
+        opt_fl_underground: "Subterráneo",
+        opt_fl_ground: "Planta baja",
+        opt_fl_2: "2.º piso",
+        opt_fl_3: "3.er piso",
+        opt_fl_other: "Otro / Más alto",
+        opt_st_1: "1 piso",
+        opt_st_2: "2 pisos",
+        opt_st_3: "3 pisos",
+        opt_st_other: "Otro / Más alto",
+        opt_sl_slept: "Seguí durmiendo",
+        opt_sl_woke: "Me desperté",
+        opt_oth_2: "Nadie más lo sintió",
+        opt_oth_3: "Algunos lo sintieron, la mayoría no",
+        opt_oth_4: "La mayoría lo sintió",
+        opt_oth_5: "Todos / casi todos lo sintieron",
+        opt_shk_0: "No sentido",
+        opt_shk_1: "Débil",
+        opt_shk_2: "Leve",
+        opt_shk_3: "Moderado",
+        opt_shk_4: "Fuerte",
+        opt_shk_5: "Violento",
+        opt_rx_0: "Sin reacción / no sentido",
+        opt_rx_1: "Muy poca reacción",
+        opt_rx_2: "Entusiasmo / emoción",
+        opt_rx_3: "Algo asustado",
+        opt_rx_4: "Muy asustado",
+        opt_rx_5: "Extremadamente asustado",
+        opt_rsp_none: "No tomé ninguna acción",
+        opt_rsp_doorway: "Me moví al marco de una puerta",
+        opt_rsp_duck: "Me agaché y me cubrí",
+        opt_rsp_outside: "Salí corriendo afuera",
+        opt_dr_slight: "Sí, ligero balanceo",
+        opt_dr_violent: "Sí, balanceo violento",
+        opt_snd_slight: "Sí, ruido ligero",
+        opt_snd_loud: "Sí, ruido fuerte",
+        opt_shv_rattle_slight: "Vibraron ligeramente",
+        opt_shv_rattle_loud: "Vibraron fuertemente",
+        opt_shv_few: "Algunos se volcaron o cayeron",
+        opt_shv_many: "Muchos o casi todos se cayeron",
+        opt_pic_nofall: "Sí, pero no se cayeron",
+        opt_pic_fell: "Sí, y algunos se cayeron",
+        opt_app_fell: "Sí, parte del contenido se cayó",
+        opt_app_shifted: "Sí, se movió unas pulgadas",
+        opt_app_foot: "Sí, se movió un pie (30 cm) o más",
+        opt_app_overturned: "Sí, se volcó",
+        opt_wall_cracked: "Sí, algunos se agrietaron",
+        opt_wall_partial: "Sí, algunos cayeron parcialmente",
+        opt_wall_complete: "Sí, algunos cayeron por completo",
+        dmg_none: "Sin daños",
+        dmg_crackmin: "Grietas finas en las paredes",
+        dmg_crackwallfew: "Algunas grietas grandes en las paredes",
+        dmg_crackwallmany: "Muchas grietas grandes en las paredes",
+        dmg_tilesfell: "Se cayeron losetas del techo o lámparas",
+        dmg_crackchim: "Grietas en la chimenea",
+        dmg_crackwindows: "Una o varias ventanas agrietadas",
+        dmg_brokenwindows: "Muchas ventanas agrietadas o algunas rotas",
+        dmg_masonryfell: "Cayó mampostería de muros de bloque o ladrillo",
+        dmg_majoroldchim: "Chimenea antigua con daños graves o derrumbada",
+        dmg_majormodernchim: "Chimenea moderna con daños graves o derrumbada",
+        dmg_tiltedwall: "Paredes laterales inclinadas / colapsadas totalmente",
+        dmg_porch: "Separación de porche, balcón o anexo del edificio",
+        dmg_move: "Edificio desplazado permanentemente de sus cimientos",
+        q_sup_initial: "¿Recibió una alerta temprana de terremoto?",
+        opt_sup_no_expected: "No recibí una alerta, pero esperaba recibir una",
+        q_sup_whenReceived: "¿Cuándo recibió la alerta en relación con el temblor?",
+        opt_sup_before: "Antes",
+        opt_sup_during: "Durante",
+        opt_sup_after: "Después",
+        q_sup_howLongBeforeFelt: "¿Cuánto antes de sentir el temblor llegó la alerta?",
+        opt_sup_before_1: "1-5 segundos",
+        opt_sup_before_6: "6-10 segundos",
+        opt_sup_before_11: "11-15 segundos",
+        opt_sup_warn_0: "0-2 segundos",
+        q_sup_whereReceived: "¿Dónde se encontraba cuando recibió la alerta?",
+        opt_sup_homeInside: "En casa, adentro",
+        opt_sup_homeOutside: "En casa, afuera",
+        opt_sup_workSchool: "En el trabajo o escuela",
+        opt_sup_publicPlace: "En un lugar público (centro comercial, hospital, parque, etc.)",
+        opt_sup_publicTransit: "En transporte público",
+        q_sup_aloneOrOthers: "¿Estaba solo o con otras personas?",
+        opt_sup_alone: "Solo",
+        opt_sup_adult: "Con otros adultos",
+        opt_sup_small: "Solo con niños pequeños dependientes",
+        opt_sup_adultdependent: "Con otros adultos y niños dependientes",
+        opt_sup_special: "Con otras personas con necesidades especiales",
+        q_sup_alertUsefulness: "¿Qué tan útil fue la alerta?",
+        opt_sup_useful_5: "Extremadamente útil",
+        opt_sup_useful_4: "Algo útil",
+        opt_sup_useful_3: "Ni útil ni inútil",
+        opt_sup_useful_2: "Poco útil",
+        opt_sup_useful_1: "Totalmente inútil",
+        q_sup_actionTake: "¿Qué acción tomó después de recibir la alerta?",
+        opt_sup_noAction: "No tomé acción, muy poco tiempo para responder",
+        opt_sup_safe: "No tomé acción, ya estaba en un lugar seguro",
+        opt_sup_brace: "No tomé acción, pero me preparé mentalmente",
+        opt_sup_move: "Me alejé de peligros cercanos",
+        opt_sup_exit: "Salí del edificio en el que estaba",
+        opt_sup_stand: "Me paré en el marco de una puerta",
+        opt_sup_drop: "Me agaché, me cubrí y me sujeté",
+        opt_sup_act: "Actué para proteger a otros cerca de mí",
+        opt_sup_pull: "Detuve el vehículo a un lado",
+        q_sup_warningNeed: "¿Cuánto tiempo de advertencia necesita?",
+        opt_sup_warn_60: "Más de 1 minuto",
+        opt_sup_warn_31: "31-60 segundos",
+        opt_sup_warn_21: "21-30 segundos",
+        opt_sup_warn_11: "11-20 segundos",
+        opt_sup_warn_6: "6-10 segundos",
+        opt_sup_warn_3: "3-5 segundos",
+        opt_sup_warn_2: "2-3 segundos",
+        q_sup_expectedShaking: "¿Cómo se comparó el temblor real con lo que esperaba?",
+        opt_sup_expect_less: "Menos severo de lo que esperaba",
+        opt_sup_expect_same: "Aproximadamente lo que esperaba",
+        opt_sup_expect_more: "Más severo de lo que esperaba",
+        q_sup_preferAlert: "¿Para qué terremotos prefiere recibir alertas?",
+        opt_sup_alertAll: "Todos los terremotos, incluso muy pequeños",
+        opt_sup_alertDisrupt: "Terremotos que interrumpan mis actividades",
+        opt_sup_alertDamage: "Solo terremotos fuertes que puedan causar daños",
+        opt_sup_alertNone: "No recibir alertas para ningún terremoto",
+        q_sup_adequateWarning: "¿Considera adecuado el mensaje de alerta?",
+        opt_sup_adequate: "Adecuado",
+        opt_sup_magnitude: "Inadecuado, falta agregar la magnitud",
+        opt_sup_map: "Inadecuado, falta agregar mapa del epicentro",
+        opt_sup_timeleft: "Inadecuado, falta agregar tiempo restante antes del temblor",
+        opt_sup_timer: "Inadecuado, falta agregar temporizador regresivo",
+        q_sup_postEq: "¿Qué tan útil fue la información posterior al terremoto?",
+        opt_sup_useful: "Útil",
+        opt_sup_notuseful: "No útil",
+        opt_sup_notreceived: "No recibí esta información",
+        q_sup_alertDelivery: "¿Cómo se entregó la alerta?",
+        opt_sup_cellphone: "En mi propio teléfono celular (dispositivo móvil)",
+        opt_sup_others: "Informado por otras personas cercanas",
+        opt_sup_emergency: "Alertas de emergencia en TV o radio",
+        opt_sup_public: "Anuncio público en escuela o trabajo",
+        opt_sup_road: "Señal vial electrónica",
+        opt_sup_billboard: "Valla digital en un edificio",
+        q_sup_damagePast: "¿Ha experimentado daños por terremotos en el pasado?",
+        q_sup_firstAlert: "¿Fue esta su primera alerta temprana de terremoto?",
+        q_sup_whatGender: "Género (Opcional)",
+        opt_sup_female: "Femenino",
+        opt_sup_male: "Masculino",
+        opt_sup_nonbinary: "No binario",
+        opt_sup_noanswer: "Prefiero no responder",
+        q_sup_ageGroup: "Grupo de Edad (Opcional)",
+        opt_sup_age_under18: "Menor de 18",
+        opt_sup_age_18: "18-24",
+        opt_sup_age_25: "25-34",
+        opt_sup_age_35: "35-44",
+        opt_sup_age_45: "45-54",
+        opt_sup_age_55: "55-64",
+        opt_sup_age_65: "65-74",
+        opt_sup_age_75: "75 o más",
+        q_sup_levelEducation: "Nivel Educativo (Opcional)",
+        opt_sup_edu_no: "Sin educación formal",
+        opt_sup_edu_elem: "Solo escuela primaria",
+        opt_sup_edu_somehs: "Secundaria incompleta",
+        opt_sup_edu_hs: "Graduado de secundaria",
+        opt_sup_edu_somecol: "Estudios universitarios incompletos",
+        opt_sup_edu_assoc: "Título técnico / asociado (2 años)",
+        opt_sup_edu_bachelor: "Licenciatura o equivalente",
+        opt_sup_edu_grad: "Posgrado",
+        q_sup_contact_comments: "Comentarios sobre Alerta Temprana / Contacto (Opcional)"
+    },
+    "zh-cn": {
+        title: "您有感觉到吗？(DYFI)",
+        subtitle: "美国地质调查局 (USGS) 地震烈度报告 · 震感与 ShakeAlert 反馈",
+        lbl_language: "语言",
+        exercise_banner: "⚠ 演习 / 演练 — 非真实事件",
+        viewer_locked: "查看接收到的 Winlink 报告（只读模式）",
+        sec1_title: "1. 事件分类与地震时间",
+        lbl_event_type: "事件分类",
+        opt_exercise: "演习",
+        opt_real: "真实事件",
+        err_event_type: "请选择演习或真实事件。",
+        lbl_exercise_id: "演习编号（可选）",
+        hlp_exercise_id: "用于组织者汇总演练报告的字母数字演习标识符。",
+        lbl_event_id: "USGS 事件编号（可选）",
+        btn_find_quakes: "🌎 查找地震（过去24小时，100英里内）",
+        hlp_event_id: "联网时点击“查找地震”，列出您坐标100英里范围内过去24小时的地震事件。",
+        lbl_date: "地震日期（本地）",
+        lbl_time: "地震时间（本地24小时制）",
+        btn_now: "现在",
+        hlp_ciim_time: "USGS 时间字符串：",
+        sec2_title: "2. 您有感觉到吗？及位置",
+        lbl_felt: "您感觉到地震了吗？",
+        opt_felt_yes: "是 — 我感觉到了",
+        opt_felt_no: "否 — 我没有感觉到",
+        err_felt: "请说明您是否感觉到了地震。",
+        lbl_hosp_select: "快速选择（洛杉矶县医院名录）",
+        opt_select_hosp: "-- 选择医院 / 设施 --",
+        lbl_address: "您的位置（街道地址、城市、州或邮编）",
+        ph_address: "例如：100 W California Blvd, Pasadena, CA 91105",
+        btn_geocode: "🔍 查询地址 / 邮编",
+        err_loc: "请输入您的位置地址/城市/邮编以及有效坐标。",
+        lbl_lat: "纬度（十进制）",
+        lbl_lon: "经度（十进制）",
+        lbl_grid: "梅登黑德网格（仅显示）",
+        btn_gps: "📡 获取 GPS",
+        btn_osm: "🗺 在地图上确认",
+        lbl_loc_source: "位置来源：",
+        loc_not_set: "手动 / 未设置",
+        sec3_title: "3. 您的处境",
+        q_situation: "当时您的处境是什么？",
+        q_floor: "您在哪一层？",
+        q_stories: "这栋建筑有多高？",
+        q_sleep: "您当时在睡觉吗？",
+        q_others: "附近其他人感觉到了吗？",
+        sec4_title: "4. 您的感受",
+        q_shaking: "您如何描述震动？",
+        q_reaction: "您的反应是什么？",
+        q_response: "您采取了什么应对措施？",
+        q_stand: "站立和/或行走是否困难？",
+        sec5_title: "5. 对物品和环境的影响",
+        q_doors: "您是否注意到门或其他悬挂物摆动？",
+        q_sounds: "您是否听到嘎吱声或其他噪音？",
+        q_shelved: "架子上的物品是否掉落？",
+        q_pictures: "墙上的画是否移动或歪斜？",
+        q_furniture: "家具或家电是否滑动、翻倒或移位？",
+        q_appliances: "大型家电（冰箱/炉灶）是否受到影响？",
+        q_walls: "独立墙体或围栏是否受损？",
+        sec6_title: "6. 建筑受损情况",
+        hlp_damage: "请勾选适用于您所在建筑的所有项目。",
+        sec_mmi_title: "计算的地震烈度 (MMI)",
+        sec7_title: "7. 附加说明",
+        lbl_comments: "说明（可选）",
+        ph_comments: "关于震动持续时间、方向或设施影响的补充观察……",
+        sec_eew_title: "可选：地震预警 / ShakeAlert 补充调查",
+        sec_op_title: "无线电操作员信息",
+        lbl_callsign: "呼号 (USGS user_id)",
+        err_callsign: "必须填写呼号。",
+        lbl_utc: "UTC 提交时间戳（仅显示）",
+        btn_update_utc: "更新 UTC",
+        sec_export_title: "导出报告",
+        lbl_subject: "建议的 Winlink 主题：",
+        btn_copy: "📋 复制",
+        btn_save_json: "💾 保存 JSON",
+        btn_print: "🖨 打印表格",
+        sec_import_title: "导入数据",
+        btn_load_json: "📂 加载 JSON 文件",
+        hlp_import: "支持原始 USGS DYFI JSON 或包含在 --- BEGIN json --- / --- END json --- 中的文本。",
+        opt_unspecified: "未指定",
+        opt_no: "否",
+        opt_yes: "是",
+        opt_other: "其他",
+        opt_dontknow: "不知道",
+        ph_other_desc: "如选其他，请说明",
+        ph_higher_desc: "如更高 / 其他，请说明",
+        ph_taller_desc: "如更高 / 其他，请说明",
+        ph_sup_comments: "关于地震预警的可选说明",
+        opt_sit_inside: "在建筑物内",
+        opt_sit_outside: "在建筑物外",
+        opt_sit_veh_stopped: "在静止的车辆内",
+        opt_sit_veh_moving: "在行驶的车辆内",
+        opt_fl_underground: "地下层",
+        opt_fl_ground: "一楼 / 地面层",
+        opt_fl_2: "2楼",
+        opt_fl_3: "3楼",
+        opt_fl_other: "其他 / 更高层",
+        opt_st_1: "1层",
+        opt_st_2: "2层",
+        opt_st_3: "3层",
+        opt_st_other: "其他 / 更高",
+        opt_sl_slept: "一直睡着没醒",
+        opt_sl_woke: "被震醒",
+        opt_oth_2: "没有其他人感觉到",
+        opt_oth_3: "少数人感觉到，大多数没有",
+        opt_oth_4: "大多数人感觉到了",
+        opt_oth_5: "所有人 / 几乎所有人都感觉到了",
+        opt_shk_0: "无感",
+        opt_shk_1: "微弱",
+        opt_shk_2: "轻度",
+        opt_shk_3: "中等",
+        opt_shk_4: "强烈",
+        opt_shk_5: "剧烈",
+        opt_rx_0: "无反应 / 无感",
+        opt_rx_1: "反应很小",
+        opt_rx_2: "兴奋",
+        opt_rx_3: "有些害怕",
+        opt_rx_4: "非常害怕",
+        opt_rx_5: "极其害怕",
+        opt_rsp_none: "未采取任何行动",
+        opt_rsp_doorway: "移动到门口",
+        opt_rsp_duck: "蹲下并掩护",
+        opt_rsp_outside: "跑到室外",
+        opt_dr_slight: "是，轻微摆动",
+        opt_dr_violent: "是，剧烈摆动",
+        opt_snd_slight: "是，轻微声响",
+        opt_snd_loud: "是，巨大声响",
+        opt_shv_rattle_slight: "轻微震响",
+        opt_shv_rattle_loud: "剧烈震响",
+        opt_shv_few: "少数倾倒或掉落",
+        opt_shv_many: "许多或几乎全部掉落",
+        opt_pic_nofall: "是，但未掉落",
+        opt_pic_fell: "是，部分掉落",
+        opt_app_fell: "是，部分物品掉出",
+        opt_app_shifted: "是，移动了几英寸",
+        opt_app_foot: "是，移动了一英尺或以上",
+        opt_app_overturned: "是，倾倒",
+        opt_wall_cracked: "是，部分出现裂缝",
+        opt_wall_partial: "是，部分倒塌",
+        opt_wall_complete: "是，完全倒塌",
+        dmg_none: "无损坏",
+        dmg_crackmin: "墙面细微裂缝",
+        dmg_crackwallfew: "墙面少数大裂缝",
+        dmg_crackwallmany: "墙面许多大裂缝",
+        dmg_tilesfell: "天花板瓷砖或灯具掉落",
+        dmg_crackchim: "烟囱裂缝",
+        dmg_crackwindows: "一扇或几扇窗户开裂",
+        dmg_brokenwindows: "许多窗户开裂或部分破碎",
+        dmg_masonryfell: "砖墙或砌块墙砖石脱落",
+        dmg_majoroldchim: "旧烟囱严重受损或倒塌",
+        dmg_majormodernchim: "现代烟囱严重受损或倒塌",
+        dmg_tiltedwall: "侧墙倾斜 / 完全倒塌",
+        dmg_porch: "门廊、阳台或扩建部分与主体分离",
+        dmg_move: "建筑物相对于地基永久移位",
+        q_sup_initial: "您是否收到地震预警警报？",
+        opt_sup_no_expected: "未收到警报，但我预期会收到",
+        q_sup_whenReceived: "相对于震动，您何时收到警报？",
+        opt_sup_before: "震动前",
+        opt_sup_during: "震动中",
+        opt_sup_after: "震动后",
+        q_sup_howLongBeforeFelt: "在感觉到震动前多久收到警报？",
+        opt_sup_before_1: "1-5秒",
+        opt_sup_before_6: "6-10秒",
+        opt_sup_before_11: "11-15秒",
+        opt_sup_warn_0: "0-2秒",
+        q_sup_whereReceived: "收到警报时您在哪里？",
+        opt_sup_homeInside: "在家中室内",
+        opt_sup_homeOutside: "在家中室外",
+        opt_sup_workSchool: "在工作场所或学校",
+        opt_sup_publicPlace: "在公共场所（商场、医院、公园等）",
+        opt_sup_publicTransit: "在公共交通工具上",
+        q_sup_aloneOrOthers: "您当时独自一人还是与他人在一起？",
+        opt_sup_alone: "独自一人",
+        opt_sup_adult: "与其他成年人在一起",
+        opt_sup_small: "仅与年幼儿童在一起",
+        opt_sup_adultdependent: "与其他成年人及被扶养儿童在一起",
+        opt_sup_special: "与有特殊需求的人员在一起",
+        q_sup_alertUsefulness: "警报有多大用处？",
+        opt_sup_useful_5: "非常有用",
+        opt_sup_useful_4: "比较有用",
+        opt_sup_useful_3: "一般（无所谓有用或无用）",
+        opt_sup_useful_2: "不太有用",
+        opt_sup_useful_1: "完全无用",
+        q_sup_actionTake: "收到警报后您采取了什么行动？",
+        opt_sup_noAction: "未采取行动，反应时间太短",
+        opt_sup_safe: "未采取行动，已在安全地点",
+        opt_sup_brace: "未采取行动，但做好了心理准备",
+        opt_sup_move: "远离了附近的危险物",
+        opt_sup_exit: "离开了所在建筑物",
+        opt_sup_stand: "站在门口",
+        opt_sup_drop: "趴下、掩护并稳住",
+        opt_sup_act: "采取行动保护附近其他人",
+        opt_sup_pull: "将车辆靠边停下",
+        q_sup_warningNeed: "您需要多少预警时间？",
+        opt_sup_warn_60: "超过1分钟",
+        opt_sup_warn_31: "31-60秒",
+        opt_sup_warn_21: "21-30秒",
+        opt_sup_warn_11: "11-20秒",
+        opt_sup_warn_6: "6-10秒",
+        opt_sup_warn_3: "3-5秒",
+        opt_sup_warn_2: "2-3秒",
+        q_sup_expectedShaking: "实际震动与您的预期相比如何？",
+        opt_sup_expect_less: "比我预期的轻微",
+        opt_sup_expect_same: "与我预期的差不多",
+        opt_sup_expect_more: "比我预期的更剧烈",
+        q_sup_preferAlert: "您希望针对哪些地震接收警报？",
+        opt_sup_alertAll: "所有地震，即使是极小地震",
+        opt_sup_alertDisrupt: "干扰我活动的地震",
+        opt_sup_alertDamage: "仅可能造成破坏的强震",
+        opt_sup_alertNone: "不希望接收任何地震警报",
+        q_sup_adequateWarning: "您认为预警信息是否充分？",
+        opt_sup_adequate: "充分",
+        opt_sup_magnitude: "不充分，需要补充震级",
+        opt_sup_map: "不充分，需要补充震中地图",
+        opt_sup_timeleft: "不充分，需要补充距震动剩余时间",
+        opt_sup_timer: "不充分，需要补充倒计时器",
+        q_sup_postEq: "震后信息有多大用处？",
+        opt_sup_useful: "有用",
+        opt_sup_notuseful: "无用",
+        opt_sup_notreceived: "我未收到此类信息",
+        q_sup_alertDelivery: "警报是如何送达的？",
+        opt_sup_cellphone: "在我的个人手机（移动设备）上",
+        opt_sup_others: "由附近其他人告知",
+        opt_sup_emergency: "电视或广播紧急警报",
+        opt_sup_public: "学校或工作场所广播通知",
+        opt_sup_road: "电子道路指示牌",
+        opt_sup_billboard: "建筑物上的数字广告牌",
+        q_sup_damagePast: "您过去是否经历过地震损坏？",
+        q_sup_firstAlert: "这是您第一次收到地震预警警报吗？",
+        q_sup_whatGender: "性别（可选）",
+        opt_sup_female: "女性",
+        opt_sup_male: "男性",
+        opt_sup_nonbinary: "非二元性别",
+        opt_sup_noanswer: "不愿透露",
+        q_sup_ageGroup: "年龄段（可选）",
+        opt_sup_age_under18: "18岁以下",
+        opt_sup_age_18: "18-24岁",
+        opt_sup_age_25: "25-34岁",
+        opt_sup_age_35: "35-44岁",
+        opt_sup_age_45: "45-54岁",
+        opt_sup_age_55: "55-64岁",
+        opt_sup_age_65: "65-74岁",
+        opt_sup_age_75: "75岁及以上",
+        q_sup_levelEducation: "教育程度（可选）",
+        opt_sup_edu_no: "无正规教育",
+        opt_sup_edu_elem: "仅小学",
+        opt_sup_edu_somehs: "高中未毕业",
+        opt_sup_edu_hs: "高中毕业",
+        opt_sup_edu_somecol: "部分大学学历",
+        opt_sup_edu_assoc: "副学士学位（2年制）",
+        opt_sup_edu_bachelor: "学士学位或同等学历",
+        opt_sup_edu_grad: "研究生学位",
+        q_sup_contact_comments: "地震预警反馈 / 联系说明（可选）"
+    },
+    "zh-tw": {
+        title: "您有感覺到嗎？(DYFI)",
+        subtitle: "美國地質調查局 (USGS) 地震烈度報告 · 震感與 ShakeAlert 回饋",
+        lbl_language: "語言",
+        exercise_banner: "⚠ 演習 / 演練 — 非真實事件",
+        viewer_locked: "檢視收到的 Winlink 報告（唯讀模式）",
+        sec1_title: "1. 事件分類與地震時間",
+        lbl_event_type: "事件分類",
+        opt_exercise: "演習",
+        opt_real: "真實事件",
+        err_event_type: "請選擇演習或真實事件。",
+        lbl_exercise_id: "演習編號（可選）",
+        hlp_exercise_id: "用於主辦單位彙整演練報告的英數字演習識別碼。",
+        lbl_event_id: "USGS 事件編號（可選）",
+        btn_find_quakes: "🌎 查詢地震（過去24小時，100英里內）",
+        hlp_event_id: "連線時點選「查詢地震」，列出座標100英里範圍內過去24小時的地震事件。",
+        lbl_date: "地震日期（本地）",
+        lbl_time: "地震時間（本地24小時制）",
+        btn_now: "現在",
+        hlp_ciim_time: "USGS 時間字串：",
+        sec2_title: "2. 您有感覺到嗎？及位置",
+        lbl_felt: "您感覺到地震了嗎？",
+        opt_felt_yes: "是 — 我感覺到了",
+        opt_felt_no: "否 — 我沒有感覺到",
+        err_felt: "請說明您是否感覺到了地震。",
+        lbl_hosp_select: "快速選擇（洛杉磯縣醫院名錄）",
+        opt_select_hosp: "-- 選擇醫院 / 設施 --",
+        lbl_address: "您的位置（街道地址、城市、州或郵遞區號）",
+        ph_address: "例如：100 W California Blvd, Pasadena, CA 91105",
+        btn_geocode: "🔍 查詢地址 / 郵遞區號",
+        err_loc: "請輸入您的位置地址/城市/郵遞區號及有效座標。",
+        lbl_lat: "緯度（十進制）",
+        lbl_lon: "經度（十進制）",
+        lbl_grid: "梅登黑德網格（僅顯示）",
+        btn_gps: "📡 取得 GPS",
+        btn_osm: "🗺 在地圖上確認",
+        lbl_loc_source: "位置來源：",
+        loc_not_set: "手動 / 未設定",
+        sec3_title: "3. 您的處境",
+        q_situation: "當時您的處境是什麼？",
+        q_floor: "您在哪一層？",
+        q_stories: "這棟建築有多高？",
+        q_sleep: "您當時在睡覺嗎？",
+        q_others: "附近其他人感覺到了嗎？",
+        sec4_title: "4. 您的感受",
+        q_shaking: "您如何描述震動？",
+        q_reaction: "您的反應是什麼？",
+        q_response: "您採取了什麼應對措施？",
+        q_stand: "站立和/或行走是否困難？",
+        sec5_title: "5. 對物品與環境的影響",
+        q_doors: "您是否注意到門或其他懸掛物擺動？",
+        q_sounds: "您是否聽到嘎吱聲或其他噪音？",
+        q_shelved: "架子上的物品是否掉落？",
+        q_pictures: "牆上的畫是否移動或歪斜？",
+        q_furniture: "家具或家電是否滑動、翻倒或移位？",
+        q_appliances: "大型家電（冰箱/爐灶）是否受到影響？",
+        q_walls: "獨立牆體或圍欄是否受損？",
+        sec6_title: "6. 建築受損情況",
+        hlp_damage: "請勾選適用於您所在建築的所有項目。",
+        sec_mmi_title: "計算的地震烈度 (MMI)",
+        sec7_title: "7. 附加說明",
+        lbl_comments: "說明（可選）",
+        ph_comments: "關於震動持續時間、方向或設施影響的補充觀察……",
+        sec_eew_title: "可選：地震預警 / ShakeAlert 補充調查",
+        sec_op_title: "無線電操作員資訊",
+        lbl_callsign: "呼號 (USGS user_id)",
+        err_callsign: "必須填寫呼號。",
+        lbl_utc: "UTC 提交時間戳記（僅顯示）",
+        btn_update_utc: "更新 UTC",
+        sec_export_title: "匯出報告",
+        lbl_subject: "建議的 Winlink 主旨：",
+        btn_copy: "📋 複製",
+        btn_save_json: "💾 儲存 JSON",
+        btn_print: "🖨 列印表單",
+        sec_import_title: "匯入資料",
+        btn_load_json: "📂 載入 JSON 檔案",
+        hlp_import: "接受原始 USGS DYFI JSON 或包含於 --- BEGIN json --- / --- END json --- 中的文字。",
+        opt_unspecified: "未指定",
+        opt_no: "否",
+        opt_yes: "是",
+        opt_other: "其他",
+        opt_dontknow: "不知道",
+        ph_other_desc: "如選其他，請說明",
+        ph_higher_desc: "如更高 / 其他，請說明",
+        ph_taller_desc: "如更高 / 其他，請說明",
+        ph_sup_comments: "關於地震預警的可選說明",
+        opt_sit_inside: "在建築物內",
+        opt_sit_outside: "在建築物外",
+        opt_sit_veh_stopped: "在靜止的車輛內",
+        opt_sit_veh_moving: "在行駛的車輛內",
+        opt_fl_underground: "地下層",
+        opt_fl_ground: "一樓 / 地面層",
+        opt_fl_2: "2樓",
+        opt_fl_3: "3樓",
+        opt_fl_other: "其他 / 更高層",
+        opt_st_1: "1層",
+        opt_st_2: "2層",
+        opt_st_3: "3層",
+        opt_st_other: "其他 / 更高",
+        opt_sl_slept: "一直睡著沒醒",
+        opt_sl_woke: "被震醒",
+        opt_oth_2: "沒有其他人感覺到",
+        opt_oth_3: "少數人感覺到，大多數沒有",
+        opt_oth_4: "大多數人感覺到了",
+        opt_oth_5: "所有人 / 幾乎所有人都感覺到了",
+        opt_shk_0: "無感",
+        opt_shk_1: "微弱",
+        opt_shk_2: "輕度",
+        opt_shk_3: "中等",
+        opt_shk_4: "強烈",
+        opt_shk_5: "劇烈",
+        opt_rx_0: "無反應 / 無感",
+        opt_rx_1: "反應很小",
+        opt_rx_2: "興奮",
+        opt_rx_3: "有些害怕",
+        opt_rx_4: "非常害怕",
+        opt_rx_5: "極其害怕",
+        opt_rsp_none: "未採取任何行動",
+        opt_rsp_doorway: "移動到門口",
+        opt_rsp_duck: "蹲下並掩護",
+        opt_rsp_outside: "跑到室外",
+        opt_dr_slight: "是，輕微擺動",
+        opt_dr_violent: "是，劇烈擺動",
+        opt_snd_slight: "是，輕微聲響",
+        opt_snd_loud: "是，巨大聲響",
+        opt_shv_rattle_slight: "輕微震響",
+        opt_shv_rattle_loud: "劇烈震響",
+        opt_shv_few: "少數傾倒或掉落",
+        opt_shv_many: "許多或幾乎全部掉落",
+        opt_pic_nofall: "是，但未掉落",
+        opt_pic_fell: "是，部分掉落",
+        opt_app_fell: "是，部分物品掉出",
+        opt_app_shifted: "是，移動了幾英寸",
+        opt_app_foot: "是，移動了一英尺或以上",
+        opt_app_overturned: "是，傾倒",
+        opt_wall_cracked: "是，部分出現裂縫",
+        opt_wall_partial: "是，部分倒塌",
+        opt_wall_complete: "是，完全倒塌",
+        dmg_none: "無損壞",
+        dmg_crackmin: "牆面細微裂縫",
+        dmg_crackwallfew: "牆面少數大裂縫",
+        dmg_crackwallmany: "牆面許多大裂縫",
+        dmg_tilesfell: "天花板磁磚或燈具掉落",
+        dmg_crackchim: "煙囪裂縫",
+        dmg_crackwindows: "一扇或幾扇窗戶開裂",
+        dmg_brokenwindows: "許多窗戶開裂或部分破碎",
+        dmg_masonryfell: "磚牆或砌塊牆磚石脫落",
+        dmg_majoroldchim: "舊煙囪嚴重受損或倒塌",
+        dmg_majormodernchim: "現代煙囪嚴重受損或倒塌",
+        dmg_tiltedwall: "側牆傾斜 / 完全倒塌",
+        dmg_porch: "門廊、陽台或擴建部分與主體分離",
+        dmg_move: "建築物相對於地基永久移位",
+        q_sup_initial: "您是否收到地震預警警報？",
+        opt_sup_no_expected: "未收到警報，但我預期會收到",
+        q_sup_whenReceived: "相對於震動，您何時收到警報？",
+        opt_sup_before: "震動前",
+        opt_sup_during: "震動中",
+        opt_sup_after: "震動後",
+        q_sup_howLongBeforeFelt: "在感覺到震動前多久收到警報？",
+        opt_sup_before_1: "1-5秒",
+        opt_sup_before_6: "6-10秒",
+        opt_sup_before_11: "11-15秒",
+        opt_sup_warn_0: "0-2秒",
+        q_sup_whereReceived: "收到警報時您在哪裡？",
+        opt_sup_homeInside: "在家中室內",
+        opt_sup_homeOutside: "在家中室外",
+        opt_sup_workSchool: "在工作場所或學校",
+        opt_sup_publicPlace: "在公共場所（商場、醫院、公園等）",
+        opt_sup_publicTransit: "在大眾運輸工具上",
+        q_sup_aloneOrOthers: "您當時獨自一人還是與他人在一起？",
+        opt_sup_alone: "獨自一人",
+        opt_sup_adult: "與其他成年人在一起",
+        opt_sup_small: "僅與年幼兒童在一起",
+        opt_sup_adultdependent: "與其他成年人及被扶養兒童在一起",
+        opt_sup_special: "與有特殊需求的人員在一起",
+        q_sup_alertUsefulness: "警報有多大用處？",
+        opt_sup_useful_5: "非常有用",
+        opt_sup_useful_4: "比較有用",
+        opt_sup_useful_3: "一般（無所謂有用或無用）",
+        opt_sup_useful_2: "不太有用",
+        opt_sup_useful_1: "完全無用",
+        q_sup_actionTake: "收到警報後您採取了什麼行動？",
+        opt_sup_noAction: "未採取行動，反應時間太短",
+        opt_sup_safe: "未採取行動，已在安全地點",
+        opt_sup_brace: "未採取行動，但做好了心理準備",
+        opt_sup_move: "遠離了附近的危險物",
+        opt_sup_exit: "離開了所在建築物",
+        opt_sup_stand: "站在門口",
+        opt_sup_drop: "趴下、掩護並穩住",
+        opt_sup_act: "採取行動保護附近其他人",
+        opt_sup_pull: "將車輛靠邊停下",
+        q_sup_warningNeed: "您需要多少預警時間？",
+        opt_sup_warn_60: "超過1分鐘",
+        opt_sup_warn_31: "31-60秒",
+        opt_sup_warn_21: "21-30秒",
+        opt_sup_warn_11: "11-20秒",
+        opt_sup_warn_6: "6-10秒",
+        opt_sup_warn_3: "3-5秒",
+        opt_sup_warn_2: "2-3秒",
+        q_sup_expectedShaking: "實際震動與您的預期相比如何？",
+        opt_sup_expect_less: "比我預期的輕微",
+        opt_sup_expect_same: "與我預期的差不多",
+        opt_sup_expect_more: "比我預期的更劇烈",
+        q_sup_preferAlert: "您希望針對哪些地震接收警報？",
+        opt_sup_alertAll: "所有地震，即使是極小地震",
+        opt_sup_alertDisrupt: "干擾我活動的地震",
+        opt_sup_alertDamage: "僅可能造成破壞的強震",
+        opt_sup_alertNone: "不希望接收任何地震警報",
+        q_sup_adequateWarning: "您認為預警資訊是否充分？",
+        opt_sup_adequate: "充分",
+        opt_sup_magnitude: "不充分，需要補充規模",
+        opt_sup_map: "不充分，需要補充震央地圖",
+        opt_sup_timeleft: "不充分，需要補充距震動剩餘時間",
+        opt_sup_timer: "不充分，需要補充倒數計時器",
+        q_sup_postEq: "震後資訊有多大用處？",
+        opt_sup_useful: "有用",
+        opt_sup_notuseful: "無用",
+        opt_sup_notreceived: "我未收到此類資訊",
+        q_sup_alertDelivery: "警報是如何送達的？",
+        opt_sup_cellphone: "在我的個人手機（行動裝置）上",
+        opt_sup_others: "由附近其他人告知",
+        opt_sup_emergency: "電視或廣播緊急警報",
+        opt_sup_public: "學校或工作場所廣播通知",
+        opt_sup_road: "電子道路指示牌",
+        opt_sup_billboard: "建築物上的數位廣告看板",
+        q_sup_damagePast: "您過去是否經歷過地震損壞？",
+        q_sup_firstAlert: "這是您第一次收到地震預警警報嗎？",
+        q_sup_whatGender: "性別（可選）",
+        opt_sup_female: "女性",
+        opt_sup_male: "男性",
+        opt_sup_nonbinary: "非二元性別",
+        opt_sup_noanswer: "不願透露",
+        q_sup_ageGroup: "年齡層（可選）",
+        opt_sup_age_under18: "18歲以下",
+        opt_sup_age_18: "18-24歲",
+        opt_sup_age_25: "25-34歲",
+        opt_sup_age_35: "35-44歲",
+        opt_sup_age_45: "45-54歲",
+        opt_sup_age_55: "55-64歲",
+        opt_sup_age_65: "65-74歲",
+        opt_sup_age_75: "75歲及以上",
+        q_sup_levelEducation: "教育程度（可選）",
+        opt_sup_edu_no: "無正規教育",
+        opt_sup_edu_elem: "僅小學",
+        opt_sup_edu_somehs: "高中未畢業",
+        opt_sup_edu_hs: "高中畢業",
+        opt_sup_edu_somecol: "部分大學學歷",
+        opt_sup_edu_assoc: "副學士學位（2年制）",
+        opt_sup_edu_bachelor: "學士學位或同等學歷",
+        opt_sup_edu_grad: "研究所學位",
+        q_sup_contact_comments: "地震預警回饋 / 聯絡說明（可選）"
+    },
+    de: {
+        title: "Haben Sie es gespürt? (DYFI)",
+        subtitle: "USGS Erdbeben-Intensitätsbericht · Makroseismik & ShakeAlert-Rückmeldung",
+        lbl_language: "Sprache",
+        exercise_banner: "⚠ ÜBUNG — KEIN ECHTFALL",
+        viewer_locked: "Empfangener Winlink-Bericht (Schreibgeschützt)",
+        sec1_title: "1. Einsatzart & Zeitpunkt des Erdbebens",
+        lbl_event_type: "Einsatzart",
+        opt_exercise: "ÜBUNG",
+        opt_real: "ECHTFALL",
+        err_event_type: "Bitte ÜBUNG oder ECHTFALL auswählen.",
+        lbl_exercise_id: "Übungs-ID (Optional)",
+        hlp_exercise_id: "Alphanumerische Übungskennung zur Gruppierung von Übungsberichten.",
+        lbl_event_id: "USGS Ereignis-ID (Optional)",
+        btn_find_quakes: "🌎 Erdbeben suchen (letzte 24 Std., 100 mi)",
+        hlp_event_id: "Bei Internetverbindung auf Erdbeben suchen klicken, um Ereignisse der letzten 24 Stunden im Umkreis von 100 Meilen anzuzeigen.",
+        lbl_date: "Datum des Erdbebens (Lokal)",
+        lbl_time: "Uhrzeit des Erdbebens (Lokal 24h)",
+        btn_now: "Jetzt",
+        hlp_ciim_time: "USGS-Zeitformat:",
+        sec2_title: "2. Haben Sie es gespürt? & Standort",
+        lbl_felt: "Haben Sie das Erdbeben gespürt?",
+        opt_felt_yes: "Ja — Ich habe es gespürt",
+        opt_felt_no: "Nein — Ich habe es nicht gespürt",
+        err_felt: "Bitte angeben, ob Sie das Erdbeben gespürt haben.",
+        lbl_hosp_select: "Schnellauswahl (Krankenhausverzeichnis LA County)",
+        opt_select_hosp: "-- Krankenhaus / Einrichtung wählen --",
+        lbl_address: "Ihr Standort (Adresse, Stadt, Bundesstaat oder PLZ)",
+        ph_address: "z. B. 100 W California Blvd, Pasadena, CA 91105",
+        btn_geocode: "🔍 Adresse / PLZ suchen",
+        err_loc: "Bitte Standort/Stadt/PLZ und gültige Koordinaten eingeben.",
+        lbl_lat: "Breitengrad (Dezimal)",
+        lbl_lon: "Längengrad (Dezimal)",
+        lbl_grid: "Maidenhead-Locator (Nur Anzeige)",
+        btn_gps: "📡 GPS abrufen",
+        btn_osm: "🗺 Auf Karte prüfen",
+        lbl_loc_source: "Standortquelle:",
+        loc_not_set: "Manuell / Nicht festgelegt",
+        sec3_title: "3. Ihre Situation",
+        q_situation: "In welcher Situation befanden Sie sich?",
+        q_floor: "In welchem Stockwerk waren Sie?",
+        q_stories: "Wie hoch ist das Gebäude?",
+        q_sleep: "Haben Sie geschlafen?",
+        q_others: "Haben andere in der Nähe es gespürt?",
+        sec4_title: "4. Ihre Wahrnehmung",
+        q_shaking: "Wie würden Sie die Erschütterung beschreiben?",
+        q_reaction: "Wie haben Sie reagiert?",
+        q_response: "Wie haben Sie sich verhalten?",
+        q_stand: "War es schwierig zu stehen oder zu gehen?",
+        sec5_title: "5. Auswirkungen auf Gegenstände & Umgebung",
+        q_doors: "Haben Sie ein Schwingen von Türen oder hängenden Gegenständen bemerkt?",
+        q_sounds: "Haben Sie Knarren oder andere Geräusche gehört?",
+        q_shelved: "Sind Gegenstände aus Regalen gefallen?",
+        q_pictures: "Haben sich Bilder an den Wänden bewegt oder schief gehängt?",
+        q_furniture: "Sind Möbel oder Geräte gerutscht, umgekippt oder verschoben worden?",
+        q_appliances: "War ein schweres Gerät (Kühlschrank/Herd) betroffen?",
+        q_walls: "Wurden freistehende Mauern oder Zäune beschädigt?",
+        sec6_title: "6. Gebäudeschäden",
+        hlp_damage: "Alle zutreffenden Schäden ankreuzen.",
+        sec_mmi_title: "Berechnete Intensität (MMI)",
+        sec7_title: "7. Zusätzliche Bemerkungen",
+        lbl_comments: "Bemerkungen (Optional)",
+        ph_comments: "Weitere Beobachtungen zu Dauer, Richtung oder Auswirkungen auf die Einrichtung…",
+        sec_eew_title: "Optional: Erdbeben-Frühwarnung / ShakeAlert-Zusatzfragen",
+        sec_op_title: "Funker-Informationen",
+        lbl_callsign: "Rufzeichen (USGS user_id)",
+        err_callsign: "Rufzeichen ist erforderlich.",
+        lbl_utc: "UTC-Zeitstempel der Übermittlung (Nur Anzeige)",
+        btn_update_utc: "UTC aktualisieren",
+        sec_export_title: "Bericht exportieren",
+        lbl_subject: "Empfohlener Winlink-Betreff:",
+        btn_copy: "📋 Kopieren",
+        btn_save_json: "💾 JSON speichern",
+        btn_print: "🖨 Formular drucken",
+        sec_import_title: "Daten importieren",
+        btn_load_json: "📂 JSON-Datei laden",
+        hlp_import: "Akzeptiert reines USGS-DYFI-JSON oder Text zwischen --- BEGIN json --- / --- END json ---.",
+        opt_unspecified: "Nicht angegeben",
+        opt_no: "Nein",
+        opt_yes: "Ja",
+        opt_other: "Sonstiges",
+        opt_dontknow: "Weiß nicht",
+        ph_other_desc: "Falls sonstiges, bitte beschreiben",
+        ph_higher_desc: "Falls höher / sonstiges, bitte beschreiben",
+        ph_taller_desc: "Falls höher / sonstiges, bitte beschreiben",
+        ph_sup_comments: "Optionale Bemerkungen zur Frühwarnung",
+        opt_sit_inside: "In einem Gebäude",
+        opt_sit_outside: "Außerhalb eines Gebäudes",
+        opt_sit_veh_stopped: "In einem stehenden Fahrzeug",
+        opt_sit_veh_moving: "In einem fahrenden Fahrzeug",
+        opt_fl_underground: "Untergeschoss / Keller",
+        opt_fl_ground: "Erdgeschoss",
+        opt_fl_2: "2. Stock / 1. OG",
+        opt_fl_3: "3. Stock / 2. OG",
+        opt_fl_other: "Anderes / Höher",
+        opt_st_1: "1 Stockwerk",
+        opt_st_2: "2 Stockwerke",
+        opt_st_3: "3 Stockwerke",
+        opt_st_other: "Andere / Höher",
+        opt_sl_slept: "Durchgeschlafen",
+        opt_sl_woke: "Aufgewacht",
+        opt_oth_2: "Niemand sonst hat es gespürt",
+        opt_oth_3: "Einige haben es gespürt, die meisten nicht",
+        opt_oth_4: "Die meisten haben es gespürt",
+        opt_oth_5: "Alle / fast alle haben es gespürt",
+        opt_shk_0: "Nicht gespürt",
+        opt_shk_1: "Schwach",
+        opt_shk_2: "Leicht",
+        opt_shk_3: "Mäßig",
+        opt_shk_4: "Stark",
+        opt_shk_5: "Heftig",
+        opt_rx_0: "Keine Reaktion / nicht gespürt",
+        opt_rx_1: "Sehr geringe Reaktion",
+        opt_rx_2: "Aufregung",
+        opt_rx_3: "Etwas verängstigt",
+        opt_rx_4: "Sehr verängstigt",
+        opt_rx_5: "Extrem verängstigt",
+        opt_rsp_none: "Keine Maßnahmen ergriffen",
+        opt_rsp_doorway: "In einen Türrahmen gestellt",
+        opt_rsp_duck: "Geduckt und geschützt",
+        opt_rsp_outside: "Nach draußen gelaufen",
+        opt_dr_slight: "Ja, leichtes Schwingen",
+        opt_dr_violent: "Ja, heftiges Schwingen",
+        opt_snd_slight: "Ja, leises Geräusch",
+        opt_snd_loud: "Ja, lautes Geräusch",
+        opt_shv_rattle_slight: "Leicht geklappert",
+        opt_shv_rattle_loud: "Laut geklappert",
+        opt_shv_few: "Einige umgefallen oder heruntergefallen",
+        opt_shv_many: "Viele oder fast alles heruntergefallen",
+        opt_pic_nofall: "Ja, aber nicht heruntergefallen",
+        opt_pic_fell: "Ja, und einige fielen herunter",
+        opt_app_fell: "Ja, Inhalt teilweise herausgefallen",
+        opt_app_shifted: "Ja, um einige Zentimeter verschoben",
+        opt_app_foot: "Ja, um ca. 30 cm oder mehr verschoben",
+        opt_app_overturned: "Ja, umgekippt",
+        opt_wall_cracked: "Ja, einige bekamen Risse",
+        opt_wall_partial: "Ja, einige teilweise eingestürzt",
+        opt_wall_complete: "Ja, einige vollständig eingestürzt",
+        dmg_none: "Keine Schäden",
+        dmg_crackmin: "Haarrisse in Wänden",
+        dmg_crackwallfew: "Einige große Risse in Wänden",
+        dmg_crackwallmany: "Viele große Risse in Wänden",
+        dmg_tilesfell: "Deckenplatten oder Leuchten heruntergefallen",
+        dmg_crackchim: "Risse im Schornstein",
+        dmg_crackwindows: "Ein oder mehrere gesprungene Fenster",
+        dmg_brokenwindows: "Viele Fenster gesprungen oder einige zerbrochen",
+        dmg_masonryfell: "Mauerwerk von Block- oder Ziegelwänden abgefallen",
+        dmg_majoroldchim: "Alter Schornstein schwer beschädigt oder eingestürzt",
+        dmg_majormodernchim: "Moderner Schornstein schwer beschädigt oder eingestürzt",
+        dmg_tiltedwall: "Seitenwände geneigt / vollständig eingestürzt",
+        dmg_porch: "Abtrennung von Veranda, Balkon oder Anbau",
+        dmg_move: "Gebäude dauerhaft auf Fundament verschoben",
+        q_sup_initial: "Haben Sie eine Erdbeben-Frühwarnung erhalten?",
+        opt_sup_no_expected: "Keine Warnung erhalten, aber eine erwartet",
+        q_sup_whenReceived: "Wann haben Sie die Warnung relativ zur Erschütterung erhalten?",
+        opt_sup_before: "Vorher",
+        opt_sup_during: "Währenddessen",
+        opt_sup_after: "Danach",
+        q_sup_howLongBeforeFelt: "Wie lange vor den Erschütterungen kam die Warnung?",
+        opt_sup_before_1: "1-5 Sekunden",
+        opt_sup_before_6: "6-10 Sekunden",
+        opt_sup_before_11: "11-15 Sekunden",
+        opt_sup_warn_0: "0-2 Sekunden",
+        q_sup_whereReceived: "Wo waren Sie, als Sie die Warnung erhielten?",
+        opt_sup_homeInside: "Zu Hause, drinnen",
+        opt_sup_homeOutside: "Zu Hause, draußen",
+        opt_sup_workSchool: "Bei der Arbeit oder in der Schule",
+        opt_sup_publicPlace: "An einem öffentlichen Ort (Einkaufszentrum, Krankenhaus, Park usw.)",
+        opt_sup_publicTransit: "Im öffentlichen Nahverkehr",
+        q_sup_aloneOrOthers: "Waren Sie allein oder mit anderen?",
+        opt_sup_alone: "Allein",
+        opt_sup_adult: "Mit anderen Erwachsenen",
+        opt_sup_small: "Nur mit kleinen abhängigen Kindern",
+        opt_sup_adultdependent: "Mit anderen Erwachsenen und abhängigen Kindern",
+        opt_sup_special: "Mit Personen mit besonderen Bedürfnissen",
+        q_sup_alertUsefulness: "Wie nützlich war die Warnung?",
+        opt_sup_useful_5: "Extrem nützlich",
+        opt_sup_useful_4: "Etwas nützlich",
+        opt_sup_useful_3: "Weder nützlich noch nutzlos",
+        opt_sup_useful_2: "Eher nutzlos",
+        opt_sup_useful_1: "Völlig nutzlos",
+        q_sup_actionTake: "Was haben Sie nach Erhalt der Warnung getan?",
+        opt_sup_noAction: "Nichts getan, zu wenig Zeit zum Reagieren",
+        opt_sup_safe: "Nichts getan, bereits an einem sicheren Ort",
+        opt_sup_brace: "Nichts getan, aber mental vorbereitet",
+        opt_sup_move: "Von Gefahrenquellen entfernt",
+        opt_sup_exit: "Das Gebäude verlassen",
+        opt_sup_stand: "In einem Türrahmen gestanden",
+        opt_sup_drop: "Ducken, schützen und festhalten",
+        opt_sup_act: "Andere Personen geschützt",
+        opt_sup_pull: "Fahrzeug angehalten",
+        q_sup_warningNeed: "Wie viel Vorwarnzeit benötigen Sie?",
+        opt_sup_warn_60: "Mehr als 1 Minute",
+        opt_sup_warn_31: "31-60 Sekunden",
+        opt_sup_warn_21: "21-30 Sekunden",
+        opt_sup_warn_11: "11-20 Sekunden",
+        opt_sup_warn_6: "6-10 Sekunden",
+        opt_sup_warn_3: "3-5 Sekunden",
+        opt_sup_warn_2: "2-3 Sekunden",
+        q_sup_expectedShaking: "Wie war die tatsächliche Erschütterung im Vergleich zur Erwartung?",
+        opt_sup_expect_less: "Weniger stark als erwartet",
+        opt_sup_expect_same: "Etwa wie erwartet",
+        opt_sup_expect_more: "Stärker als erwartet",
+        q_sup_preferAlert: "Für welche Erdbeben möchten Sie gewarnt werden?",
+        opt_sup_alertAll: "Alle Erdbeben, auch sehr kleine",
+        opt_sup_alertDisrupt: "Erdbeben, die meine Aktivitäten stören",
+        opt_sup_alertDamage: "Nur größere Erdbeben mit Schadenspotenzial",
+        opt_sup_alertNone: "Keine Warnungen für Erdbeben",
+        q_sup_adequateWarning: "Halten Sie die Warnmeldung für angemessen?",
+        opt_sup_adequate: "Angemessen",
+        opt_sup_magnitude: "Unzureichend, Magnitude sollte hinzugefügt werden",
+        opt_sup_map: "Unzureichend, Epizentrumskarte sollte hinzugefügt werden",
+        opt_sup_timeleft: "Unzureichend, verbleibende Zeit bis zur Erschütterung fehlt",
+        opt_sup_timer: "Unzureichend, Countdown-Timer fehlt",
+        q_sup_postEq: "Wie nützlich waren Informationen nach dem Erdbeben?",
+        opt_sup_useful: "Nützlich",
+        opt_sup_notuseful: "Nicht nützlich",
+        opt_sup_notreceived: "Ich habe diese Informationen nicht erhalten",
+        q_sup_alertDelivery: "Wie wurde die Warnung zugestellt?",
+        opt_sup_cellphone: "Auf meinem eigenen Mobiltelefon",
+        opt_sup_others: "Von anderen in der Nähe informiert",
+        opt_sup_emergency: "Notfallwarnungen in TV oder Radio",
+        opt_sup_public: "Durchsage in Schule oder am Arbeitsplatz",
+        opt_sup_road: "Elektronisches Straßenschild",
+        opt_sup_billboard: "Digitale Werbetafel an einem Gebäude",
+        q_sup_damagePast: "Haben Sie in der Vergangenheit Erdbebenschäden erlebt?",
+        q_sup_firstAlert: "War dies Ihre erste Erdbeben-Frühwarnung?",
+        q_sup_whatGender: "Geschlecht (Optional)",
+        opt_sup_female: "Weiblich",
+        opt_sup_male: "Männlich",
+        opt_sup_nonbinary: "Nicht-binär",
+        opt_sup_noanswer: "Keine Angabe",
+        q_sup_ageGroup: "Altersgruppe (Optional)",
+        opt_sup_age_under18: "Unter 18",
+        opt_sup_age_18: "18-24",
+        opt_sup_age_25: "25-34",
+        opt_sup_age_35: "35-44",
+        opt_sup_age_45: "45-54",
+        opt_sup_age_55: "55-64",
+        opt_sup_age_65: "65-74",
+        opt_sup_age_75: "75 oder älter",
+        q_sup_levelEducation: "Bildungsabschluss (Optional)",
+        opt_sup_edu_no: "Keine formale Schulbildung",
+        opt_sup_edu_elem: "Nur Grundschule",
+        opt_sup_edu_somehs: "Weiterführende Schule ohne Abschluss",
+        opt_sup_edu_hs: "Schulabschluss / Abitur",
+        opt_sup_edu_somecol: "Studium ohne Abschluss",
+        opt_sup_edu_assoc: "Associate Degree (2 Jahre)",
+        opt_sup_edu_bachelor: "Bachelor-Abschluss oder gleichwertig",
+        opt_sup_edu_grad: "Master / Promotion",
+        q_sup_contact_comments: "Rückmeldung zur Frühwarnung / Kontaktbemerkungen (Optional)"
+    },
+    ja: {
+        title: "揺れを感じましたか？(DYFI)",
+        subtitle: "USGS 地震震度レポート · 体感震度および ShakeAlert フィードバック",
+        lbl_language: "言語",
+        exercise_banner: "⚠ 訓練 / 演習 — 実災害ではありません",
+        viewer_locked: "受信した Winlink レポートを表示中（読み取り専用）",
+        sec1_title: "1. イベント種別と発生日時",
+        lbl_event_type: "イベント種別",
+        opt_exercise: "訓練",
+        opt_real: "実災害",
+        err_event_type: "訓練または実災害を選択してください。",
+        lbl_exercise_id: "訓練 ID（任意）",
+        hlp_exercise_id: "訓練レポートをまとめるための英数字の識別子。",
+        lbl_event_id: "USGS イベント ID（任意）",
+        btn_find_quakes: "🌎 地震を検索（過去24時間、100マイル以内）",
+        hlp_event_id: "オンライン時に「地震を検索」をクリックすると、過去24時間・半径100マイル以内の地震を表示します。",
+        lbl_date: "地震発生日（現地時間）",
+        lbl_time: "地震発生時刻（現地24時間制）",
+        btn_now: "現在",
+        hlp_ciim_time: "USGS 時刻文字列:",
+        sec2_title: "2. 揺れを感じましたか？・場所",
+        lbl_felt: "地震を感じましたか？",
+        opt_felt_yes: "はい — 感じました",
+        opt_felt_no: "いいえ — 感じませんでした",
+        err_felt: "地震を感じたかどうかを選択してください。",
+        lbl_hosp_select: "クイック選択（LA郡病院一覧）",
+        opt_select_hosp: "-- 病院 / 施設を選択 --",
+        lbl_address: "場所（住所、都市、州、または郵便番号）",
+        ph_address: "例: 100 W California Blvd, Pasadena, CA 91105",
+        btn_geocode: "🔍 住所 / 郵便番号を検索",
+        err_loc: "住所・都市・郵便番号および有効な座標を入力してください。",
+        lbl_lat: "緯度（10進数）",
+        lbl_lon: "経度（10進数）",
+        lbl_grid: "グリッドロケーター（表示のみ）",
+        btn_gps: "📡 GPS 取得",
+        btn_osm: "🗺 地図で確認",
+        lbl_loc_source: "位置情報の取得元:",
+        loc_not_set: "手動 / 未設定",
+        sec3_title: "3. あなたの状況",
+        q_situation: "地震発生時、どのような状況でしたか？",
+        q_floor: "何階にいましたか？",
+        q_stories: "建物は何階建てですか？",
+        q_sleep: "眠っていましたか？",
+        q_others: "周囲の他の人も揺れを感じましたか？",
+        sec4_title: "4. あなたの体験",
+        q_shaking: "揺れをどのように感じますか？",
+        q_reaction: "どのように反応しましたか？",
+        q_response: "どのように行動しましたか？",
+        q_stand: "立ったり歩いたりするのが困難でしたか？",
+        sec5_title: "5. 物体および周囲への影響",
+        q_doors: "ドアや吊り下げられた物が揺れるのに気づきましたか？",
+        q_sounds: "きしみ音やその他の音を聞きましたか？",
+        q_shelved: "棚から物が落ちましたか？",
+        q_pictures: "壁の額縁などが動いたり傾いたりしましたか？",
+        q_furniture: "家具や家電が滑ったり倒れたり移動しましたか？",
+        q_appliances: "大型家電（冷蔵庫・コンロ）に影響がありましたか？",
+        q_walls: "独立した塀やフェンスが損傷しましたか？",
+        sec6_title: "6. 建物の被害",
+        hlp_damage: "該当するものをすべて選択してください。",
+        sec_mmi_title: "算出された震度 (MMI)",
+        sec7_title: "7. 追加コメント",
+        lbl_comments: "コメント（任意）",
+        ph_comments: "揺れの継続時間、方向、施設への影響などに関する補足…",
+        sec_eew_title: "任意：緊急地震速報 / ShakeAlert 追加アンケート",
+        sec_op_title: "無線運用者情報",
+        lbl_callsign: "コールサイン (USGS user_id)",
+        err_callsign: "コールサインは必須です。",
+        lbl_utc: "UTC 送信日時（表示のみ）",
+        btn_update_utc: "UTC 更新",
+        sec_export_title: "レポート出力",
+        lbl_subject: "推奨 Winlink 件名:",
+        btn_copy: "📋 コピー",
+        btn_save_json: "💾 JSON 保存",
+        btn_print: "🖨 印刷",
+        sec_import_title: "データ読込",
+        btn_load_json: "📂 JSON ファイル読込",
+        hlp_import: "生の USGS DYFI JSON または --- BEGIN json --- / --- END json --- で囲まれたテキストに対応。",
+        opt_unspecified: "未指定",
+        opt_no: "いいえ",
+        opt_yes: "はい",
+        opt_other: "その他",
+        opt_dontknow: "わからない",
+        ph_other_desc: "その他の場合は記入してください",
+        ph_higher_desc: "さらに上階 / その他の場合は記入してください",
+        ph_taller_desc: "さらに高層 / その他の場合は記入してください",
+        ph_sup_comments: "緊急地震速報に関する任意のコメント",
+        opt_sit_inside: "建物の中",
+        opt_sit_outside: "建物の外",
+        opt_sit_veh_stopped: "停車中の車内",
+        opt_sit_veh_moving: "走行中の車内",
+        opt_fl_underground: "地下",
+        opt_fl_ground: "1階 / 地上階",
+        opt_fl_2: "2階",
+        opt_fl_3: "3階",
+        opt_fl_other: "その他 / さらに上階",
+        opt_st_1: "1階建て",
+        opt_st_2: "2階建て",
+        opt_st_3: "3階建て",
+        opt_st_other: "その他 / さらに高層",
+        opt_sl_slept: "眠ったまま気づかなかった",
+        opt_sl_woke: "目が覚めた",
+        opt_oth_2: "他に感じた人はいなかった",
+        opt_oth_3: "一部の人が感じたが、ほとんど感じなかった",
+        opt_oth_4: "ほとんどの人が感じた",
+        opt_oth_5: "全員 / ほぼ全員が感じた",
+        opt_shk_0: "感じなかった",
+        opt_shk_1: "弱い",
+        opt_shk_2: "やや弱い",
+        opt_shk_3: "中程度",
+        opt_shk_4: "強い",
+        opt_shk_5: "激しい",
+        opt_rx_0: "反応なし / 感じなかった",
+        opt_rx_1: "ほとんど反応なし",
+        opt_rx_2: "興奮した",
+        opt_rx_3: "やや怖かった",
+        opt_rx_4: "とても怖かった",
+        opt_rx_5: "非常に怖かった",
+        opt_rsp_none: "何もしなかった",
+        opt_rsp_doorway: "ドアの枠に移動した",
+        opt_rsp_duck: "姿勢を低くして身を守った",
+        opt_rsp_outside: "外へ飛び出した",
+        opt_dr_slight: "はい、わずかに揺れた",
+        opt_dr_violent: "はい、激しく揺れた",
+        opt_snd_slight: "はい、わずかな音がした",
+        opt_snd_loud: "はい、大きな音がした",
+        opt_shv_rattle_slight: "わずかにカタカタ鳴った",
+        opt_shv_rattle_loud: "激しくガタガタ鳴った",
+        opt_shv_few: "いくつかが倒れた・落ちた",
+        opt_shv_many: "多くまたはほとんどが落ちた",
+        opt_pic_nofall: "はい、ただし落ちなかった",
+        opt_pic_fell: "はい、いくつかが落ちた",
+        opt_app_fell: "はい、中身が一部落ちた",
+        opt_app_shifted: "はい、数インチ移動した",
+        opt_app_foot: "はい、1フィート以上移動した",
+        opt_app_overturned: "はい、転倒した",
+        opt_wall_cracked: "はい、いくつかにひびが入った",
+        opt_wall_partial: "はい、一部が崩れた",
+        opt_wall_complete: "はい、完全に崩れた",
+        dmg_none: "被害なし",
+        dmg_crackmin: "壁に細いひび割れ",
+        dmg_crackwallfew: "壁にいくつかの大きなひび割れ",
+        dmg_crackwallmany: "壁に多数の大きなひび割れ",
+        dmg_tilesfell: "天井材や照明器具が落下",
+        dmg_crackchim: "煙突にひび割れ",
+        dmg_crackwindows: "1枚または数枚の窓ガラスにひび",
+        dmg_brokenwindows: "多数の窓にひび、または一部破損",
+        dmg_masonryfell: "レンガやブロック壁の崩落",
+        dmg_majoroldchim: "古い煙突の大きな損傷または倒壊",
+        dmg_majormodernchim: "新しい煙突の大きな損傷または倒壊",
+        dmg_tiltedwall: "側壁の傾き / 完全倒壊",
+        dmg_porch: "ポーチ・バルコニー・増築部の分離",
+        dmg_move: "建物が基礎から恒久的にずれた",
+        q_sup_initial: "緊急地震速報を受信しましたか？",
+        opt_sup_no_expected: "受信しなかったが、受信を予想していた",
+        q_sup_whenReceived: "揺れに対していつ警報を受信しましたか？",
+        opt_sup_before: "揺れる前",
+        opt_sup_during: "揺れている最中",
+        opt_sup_after: "揺れた後",
+        q_sup_howLongBeforeFelt: "揺れを感じるどれくらい前に警報が届きましたか？",
+        opt_sup_before_1: "1〜5秒",
+        opt_sup_before_6: "6〜10秒",
+        opt_sup_before_11: "11〜15秒",
+        opt_sup_warn_0: "0〜2秒",
+        q_sup_whereReceived: "警報を受信したときどこにいましたか？",
+        opt_sup_homeInside: "自宅（屋内）",
+        opt_sup_homeOutside: "自宅（屋外）",
+        opt_sup_workSchool: "職場または学校",
+        opt_sup_publicPlace: "公共の場（商業施設、病院、公園など）",
+        opt_sup_publicTransit: "公共交通機関の中",
+        q_sup_aloneOrOthers: "一人でしたか、それとも他の人と一緒でしたか？",
+        opt_sup_alone: "一人",
+        opt_sup_adult: "他の大人と一緒",
+        opt_sup_small: "小さな子どもとのみ一緒",
+        opt_sup_adultdependent: "他の大人と扶養する子どもと一緒",
+        opt_sup_special: "特別な配慮が必要な人と一緒",
+        q_sup_alertUsefulness: "警報はどの程度役立ちましたか？",
+        opt_sup_useful_5: "非常に役立った",
+        opt_sup_useful_4: "やや役立った",
+        opt_sup_useful_3: "どちらともいえない",
+        opt_sup_useful_2: "あまり役立たなかった",
+        opt_sup_useful_1: "全く役立たなかった",
+        q_sup_actionTake: "警報を受信後、どのような行動をとりましたか？",
+        opt_sup_noAction: "時間が短すぎて何もできなかった",
+        opt_sup_safe: "既に安全な場所にいたため何もしなかった",
+        opt_sup_brace: "行動はしなかったが、心の準備をした",
+        opt_sup_move: "近くの危険から離れた",
+        opt_sup_exit: "建物から外に出た",
+        opt_sup_stand: "ドアの枠に立った",
+        opt_sup_drop: "低くして頭を守り、じっとした",
+        opt_sup_act: "周囲の人を守る行動をとった",
+        opt_sup_pull: "車を路肩に停めた",
+        q_sup_warningNeed: "どれくらいの猶予時間が必要ですか？",
+        opt_sup_warn_60: "1分以上",
+        opt_sup_warn_31: "31〜60秒",
+        opt_sup_warn_21: "21〜30秒",
+        opt_sup_warn_11: "11〜20秒",
+        opt_sup_warn_6: "6〜10秒",
+        opt_sup_warn_3: "3〜5秒",
+        opt_sup_warn_2: "2〜3秒",
+        q_sup_expectedShaking: "実際の揺れは予想と比べてどうでしたか？",
+        opt_sup_expect_less: "予想より小さかった",
+        opt_sup_expect_same: "ほぼ予想通りだった",
+        opt_sup_expect_more: "予想より大きかった",
+        q_sup_preferAlert: "どの程度の地震で警報を受け取りたいですか？",
+        opt_sup_alertAll: "ごく小さなものを含めすべての地震",
+        opt_sup_alertDisrupt: "活動に支障が出る地震",
+        opt_sup_alertDamage: "被害の可能性がある大きな地震のみ",
+        opt_sup_alertNone: "どの地震でも警報を望まない",
+        q_sup_adequateWarning: "警報メッセージは十分だと思いますか？",
+        opt_sup_adequate: "十分",
+        opt_sup_magnitude: "不十分、マグニチュードの追加が必要",
+        opt_sup_map: "不十分、震源マップの追加が必要",
+        opt_sup_timeleft: "不十分、主要動までの残り時間の追加が必要",
+        opt_sup_timer: "不十分、カウントダウンタイマーの追加が必要",
+        q_sup_postEq: "地震後の情報はどの程度役立ちましたか？",
+        opt_sup_useful: "役立った",
+        opt_sup_notuseful: "役立たなかった",
+        opt_sup_notreceived: "情報を受信しなかった",
+        q_sup_alertDelivery: "警報はどのように届きましたか？",
+        opt_sup_cellphone: "自分の携帯電話（モバイル端末）",
+        opt_sup_others: "周囲の人から知らされた",
+        opt_sup_emergency: "テレビやラジオの緊急放送",
+        opt_sup_public: "学校や職場での館内放送",
+        opt_sup_road: "道路の電光掲示板",
+        opt_sup_billboard: "建物のデジタル看板",
+        q_sup_damagePast: "過去に地震被害を経験したことがありますか？",
+        q_sup_firstAlert: "これが初めての緊急地震速報でしたか？",
+        q_sup_whatGender: "性別（任意）",
+        opt_sup_female: "女性",
+        opt_sup_male: "男性",
+        opt_sup_nonbinary: "ノンバイナリー",
+        opt_sup_noanswer: "回答しない",
+        q_sup_ageGroup: "年齢層（任意）",
+        opt_sup_age_under18: "18歳未満",
+        opt_sup_age_18: "18〜24歳",
+        opt_sup_age_25: "25〜34歳",
+        opt_sup_age_35: "35〜44歳",
+        opt_sup_age_45: "45〜54歳",
+        opt_sup_age_55: "55〜64歳",
+        opt_sup_age_65: "65〜74歳",
+        opt_sup_age_75: "75歳以上",
+        q_sup_levelEducation: "最終学歴（任意）",
+        opt_sup_edu_no: "学校教育なし",
+        opt_sup_edu_elem: "小学校のみ",
+        opt_sup_edu_somehs: "高校中退",
+        opt_sup_edu_hs: "高校卒業",
+        opt_sup_edu_somecol: "大学在学・中退",
+        opt_sup_edu_assoc: "短期大学・準学士",
+        opt_sup_edu_bachelor: "学士（大学卒業）または同等",
+        opt_sup_edu_grad: "大学院修了",
+        q_sup_contact_comments: "緊急地震速報フィードバック / 連絡コメント（任意）"
+    }
+};
+
+const MMI_I18N = {
+    en: {
+        strength: ['', 'Not Felt', 'Weak', 'Weak', 'Light', 'Moderate', 'Strong', 'Very Strong', 'Severe', 'Violent', 'Extreme', 'Extreme', 'Extreme'],
+        desc: [
+            '',
+            'Not felt except by a very few under especially favorable conditions.',
+            'Felt only by a few persons at rest, especially on upper floors of buildings.',
+            'Felt quite noticeably by persons indoors, especially on upper floors. Standing cars may rock slightly.',
+            'Felt indoors by many, outdoors by few during the day. Dishes, windows, doors disturbed.',
+            'Felt by nearly everyone; many awakened. Some dishes, windows broken. Unstable objects overturned.',
+            'Felt by all, many frightened. Some heavy furniture moved; a few instances of fallen plaster. Damage slight.',
+            'Damage negligible in well-built buildings; slight to moderate in ordinary structures; some chimneys broken.',
+            'Damage slight in specially designed structures; considerable in ordinary substantial buildings with partial collapse.',
+            'Damage considerable in specially designed structures; buildings shifted off foundations.',
+            'Some well-built wooden structures destroyed; most masonry and frame structures destroyed with foundations.',
+            'Few, if any (masonry) structures remain standing. Bridges destroyed. Rails bent greatly.',
+            'Damage total. Lines of sight and level are distorted. Objects thrown into the air.'
+        ]
+    },
+    es: {
+        strength: ['', 'No sentido', 'Débil', 'Débil', 'Leve', 'Moderado', 'Fuerte', 'Muy fuerte', 'Severo', 'Violento', 'Extremo', 'Extremo', 'Extremo'],
+        desc: [
+            '',
+            'No sentido salvo por muy pocas personas en condiciones especialmente favorables.',
+            'Sentido solo por pocas personas en reposo, especialmente en pisos altos.',
+            'Sentido notablemente en interiores, especialmente en pisos altos. Los autos detenidos pueden mecerse levemente.',
+            'Sentido en interiores por muchos y en exteriores por pocos durante el día. Vajilla, ventanas y puertas vibran.',
+            'Sentido por casi todos; muchos se despiertan. Algunos platos y ventanas rotos. Objetos inestables volcados.',
+            'Sentido por todos, muchos asustados. Algunos muebles pesados se mueven; caída leve de revoque. Daño ligero.',
+            'Daño insignificante en edificios bien construidos; leve a moderado en estructuras comunes; algunas chimeneas rotas.',
+            'Daño leve en estructuras especialmente diseñadas; considerable en edificios comunes con colapso parcial.',
+            'Daño considerable en estructuras especialmente diseñadas; edificios desplazados de sus cimientos.',
+            'Algunas estructuras de madera bien construidas destruidas; la mayoría de mampostería destruidas.',
+            'Pocas estructuras de mampostería permanecen en pie. Puentes destruidos. Rieles muy doblados.',
+            'Daño total. Líneas de visión y nivel distorsionadas. Objetos lanzados al aire.'
+        ]
+    },
+    "zh-cn": {
+        strength: ['', '无感', '微弱', '微弱', '轻度', '中等', '强烈', '很强', '严重', '剧烈', '极强', '极强', '极强'],
+        desc: [
+            '',
+            '除极少数处于特别有利条件下的人外，几乎无感。',
+            '仅少数静止者有感，尤以高层楼内明显。',
+            '室内人员感震明显，高层尤为显著；停放汽车可能轻微摇晃。',
+            '白天室内多数人、室外少数人有感；碗碟、门窗震动。',
+            '几乎所有人有感，许多人被惊醒；部分碗碟、窗户破裂，不稳定物体翻倒。',
+            '所有人有感，许多人惊慌；部分重型家具移动，少量墙皮脱落，轻微受损。',
+            '抗震良好建筑损坏极微；普通建筑轻微至中等受损；部分烟囱断裂。',
+            '专门设计建筑轻微受损；普通坚固建筑严重受损并局部倒塌。',
+            '专门设计建筑严重受损；建筑物移离地基。',
+            '部分优质木结构房屋被毁；多数砖石与框架建筑连同地基被毁。',
+            '极少数（或无）砖石结构仍屹立；桥梁被毁，铁轨严重弯曲。',
+            '完全破坏；视线和水平面扭曲；物体被抛入空中。'
+        ]
+    },
+    "zh-tw": {
+        strength: ['', '無感', '微弱', '微弱', '輕度', '中等', '強烈', '很強', '嚴重', '劇烈', '極強', '極強', '極強'],
+        desc: [
+            '',
+            '除極少數處於特別有利條件下的人外，幾乎無感。',
+            '僅少數靜止者有感，尤以高層樓內明顯。',
+            '室內人員感震明顯，高層尤為顯著；停放車輛可能輕微搖晃。',
+            '白天室內多數人、室外少數人有感；碗碟、門窗震動。',
+            '幾乎所有人有感，許多人被驚醒；部分碗碟、窗戶破裂，不穩定物體翻倒。',
+            '所有人有感，許多人驚慌；部分重型家具移動，少量牆皮脫落，輕微受損。',
+            '耐震良好建築損壞極微；普通建築輕微至中等受損；部分煙囪斷裂。',
+            '專門設計建築輕微受損；普通堅固建築嚴重受損並局部倒塌。',
+            '專門設計建築嚴重受損；建築物移離地基。',
+            '部分優質木結構房屋被毀；多數磚石與框架建築連同地基被毀。',
+            '極少數（或無）磚石結構仍屹立；橋樑被毀，鐵軌嚴重彎曲。',
+            '完全破壞；視線和水平面扭曲；物體被拋入空中。'
+        ]
+    },
+    de: {
+        strength: ['', 'Nicht gespürt', 'Schwach', 'Schwach', 'Leicht', 'Mäßig', 'Stark', 'Sehr stark', 'Schwer', 'Heftig', 'Extrem', 'Extrem', 'Extrem'],
+        desc: [
+            '',
+            'Nur unter besonders günstigen Bedingungen von sehr wenigen Personen gespürt.',
+            'Nur von wenigen ruhenden Personen gespürt, vor allem in oberen Stockwerken.',
+            'In Gebäuden deutlich spürbar, besonders in oberen Stockwerken. Stehende Autos können leicht schwanken.',
+            'Tagsüber drinnen von vielen, draußen von wenigen gespürt. Geschirr, Fenster und Türen klappern.',
+            'Von fast allen gespürt; viele erwachen. Einige Gläser/Fenster zerbrochen. Instabile Gegenstände umgefallen.',
+            'Von allen gespürt, viele verängstigt. Schwere Möbel bewegt; vereinzelt Putz abgefallen. Geringe Schäden.',
+            'Vernachlässigbare Schäden an gut gebauten Gebäuden; leichte bis mäßige an normalen Bauten; einige Schornsteine gebrochen.',
+            'Leichte Schäden an speziell entworfenen Bauwerken; beträchtliche an normalen Bauten mit Teileinstürzen.',
+            'Beträchtliche Schäden an speziell entworfenen Bauwerken; Gebäude vom Fundament verschoben.',
+            'Einige gut gebaute Holzstrukturen zerstört; die meisten Mauerwerks- und Fachwerkbauten zerstört.',
+            'Kaum noch Mauerwerksbauten stehend. Brücken zerstört. Schienen stark verbogen.',
+            'Totale Zerstörung. Sichtlinien und Horizonte verzerrt. Gegenstände in die Luft geschleudert.'
+        ]
+    },
+    ja: {
+        strength: ['', '無感', '微弱', '微弱', '軽度', '中程度', '強い', '非常に強い', '激しい', '猛烈', '極めて激しい', '極めて激しい', '極めて激しい'],
+        desc: [
+            '',
+            '特に良い条件下のごく少数の人を除き、ほとんど感じられない。',
+            '安静にしている少数の人（特に上階）が感じる程度。',
+            '屋内にいる人（特に上階）がはっきり感じる。停車中の車がわずかに揺れることがある。',
+            '日中は屋内の多く、屋外の少数が感じる。食器、窓、ドアが鳴る。',
+            'ほぼ全員が感じ、多くが目を覚ます。一部の食器や窓が割れ、不安定な物が倒れる。',
+            '全員が感じ、多くが怖がる。重い家具の一部が動き、壁のしっくいが落ちることがある。被害は軽微。',
+            '耐震性の高い建物では被害はほぼない。一般建物では軽微から中程度の被害。一部の煙突が破損。',
+            '耐震設計の建物でも軽微な被害。一般の頑丈な建物では大きな被害や一部倒壊が発生。',
+            '耐震設計の建物でも大きな被害。建物が基礎からずれる。',
+            '堅牢な木造建物の一部が破壊。ほとんどの組積造・骨組建物が基礎ごと破壊される。',
+            '組積造の建物はほとんど残らない。橋が破壊され、レールが大きく曲がる。',
+            '完全な破壊。視線や水平面がゆがみ、物体が空中に放り投げられる。'
+        ]
+    }
+};
+
+let currentLang = 'en';
+let locationSource = '';
+let selectedEventTimeISO = '';
+let lastMMI = { scale: 1, strength: 'Not Felt' };
+
+function applyLanguage(lang) {
+    currentLang = I18N[lang] ? lang : 'en';
+    document.documentElement.lang = currentLang;
+    const sel = document.getElementById('lang-select');
+    if (sel && sel.value !== currentLang) sel.value = currentLang;
+    const dict = I18N[currentLang];
+    document.querySelectorAll('[data-i18n]').forEach(el => {
+        const k = el.dataset.i18n;
+        el.textContent = dict[k] || I18N.en[k] || el.textContent;
+    });
+    document.querySelectorAll('[data-i18n-placeholder]').forEach(el => {
+        const k = el.dataset.i18nPlaceholder;
+        el.setAttribute('placeholder', dict[k] || I18N.en[k] || el.getAttribute('placeholder'));
+    });
+    if (!locationSource) {
+        const srcEl = document.getElementById('loc-source-display');
+        if (srcEl) srcEl.textContent = dict.loc_not_set || I18N.en.loc_not_set;
+    }
+    computeMMI();
+}
+
+/* ── Directory & Coordinate Helpers ── */
+function populateHospitalSelect() {
+    const sel = document.getElementById('hospital-quick-select');
+    if (!sel) return;
+    HOSPITAL_DIRECTORY.forEach(h => {
+        const opt = document.createElement('option');
+        opt.value = h.code;
+        opt.textContent = `${h.code} - ${h.name}`;
+        opt.dataset.code = h.code;
+        opt.dataset.name = h.name;
+        opt.dataset.address = h.address;
+        opt.dataset.lat = h.lat;
+        opt.dataset.lon = h.lon;
+        sel.appendChild(opt);
+    });
+}
+
+function setLocationSource(src) {
+    locationSource = src || '';
+    const el = document.getElementById('loc-source-display');
+    const dict = I18N[currentLang] || I18N.en;
+    if (el) el.textContent = locationSource || dict.loc_not_set || I18N.en.loc_not_set;
+}
+
+function selectHospital(selectEl) {
+    const opt = selectEl.options[selectEl.selectedIndex];
+    if (!opt || !opt.value) return;
+    document.getElementById('ciim_mapAddress').value = `${opt.dataset.code} - ${opt.dataset.name}, ${opt.dataset.address}`;
+    document.getElementById('ciim_mapLat').value = opt.dataset.lat;
+    document.getElementById('ciim_mapLon').value = opt.dataset.lon;
+    setLocationSource('Hospital Directory');
+    onFormChange();
+}
+
+function toMaidenhead(lat, lon) {
+    const la = parseFloat(lat), lo = parseFloat(lon);
+    if (!Number.isFinite(la) || !Number.isFinite(lo) || la < -90 || la > 90 || lo < -180 || lo > 180) return '';
+    const adjLon = lo + 180, adjLat = la + 90;
+    const fLon = Math.min(17, Math.floor(adjLon / 20));
+    const fLat = Math.min(17, Math.floor(adjLat / 10));
+    const sLon = Math.min(9, Math.floor((adjLon - fLon * 20) / 2));
+    const sLat = Math.min(9, Math.floor(adjLat - fLat * 10));
+    const ssLon = Math.min(23, Math.floor((adjLon - fLon * 20 - sLon * 2) * 12));
+    const ssLat = Math.min(23, Math.floor((adjLat - fLat * 10 - sLat) * 24));
+    return String.fromCharCode(65 + fLon) + String.fromCharCode(65 + fLat) + sLon + sLat + String.fromCharCode(97 + ssLon) + String.fromCharCode(97 + ssLat);
+}
+
+function updateGridPreview() {
+    const el = document.getElementById('grid-preview');
+    if (!el) return;
+    const la = document.getElementById('ciim_mapLat')?.value;
+    const lo = document.getElementById('ciim_mapLon')?.value;
+    el.value = (la !== '' && lo !== '') ? toMaidenhead(la, lo) : '';
+}
+
+function showStatus(id, msg, type) {
+    const el = document.getElementById(id);
+    if (!el) return;
+    el.className = `status-msg status-${type}`;
+    el.textContent = msg;
+    el.style.display = 'block';
+}
+
+function lookupAddressCoords() {
+    const addr = (document.getElementById('ciim_mapAddress')?.value || '').trim();
+    if (!addr) {
+        showStatus('loc-lookup-status', 'Please enter a street address, city, or ZIP code first.', 'warn');
+        return;
+    }
+    showStatus('loc-lookup-status', 'Looking up coordinates…', 'info');
+    fetch('https://nominatim.openstreetmap.org/search?format=json&limit=1&q=' + encodeURIComponent(addr))
+        .then(r => r.json())
+        .then(data => {
+            if (Array.isArray(data) && data.length > 0) {
+                const hit = data[0];
+                document.getElementById('ciim_mapLat').value = parseFloat(hit.lat).toFixed(6);
+                document.getElementById('ciim_mapLon').value = parseFloat(hit.lon).toFixed(6);
+                setLocationSource('Address/ZIP Lookup');
+                showStatus('loc-lookup-status', `Found: ${hit.display_name}`, 'ok');
+                onFormChange();
+            } else {
+                showStatus('loc-lookup-status', 'Address/ZIP not found. Enter decimal coordinates manually or use GPS.', 'warn');
+            }
+        })
+        .catch(() => {
+            showStatus('loc-lookup-status', 'Offline or geocoding service unavailable. Enter coordinates manually or use Hospital Quick Select.', 'err');
+        });
+}
+
+function getGPS() {
+    if (!navigator.geolocation) {
+        showStatus('loc-lookup-status', 'Geolocation is not supported by this browser.', 'err');
+        return;
+    }
+    showStatus('loc-lookup-status', 'Requesting browser GPS…', 'info');
+    navigator.geolocation.getCurrentPosition(
+        pos => {
+            const lat = pos.coords.latitude.toFixed(6);
+            const lon = pos.coords.longitude.toFixed(6);
+            document.getElementById('ciim_mapLat').value = lat;
+            document.getElementById('ciim_mapLon').value = lon;
+            setLocationSource('Browser GPS');
+            showStatus('loc-lookup-status', `GPS acquired: ${lat}, ${lon}`, 'ok');
+            onFormChange();
+            const addrEl = document.getElementById('ciim_mapAddress');
+            if (addrEl && !addrEl.value.trim()) {
+                fetch(`https://nominatim.openstreetmap.org/reverse?format=json&lat=${encodeURIComponent(lat)}&lon=${encodeURIComponent(lon)}`)
+                    .then(r => r.json())
+                    .then(d => { if (d && d.display_name && !addrEl.value.trim()) addrEl.value = d.display_name; })
+                    .catch(() => {});
+            }
+        },
+        err => showStatus('loc-lookup-status', 'GPS error: ' + err.message, 'err'),
+        { enableHighAccuracy: true, timeout: 8000, maximumAge: 0 }
+    );
+}
+
+function checkOSM() {
+    const la = document.getElementById('ciim_mapLat').value;
+    const lo = document.getElementById('ciim_mapLon').value;
+    if (la && lo) window.open(`https://www.openstreetmap.org/?mlat=${la}&mlon=${lo}#map=15/${la}/${lo}`, '_blank');
+}
+
+/* ── Recent Earthquakes Lookup (Last 24h, 100 mi via USGS FDSN GeoJSON) ── */
+function haversineMiles(lat1, lon1, lat2, lon2) {
+    const toRad = d => d * Math.PI / 180;
+    const R = 3958.8;
+    const dLat = toRad(lat2 - lat1);
+    const dLon = toRad(lon2 - lon1);
+    const a = Math.sin(dLat / 2) ** 2 + Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLon / 2) ** 2;
+    return 2 * R * Math.asin(Math.sqrt(a));
+}
+
+function lookupRecentQuakes() {
+    const latRaw = parseFloat(document.getElementById('ciim_mapLat')?.value);
+    const lonRaw = parseFloat(document.getElementById('ciim_mapLon')?.value);
+    const hasCoords = Number.isFinite(latRaw) && Number.isFinite(lonRaw) && latRaw >= -90 && latRaw <= 90 && lonRaw >= -180 && lonRaw <= 180;
+    const lat = hasCoords ? latRaw : 34.0522;
+    const lon = hasCoords ? lonRaw : -118.2437;
+    const startISO = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
+    const url = `https://earthquake.usgs.gov/fdsnws/event/1/query?format=geojson&starttime=${encodeURIComponent(startISO)}&latitude=${lat}&longitude=${lon}&maxradiuskm=160.934&orderby=time`;
+
+    const listEl = document.getElementById('quake-results');
+    if (listEl) listEl.innerHTML = '';
+    showStatus('quake-lookup-status', hasCoords ? 'Querying USGS for earthquakes in the last 24h within 100 mi…' : 'Querying USGS using LA County center (34.0522, -118.2437)…', 'info');
+
+    fetch(url)
+        .then(r => r.json())
+        .then(data => {
+            const features = Array.isArray(data?.features) ? data.features : [];
+            if (features.length === 0) {
+                showStatus('quake-lookup-status', 'No earthquakes found in the last 24 hours within 100 miles.', 'warn');
+                return;
+            }
+            showStatus('quake-lookup-status', `Found ${features.length} event(s). Click one to fill Event ID and local time.`, 'ok');
+            features.slice(0, 20).forEach(f => {
+                const coords = f.geometry?.coordinates || [];
+                const qLon = coords[0], qLat = coords[1];
+                const distMi = (Number.isFinite(qLat) && Number.isFinite(qLon)) ? haversineMiles(lat, lon, qLat, qLon).toFixed(1) + ' mi' : '';
+                const mag = (typeof f.properties?.mag === 'number') ? 'M ' + f.properties.mag.toFixed(1) : 'M ?';
+                const qDate = new Date(f.properties?.time || Date.now());
+                const btn = document.createElement('button');
+                btn.type = 'button';
+                btn.className = 'quake-card';
+                btn.dataset.eventId = f.id || '';
+
+                const magEl = document.createElement('div');
+                magEl.className = 'quake-mag';
+                magEl.textContent = mag;
+
+                const infoEl = document.createElement('div');
+                infoEl.className = 'quake-info';
+                const placeEl = document.createElement('div');
+                placeEl.className = 'quake-place';
+                placeEl.textContent = f.properties?.place || f.id || 'Earthquake';
+                const metaEl = document.createElement('div');
+                metaEl.className = 'quake-meta';
+                metaEl.textContent = [f.id, distMi, qDate.toLocaleString()].filter(Boolean).join(' · ');
+                infoEl.appendChild(placeEl);
+                infoEl.appendChild(metaEl);
+
+                btn.appendChild(magEl);
+                btn.appendChild(infoEl);
+                btn.addEventListener('click', () => selectQuake(f, qDate, btn));
+                listEl.appendChild(btn);
+            });
+        })
+        .catch(() => {
+            showStatus('quake-lookup-status', 'Offline or USGS API unreachable. You may enter an Event ID manually or leave it blank.', 'err');
+        });
+}
+
+function selectQuake(f, qDate, cardBtn) {
+    document.querySelectorAll('.quake-card').forEach(c => c.classList.remove('selected'));
+    if (cardBtn) cardBtn.classList.add('selected');
+    document.getElementById('eventid').value = f.id || '';
+    const pad = n => String(n).padStart(2, '0');
+    document.getElementById('quake-date').value = `${qDate.getFullYear()}-${pad(qDate.getMonth() + 1)}-${pad(qDate.getDate())}`;
+    document.getElementById('quake-time').value = `${pad(qDate.getHours())}:${pad(qDate.getMinutes())}`;
+    selectedEventTimeISO = qDate.toISOString();
+    onFormChange();
+}
+
+/* ── Date/Time Formatting (USGS ciim_time: MM/DD/YYYY HH:MM) ── */
+function setQuakeNow() {
+    const d = new Date();
+    const pad = n => String(n).padStart(2, '0');
+    document.getElementById('quake-date').value = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+    document.getElementById('quake-time').value = `${pad(d.getHours())}:${pad(d.getMinutes())}`;
+    onFormChange();
+}
+
+function getCiimTime() {
+    const d = (document.getElementById('quake-date')?.value || '').trim();
+    const t = (document.getElementById('quake-time')?.value || '').trim();
+    if (!d) return '';
+    const m = d.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    if (!m) return '';
+    const usDate = `${m[2]}/${m[3]}/${m[1]}`;
+    return t ? `${usDate} ${t}` : usDate;
+}
+
+function parseCiimTime(str) {
+    const m = String(str || '').trim().match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})(?:\s+(\d{1,2}):(\d{2}))?/);
+    if (!m) return null;
+    const pad = n => String(n).padStart(2, '0');
+    return {
+        date: `${m[3]}-${pad(m[1])}-${pad(m[2])}`,
+        time: m[4] ? `${pad(m[4])}:${m[5]}` : ''
+    };
+}
+
+function getUTCParts(now = new Date()) {
+    const pad = n => String(n).padStart(2, '0');
+    return {
+        date: `${now.getUTCFullYear()}${pad(now.getUTCMonth() + 1)}${pad(now.getUTCDate())}`,
+        time: `${pad(now.getUTCHours())}${pad(now.getUTCMinutes())}`,
+        formatted: `${now.getUTCFullYear()}-${pad(now.getUTCMonth() + 1)}-${pad(now.getUTCDate())} ${pad(now.getUTCHours())}:${pad(now.getUTCMinutes())} UTC`
+    };
+}
+
+function setUTC(now = new Date()) {
+    const el = document.getElementById('utc-display');
+    if (el) el.value = getUTCParts(now).formatted;
+}
+
+/* ── HamDB Lookup (Hint Only — keeps strict USGS JSON clean) ── */
+function lookupHamDB() {
+    const cs = (document.getElementById('user_id')?.value || '').trim();
+    if (!cs) { alert('Please enter a Callsign to lookup.'); return; }
+    const btn = document.getElementById('btn-hamdb');
+    const hint = document.getElementById('hamdb-hint');
+    if (btn) btn.textContent = '⏳ ...';
+    fetch('https://api.hamdb.org/' + encodeURIComponent(cs) + '/json/LAXNORTHEAST')
+        .then(r => r.json())
+        .then(data => {
+            const info = data?.hamdb?.callsign;
+            if (info && (info.fname || info.name)) {
+                if (hint) hint.textContent = 'Operator: ' + [info.fname, info.name].filter(Boolean).join(' ');
+            } else if (hint) {
+                hint.textContent = 'Callsign not found in HamDB.';
+            }
+        })
+        .catch(() => { if (hint) hint.textContent = 'Error connecting to HamDB.'; })
+        .finally(() => { if (btn) btn.textContent = '🔍 HamDB'; });
+}
+
+/* ── Exact USGS CWS -> MMI Calculator (from USGS DYFI.html) ── */
+function getLeadingNumber(str) {
+    const m = String(str || '').match(/[\d.]+/);
+    return m ? parseInt(m[0], 10) : 0;
+}
+
+function getDamageTokens() {
+    return Array.from(document.querySelectorAll('.dmg-check:checked')).map(cb => cb.value);
+}
+
+function getDamageValue(dText) {
+    if (dText.includes('_move') || dText.includes('_chim') || dText.includes('_found') ||
+        dText.includes('_collapse') || dText.includes('_porch') ||
+        dText.includes('_majormodernchim') || dText.includes('_tiltedwall')) return 3;
+    if (dText.includes('_wall') || dText.includes('_pipe') || dText.includes('_win') ||
+        dText.includes('_brokenwindows') || dText.includes('_majoroldchim') ||
+        dText.includes('_masonryfell')) return 2;
+    if (dText.includes('_crackwallmany') || dText.includes('_crackwall') ||
+        dText.includes('_crackfloor') || dText.includes('_crackchim') ||
+        dText.includes('_tilesfell')) return 1;
+    if (dText.includes('_crackwallfew')) return 0.75;
+    if (dText.includes('_crackmin') || dText.includes('_crackwindows')) return 0.5;
+    return 0;
+}
+
+function computeMMI() {
+    const feltRaw = parseInt(document.querySelector('input[name="felt-radio"]:checked')?.value || '0', 10);
+    const otherRaw = getLeadingNumber(document.getElementById('fldSituation_others')?.value);
+    let feltValue = feltRaw;
+    if (otherRaw <= 2) feltValue = feltRaw;
+    else if (otherRaw === 3) feltValue = 0.72;
+    else if (otherRaw > 3) feltValue = 1;
+
+    const shakeValue = getLeadingNumber(document.getElementById('fldExperience_shaking')?.value);
+    const reactionValue = getLeadingNumber(document.getElementById('fldExperience_reaction')?.value);
+    const standValue = getLeadingNumber(document.getElementById('fldExperience_stand')?.value);
+    const shelvedValue = getLeadingNumber(document.getElementById('fldEffects_shelved')?.value);
+    const picturesValue = getLeadingNumber(document.getElementById('fldEffects_pictures')?.value);
+    const furnitureValue = getLeadingNumber(document.getElementById('fldEffects_furniture')?.value);
+    const dText = getDamageTokens().join(' ');
+    const damageValue = feltRaw === 0 ? 0 : getDamageValue(dText);
+
+    let intensity = 1;
+    if (feltRaw !== 0) {
+        const cws = feltValue * 5 + shakeValue * 1 + reactionValue * 1 + standValue * 2 +
+            shelvedValue * 5 + picturesValue * 2 + furnitureValue * 3 + damageValue * 5;
+        if (cws > 0) intensity = (3.3996 * Math.log(cws) - 4.3781);
+        if (intensity <= 1) intensity = 1;
+        else if (intensity < 2) intensity = 2;
+        intensity = parseInt(intensity + 0.5, 10);
+        if (intensity > 12) intensity = 12;
+    }
+
+    const romanArr = ['', 'I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX', 'X', 'XI', 'XII'];
+    const colorArr = ['', '#FFFFFF', '#BFCCFF', '#9999FF', '#80FFFF', '#7DF894', '#FFFF00', '#FFDD00', '#FF9100', '#FF0000', '#DD0000', '#AA0000', '#880000'];
+    const enMmi = MMI_I18N.en;
+    const locMmi = MMI_I18N[currentLang] || enMmi;
+
+    // Keep JSON mapStrength strictly canonical English regardless of UI language
+    lastMMI = { scale: intensity, strength: enMmi.strength[intensity] };
+    const badge = document.getElementById('mmi-badge');
+    if (badge) {
+        badge.style.backgroundColor = colorArr[intensity];
+        badge.style.color = intensity >= 8 ? '#FFFFFF' : '#1B2A4A';
+    }
+    const rEl = document.getElementById('mmi-roman');
+    const nEl = document.getElementById('mmi-num');
+    const sEl = document.getElementById('mmi-strength');
+    const dEl = document.getElementById('mmi-desc');
+    if (rEl) rEl.textContent = romanArr[intensity];
+    if (nEl) nEl.textContent = `MMI ${intensity}`;
+    if (sEl) sEl.textContent = locMmi.strength[intensity];
+    if (dEl) dEl.textContent = locMmi.desc[intensity];
+}
+
+/* ── UI Sync ── */
+function getSelectedEventType() {
+    return document.querySelector('input[name="event-type"]:checked')?.value || '';
+}
+
+function getSelectedFelt() {
+    return document.querySelector('input[name="felt-radio"]:checked')?.value ?? '';
+}
+
+function toggleOtherInput(selId, inputId, matchValue) {
+    const sel = document.getElementById(selId);
+    const inp = document.getElementById(inputId);
+    if (!sel || !inp) return;
+    inp.style.display = (sel.value === matchValue) ? '' : 'none';
+}
+
+function syncUI() {
+    document.querySelectorAll('.mode-pill').forEach(lbl => {
+        const inp = lbl.querySelector('input[type="radio"]');
+        lbl.classList.toggle('active', Boolean(inp && inp.checked));
+    });
+    document.querySelectorAll('.dmg-item').forEach(lbl => {
+        const cb = lbl.querySelector('input[type="checkbox"]');
+        lbl.classList.toggle('checked', Boolean(cb && cb.checked));
+    });
+
+    const evType = getSelectedEventType();
+    document.getElementById('exercise-banner').style.display = (evType === 'EXERCISE') ? 'block' : 'none';
+    document.getElementById('exercise-id-wrap').style.display = (evType === 'EXERCISE') ? '' : 'none';
+    document.getElementById('real-event-wrap').style.display = (evType === 'Real Event') ? '' : 'none';
+    if (evType) document.getElementById('event-type-error').style.display = 'none';
+
+    const felt = getSelectedFelt();
+    const wrap = document.getElementById('felt-sections-wrap');
+    if (wrap) wrap.style.display = (felt === '0') ? 'none' : '';
+    if (felt !== '') document.getElementById('felt-error').style.display = 'none';
+
+    toggleOtherInput('fldSituation_situation', 'fldSituation_situation_other', 'other');
+    toggleOtherInput('fldSituation_floor', 'ifHigherPleaseDescribe', 'other');
+    toggleOtherInput('fldSituation_structureStories', 'howTallPleaseDescribe', 'other');
+    toggleOtherInput('fldExperience_response', 'fldExperience_response_other', 'other');
+    toggleOtherInput('sup_howLongBeforeFelt', 'sup_howLongBeforeFeltOther', 'sup_other');
+    toggleOtherInput('sup_whereReceived', 'sup_whereReceivedOther', 'sup_other');
+    toggleOtherInput('sup_postEq', 'sup_postEqOther', 'sup_other');
+    toggleOtherInput('sup_alertDelivery', 'sup_alertDeliveryOther', 'sup_other');
+    toggleOtherInput('sup_whatGender', 'sup_whatGenderOther', 'sup_whatGenderother');
+
+    document.getElementById('ciim-time-preview').textContent = getCiimTime() || '—';
+    updateGridPreview();
+    computeMMI();
+    updateEmailSubject();
+}
+
+function onFormChange() {
+    syncUI();
+}
+
+function updateEmailSubject() {
+    const ev = getSelectedEventType();
+    const el = document.getElementById('email-subject');
+    if (el) el.textContent = ev ? `DYFI Automatic Entry - Winlink ${ev}` : 'DYFI Automatic Entry - Winlink';
+}
+
+function copyEmailSubject() {
+    const text = document.getElementById('email-subject')?.textContent || '';
+    if (!text) return;
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(text).then(() => flashCopyBtn());
+    } else {
+        const ta = document.createElement('textarea');
+        ta.value = text; document.body.appendChild(ta); ta.select();
+        document.execCommand('copy'); document.body.removeChild(ta);
+        flashCopyBtn();
+    }
+}
+
+function flashCopyBtn() {
+    const btn = document.getElementById('copy-subject-btn');
+    if (!btn) return;
+    btn.textContent = '✓ Copied!';
+    setTimeout(() => { btn.textContent = '📋 Copy'; }, 1600);
+}
+
+/* ── Validation ── */
+function validateForm() {
+    let ok = true;
+    if (!getSelectedEventType()) {
+        document.getElementById('event-type-error').style.display = 'block';
+        ok = false;
+    } else {
+        document.getElementById('event-type-error').style.display = 'none';
+    }
+
+    if (getSelectedFelt() === '') {
+        document.getElementById('felt-error').style.display = 'block';
+        ok = false;
+    } else {
+        document.getElementById('felt-error').style.display = 'none';
+    }
+
+    const addr = (document.getElementById('ciim_mapAddress')?.value || '').trim();
+    const latStr = (document.getElementById('ciim_mapLat')?.value || '').trim();
+    const lonStr = (document.getElementById('ciim_mapLon')?.value || '').trim();
+    const latValid = latStr === '' || (Number.isFinite(parseFloat(latStr)) && parseFloat(latStr) >= -90 && parseFloat(latStr) <= 90);
+    const lonValid = lonStr === '' || (Number.isFinite(parseFloat(lonStr)) && parseFloat(lonStr) >= -180 && parseFloat(lonStr) <= 180);
+    if (!addr || !latValid || !lonValid) {
+        document.getElementById('loc-error').style.display = 'block';
+        ok = false;
+    } else {
+        document.getElementById('loc-error').style.display = 'none';
+    }
+
+    const cs = (document.getElementById('user_id')?.value || '').trim();
+    if (!cs) {
+        document.getElementById('callsign-error').style.display = 'block';
+        ok = false;
+    } else {
+        document.getElementById('callsign-error').style.display = 'none';
+    }
+
+    return ok;
+}
+
+/* ── STRICT CANONICAL USGS JSON BUILDER (zero extra non-USGS keys) ── */
+function buildJSON() {
+    const o = {};
+    const put = (k, v) => {
+        if (v !== undefined && v !== null && String(v) !== '') o[k] = String(v);
+    };
+    const evType = getSelectedEventType();
+    put('eventType', evType);
+    if (evType === 'EXERCISE') {
+        put('exercise_id', document.getElementById('exercise_id').value.trim());
+    } else if (evType === 'Real Event') {
+        put('eventid', document.getElementById('eventid').value.trim());
+    }
+
+    put('fldSituation_felt', getSelectedFelt());
+    put('ciim_time', getCiimTime());
+    put('ciim_mapAddress', document.getElementById('ciim_mapAddress').value.trim());
+    put('ciim_mapLat', document.getElementById('ciim_mapLat').value.trim());
+    put('ciim_mapLon', document.getElementById('ciim_mapLon').value.trim());
+    put('location_source', locationSource);
+
+    // Situation, Experience, Effects (keep verbatim USGS strings including trailing space values)
+    [
+        'fldSituation_situation', 'fldSituation_situation_other',
+        'fldSituation_floor', 'ifHigherPleaseDescribe',
+        'fldSituation_structureStories', 'howTallPleaseDescribe',
+        'fldSituation_sleep', 'fldSituation_others',
+        'fldExperience_shaking', 'fldExperience_reaction',
+        'fldExperience_response', 'fldExperience_response_other',
+        'fldExperience_stand',
+        'fldEffects_doors', 'fldEffects_sounds', 'fldEffects_shelved',
+        'fldEffects_pictures', 'fldEffects_furniture', 'fldEffects_appliances',
+        'fldEffects_walls'
+    ].forEach(id => {
+        const el = document.getElementById(id);
+        if (el && el.value !== '') o[id] = el.value;
+    });
+
+    const tokens = getDamageTokens();
+    const dText = tokens.length ? tokens.join(' ') + ' ' : '';
+    const hasBuildingDamage = tokens.some(t => t !== '_none');
+    const wallVal = document.getElementById('fldEffects_walls').value;
+    const hasWallDamage = ['cracked', 'fell_partial', 'fell_complete'].includes(wallVal);
+
+    put('d_text', dText);
+    put('mapmmscale', lastMMI.scale);
+    put('mapStrength', lastMMI.strength);
+    put('WallDamage', hasWallDamage ? 'YES' : 'NO');
+    put('BuildingDamage', hasBuildingDamage ? 'YES' : 'NO');
+    put('comments', document.getElementById('comments').value.trim());
+
+    SUP_KEYS.forEach(id => {
+        const el = document.getElementById(id);
+        if (el && el.value !== '') o[id] = el.value;
+    });
+
+    put('language', currentLang);
+    if (selectedEventTimeISO) put('eventTime', selectedEventTimeISO);
+    put('timestamp', Date.now());
+    put('user_id', document.getElementById('user_id').value.trim().toUpperCase());
+    put('user_id_type', 'Callsign');
+    put('form_version', `DYFI Winlink form Ver 11.0.5 ${currentLang}`);
+
+    return o;
+}
+
+function buildJsonFilename(now = new Date()) {
+    const { date, time } = getUTCParts(now);
+    const ev = getSelectedEventType();
+    const addr = document.getElementById('ciim_mapAddress')?.value || '';
+    const facMatch = addr.match(/^([A-Za-z0-9]{3})\s*-\s*/);
+    const fac = facMatch ? facMatch[1].toUpperCase() : '';
+    const rawId = ev === 'EXERCISE' ? document.getElementById('exercise_id').value : document.getElementById('eventid').value;
+    const idSeg = String(rawId || '').replace(/[\\/:*?"<>|]/g, '').replace(/_/g, '-').trim();
+    const cs = String(document.getElementById('user_id').value || '').toUpperCase().replace(/[^A-Z0-9-]/g, '');
+    const parts = [];
+    if (ev === 'EXERCISE') parts.push('EXERCISE');
+    parts.push(date, time, 'UTC', fac, FORM_NAME, idSeg, cs);
+    return parts.filter(Boolean).join('_') + '.json';
+}
+
+function downloadJSON() {
+    if (!validateForm()) return;
+    const now = new Date();
+    setUTC(now);
+    const json = JSON.stringify(buildJSON(), null, 2);
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([json], { type: 'application/json' }));
+    a.download = buildJsonFilename(now);
+    a.click();
+}
+
+function extractJsonObject(raw) {
+    if (!raw) return null;
+    const cleaned = raw
+        .replace(/<br\s*[\/]?>/gi, '\n')
+        .replace(/&quot;/g, '"').replace(/&#34;/g, '"')
+        .replace(/&apos;/g, "'").replace(/&#39;/g, "'")
+        .replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
+    const first = cleaned.indexOf('{');
+    const last = cleaned.lastIndexOf('}');
+    if (first === -1 || last <= first) return null;
+    try {
+        return JSON.parse(cleaned.substring(first, last + 1));
+    } catch {
+        return null;
+    }
+}
+
+function populateFromJson(d) {
+    if (!d || typeof d !== 'object') return;
+    if (d.language && I18N[d.language]) applyLanguage(d.language);
+
+    const evEx = document.getElementById('event-exercise');
+    const evReal = document.getElementById('event-real');
+    const evRaw = String(d.eventType || '').toLowerCase();
+    evEx.checked = (evRaw === 'exercise');
+    evReal.checked = (evRaw === 'real event');
+
+    document.getElementById('exercise_id').value = d.exercise_id || '';
+    document.getElementById('eventid').value = d.eventid || '';
+    selectedEventTimeISO = d.eventTime || '';
+
+    if (d.ciim_time) {
+        const parsedTime = parseCiimTime(d.ciim_time);
+        if (parsedTime) {
+            document.getElementById('quake-date').value = parsedTime.date;
+            if (parsedTime.time) document.getElementById('quake-time').value = parsedTime.time;
+        }
+    }
+
+    const feltYes = document.getElementById('felt-yes');
+    const feltNo = document.getElementById('felt-no');
+    if (d.fldSituation_felt === '1' || d.fldSituation_felt === 1) { feltYes.checked = true; feltNo.checked = false; }
+    else if (d.fldSituation_felt === '0' || d.fldSituation_felt === 0) { feltYes.checked = false; feltNo.checked = true; }
+
+    document.getElementById('ciim_mapAddress').value = d.ciim_mapAddress || '';
+    document.getElementById('ciim_mapLat').value = d.ciim_mapLat || '';
+    document.getElementById('ciim_mapLon').value = d.ciim_mapLon || '';
+    setLocationSource(d.location_source || '');
+
+    [
+        'fldSituation_situation', 'fldSituation_situation_other',
+        'fldSituation_floor', 'ifHigherPleaseDescribe',
+        'fldSituation_structureStories', 'howTallPleaseDescribe',
+        'fldSituation_sleep', 'fldSituation_others',
+        'fldExperience_shaking', 'fldExperience_reaction',
+        'fldExperience_response', 'fldExperience_response_other',
+        'fldExperience_stand',
+        'fldEffects_doors', 'fldEffects_sounds', 'fldEffects_shelved',
+        'fldEffects_pictures', 'fldEffects_furniture', 'fldEffects_appliances',
+        'fldEffects_walls', 'comments', 'user_id'
+    ].forEach(id => {
+        const el = document.getElementById(id);
+        if (el && d[id] !== undefined) el.value = String(d[id]);
+    });
+
+    // Damage checkboxes
+    const dTokens = new Set(String(d.d_text || '').split(/\s+/).filter(Boolean));
+    document.querySelectorAll('.dmg-check').forEach(cb => {
+        cb.checked = dTokens.has(cb.value);
+    });
+
+    // ShakeAlert supplement
+    let hasSup = false;
+    SUP_KEYS.forEach(id => {
+        const el = document.getElementById(id);
+        if (el && d[id] !== undefined && String(d[id]) !== '') {
+            el.value = String(d[id]);
+            hasSup = true;
+        }
+    });
+    if (hasSup) document.getElementById('sec-shakealert').open = true;
+
+    syncUI();
+    if (isFormLocked) setFormLock(true);
+}
+
+function loadJSONFile(event) {
+    const file = event.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = ev => {
+        const parsed = extractJsonObject(String(ev.target.result || ''));
+        if (parsed) populateFromJson(parsed);
+        else alert('Error parsing DYFI JSON file.');
+        event.target.value = '';
+    };
+    reader.readAsText(file);
+}
+
+function prepareWinlinkSubmission() {
+    if (!validateForm()) return false;
+    const now = new Date();
+    setUTC(now);
+    const ev = getSelectedEventType();
+    const json = JSON.stringify(buildJSON(), null, 2);
+    const fn = buildJsonFilename(now);
+    document.getElementById('winlink-event-type').value = ev;
+    document.getElementById('parseme').value = json;
+    document.getElementById('winlink-message-body').value = json;
+    document.getElementById('winlink-attached-file').value = fn;
+    document.getElementById('winlink-attached-text').value = json;
+    return true;
+}
+
+/* ── Winlink Single-File Viewer & Lock Controls ── */
+let isFormLocked = false;
+
+function setFormLock(lock) {
+    isFormLocked = lock;
+    document.querySelectorAll('section:not(.export-section):not(.import-section), details.eew-details').forEach(sec => {
+        sec.querySelectorAll('input, select, textarea').forEach(el => {
+            if (el.id === 'utc-display' || el.id === 'grid-preview' || el.type === 'hidden' || el.type === 'file') return;
+            if (el.tagName === 'SELECT' || el.type === 'checkbox' || el.type === 'radio') el.disabled = lock;
+            else el.readOnly = lock;
+            el.classList.toggle('locked-field', lock);
+        });
+        sec.querySelectorAll('button').forEach(btn => { btn.disabled = lock; });
+        sec.querySelectorAll('.mode-pill, .dmg-item').forEach(lbl => { lbl.classList.toggle('locked-field', lock); });
+    });
+    const banner = document.getElementById('viewer-banner');
+    const bannerMsg = document.getElementById('banner-msg');
+    const toggleBtn = document.getElementById('btn-toggle-lock');
+    const wlSubmit = document.getElementById('winlink-submit');
+    if (banner) banner.style.display = 'flex';
+    if (bannerMsg) bannerMsg.textContent = lock ? (I18N[currentLang].viewer_locked || I18N.en.viewer_locked) : 'Form Unlocked (Editing mode)';
+    if (toggleBtn) toggleBtn.textContent = lock ? '🔓 Unlock All Fields' : '🔒 Re-lock Fields';
+    if (wlSubmit) wlSubmit.style.display = lock ? 'none' : '';
+}
+
+function toggleFormLock() { setFormLock(!isFormLocked); }
+
+function checkAndLoadWinlinkData() {
+    const candidateIds = ['parseme', 'winlink-message-body', 'winlink-message', 'winlink-attached-text'];
+    for (const id of candidateIds) {
+        const el = document.getElementById(id);
+        if (!el) continue;
+        const raw = (el.value || el.textContent || '').trim();
+        if (!raw || raw.startsWith('{var') || raw.startsWith('&lcub;var') || raw === '{var ' + el.name + '}') continue;
+        const parsed = extractJsonObject(raw);
+        if (parsed && (parsed.fldSituation_felt !== undefined || parsed.ciim_mapAddress || parsed.eventType || parsed.form_version)) {
+            populateFromJson(parsed);
+            setFormLock(true);
+            return;
+        }
+    }
+}
+
+/* ── Clean Print ── */
+window.addEventListener('beforeprint', () => {
+    document.querySelectorAll('input[placeholder], textarea[placeholder]').forEach(el => {
+        el.dataset.savedPlaceholder = el.getAttribute('placeholder');
+        el.removeAttribute('placeholder');
+    });
+    document.querySelectorAll('input[type="date"], input[type="time"]').forEach(el => {
+        if (!el.value) el.classList.add('print-empty-dt');
+    });
+});
+window.addEventListener('afterprint', () => {
+    document.querySelectorAll('[data-saved-placeholder]').forEach(el => {
+        el.setAttribute('placeholder', el.dataset.savedPlaceholder);
+        delete el.dataset.savedPlaceholder;
+    });
+    document.querySelectorAll('.print-empty-dt').forEach(el => el.classList.remove('print-empty-dt'));
+});
+
+/* ── Init ── */
+document.addEventListener('DOMContentLoaded', () => {
+    populateHospitalSelect();
+    setQuakeNow();
+    setUTC();
+
+    document.getElementById('lang-select').addEventListener('change', e => applyLanguage(e.target.value));
+
+    document.querySelectorAll('.dmg-check').forEach(cb => {
+        cb.addEventListener('change', () => {
+            if (cb.value === '_none' && cb.checked) {
+                document.querySelectorAll('.dmg-check').forEach(o => { if (o !== cb) o.checked = false; });
+            } else if (cb.value !== '_none' && cb.checked) {
+                const noneCb = document.querySelector('.dmg-check[value="_none"]');
+                if (noneCb) noneCb.checked = false;
+            }
+            syncUI();
+        });
+    });
+
+    ['ciim_mapLat', 'ciim_mapLon'].forEach(id => {
+        document.getElementById(id).addEventListener('input', () => {
+            setLocationSource('User Specified');
+            syncUI();
+        });
+    });
+
+    const form = document.getElementById('laxnortheast-dyfi-form');
+    form.addEventListener('input', ev => {
+        if (['ciim_mapLat', 'ciim_mapLon', 'utc-display', 'grid-preview'].includes(ev.target.id)) return;
+        syncUI();
+    });
+    form.addEventListener('change', ev => {
+        if (['lang-select', 'hospital-quick-select', 'json-upload'].includes(ev.target.id)) return;
+        if (ev.target.classList.contains('dmg-check')) return;
+        syncUI();
+    });
+
+    checkAndLoadWinlinkData();
+    syncUI();
+});
+</script>
+</body>
+</html>

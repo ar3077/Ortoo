@@ -493,6 +493,7 @@ let edge; let modem;
           continue;
         }
         const f0 = filled().length;
+        await ev(sid, "document.getElementById('event-exercise').click(), true"); // (0.1.10 A) required
         await type(sid, 'callsign', 'N3LO');
         await type(sid, 'sit-desc', marker);
         const d0 = fs.readdirSync(downloads).length;
@@ -678,6 +679,10 @@ let edge; let modem;
       const answered = new Set(events.slice(n0).filter((e) => e.sessionId === sid && e.method === 'Network.responseReceived').map((e) => e.params.requestId));
       const failed = new Map(events.slice(n0).filter((e) => e.sessionId === sid && e.method === 'Network.loadingFailed').map((e) => [e.params.requestId, e.params.blockedReason || e.params.errorText]));
       const got = outside.filter((r) => answered.has(r.id) || !failed.has(r.id));
+      // CSP stops them before the network (so none may show above): the browser logs each refusal
+      const refused = ['nominatim.openstreetmap.org', 'earthquake.usgs.gov', 'api.hamdb.org']
+        .map((h) => [h, events.slice(n0).filter((e) => e.sessionId === sid && e.method === 'Log.entryAdded' && /Refused to connect/i.test(e.params.entry.text) && e.params.entry.text.includes(h)).length]);
+      check(refused.every(([, n]) => n > 0), `the browser refused each lookup's host (Content-Security-Policy): ${refused.map(([h, n]) => `${h} ${n}`).join(', ')}`);
       check(!got.length, `no request left the PC: ${outside.length} tried, each blocked (${outside.map((r) => `${new URL(r.url).host} ${failed.get(r.id)}`).join('; ') || 'none tried'})${got.length ? `; NOT blocked: ${got.map((r) => r.url).join(', ')}` : ''}`);
       const marker = `formfill DYFI offline ${Date.now().toString(36)}`;
       const saved = await fillAndSave(dyfi, sid, marker);

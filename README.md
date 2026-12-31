@@ -36,7 +36,8 @@ menu, as "Ortoo Quick Start" and "Ortoo Full Guide".
 ## Forms
 
 Ortoo comes with the LAXNORTHEAST forms (ICS 213, ICS 214, HAvBED, Resource
-Request, ED Capacity Poll, SitRep), by Oliver K6OLI, under the MIT licence:
+Request, ED Capacity Poll, SitRep, Check-In / Check-Out, DYFI), by Oliver
+K6OLI, under the MIT licence:
 https://github.com/K6OLI/LAXNORTHEAST-FORMS. A form file (.json) you send or
 receive opens in its form, read-only. Forms on the toolbar opens each one
 blank to fill in; its own Save JSON saves the file in Documents\Ortoo\Filled

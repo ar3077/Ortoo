@@ -22,5 +22,5 @@ VardeFM {{VARDEFM_VERSION}} (modem\vardefm.exe)
 
 LAXNORTHEAST forms V10 (app\forms\LAXNORTHEAST_*.html)
   By Oliver K6OLI. License: MIT. The text is in app\forms\LICENSE-LAXNORTHEAST.txt.
-  Source: https://github.com/K6OLI/LAXNORTHEAST-FORMS, commit f4177c8 (app\forms\LAXNORTHEAST-SOURCE.txt
+  Source: https://github.com/K6OLI/LAXNORTHEAST-FORMS, commit aa0f57e (app\forms\LAXNORTHEAST-SOURCE.txt
   lists each file). Shipped unchanged: Ortoo's viewer adds its loader in the browser only.
