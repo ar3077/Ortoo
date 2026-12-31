@@ -18,7 +18,8 @@
 //
 // A test build (or a checkout) uses it with ORTOO_FORMS_API=http://127.0.0.1:<port>
 // (forms-hand-start.ps1 sets that); a release build never does. It prints "listening on
-// http://127.0.0.1:<port>", the set, then one line per request: "HH:MM:SS GET <path> -> <status>".
+// http://127.0.0.1:<port>", the set, then one line per request: "HH:MM:SS GET <path>" (with
+// " -> 404" for one it does not serve).
 // Ctrl+C ends it. Node's own modules only: it runs with the installed copy's node\node.exe.
 
 'use strict';
