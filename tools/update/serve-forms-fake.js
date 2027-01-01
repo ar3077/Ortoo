@@ -47,7 +47,7 @@ if (opt.slow !== undefined && !/^\d+$/.test(opt.slow)) usage(`--slow ${opt.slow}
 
 const dir = path.resolve(opt.forms);
 let built;
-try { built = JSON.parse(fs.readFileSync(path.join(dir, 'approved.json'), 'utf8').replace(/^﻿/, '')); } catch (e) { usage(`${path.join(dir, 'approved.json')}: ${e.code || e.message}`); }
+try { built = JSON.parse(fs.readFileSync(path.join(dir, 'approved.json'), 'utf8').replace(/^\uFEFF/, '')); } catch (e) { usage(`${path.join(dir, 'approved.json')}: ${e.code || e.message}`); }
 if (opt.drop && !built.forms.some((f) => f.name === opt.drop)) usage(`--drop ${opt.drop}: no form of that name (${built.forms.map((f) => f.name).join(', ')})`);
 const files = {};
 const from = {};
