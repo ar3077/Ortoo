@@ -11,8 +11,10 @@
 # update check of releases from here); then runs <app>\bin\ortoo-start.ps1 (-NoBrowser if given).
 # The install folder and data folder come from the test AppId's uninstall entry (HKCU), or -App /
 # -Data. It refuses (exit 1) a copy that is not a test build: a release build never uses
-# ORTOO_FORMS_API. It refuses too while that copy runs (a node.exe from <app>): Start would leave
-# it running without the fake GitHub; stop it first (Stop Ortoo in its page). Exit: Start's.
+# ORTOO_FORMS_API. It refuses too while that copy's Ortoo runs (a node.exe from <app> running
+# <app>\app\server.js): Start would leave it running without the fake GitHub; stop it first (Stop
+# Ortoo in its page). The fake GitHub run with that copy's node.exe (serve-forms-fake.js, as the
+# by-hand steps do) is not Ortoo and does not count. Exit: Start's.
 
 param(
     [string]$Api = 'http://127.0.0.1:7998',
@@ -50,10 +52,14 @@ if ($version -notmatch '-dev\+[0-9a-f]{12}(\.[A-Za-z0-9-]+)?$') {
 }
 $start = Join-Path $App 'bin\ortoo-start.ps1'
 if (-not (Test-Path -LiteralPath $start)) { Stop-Hand "no $start" }
-$running = @(Get-Process -Name node -ErrorAction SilentlyContinue | Where-Object {
-    $_.Path -and $_.Path.StartsWith("$App\", [StringComparison]::OrdinalIgnoreCase) })
+# That copy's Ortoo: its node.exe with its app\server.js on the command line (not the fake GitHub,
+# which may run with the same node.exe).
+$server = Join-Path $App 'app\server.js'
+$running = @(Get-CimInstance Win32_Process -Filter "Name = 'node.exe'" -ErrorAction SilentlyContinue | Where-Object {
+    $_.ExecutablePath -and $_.ExecutablePath.StartsWith("$App\", [StringComparison]::OrdinalIgnoreCase) -and
+    $_.CommandLine -and $_.CommandLine.IndexOf($server, [StringComparison]::OrdinalIgnoreCase) -ge 0 })
 if ($running.Count) {
-    Stop-Hand "Ortoo Test is running (node.exe $($running[0].Id) from $App): stop it first (Stop Ortoo in its page), then run this again"
+    Stop-Hand "Ortoo Test is running (node.exe $($running[0].ProcessId) from $App): stop it first (Stop Ortoo in its page), then run this again"
 }
 
 $env:ORTOO_FORMS_API = $Api

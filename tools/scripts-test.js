@@ -294,7 +294,9 @@
 //                  same way: a test build (with or without a -TestLabel) started with ORTOO_FORMS_API
 //                  (http://127.0.0.1:7998 unless -Api), ORTOO_UPDATE_START_MS 5000, ORTOO_SETTINGS
 //                  <data>\settings.json, ORTOO_UPDATE_API / _AS / _CMD / _REAL_SETUP cleared; a release
-//                  build, no version.txt, an -Api not on this PC: exit 1, Start not run.
+//                  build, no version.txt, an -Api not on this PC: exit 1, Start not run. That copy's
+//                  Ortoo running (its node.exe running <app>\app\server.js): exit 1; (0.1.10) its
+//                  node.exe running something else (serve-forms-fake.js, as the kit does): started.
 
 'use strict';
 
@@ -4030,18 +4032,33 @@ $o.v = Get-OrtooSetupValues $p (ConvertFrom-OrtooDeviceList $env:OT_PC) (Join-Pa
       const text = `${r.out}\n${r.err}`;
       check(r.code === 1 && started(a).length === 0 && re.test(text), `${what}: exit 1, Start not run, says why (exit ${r.code}; ${JSON.stringify(text.trim().split(/\r?\n/)[0])})`);
     }
-    // That copy running (a node.exe from its folder): refused, Start not run.
-    const a3 = app('test running', '0.1.10-dev+0123456789ab.a');
-    fs.mkdirSync(path.join(a3, 'node'), { recursive: true });
-    fs.copyFileSync(process.execPath, path.join(a3, 'node', 'node.exe'));
-    const live = spawn(path.join(a3, 'node', 'node.exe'), ['-e', 'setTimeout(() => {}, 60000)'], { stdio: 'ignore', windowsHide: true });
-    try {
-      await new Promise((res) => setTimeout(res, 500));
-      r = await run(a3, '-NoBrowser');
-      const text = `${r.out}\n${r.err}`;
-      check(r.code === 1 && started(a3).length === 0 && /is running/.test(text) && text.includes(String(live.pid)),
-        `that copy running (node.exe ${live.pid}): exit 1, Start not run, says so (exit ${r.code}; ${JSON.stringify(text.trim().split(/\r?\n/)[0])})`);
-    } finally { live.kill(); await new Promise((res) => { if (live.exitCode !== null) res(); else live.once('exit', res); }); }
+    // That copy's node.exe: running its app\server.js (Ortoo): refused, Start not run; (0.1.10) running
+    // another script (the fake GitHub, serve-forms-fake.js, as the by-hand kit runs it): started.
+    const idle = 'setTimeout(() => {}, 60000);\n';
+    for (const [name, script, refused] of [
+      ['test running', (a) => path.join(a, 'app', 'server.js'), true],
+      ['test fake', () => path.join(root, 'gobox', 'serve-forms-fake.js'), false],
+    ]) {
+      const a = app(name, '0.1.10-dev+0123456789ab.a');
+      fs.mkdirSync(path.join(a, 'node'), { recursive: true });
+      fs.copyFileSync(process.execPath, path.join(a, 'node', 'node.exe'));
+      fs.mkdirSync(path.dirname(script(a)), { recursive: true });
+      fs.writeFileSync(script(a), idle);
+      const live = spawn(path.join(a, 'node', 'node.exe'), [script(a)], { stdio: 'ignore', windowsHide: true });
+      try {
+        await new Promise((res) => setTimeout(res, 500));
+        r = await run(a, '-NoBrowser');
+        const text = `${r.out}\n${r.err}`;
+        const first = JSON.stringify(text.trim().split(/\r?\n/)[0]);
+        if (refused) {
+          check(r.code === 1 && started(a).length === 0 && /is running/.test(text) && text.includes(String(live.pid)),
+            `that copy's Ortoo running (node.exe ${live.pid}, app\\server.js): exit 1, Start not run, says so (exit ${r.code}; ${first})`);
+        } else {
+          check(r.code === 0 && started(a).length === 1,
+            `that copy's node.exe running serve-forms-fake.js (${live.pid}), not Ortoo: Start run once (exit ${r.code}; ${first})`);
+        }
+      } finally { live.kill(); await new Promise((res) => { if (live.exitCode !== null) res(); else live.once('exit', res); }); }
+    }
   });
 
   await modemScenarios({ checkStarted });
