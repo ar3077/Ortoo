@@ -1949,7 +1949,7 @@ let edge;
       await becomes(() => evalIn('settings.showMonitor === false && settings.onFreqHeightPct === null'), 2000);
     });
 
-    await scenario('onfreq-narrow', '(p019 B) the top bar at 800x600, 820x600, 900x600, 1035x690 and 1440x900, On Frequency and the Monitor on and off, Font Size 14 and 20: every item inside, one row, none over another; under 1000 px wide the clock shows UTC only, under 860 px no version', async () => {
+    await scenario('onfreq-narrow', '(p019 B) the top bar at 800x600, 820x600, 900x600, 1035x690 and 1440x900, On Frequency and the Monitor on and off, Font Size 14 and 20: every item inside, one row, none over another; under 1020 px wide the clock shows UTC only, under 920 px no version', async () => {
       const TOPFIT = `(() => {
         const bar = document.querySelector('.topbar').getBoundingClientRect();
         const ks = [...document.querySelectorAll('.topbar > *')].filter((k) => k.offsetParent !== null && !k.classList.contains('spacer') && k.getBoundingClientRect().width > 0);
@@ -1976,12 +1976,14 @@ let edge;
         check(bad.length === 0, `${w}x${h}: the top bar fits, one row, nothing over anything (${bad.join('; ') || 'all 8 ways'})`);
       }
       const clockAt = async (w) => { await VIEW(w, 700); await sleep(150); return evalIn("document.getElementById('clock').innerText.trim()"); };
-      for (const w of [900, 999]) check(/^\d\d:\d\d UTC$/.test(await clockAt(w)), `${w} px wide: the clock UTC only ("${await clockAt(w)}")`);
-      for (const w of [1000, 1035]) check(/^\d\d:\d\d UTC · \d\d:\d\d local$/.test(await clockAt(w)), `${w} px wide: UTC and local ("${await clockAt(w)}")`);
-      // still short with UTC only (review: under 860 px Stop Ortoo went past the edge): the version goes too
+      // (0.1.10) UTC only up to 1019 px: at 1000-1013 px with "0.1.10", local time and a long call the bar did not fit
+      for (const w of [900, 999, 1000, 1019]) check(/^\d\d:\d\d UTC$/.test(await clockAt(w)), `${w} px wide: the clock UTC only ("${await clockAt(w)}")`);
+      for (const w of [1020, 1035]) check(/^\d\d:\d\d UTC · \d\d:\d\d local$/.test(await clockAt(w)), `${w} px wide: UTC and local ("${await clockAt(w)}")`);
+      // still short with UTC only (review: under 860 px Stop Ortoo went past the edge): the version goes too;
+      // (0.1.10) under 920 px: "0.1.10" is wider, and at 900 px with a long call the bar no longer fit (mycall-ui narrow)
       const verAt = async (w) => { await VIEW(w, 700); await sleep(150); return evalIn("(() => { const v = document.getElementById('app-version'); return !!v.textContent.trim() && v.getBoundingClientRect().width > 0; })()"); };
-      for (const w of [860, 900, 1035]) check(await verAt(w), `${w} px wide: the version shown`);
-      for (const w of [800, 859]) check(!(await verAt(w)), `${w} px wide: the version hidden (room for Stop Ortoo)`);
+      for (const w of [920, 1035]) check(await verAt(w), `${w} px wide: the version shown`);
+      for (const w of [800, 859, 900, 919]) check(!(await verAt(w)), `${w} px wide: the version hidden (room for Stop Ortoo)`);
       await evalIn('(() => { settings.fontSize = 14; settings.showOnFreq = true; settings.showMonitor = false; applyDisplay(); applyDeliveriesLayout(); return true; })()');
       await VIEW(1280, 720);
     });

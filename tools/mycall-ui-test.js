@@ -11,7 +11,8 @@
 //   restart    the server restarts with another call: the page reconnects, both follow
 //   topbar     the call in the menu bar: bold, clearly larger than the menu text,
 //              contrast >= 4.5:1 on the menu bar's background, in each of the 9 schemes
-//   narrow     (p018 step 2: Help after Settings, Stop Ortoo last) at 900 px: one row, nothing wraps; the menu buttons sit exactly
+//   narrow     (p018 step 2: Help after Settings, Stop Ortoo last) at 900 px, and (0.1.10) at 1010 px (UTC only up to
+//              1019 px): one row, nothing wraps; the menu buttons sit exactly
 //              where they sit without the call; the Help menu at the right end with
 //              or without it, the call just left of Stop Ortoo and Stop Ortoo just
 //              left of Help (layout B, p014 g)
@@ -196,43 +197,47 @@ let edge;
       }
     });
 
-    await scenario('narrow', 'at 900 px: one row, the menu buttons where they were', async () => {
-      await send('Emulation.setDeviceMetricsOverride', { width: 900, height: 700, deviceScaleFactor: 1, mobile: false });
+    await scenario('narrow', 'at 900 and 1010 px: one row, the menu buttons where they were', async () => {
       await evalIn(`(() => { settings.colorTheme = 'black'; applyDisplay(); })()`);
       await postSettings({ callsign: 'KD2ABC-15' }); // a long one
       await becomes(async () => (await barCall()) === 'KD2ABC-15', 2000);
-      const lay = await evalIn(`(() => {
-        const bar = document.querySelector('.menubar');
-        const kids = [...bar.children].filter((k) => k.offsetParent !== null);
-        const rect = (k) => { const r = k.getBoundingClientRect(); return [Math.round(r.left), Math.round(r.top), Math.round(r.width), Math.round(r.height)].join(','); };
-        // The buttons left of the call (Help, at the right end, is checked on its own).
-        const buttons = () => [...bar.querySelectorAll(':scope > button, :scope > .menu > button')].filter((b) => b.id !== 'm-help').map(rect);
-        const help = document.getElementById('m-help');
-        const helpRect = () => (help ? rect(help) : null);
-        const el = bar.querySelector('#mycall');
-        const stop = document.getElementById('m-stop-ortoo');
-        const barRight = Math.round(bar.getBoundingClientRect().right);
-        const withCall = { buttons: buttons(), help: helpRect(), barH: bar.offsetHeight, rows: kids.map((k) => { const r = k.getBoundingClientRect(); return [r.top, r.bottom]; }), call: el ? el.getBoundingClientRect().right : null, helpLeft: help ? help.getBoundingClientRect().left : null, helpRight: help ? help.getBoundingClientRect().right : null, stopLeft: stop ? stop.getBoundingClientRect().left : null, stopRight: stop ? stop.getBoundingClientRect().right : null, scrollW: document.documentElement.scrollWidth };
-        if (el) el.hidden = true; // as renderState hides it (app.js: $('mycall').hidden = !me)
-        const without = { buttons: buttons(), help: helpRect(), barH: bar.offsetHeight };
-        if (el) el.hidden = false;
-        return { withCall, without, barRight, shown: !!el && el.offsetParent !== null, width: innerWidth };
-      })()`);
-      check(lay.width === 900, `window ${lay.width} px`);
-      check(lay.shown, 'the call is shown');
-      // One row: every item overlaps the first button's line (the call is centred in it, not top-aligned).
-      const [top0, bottom0] = lay.withCall.rows[0];
-      check(lay.withCall.rows.every(([t, b]) => t < bottom0 && b > top0), `one row (${lay.withCall.rows.map(([t, b]) => `${Math.round(t)}-${Math.round(b)}`).join(' ')})`);
-      check(lay.withCall.barH === lay.without.barH, `bar height ${lay.withCall.barH} px, ${lay.without.barH} px without the call`);
-      check(JSON.stringify(lay.withCall.buttons) === JSON.stringify(lay.without.buttons), 'menu buttons in the same place with and without the call');
-      check(lay.withCall.call !== null && lay.withCall.call <= 900 && lay.withCall.scrollW <= 900, `call inside the window (right ${Math.round(lay.withCall.call)}, page ${lay.withCall.scrollW} px)`);
-      // (p018 step 2) Help right after Settings, in the same place with and without the call; the call
-      // just left of Stop Ortoo, Stop Ortoo at the right end.
-      check(lay.withCall.help !== null && JSON.stringify(lay.withCall.help) === JSON.stringify(lay.without.help), `Help at ${lay.withCall.help} with the call, ${lay.without.help} without`);
-      const w = lay.withCall;
-      check(w.stopRight !== null && lay.barRight - w.stopRight <= 24, // (p018 look) inside the bar's 20 px margin
-       `Stop Ortoo at the right end (its right ${Math.round(w.stopRight)}, the bar's ${lay.barRight})`);
-      check(w.call !== null && w.stopLeft !== null && w.call <= w.stopLeft + 1 && w.stopLeft - w.call <= 24, `the call just left of Stop Ortoo (call right ${Math.round(w.call)}, Stop Ortoo left ${Math.round(w.stopLeft)})`);
+      for (const W of [900, 1010]) {
+        out(`   at ${W} px:`);
+        await send('Emulation.setDeviceMetricsOverride', { width: W, height: 700, deviceScaleFactor: 1, mobile: false });
+        await sleep(200);
+        const lay = await evalIn(`(() => {
+          const bar = document.querySelector('.menubar');
+          const kids = [...bar.children].filter((k) => k.offsetParent !== null);
+          const rect = (k) => { const r = k.getBoundingClientRect(); return [Math.round(r.left), Math.round(r.top), Math.round(r.width), Math.round(r.height)].join(','); };
+          // The buttons left of the call (Help, at the right end, is checked on its own).
+          const buttons = () => [...bar.querySelectorAll(':scope > button, :scope > .menu > button')].filter((b) => b.id !== 'm-help').map(rect);
+          const help = document.getElementById('m-help');
+          const helpRect = () => (help ? rect(help) : null);
+          const el = bar.querySelector('#mycall');
+          const stop = document.getElementById('m-stop-ortoo');
+          const barRight = Math.round(bar.getBoundingClientRect().right);
+          const withCall = { buttons: buttons(), help: helpRect(), barH: bar.offsetHeight, rows: kids.map((k) => { const r = k.getBoundingClientRect(); return [r.top, r.bottom]; }), call: el ? el.getBoundingClientRect().right : null, helpLeft: help ? help.getBoundingClientRect().left : null, helpRight: help ? help.getBoundingClientRect().right : null, stopLeft: stop ? stop.getBoundingClientRect().left : null, stopRight: stop ? stop.getBoundingClientRect().right : null, scrollW: document.documentElement.scrollWidth };
+          if (el) el.hidden = true; // as renderState hides it (app.js: $('mycall').hidden = !me)
+          const without = { buttons: buttons(), help: helpRect(), barH: bar.offsetHeight };
+          if (el) el.hidden = false;
+          return { withCall, without, barRight, shown: !!el && el.offsetParent !== null, width: innerWidth };
+        })()`);
+        check(lay.width === W, `window ${lay.width} px`);
+        check(lay.shown, 'the call is shown');
+        // One row: every item overlaps the first button's line (the call is centred in it, not top-aligned).
+        const [top0, bottom0] = lay.withCall.rows[0];
+        check(lay.withCall.rows.every(([t, b]) => t < bottom0 && b > top0), `one row (${lay.withCall.rows.map(([t, b]) => `${Math.round(t)}-${Math.round(b)}`).join(' ')})`);
+        check(lay.withCall.barH === lay.without.barH, `bar height ${lay.withCall.barH} px, ${lay.without.barH} px without the call`);
+        check(JSON.stringify(lay.withCall.buttons) === JSON.stringify(lay.without.buttons), 'menu buttons in the same place with and without the call');
+        check(lay.withCall.call !== null && lay.withCall.call <= W && lay.withCall.scrollW <= W, `call inside the window (right ${Math.round(lay.withCall.call)}, page ${lay.withCall.scrollW} px)`);
+        // (p018 step 2) Help right after Settings, in the same place with and without the call; the call
+        // just left of Stop Ortoo, Stop Ortoo at the right end.
+        check(lay.withCall.help !== null && JSON.stringify(lay.withCall.help) === JSON.stringify(lay.without.help), `Help at ${lay.withCall.help} with the call, ${lay.without.help} without`);
+        const w = lay.withCall;
+        check(w.stopRight !== null && lay.barRight - w.stopRight <= 24, // (p018 look) inside the bar's 20 px margin
+         `Stop Ortoo at the right end (its right ${Math.round(w.stopRight)}, the bar's ${lay.barRight})`);
+        check(w.call !== null && w.stopLeft !== null && w.call <= w.stopLeft + 1 && w.stopLeft - w.call <= 24, `the call just left of Stop Ortoo (call right ${Math.round(w.call)}, Stop Ortoo left ${Math.round(w.stopLeft)})`);
+      }
     });
   } catch (err) {
     out(`setup failed: ${err.stack || err.message}`);

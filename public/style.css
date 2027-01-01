@@ -98,10 +98,12 @@ button, input { font: inherit; color: inherit; }
 .brand-icon { width: 24px; height: 24px; flex: none; align-self: center; color: var(--accent); margin-right: 4px; }
 .brand-version { font: 400 12px var(--sans); color: var(--muted); }
 .clock { padding: 0 18px; font: 14px var(--mono); color: var(--text2); }
-/* (p019 B) a window under 1000 px: the clock UTC only (room for On Frequency in the top bar) */
-@media (max-width: 999px) { .clock-local { display: none; } }
-/* (p019 B review) still short with UTC only: the version goes too (the top bar fits down to 800 px) */
-@media (max-width: 859px) { .brand-version { display: none; } }
+/* (p019 B) a window under 1000 px: the clock UTC only (room for On Frequency in the top bar);
+   (0.1.10) under 1020 px: with "0.1.10", local time and a long call the bar needed 1014 px */
+@media (max-width: 1019px) { .clock-local { display: none; } }
+/* (p019 B review) still short with UTC only: the version goes too (the top bar fits down to 800 px);
+   (0.1.10) under 920 px: with "0.1.10" and a long call (KD2ABC-15) the bar needed 906 px */
+@media (max-width: 919px) { .brand-version { display: none; } }
 /* The link button (app.js applyLinkButton): every label in one grid cell, only
    the current one visible, so the button keeps the widest label's width. */
 #m-connect { display: inline-grid; justify-items: center; align-items: center; }
