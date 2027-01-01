@@ -396,6 +396,7 @@ let edge; let gh; let f;
       // An installed test build: not offered releases; ORTOO_FORMS_API the fake.
       const tv = '0.1.10-dev+0123456789ab.t1';
       const whyTv = `This is a test build (${tv}): it is not offered releases.`;
+      gh.requests = [];  // the earlier scenarios' requests do not count
       await startOrtoo({ serverDir: installed(tv) });
       let { sid } = await openTab();
       await sleep(500);
