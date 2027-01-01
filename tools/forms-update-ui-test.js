@@ -6,8 +6,10 @@
 //   node tools/forms-update-ui-test.js [workdir] [--only name,name] [--shots <folder>]
 //
 // One Ortoo at a time on HTTP 3482 (CDP 9483); the fake GitHub (tools/update/fake-forms.js) on
-// 7984 through ORTOO_FORMS_API (a checkout); a fake VardeFM on 7954-7956. Documents is a folder in
-// the workdir (ORTOO_DOCUMENTS). Scratch settings only; nothing goes to the real GitHub.
+// 7984 through ORTOO_FORMS_API (a checkout, or an installed test build in the workdir); a fake
+// VardeFM on 7954-7956; 7983 a dead port. Documents is a folder in the workdir (ORTOO_DOCUMENTS).
+// Scratch settings only; nothing goes to the real GitHub (the release build in "help-check" runs
+// with tools/update/fetch-trap.js, which sends nothing but to 127.0.0.1).
 // --shots: a PNG of each step in that folder (for a person to look at; checked by nothing).
 //
 //   none       nothing newer: no dot, no aria-label, no line in the menu
@@ -25,6 +27,12 @@
 //              version until you open it again."; no dot, no aria-label, no line; Ortoo Test Form
 //              in the menu (and SitRep gone), in this tab and in a second one, neither reloaded;
 //              a blank ICS 213 opened before the install still saves to Filled forms
+//   help-check (0.1.10) Help > Check for updates... looks for newer forms too. An installed test
+//              build with the fake GitHub: the dialog says it is not offered releases, and the
+//              click still asks the fake for the list: the dot. An installed release build
+//              (ORTOO_FORMS_API unset, the update check on the dead port): nothing asked before
+//              the click; the click asks GitHub for Ortoo's list (caught by fetch-trap.js, not
+//              sent), nothing else leaves the computer
 
 'use strict';
 
@@ -34,13 +42,16 @@ const net = require('net');
 const path = require('path');
 const { spawn } = require('child_process');
 const { launchEdge } = require('./edge');
-const { fakeForms, makeSet } = require('./update/fake-forms');
+const { fakeForms, makeSet, LIST_PATH } = require('./update/fake-forms');
 const { fakeVarde } = require('./fake-modems');
 
 const REPO = path.join(__dirname, '..');
 const CDP = 9483;
 const HTTP = 3482;
 const GH = 7984;
+const DEAD = 7983;
+const TRAP = path.join(__dirname, 'update', 'fetch-trap.js').replace(/\\/g, '/'); // NODE_OPTIONS: "\" escapes
+const GITHUB_LIST = 'https://api.github.com/repos/ar3077/Ortoo/contents/forms/approved.json?ref=main';
 const FXP = 7954;
 const CALL = 'K9FRM';
 const args = process.argv.slice(2);
@@ -148,7 +159,17 @@ let runN = 0;
 let dataDir = null;
 const docs = path.join(workdir, 'Documents');
 const FILLED = path.join(docs, 'Ortoo', 'Filled forms');
-async function startOrtoo({ env = {}, settings = {} } = {}) {
+// An installed copy (0.1.10 help-check): app\ and version.txt in the workdir; its server.js.
+const APP_FILES = ['server.js', 'console-writer.js', 'deliveries.js', 'form-loader.js', 'relay-store.js',
+  'package.json', 'settings.default.json', 'LICENSE', 'public', 'forms'];
+let instN = 0;
+function installed(version) {
+  const inst = path.join(workdir, `inst-${++instN}`);
+  for (const f of APP_FILES) fs.cpSync(path.join(REPO, f), path.join(inst, 'app', f), { recursive: true });
+  fs.writeFileSync(path.join(inst, 'version.txt'), `Ortoo ${version} (abcdef1234567890abcdef1234567890abcdef12), VardeFM 0.3.2-ortoo.7, Node 24.23.0, built 2026-12-31T00:00:00Z\r\n`);
+  return path.join(inst, 'app');
+}
+async function startOrtoo({ env = {}, settings = {}, serverDir = REPO } = {}) {
   await stopOrtoo();
   dataDir = path.join(workdir, `data-${++runN}`);
   fs.mkdirSync(path.join(dataDir, 'files'), { recursive: true });
@@ -159,7 +180,7 @@ async function startOrtoo({ env = {}, settings = {} } = {}) {
   }, null, 2));
   const clean = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^ORTOO_(UPDATE_|FORMS_|FAKE_SETUP_|SETUP_)/.test(k)));
   const o = fs.openSync(path.join(dataDir, 'server.out'), 'a');
-  ortoo = spawn(process.execPath, [path.join(REPO, 'server.js')], {
+  ortoo = spawn(process.execPath, [path.join(serverDir, 'server.js')], {
     env: { ...clean, ORTOO_SETTINGS: settingsPath, ORTOO_DOCUMENTS: docs, PORT: String(HTTP), ORTOO_FORMS_API: `http://127.0.0.1:${GH}`, ...env },
     stdio: ['ignore', o, o], windowsHide: true,
   });
@@ -364,6 +385,42 @@ let edge; let gh; let f;
       check(await becomes(() => fs.existsSync(FILLED) && fs.readdirSync(FILLED).length > n0
         && fs.readdirSync(FILLED).some((x) => fs.readFileSync(path.join(FILLED, x), 'utf8').includes('still saves after the forms update')), 8000),
       'the ICS 213 opened before the install still saves to Filled forms');
+      await closeTabs();
+    });
+
+    await scenario('help-check', '(0.1.10) Help > Check for updates... looks for newer forms too: an installed test build with the fake GitHub, an installed release build (its request caught, not sent)', async () => {
+      const status = (sid) => ev(sid, "(() => { const s = document.getElementById('upd-status'); return s.hidden ? '' : s.textContent; })()");
+      const clickCheck = (sid) => ev(sid, "(() => { document.getElementById('mi-update').click(); return document.getElementById('dlg-update').open; })()");
+      const listReqs = () => gh.requests.filter((r) => r.path === LIST_PATH);
+      gh.serve(newerSet());
+      // An installed test build: not offered releases; ORTOO_FORMS_API the fake.
+      const tv = '0.1.10-dev+0123456789ab.t1';
+      const whyTv = `This is a test build (${tv}): it is not offered releases.`;
+      await startOrtoo({ serverDir: installed(tv) });
+      let { sid } = await openTab();
+      await sleep(500);
+      check(listReqs().length === 0 && !(await formsBtn(sid)).news, `test build: nothing asked before the click (${listReqs().length})`);
+      check(await clickCheck(sid), 'test build: Help > Check for updates... opens the dialog');
+      check(await becomes(async () => (await status(sid)) === whyTv, 4000), `test build: the dialog says "${whyTv}" ("${await status(sid)}")`);
+      check(await becomes(async () => listReqs().length >= 1, 4000), `test build: the click asks the fake for the list (${listReqs().length} requests)`);
+      check(await becomes(async () => (await formsBtn(sid)).news, 4000), 'test build: the dot on Forms');
+      await shot(sid, '5-help-check-test-build');
+      await closeTabs();
+      // An installed release build: ORTOO_FORMS_API unset (it would not use one); every fetch but
+      // to 127.0.0.1 caught by fetch-trap.js; the update check on a dead local port.
+      const trapFile = path.join(workdir, 'fetch-trap.txt');
+      const trapped = () => { try { return fs.readFileSync(trapFile, 'utf8').split('\n').filter(Boolean); } catch { return []; } };
+      gh.requests = [];
+      await startOrtoo({ serverDir: installed('0.1.10'), env: { ORTOO_FORMS_API: '', ORTOO_UPDATE_API: `http://127.0.0.1:${DEAD}`, ORTOO_UPDATE_TIMEOUT_MS: '1500', NODE_OPTIONS: `--require "${TRAP}"`, ORTOO_TEST_FETCH_TRAP: trapFile } });
+      ({ sid } = await openTab());
+      await sleep(500);
+      check(trapped().length === 0, `release build: nothing asked before the click (${J(trapped())})`);
+      check(await clickCheck(sid), 'release build: Help > Check for updates... opens the dialog');
+      check(await becomes(() => trapped().includes(GITHUB_LIST), 4000), `release build: the click asks GitHub for Ortoo's list (caught, not sent: ${J(trapped())})`);
+      await sleep(1000);
+      check(trapped().every((u) => u === GITHUB_LIST), `release build: nothing else for GitHub (${J(trapped())})`);
+      check(fs.readFileSync(path.join(dataDir, 'ortoo-debug.log'), 'utf8').includes(`forms update: GET ${GITHUB_LIST}`), 'release build: debug "forms update: GET <the list>"');
+      check(gh.requests.length === 0, `release build: the fake not asked (${gh.requests.length})`);
       await closeTabs();
     });
   } catch (err) {

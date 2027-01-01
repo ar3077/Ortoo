@@ -1433,7 +1433,13 @@ async function openUpdate() {
   try {
     const info = await loadUpdateInfo();
     if (seq !== updateSeq) return;
-    if (!info.allowed) { renderUpdateDialog({ status: info.why }); return; }
+    if (!info.allowed) {
+      renderUpdateDialog({ status: info.why });
+      // (0.1.10) Newer forms have their own rules (a test build with ORTOO_FORMS_API is asked): the
+      // server checks them at this request too; its update answer here is the 409 with the same why.
+      netFetch('/api/update/check', { method: 'POST' }).catch(() => {});
+      return;
+    }
     renderUpdateDialog({ status: checking });
     const r = await netFetch('/api/update/check', { method: 'POST' });
     const j = await r.json().catch(() => ({}));
